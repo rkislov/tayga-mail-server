@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 		s.mattermostOnce.Do(func() {
 			cfg := s.cfgLive()
 			s.mattermostAPI = mattermost.New(s.store, s.authn, s.log, cfg.HTTP.PublicURL)
+			s.mattermostAPI.SetAttachmentOffice(s)
 			if err := s.mattermostAPI.SetAttachmentDirectory(cfg.MattermostAttachmentsPath()); err != nil {
 				s.log.Error("Mattermost attachment storage unavailable", "error", err)
 			}
@@ -137,6 +138,10 @@ func (s *Server) Handler() http.Handler {
 			}
 		})
 		mux.Handle("/api/v4/", s.mattermostAPI)
+		mux.Handle("/mattermost/", mattermost.WebApp(s.cfgLive().Mattermost.WebAppDir, s.mattermostAPI))
+		mux.HandleFunc("/mattermost", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/mattermost/", http.StatusTemporaryRedirect)
+		})
 		mux.HandleFunc("/plugins/", s.mattermostAPI.ServePluginHTTP)
 		mux.HandleFunc("/mm/", s.mattermostAPI.ServeScopedPluginHTTP)
 		mux.HandleFunc("/hooks/", s.mattermostAPI.ServeIncomingHook)

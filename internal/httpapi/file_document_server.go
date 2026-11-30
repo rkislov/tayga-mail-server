@@ -33,7 +33,7 @@ func signDocumentConfig(value map[string]any, secret string) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims(value)).SignedString([]byte(secret))
 }
 
-func (s *Server) createDocumentServerSession(w http.ResponseWriter, r *http.Request, owner, user, path, base string, writable bool) {
+func (s *Server) createDocumentServerSession(w http.ResponseWriter, r *http.Request, owner, user, path, base string, writable bool, attachmentIDs ...string) {
 	cfg := s.cfgLive().Files
 	if len(cfg.OfficeJWTSecret) < 32 {
 		writeJSON(w, 503, map[string]string{"error": "Set files.office_jwt_secret (at least 32 bytes) for ONLYOFFICE/R7."})
@@ -82,11 +82,15 @@ func (s *Server) createDocumentServerSession(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "not found", 404)
 		return
 	}
-	if owner != user && !s.fileAccessAllowed(r, owner, user, path, writable) {
+	attachment := ""
+	if len(attachmentIDs) > 0 {
+		attachment = attachmentIDs[0]
+	}
+	if !s.officeAccessLocked(r, officeSession{Owner: owner, User: user, Path: path, ChatAttachment: attachment}, writable) {
 		http.Error(w, "file access revoked", 403)
 		return
 	}
-	sess := officeSession{Owner: owner, User: user, Path: cleanRel(path), FileID: officeFileID(owner, path), OfficeURL: base, Provider: cfg.OfficeProvider, Writable: writable, Expires: now.Add(8 * time.Hour), ETag: fileETag(info), DocumentKey: hex.EncodeToString(generation[:]), Language: r.URL.Query().Get("lang"), SecretHash: sha256.Sum256([]byte(cfg.OfficeJWTSecret))}
+	sess := officeSession{Owner: owner, User: user, ChatAttachment: attachment, Path: cleanRel(path), FileID: officeFileID(owner, path), OfficeURL: base, Provider: cfg.OfficeProvider, Writable: writable, Expires: now.Add(8 * time.Hour), ETag: fileETag(info), DocumentKey: hex.EncodeToString(generation[:]), Language: r.URL.Query().Get("lang"), SecretHash: sha256.Sum256([]byte(cfg.OfficeJWTSecret))}
 	// All participants share a generation, including after force-save. A final
 	// callback closes it; reopening receives a new key and bypasses editor caches.
 	for _, prior := range s.officeSessions {
@@ -147,11 +151,7 @@ func (s *Server) documentSession(r *http.Request, token string, write bool) (off
 	if !ok || len(token) != 64 || (sess.Provider != "onlyoffice" && sess.Provider != "r7") || sess.Provider != cfg.OfficeProvider || sess.OfficeURL != strings.TrimRight(cfg.OfficeURL, "/") || sess.SecretHash != sha256.Sum256([]byte(cfg.OfficeJWTSecret)) || time.Now().After(sess.Expires) {
 		return sess, false
 	}
-	user, e := s.store.GetUserByID(r.Context(), sess.User)
-	if e != nil || user == nil || !user.Enabled || !s.fileOwnerActive(r.Context(), sess.Owner) || (write && !sess.Writable) {
-		return sess, false
-	}
-	if sess.Owner != sess.User && !s.fileAccessAllowed(r, sess.Owner, sess.User, sess.Path, write) {
+	if (write && !sess.Writable) || !s.officeAccessLocked(r, sess, write) {
 		return sess, false
 	}
 	return sess, true
@@ -229,7 +229,7 @@ func (s *Server) handleDocumentServer(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 		return
 	}
-	writable := sess.Writable && (sess.Owner == sess.User || s.fileAccessAllowed(r, sess.Owner, sess.User, sess.Path, true))
+	writable := sess.Writable && s.officeAccessLocked(r, sess, true)
 	s.fileMu.Unlock()
 	mode := "view"
 	if writable {
@@ -350,7 +350,7 @@ func (s *Server) documentServerCallback(w http.ResponseWriter, r *http.Request, 
 			fail(500)
 			return
 		}
-		defer os.Remove(temp)
+		defer s.removeFileStage(temp)
 		s.fileMu.Lock()
 		defer s.fileMu.Unlock()
 		current, ok = s.documentSession(r, token, true)
@@ -373,7 +373,7 @@ func (s *Server) documentServerCallback(w http.ResponseWriter, r *http.Request, 
 			fail(409)
 			return
 		}
-		etag, e := s.commitFile(sess.Owner, sess.Path, temp, current.ETag)
+		etag, e := s.commitFile(sess.Owner, sess.Path, temp, current.ETag, fileActor{ID: current.User, Source: current.Provider})
 		release()
 		if e != nil {
 			fail(409)

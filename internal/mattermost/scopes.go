@@ -182,7 +182,7 @@ func (s *API) ServeScopedPluginHTTP(w http.ResponseWriter, r *http.Request) {
 	req := r.Clone(r.Context())
 	req.URL.Path = "/" + parts[1]
 	req.URL.RawPath = ""
-	runtime.ServeHTTP(w, req, uid)
+	s.serveSpaceProductPlugin(w, req, runtime, uid, scope)
 }
 
 func (s *API) PluginCatalog() (map[string]any, error) {

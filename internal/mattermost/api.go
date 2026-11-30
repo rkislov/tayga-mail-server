@@ -27,6 +27,7 @@ import (
 const CompatibilityVersion = mmplugins.Version
 
 type API struct {
+	attachmentOffice    AttachmentOffice
 	agentMailTool       func(context.Context, *storage.User, string, map[string]string) (any, error)
 	agentsMu            sync.Mutex
 	agentsRequests      chan struct{}
@@ -147,7 +148,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		scope := mmsettings.Scope{}
-		if token := bearer(r); token != "" {
+		if token := sessionToken(r); token != "" {
 			if u, e := s.authenticate(r.Context(), token); e == nil {
 				scope = userScope(u)
 			}
@@ -165,10 +166,10 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		featurePlugins := s.plugins != nil && resolved.PluginsEnabled
 		write(w, 200, map[string]string{
 			"AsymmetricSigningPublicKey": signingPublicKey,
-			"DiagnosticId":               diagnosticID, "Version": CompatibilityVersion, "BuildNumber": "tms-prototype", "SiteName": resolved.SiteName, "SiteURL": s.siteURL,
+			"DiagnosticId":               diagnosticID, "Version": CompatibilityVersion, "BuildNumber": "tms-prototype", "SiteName": resolved.SiteName, "SiteURL": s.clientSiteURL(r),
 			"EnableSignInWithEmail": "true", "EnableSignInWithUsername": "false", "EnableUserCreation": "false", "EnableOpenServer": "false",
 			"EnableSignUpWithEmail": "false", "EnableEmailInvitations": "false", "EnableFileAttachments": strconv.FormatBool(resolved.Enabled && s.chat.AttachmentsEnabled()), "MaxFileSize": strconv.Itoa(chat.MaxAttachmentBytes), "EnableCustomEmoji": "false",
-			"EnableCommands": strconv.FormatBool(featurePlugins || s.startChannelCall != nil), "EnablePlugins": strconv.FormatBool(featurePlugins), "EnableIncomingWebhooks": strconv.FormatBool(resolved.PluginsEnabled), "EnableOutgoingWebhooks": "false", "EnableOAuthServiceProvider": "false",
+			"EnableCommands": strconv.FormatBool(featurePlugins || s.startChannelCall != nil), "EnablePlugins": strconv.FormatBool(featurePlugins), "PluginsEnabled": strconv.FormatBool(featurePlugins || s.chatOfficeEnabled(r)), "EnableIncomingWebhooks": strconv.FormatBool(resolved.PluginsEnabled), "EnableOutgoingWebhooks": "false", "EnableOAuthServiceProvider": "false",
 			"FeatureFlagAppsEnabled": strconv.FormatBool(resolved.Enabled && s.startChannelCall != nil),
 			"SendPushNotifications":  s.canReceivePush(r), "PushNotificationContents": "generic_no_channel",
 			"EnableMultifactorAuthentication": "true", "EnforceMultifactorAuthentication": "false", "EnableSaml": "false", "EnableLdap": "false",
@@ -191,6 +192,10 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/users/login" && r.Method == http.MethodPost {
+		if !sameOrigin(r) {
+			fail(w, 403, "api.origin", "Origin denied")
+			return
+		}
 		s.login(w, r)
 		return
 	}
@@ -198,7 +203,11 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.websocket(w, r)
 		return
 	}
-	token := bearer(r)
+	token := sessionToken(r)
+	if web, _ := r.Context().Value(webAppRequestKey{}).(bool); web && token == "" && path == "/plugins/webapp" && r.Method == http.MethodGet {
+		s.writePublicWebPlugins(w, r)
+		return
+	}
 	u, err := s.authenticate(r.Context(), token)
 	if err != nil {
 		s.log.Warn("mattermost authentication rejected", "stage", "session", "method", r.Method, "path", r.URL.Path, "user_agent", r.UserAgent())
@@ -227,6 +236,10 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/tms/agents" || strings.HasPrefix(path, "/tms/agents/") {
 		s.agentsHTTP(w, r, u, strings.TrimPrefix(path, "/tms/agents"))
+		return
+	}
+	if path == "/tms/space-products" {
+		s.spaceProducts(w, r, u)
 		return
 	}
 	if path == "/tms/products" && r.Method == http.MethodGet {
@@ -261,6 +274,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.failure(w, err)
 			return
 		}
+		browserCookies(w, r, "", "")
 		write(w, 200, map[string]string{"status": "OK"})
 		return
 	}
@@ -276,6 +290,10 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(path, "/system/notices/") && r.Method == http.MethodGet:
+		write(w, 200, []any{})
+	case path == "/trial-license/prev" && r.Method == http.MethodGet:
+		write(w, 200, map[string]string{"IsLicensed": "false"})
 	case path == "/bots" || strings.HasPrefix(path, "/bots/"):
 		s.externalBots(w, r, u, path)
 	case path == "/users" || strings.HasPrefix(path, "/users/"):
@@ -353,6 +371,7 @@ func (s *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("mattermost login accepted", "user_agent", r.UserAgent())
+	browserCookies(w, r, pair.AccessToken, chat.ID(u.ID))
 	w.Header().Set("Token", pair.AccessToken)
 	if req.DeviceID != "" && pushDeviceID.MatchString(req.DeviceID) {
 		_ = s.registerPushDevice(r.Context(), u, pair.AccessToken, req.DeviceID, false)

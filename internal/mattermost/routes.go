@@ -29,6 +29,21 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 	if s.userMetadata(w, r, u, parts) {
 		return
 	}
+	if path == "/users/stats" && r.Method == http.MethodGet {
+		users, err := s.store.ListUsersByTenant(r.Context(), u.TenantID)
+		if err != nil {
+			s.failure(w, err)
+			return
+		}
+		count := 0
+		for _, user := range users {
+			if user.Enabled {
+				count++
+			}
+		}
+		write(w, 200, map[string]int{"total_users_count": count})
+		return
+	}
 	if path == "/users/ids" && r.Method == http.MethodPost {
 		var ids []string
 		if !decode(w, r, &ids) {
@@ -153,6 +168,9 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 		}
 		model := userModel(target, self)
 		if self {
+			model = s.browserProfile(r, target)
+		}
+		if self {
 			if mode, e := s.notificationMode(r.Context(), u); e == nil {
 				model["notify_props"].(map[string]string)["push"] = mode
 			}
@@ -165,7 +183,31 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 		return
 	}
 	suffix := strings.Join(parts[2:], "/")
+	if suffix == "channel_members" && r.Method == http.MethodGet {
+		channels, err := s.chat.Channels(r.Context(), u)
+		if err != nil {
+			s.failure(w, err)
+			return
+		}
+		out := []any{}
+		for _, c := range channels {
+			members, err := s.chat.Members(r.Context(), u, c.ID)
+			if err != nil {
+				s.failure(w, err)
+				return
+			}
+			for _, m := range members {
+				if m.UserID == u.ID {
+					out = append(out, memberModel(c.ID, m))
+				}
+			}
+		}
+		write(w, 200, out)
+		return
+	}
 	switch {
+	case suffix == "patch" && r.Method == http.MethodPut:
+		s.browserPatch(w, r, u)
 	case suffix == "teams" && r.Method == http.MethodGet:
 		t, err := s.teamModel(r, u)
 		if err != nil {
@@ -232,6 +274,15 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 	}
 }
 func (s *API) teams(w http.ResponseWriter, r *http.Request, u *storage.User, path string) {
+	if path == "/teams" && r.Method == http.MethodGet {
+		team, err := s.teamModel(r, u)
+		if err != nil {
+			s.failure(w, err)
+			return
+		}
+		write(w, 200, []any{team})
+		return
+	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) >= 3 && parts[1] == "name" && r.Method == http.MethodGet {
 		team, err := s.teamModel(r, u)

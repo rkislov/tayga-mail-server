@@ -55,7 +55,7 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 			Token string `json:"token"`
 		} `json:"data"`
 	}
-	token := bearer(r)
+	token := sessionToken(r)
 	challengeSeq := int64(0)
 	challenged := token == ""
 	if token == "" {

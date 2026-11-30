@@ -53,16 +53,26 @@ func (s *API) pluginAdmin(u *storage.User) bool {
 }
 func (s *API) pluginAPI(w http.ResponseWriter, r *http.Request, u *storage.User, path string) {
 	if path == "/plugins/webapp" && r.Method == http.MethodGet {
+		manifests := []*model.Manifest{}
 		runtime, err := s.pluginRuntimeForScope(r.Context(), userScope(u))
-		if err == errPluginsDisabled {
-			write(w, 200, []any{})
-			return
-		}
-		if err != nil {
+		if err != nil && err != errPluginsDisabled {
 			s.failure(w, err)
 			return
 		}
-		write(w, 200, runtime.Webapp())
+		if err == nil {
+			manifests = append(manifests, runtime.Webapp()...)
+		}
+		if web, _ := r.Context().Value(webAppRequestKey{}).(bool); web {
+			for _, m := range manifests {
+				if m.Webapp != nil {
+					m.Webapp.BundlePath = "/static/plugins/" + m.Id + "/main.js"
+				}
+			}
+		}
+		if s.chatOfficeEnabled(r) {
+			manifests = append(manifests, chatOfficeManifest())
+		}
+		write(w, 200, manifests)
 		return
 	}
 	scope, err := s.scopeFromRequest(r, u)
@@ -217,7 +227,7 @@ func (s *API) ServePluginHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	runtime.ServeHTTP(w, r, chat.ID(u.ID))
+	s.serveSpaceProductPlugin(w, r, runtime, chat.ID(u.ID), userScope(u))
 }
 func (s *API) commands(w http.ResponseWriter, r *http.Request, u *storage.User, path string) {
 	if path == "/commands" && r.Method == http.MethodPost {

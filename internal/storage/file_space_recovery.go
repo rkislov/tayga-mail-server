@@ -22,11 +22,12 @@ type FileSpaceGroupRef struct {
 	TenantID string `json:"tenant_id"`
 }
 type FileSpaceSnapshot struct {
-	Space  *FileSpace          `json:"space"`
-	Access []FileAccess        `json:"access"`
-	Shares []*FileShare        `json:"shares"`
-	Users  []FileSpaceUserRef  `json:"users"`
-	Groups []FileSpaceGroupRef `json:"group_refs"`
+	Products []SpaceProduct      `json:"products,omitempty"`
+	Space    *FileSpace          `json:"space"`
+	Access   []FileAccess        `json:"access"`
+	Shares   []*FileShare        `json:"shares"`
+	Users    []FileSpaceUserRef  `json:"users"`
+	Groups   []FileSpaceGroupRef `json:"group_refs"`
 }
 
 func (s *Store) SnapshotFileSpace(ctx context.Context, id string) (*FileSpaceSnapshot, error) {
@@ -101,6 +102,10 @@ func (s *Store) SnapshotFileSpace(ctx context.Context, id string) (*FileSpaceSna
 	if err != nil {
 		return nil, err
 	}
+	out.Products, err = s.listSpaceProducts(ctx, tx, id, "", "")
+	if err != nil {
+		return nil, err
+	}
 	return out, tx.Commit()
 }
 func validSpaceSnapshotPath(value string) bool {
@@ -121,6 +126,22 @@ func validateSpaceSnapshotShape(v *FileSpaceSnapshot) error {
 	s := v.Space
 	if !ValidFileSpaceID(s.ID) || !ValidFileSpaceID(s.TenantID) || strings.TrimSpace(s.Name) == "" || len(s.Name) > 200 || len(s.Description) > 2000 || (s.Kind != "department" && s.Kind != "project") || s.Generation < 0 || s.Generation >= 9223372036854775806 || s.QuotaBytes < 0 || s.VersionDays < 0 || s.VersionDays > 36500 || s.TrashDays < 0 || s.TrashDays > 36500 || s.KeepVersions < 0 || s.KeepVersions > 10000 || len(s.Groups) > 1000 || len(v.Access) > 100000 || len(v.Shares) > 100000 {
 		return ErrFileSpaceInvalid
+	}
+	if len(v.Products) > 10000 {
+		return ErrFileSpaceInvalid
+	}
+	products := map[[3]string]bool{}
+	for _, p := range v.Products {
+		key := [3]string{p.DomainID, p.Kind, p.ItemID}
+		if !p.Valid() || p.TenantID != s.TenantID || p.SpaceID != s.ID || !ValidFileSpaceID(p.DomainID) || products[key] {
+			return ErrFileSpaceInvalid
+		}
+		products[key] = true
+	}
+	for _, p := range v.Products {
+		if p.BoardID != "" && !products[[3]string{p.DomainID, "boards", p.BoardID}] {
+			return ErrFileSpaceInvalid
+		}
 	}
 	groups := map[string]bool{}
 	refs := map[string]bool{}
@@ -193,6 +214,15 @@ func (s *Store) validateSpaceSnapshotRefs(ctx context.Context, db fileSpaceQuery
 	for _, ref := range v.Users {
 		var email, tenant string
 		if err := db.QueryRowContext(ctx, s.rebind("SELECT email,tenant_id FROM users WHERE id=?"), ref.ID).Scan(&email, &tenant); err != nil || email != ref.Email || tenant != ref.TenantID {
+			return ErrFileSpaceInvalid
+		}
+	}
+	for _, p := range v.Products {
+		var tenant string
+		if err := db.QueryRowContext(ctx, s.rebind("SELECT tenant_id FROM domains WHERE id=?"), p.DomainID).Scan(&tenant); err != nil {
+			return mapErr(err)
+		}
+		if tenant != p.TenantID {
 			return ErrFileSpaceInvalid
 		}
 	}
@@ -281,6 +311,15 @@ func (s *Store) RestoreFileSpaceSnapshot(ctx context.Context, v *FileSpaceSnapsh
 	}
 	if _, err = tx.ExecContext(ctx, s.rebind("INSERT INTO file_space_restores(id,space_id,applied_at) VALUES(?,?,?)"), operation, space.ID, time.Now().UTC().UnixNano()); err != nil {
 		return err
+	}
+	if _, err = tx.ExecContext(ctx, s.rebind("DELETE FROM space_products WHERE space_id=?"), v.Space.ID); err != nil {
+		return err
+	}
+	for _, p := range v.Products {
+		if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO space_products(tenant_id,domain_id,space_id,kind,item_id,board_id)
+   VALUES(?,?,?,?,?,NULLIF(?,''))`), p.TenantID, p.DomainID, p.SpaceID, p.Kind, p.ItemID, p.BoardID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

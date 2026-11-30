@@ -1,4 +1,8 @@
 {
+  "mattermost.webapp_dir": {
+    "label": "Каталог Mattermost Web App",
+    "description": "Каталог официального веб-клиента с root.html; по умолчанию data/mattermost/client. Отдаётся по /mattermost/, Tayga Mail остаётся по /. После изменения требуется перезапуск."
+  },
   "mattermost.plugins_enabled": {
     "label": "Серверные плагины Mattermost",
     "description": "Включает экспериментальный RPC-хост серверных плагинов. Требуется перезапуск; совместимость SDK ограничена."

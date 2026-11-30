@@ -69,6 +69,7 @@ test('product language follows Tayga and its source shortcut creates a private b
  const calls=[],team='t'.repeat(26),board='b'.repeat(27);
  w.api=async(url,opts)=>{
    calls.push([url,opts]);
+   if(url==='/api/v1/files/spaces')return {spaces:[]};
    if(url.endsWith('/bootstrap'))return {team:{id:team}};
    const payload=JSON.parse(opts.body);
    assert.equal(payload.boards[0].type,'P');
@@ -82,8 +83,9 @@ test('product language follows Tayga and its source shortcut creates a private b
  assert.equal(dialog.querySelector('input').value,'QA review of launch');
  dialog.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));
  await settle();
- assert.equal(calls.length,2);
- assert.match(calls[1][0],/\/plugins\/focalboard\/api\/v2\/boards-and-blocks$/);
+ assert.equal(calls[0][0],'/api/v1/files/spaces');
+ assert.equal(calls.length,3);
+ assert.match(calls[2][0],/\/plugins\/focalboard\/api\/v2\/boards-and-blocks$/);
  assert.ok(frame.src.endsWith('/boards/team/'+team+'/'+board+'?lang=en'));
  w.document.documentElement.lang='ru';
  await settle();
@@ -138,4 +140,45 @@ test('failed product avatars show Unicode initials and ignore unrelated images',
  const fallback=img.src;img.dispatchEvent(new w.Event('error'));assert.equal(img.src,fallback);
  img.src='https://other.test'+scope+'/api/v4/users/'+id+'/image';const external=img.src;img.dispatchEvent(new w.Event('error'));assert.equal(img.src,external);
  img.src='/assets/photo.png';img.dispatchEvent(new w.Event('error'));assert.ok(img.src.endsWith('/assets/photo.png'));
+});
+
+test('new playbook links to the space directly or to one of its boards', async t => {
+ const f=fixture(t),w=f.w;
+ const scope='/mm/'+'a'.repeat(26);
+ f.setList([{id:'playbooks',user_id:'alice',title:'Playbooks',url:scope+'/playbooks'}]);
+ f.refresh('playbooks');await settle();
+ const space='project',team='t'.repeat(26),board='b'.repeat(27),item='p'.repeat(26);
+ const writes=[];
+ w.api=async(url,opts={})=>{
+   if(url==='/api/v1/files/spaces')return {tenant_id:'tenant',spaces:[
+     {tenant_id:'tenant',id:space,rights:'write',name:'Project'},
+     {tenant_id:'tenant',id:'read-only',rights:'read',name:'Read only'},
+   ]};
+   if(url==='/api/v4/tms/space-products?space_id='+space)return [{kind:'boards',item_id:board,title:'Plan'}];
+   if(url===scope+'/products/bootstrap')return {team:{id:team}};
+   if(url===scope+'/plugins/playbooks/api/v0/playbooks')return {id:item};
+   if(url==='/api/v4/tms/space-products'&&opts.method==='PUT'){writes.push(JSON.parse(opts.body));return {};}
+   assert.fail('Unexpected API call '+url);
+ };
+ const menu=w.document.createElement('div');w.document.body.append(menu);
+ w.tmsProductActions.appendActions(menu,{title:'Launch',discuss:()=>{}});
+ const create=menu.querySelectorAll('button')[1];
+ for(const boardID of ['',board]){
+   create.click();
+   await settle();
+   const dialog=w.document.querySelector('.product-create-dialog');
+   const [spaces,boards]=dialog.querySelectorAll('select');
+   assert.deepEqual([...spaces.options].map(option=>option.value),['',space]);
+   spaces.value=space;
+   spaces.dispatchEvent(new w.Event('change'));
+   await settle();
+   assert.deepEqual([...boards.options].map(option=>option.value),['',board]);
+   boards.value=boardID;
+   dialog.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+   await settle();
+ }
+ assert.deepEqual(writes,[
+   {kind:'playbooks',item_id:item,space_id:space,board_id:''},
+   {kind:'playbooks',item_id:item,space_id:space,board_id:board},
+ ]);
 });

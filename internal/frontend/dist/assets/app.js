@@ -1266,6 +1266,92 @@ $("dialog-panel")?.addEventListener("keydown", event => {
 });
 
 const THEMES = {
+  kamchatka: {
+    label: "Камчатка", labelEn: "Kamchatka",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/kamchatka.jpg", image2x: "/assets/kamchatka@2x.jpg",
+  },
+  khabarovsk: {
+    label: "Хабаровск", labelEn: "Khabarovsk",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/khabarovsk.jpg", image2x: "/assets/khabarovsk@2x.jpg",
+  },
+  ekaterinburg: {
+    label: "Екатеринбург", labelEn: "Ekaterinburg",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/ekaterinburg.jpg", image2x: "/assets/ekaterinburg@2x.jpg",
+  },
+  krasnoyarsk: {
+    label: "Красноярск", labelEn: "Krasnoyarsk",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/krasnoyarsk.jpg", image2x: "/assets/krasnoyarsk@2x.jpg",
+  },
+  surgut: {
+    label: "Сургут", labelEn: "Surgut",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/surgut.jpg", image2x: "/assets/surgut@2x.jpg",
+  },
+  anapa: {
+    label: "Анапа", labelEn: "Anapa",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/anapa.jpg", image2x: "/assets/anapa@2x.jpg",
+  },
+  sochi: {
+    label: "Сочи", labelEn: "Sochi",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/sochi.jpg", image2x: "/assets/sochi@2x.jpg",
+  },
+  krasnodar: {
+    label: "Краснодар", labelEn: "Krasnodar",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/krasnodar.jpg", image2x: "/assets/krasnodar@2x.jpg",
+  },
+  saratov: {
+    label: "Саратов", labelEn: "Saratov",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/saratov.jpg", image2x: "/assets/saratov@2x.jpg",
+  },
+  novosibirsk: {
+    label: "Новосибирск", labelEn: "Novosibirsk",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/novosibirsk.jpg", image2x: "/assets/novosibirsk@2x.jpg",
+  },
+  rostov: {
+    label: "Ростов-на-Дону", labelEn: "Rostov",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/rostov.jpg", image2x: "/assets/rostov@2x.jpg",
+  },
+  samara: {
+    label: "Самара", labelEn: "Samara",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/samara.jpg", image2x: "/assets/samara@2x.jpg",
+  },
+  vladivostok: {
+    label: "Владивосток", labelEn: "Vladivostok",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/vladivostok.jpg", image2x: "/assets/vladivostok@2x.jpg",
+  },
+  zelenogradsk: {
+    label: "Зеленоградск",
+    labelEn: "Zelenogradsk",
+    blurb: "Набережная Балтийского моря · © Кислова Алиса Романовна",
+    blurbEn: "Baltic Sea promenade · © Alisa Romanovna Kislova",
+    image: "/assets/zelenogradsk.jpg",
+    image2x: "/assets/zelenogradsk@2x.jpg",
+  },
   tayga: {
     label: "Тайга",
     labelEn: "Tayga",
@@ -7588,6 +7674,11 @@ const mmChat = (() => {
       try {
         const info=await request('/files/'+encodeURIComponent(id)+'/info');if(epoch!==mediaEpoch)return;
         name.textContent=info.name;const extension=String(info.extension||info.name.split('.').pop()||'FILE').replace(/[^a-z0-9]/gi,'').slice(0,5).toUpperCase();format.textContent=extension||'FILE';format.dataset.format=extension;download.setAttribute('aria-label','Скачать '+info.name);download.title=download.getAttribute('aria-label')?.replace('вложение',info.name)||info.name;
+        if (info.office_enabled) {
+          const office = fileAction(mailImageText('Открыть в редакторе','Open in editor'), () =>
+            openOfficeEditor(info.name, () => request('/files/'+encodeURIComponent(id)+'/office?lang='+encodeURIComponent(document.documentElement.lang||'ru'), {method:'POST'})));
+          card.append(office);
+        }
         const size=document.createElement('small');size.textContent=fmtBytes(info.size);card.append(size);
         if(info.has_preview_image && info.size<=12*1024*1024 && mediaBytes+info.size<=32*1024*1024) {
           mediaBytes+=info.size;
@@ -9755,20 +9846,69 @@ function mountFileReaderActions(entry) {
   if(!office){office=fileAction(mailImageText('Открыть в офисе','Open in office'),()=>{});office.id='btn-files-office';$('btn-files-download').after(office)}
   versions.hidden=entry.is_dir||(!!filesState.ownerID&&!(filesState.spaceID===filesState.ownerID&&filesState.spaceRights==='manage'));versions.onclick=()=>openFileHistory('versions',joinPath(filesState.path,entry.name));
   office.hidden=entry.is_dir||!(/\.(odt|ods|odp|odg|docx?|xlsx?|pptx?|rtf|csv|txt)$/i.test(entry.name));office.onclick=()=>openOfficeDocument(joinPath(filesState.path,entry.name),entry.name);
+  let chat=$('btn-files-send-chat');
+  if(!chat){
+    chat=fileAction(mailImageText('Отправить в чат','Send to chat'),()=>{});
+    chat.id='btn-files-send-chat';
+    office.after(chat);
+  }
+  chat.hidden=entry.is_dir||!filesState.spaceID||filesState.ownerID!==filesState.spaceID;
+  chat.onclick=()=>sendSpaceFileToChat(filesState.spaceID,joinPath(filesState.path,entry.name),entry.name);
+
 	let template=$('btn-file-use-template');
 	if(!template){template=fileAction(mailImageText('Использовать как шаблон','Use as template'),()=>{});template.id='btn-file-use-template';office.after(template);}
 	template.hidden=entry.is_dir||!(/\.(docx|xlsx|pptx|odt|ods|odp|rtf|txt|csv)$/i.test(entry.name));
 	template.onclick=()=>openDocumentTemplate({name:entry.name,path:joinPath(filesState.path,entry.name),owner:filesState.ownerID});
 }
-async function openOfficeDocument(path,name) {
-  const owner=filesState.ownerID,v=fileLibraryDialog(name,true);v.status.textContent=mailImageText('Подключение к редактору…','Connecting to editor…');
+async function sendSpaceFileToChat(space,path,name) {
+  const view=fileLibraryDialog(mailImageText('Отправить в чат','Send to chat')+' · '+name);
+  const identity=state.email;
+  const check=()=>{if(state.email!==identity)throw Error(mailImageText('Сессия изменилась','Session changed'));};
   try{
-    const session=await api('/api/v1/files/office?lang='+encodeURIComponent(document.documentElement.lang||'ru'),{method:'POST',body:JSON.stringify({path,owner_id:owner})});if(!v.dialog.open)return;
+    const channels=await api('/api/v4/users/me/channels',{_guard:check});
+    if(!view.dialog.open)return;
+    const handles=new Map();
+    const me=await api('/api/v4/users/me',{_guard:check});
+    const directIDs=channels.filter(channel=>channel.type==='D').map(channel=>channel.name.split('__').find(id=>id!==me.id)).filter(Boolean);
+    for(let start=0;start<directIDs.length;start+=100){
+      const people=await api('/api/v4/users/ids',{method:'POST',body:JSON.stringify(directIDs.slice(start,start+100)),_guard:check});
+      for(const person of people)handles.set(person.id,person.nickname||person.username);
+    }
+    const picker=document.createElement('select');
+    picker.className='field-input';
+    picker.setAttribute('aria-label',mailImageText('Чат или канал','Chat or channel'));
+    picker.add(new Option(mailImageText('Выберите чат или канал','Choose a chat or channel'),''));
+    for(const channel of channels){
+      const label=channel.type==='D'?handles.get(channel.name.split('__').find(id=>id!==me.id))||me.nickname:channel.display_name||channel.name;
+      if(label)picker.add(new Option(label,channel.id));
+    }
+    let pendingID=crypto.randomUUID();
+    picker.onchange=()=>{pendingID=crypto.randomUUID();};
+    const send=fileAction(mailImageText('Отправить ссылку','Send link'),async()=>{
+      if(!picker.value||send.disabled)return;
+      send.disabled=true;
+      try{
+        await api('/api/v4/files/link',{method:'POST',body:JSON.stringify({space_id:space,path,channel_id:picker.value,pending_id:pendingID}),_guard:check});
+        view.dialog.close();
+      }catch(error){view.status.textContent=libraryMessage(error);}
+      finally{send.disabled=false;}
+    });
+    view.body.append(picker,send);
+  }catch(error){view.status.textContent=libraryMessage(error);}
+}
+function openOfficeDocument(path,name) {
+  const owner=filesState.ownerID;
+  return openOfficeEditor(name,()=>api('/api/v1/files/office?lang='+encodeURIComponent(document.documentElement.lang||'ru'),{method:'POST',body:JSON.stringify({path,owner_id:owner})}),refreshFiles);
+}
+async function openOfficeEditor(name,launch,onClose=()=>{}) {
+  const v=fileLibraryDialog(name,true);v.status.textContent=mailImageText('Подключение к редактору…','Connecting to editor…');
+  try{
+    const session=await launch();if(!v.dialog.open)return;
     if(session.provider==='onlyoffice'||session.provider==='r7'){
       const endpoint=new URL(session.url);if(endpoint.origin!==location.origin||endpoint.protocol!=='https:')throw new Error('Invalid office origin');
       const frame=document.createElement('iframe');frame.title=name;frame.allow='clipboard-read; clipboard-write; fullscreen';frame.referrerPolicy='no-referrer';frame.src=endpoint.href;v.body.append(frame);
       v.status.textContent=session.writable?mailImageText('Сохранение — в меню редактора. После закрытия дождитесь сохранения файла на сервере.','Use Save in the editor. After closing, allow time for the file to be saved on the server.'):mailImageText('Только просмотр','Read only');
-      const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Изменения сохранятся после завершения сеанса; это может занять несколько секунд.','Close the editor? Changes are saved after the session ends; this may take a few seconds.')))return;v.dialog.close();refreshFiles()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});return;
+      const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Изменения сохранятся после завершения сеанса; это может занять несколько секунд.','Close the editor? Changes are saved after the session ends; this may take a few seconds.')))return;v.dialog.close();onClose()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});return;
     }
     const endpoint=new URL(session.url);if(endpoint.protocol!=='https:')throw new Error('HTTPS required');
     const frame=document.createElement('iframe');frame.name='tayga-office-'+crypto.randomUUID();frame.title=name;frame.allow='clipboard-read; clipboard-write; fullscreen';frame.referrerPolicy='no-referrer';
@@ -9776,7 +9916,7 @@ async function openOfficeDocument(path,name) {
     for(const key of ['access_token','access_token_ttl']){const input=document.createElement('input');input.type='hidden';input.name=key;input.value=String(session[key]);form.append(input)}
     v.body.append(frame,form);const send=(MessageId,Values={})=>frame.contentWindow?.postMessage(JSON.stringify({MessageId,SendTime:Date.now(),Values}),endpoint.origin);
     const save=fileAction(t('save'),()=>{send('Action_Save',{DontTerminateEdit:true,Notify:true});v.status.textContent=mailImageText('Сохранение…','Saving…')});save.hidden=!session.writable;v.head.insertBefore(save,v.close);
-    const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Убедитесь, что последние изменения сохранены.','Close the editor? Make sure your latest changes have been saved.')))return;v.dialog.close();refreshFiles()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});
+    const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Убедитесь, что последние изменения сохранены.','Close the editor? Make sure your latest changes have been saved.')))return;v.dialog.close();onClose()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});
     const receive=event=>{if(event.source!==frame.contentWindow||event.origin!==endpoint.origin)return;let data;try{data=typeof event.data==='string'?JSON.parse(event.data):event.data}catch{return}
       if(data?.MessageId==='App_LoadingStatus'&&data.Values?.Status==='Document_Loaded')v.status.textContent=session.writable?mailImageText('Изменения сохраняются на сервере Tayga.','Changes are saved on the Tayga server.'):mailImageText('Только просмотр','Read only');
       if(data?.MessageId==='Action_Save_Resp')v.status.textContent=data.Values?.success===false?mailImageText('Не удалось сохранить документ. Не закрывайте редактор.','Save failed. Keep the editor open.'):mailImageText('Сохранено','Saved');
@@ -11445,6 +11585,7 @@ async function openFileSpaces(){
   const note=document.createElement('p');note.textContent=mailImageText('Пространства принадлежат организации. Доступ определяется группами; файлы сохраняются при смене сотрудников.','Spaces belong to the organization. Group membership determines access; files survive staff changes.');view.body.append(note);
   for(const space of data.spaces){const row=document.createElement('section');row.className='file-card-section';const title=document.createElement('strong');title.textContent=space.name;const info=document.createElement('p');info.textContent=(space.kind==='department'?mailImageText('Отдел','Department'):mailImageText('Проект','Project'))+' · '+fileSpaceRoleLabel(space.rights)+' · '+(space.quota_bytes?fmtBytes(space.quota_bytes):mailImageText('Без ограничения квоты','Unlimited quota'));row.append(title,info);
    row.append(fileAction(mailImageText('Открыть','Open'),async()=>{if(state.email!==identity)return;filesState.ownerID=space.id;filesState.spaceID=space.id;filesState.spaceName=space.name;filesState.spaceRights=space.rights;filesState.sharedRights=space.rights==='read'?'read':'write';filesState.sharedRoot='';filesState.listTarget='';filesState.path='';filesState.selected=null;view.dialog.close();await refreshFiles();if(typeof updateCreateButton==='function')updateCreateButton('files')}));
+   if(window.tmsProductActions)row.append(fileAction(mailImageText('Доски и сценарии','Boards and playbooks'),()=>{view.dialog.close();return window.tmsProductActions.openSpaceProducts(space)}));
    if(space.rights==='manage')row.append(fileAction(mailImageText('Резервирование и откат','Backup and recovery'),()=>{view.dialog.close();return openSpaceRecovery(space.id)}));
    if(space.rights==='manage')row.append(fileAction(mailImageText('Настройки','Settings'),()=>{view.dialog.close();return openFileSpaceSettings(space.id)}));
    view.body.append(row);
@@ -12322,7 +12463,10 @@ window.tmsChatWorkspace = (() => {
           if(!['boards','playbooks'].includes(item.id)||!new RegExp('^/mm/[a-z0-9]{26}/'+item.id+'$').test(item.url))continue;
           const section=document.createElement('section');section.id='app-'+item.id;section.className='app-page chat-product-page hidden';
           const iframe=document.createElement('iframe');iframe.title=item.title;iframe.className='chat-product-frame';iframe.referrerPolicy='same-origin';
-          iframe.addEventListener('load',()=>syncTheme(iframe));section.append(iframe);
+          iframe.addEventListener('load',()=>syncTheme(iframe));
+          const linkAction=button(words('Привязка к пространству','Space link'),()=>editSpaceLink(product));
+          linkAction.classList.add("chat-product-space-link");
+          section.append(linkAction,iframe);
           workspace.register(item.id,{label:item.id==='boards'?'Доски':'Сценарии',section});
           const product={...item,section,iframe};products.set(item.id,product);relocalize(product);
         }
@@ -12349,6 +12493,125 @@ window.tmsChatWorkspace = (() => {
     const result=await api(product.url.slice(0,-product.id.length-1)+path,{...options,_guard:check});
     check();return result;
   }
+  function productID(product,route) {
+    const pattern=product.id==='boards'?/^\/team\/[a-z0-9]{26}\/([a-z0-9]{26,27})(?:\/|$)/:
+      /^\/playbooks\/([a-z0-9]{26,27})(?:\/|$)/;
+    return route.match(pattern)?.[1]||'';
+  }
+  function productRoute(product) {
+    try {
+      const current=new URL(product.iframe.contentWindow.location.href);
+      return current.origin===location.origin&&current.pathname.startsWith(product.url+'/') ?
+        current.pathname.slice(product.url.length) : '';
+    } catch { return ''; }
+  }
+  function spaceSelector(product,form,status) {
+    const space=document.createElement('select');
+    const board=document.createElement('select');
+    space.className=board.className='field-input';
+    const spaceLabel=element('label',words('Общее пространство','Shared space'),'field-label');
+    const boardLabel=element('label',words('Доска пространства','Space board'),'field-label');
+    spaceLabel.append(space);boardLabel.append(board);
+    boardLabel.hidden=true;
+    space.add(new Option(words('Без привязки','No link'),''));
+    form.append(spaceLabel,boardLabel);
+    const token=state.tokens?.access_token;
+    const check=()=>{if(state.tokens?.access_token!==token)throw Error(words('Сессия изменилась','Session changed'));};
+    const items=id=>api('/api/v4/tms/space-products?space_id='+encodeURIComponent(id),{_guard:check});
+    const load=api('/api/v1/files/spaces',{_guard:check}).then(async data=>{
+      for(const entry of data.spaces){
+        if(entry.tenant_id===data.tenant_id && ['write','manage'].includes(entry.rights))space.add(new Option(entry.name,entry.id));
+      }
+      return [...space.options].slice(1).map(option=>option.value);
+    });
+    load.catch(error=>{status.textContent=error.message;});
+    let revision=0;
+    async function loadBoards(){
+      const attempt=++revision;
+      const selected=space.value;
+      board.replaceChildren(new Option(words('Только пространство','Space only'),''));
+      boardLabel.hidden=product.id!=='playbooks'||!selected;
+      if(boardLabel.hidden)return;
+      board.disabled=true;
+      try{
+        for(const item of await items(selected)){
+          if(attempt!==revision)return;
+          if(item.kind==='boards')board.add(new Option(item.title,item.item_id));
+        }
+      } finally{if(attempt===revision)board.disabled=false;}
+    }
+    space.onchange=()=>loadBoards().catch(error=>{status.textContent=error.message;});
+    const save=id=>api('/api/v4/tms/space-products',{method:'PUT',body:JSON.stringify({
+      kind:product.id,item_id:id,space_id:space.value,board_id:space.value?board.value:''
+    }),_guard:check});
+    return {space,board,load,loadBoards,items,save};
+  }
+  async function editSpaceLink(product) {
+    const id=productID(product,productRoute(product));
+    if(!id){await askConfirm(words('Сначала откройте нужную доску или сценарий.','Open the board or playbook first.'));return;}
+    if(openDialog?.open)return;
+    const dialog=element('dialog',undefined,'mm-chat-dialog product-create-dialog');
+    openDialog=dialog;
+    const form=element('form');
+    const status=element('p',undefined,'msg');
+    status.setAttribute('role','status');
+    form.append(element('h2',words('Привязка к пространству','Space link'),'heading'));
+    const selection=spaceSelector(product,form,status);
+    const save=element('button',words('Сохранить','Save'),'btn-spray');
+    save.type='submit';save.disabled=true;
+    const cancel=button(words('Отмена','Cancel'),()=>dialog.close());
+    const controls=element('div',undefined,'actions');
+    controls.append(cancel,save);form.append(status,controls);
+    dialog.append(form);document.body.append(dialog);dialog.showModal();
+    dialog.addEventListener('close',()=>{dialog.remove();if(openDialog===dialog)openDialog=null;},{once:true});
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(save.disabled||selection.board.disabled)return;
+      save.disabled=true;
+      try{await selection.save(id);dialog.close();}
+      catch(error){status.textContent=error.data?.message||error.message;}
+      finally{save.disabled=false;}
+    };
+    try{
+      const spaces=await selection.load;
+      const links=await Promise.all(spaces.map(selection.items));
+      const current=links.flat().find(item=>item.kind===product.id&&item.item_id===id);
+      if(current){
+        selection.space.value=current.space_id;
+        await selection.loadBoards();
+        selection.board.value=current.board_id||'';
+      }
+      save.disabled=false;
+    }catch(error){status.textContent=error.data?.message||error.message;}
+  }
+  async function openSpaceProducts(space) {
+    const view=fileLibraryDialog(space.name+' · '+words('Доски и сценарии','Boards and playbooks'));
+    const token=state.tokens?.access_token;
+    const check=()=>{if(state.tokens?.access_token!==token)throw Error(words('Сессия изменилась','Session changed'));};
+    try{
+      await refresh();
+      const items=await api('/api/v4/tms/space-products?space_id='+encodeURIComponent(space.id),{_guard:check});
+      if(!view.dialog.open)return;
+      const boards=new Map(items.filter(item=>item.kind==='boards').map(item=>[item.item_id,item.title]));
+      for(const kind of ['boards','playbooks']){
+        const rows=items.filter(item=>item.kind===kind&&products.has(kind));
+        if(!rows.length)continue;
+        view.body.append(element('h3',kind==='boards'?words('Доски','Boards'):words('Сценарии','Playbooks')));
+        for(const item of rows){
+          const suffix=item.board_id&&boards.has(item.board_id)?' · '+boards.get(item.board_id):'';
+          view.body.append(button(item.title+suffix,()=>{
+            check();
+            const product=products.get(kind);
+            if(!product)return;
+            view.dialog.close();
+            openFrame(product,product.url+item.route);
+            showApp(kind);
+          }));
+        }
+      }
+      if(!items.length)view.status.textContent=words('В пространстве пока нет доступных досок и сценариев.','No available boards or playbooks in this space yet.');
+    }catch(error){view.status.textContent=error.data?.message||error.message;}
+  }
   function create(product,sourceTitle) {
     if(openDialog?.open)return;
     const token=state.tokens?.access_token;
@@ -12367,17 +12630,27 @@ window.tmsChatWorkspace = (() => {
     const submit=element('button',words('Создать','Create'),'btn-spray');submit.type='submit';
     controls.append(cancel,submit);
     const status=element('p',undefined,'msg');status.setAttribute('role','status');
-    form.append(element('h2',createTitle(product.id),'heading'),titleLabel,descriptionLabel,status,controls);
+    form.append(element('h2',createTitle(product.id),'heading'),titleLabel,descriptionLabel);
+    const selection=spaceSelector(product,form,status);
+    let route='';
+    form.append(status,controls);
     dialog.append(form);document.body.append(dialog);dialog.showModal();title.focus();title.select();
     dialog.addEventListener('close',()=>{dialog.remove();if(openDialog===dialog)openDialog=null;},{once:true});
     dialog.addEventListener('cancel',event=>{if(submit.disabled)event.preventDefault();});
     form.addEventListener('submit',async event=>{
-      event.preventDefault();if(submit.disabled||!title.value.trim())return;
+      event.preventDefault();if(submit.disabled||selection.board.disabled||!title.value.trim())return;
       submit.disabled=cancel.disabled=true;status.textContent='';
       try{
         const call=(path,options)=>scopedRequest(path,options,product,token);
-        const {team}=await call('/products/bootstrap');
-        const route=await createProductItem(product.id,team.id,title.value.trim(),description.value.trim(),call);
+        if(!route){
+          const {team}=await call('/products/bootstrap');
+          route=await createProductItem(product.id,team.id,title.value.trim(),description.value.trim(),call);
+          title.disabled=description.disabled=true;
+        }
+        if(selection.space.value){
+          submit.textContent=words('Сохранить привязку','Save link');
+          await selection.save(productID(product,route));
+        }
         if(!dialog.open)return;
         dialog.close();
         openFrame(product,product.url+route);
@@ -12439,7 +12712,7 @@ window.tmsChatWorkspace = (() => {
     const menu=element('div',undefined,'chat-source-menu-panel');
     details.append(summary,menu);appendActions(menu,source);return details;
   }
-  window.tmsProductActions={appendActions,chatActions};
+  window.tmsProductActions={appendActions,chatActions,openSpaceProducts};
   const previous=showApp;
   showApp=function(name){
     previous(name);void refresh();

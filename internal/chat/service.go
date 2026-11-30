@@ -330,14 +330,14 @@ func (s *Service) Send(ctx context.Context, u *storage.User, channelID, rootID, 
 	return s.SendRich(ctx, u, channelID, rootID, message, pendingID, nil, "")
 }
 func (s *Service) SendRich(ctx context.Context, u *storage.User, channelID, rootID, message, pendingID string, props map[string]any, postType string) (Post, error) {
-	return s.send(ctx, u, channelID, rootID, message, pendingID, props, postType, nil)
+	return s.send(ctx, u, channelID, rootID, message, pendingID, props, postType, nil, nil)
 }
 
 func (s *Service) SendWithFiles(ctx context.Context, u *storage.User, channelID, rootID, message, pendingID string, props map[string]any, fileIDs []string) (Post, error) {
-	return s.send(ctx, u, channelID, rootID, message, pendingID, props, "", fileIDs)
+	return s.send(ctx, u, channelID, rootID, message, pendingID, props, "", fileIDs, nil)
 }
 
-func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, message, pendingID string, props map[string]any, postType string, fileIDs []string) (Post, error) {
+func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, message, pendingID string, props map[string]any, postType string, fileIDs []string, reference *fileReference) (Post, error) {
 	if _, err := s.Channel(ctx, u, channelID); err != nil {
 		return Post{}, err
 	}
@@ -351,7 +351,7 @@ func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, 
 			return Post{}, ErrForbidden
 		}
 	}
-	if (strings.TrimSpace(message) == "" && len(props) == 0 && len(fileIDs) == 0) || len(message) > 65535 || len(pendingID) > 128 || len(postType) > 64 || len(fileIDs) > MaxFilesPerPost {
+	if (strings.TrimSpace(message) == "" && len(props) == 0 && len(fileIDs) == 0 && reference == nil) || len(message) > 65535 || len(pendingID) > 128 || len(postType) > 64 || len(fileIDs) > MaxFilesPerPost {
 		return Post{}, ErrInvalid
 	}
 	if rootID != "" {
@@ -403,17 +403,29 @@ func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, 
 			return Post{}, err
 		}
 		oldProps, _ := json.Marshal(old.Props)
-		if old.ChannelID != channelID || old.RootID != rootID || old.Message != message || old.Type != postType || string(oldProps) != string(rawProps) || !sameAttachmentIDs(old.Attachments, fileIDs) {
+		sameFiles := sameAttachmentIDs(old.Attachments, fileIDs)
+		if reference != nil {
+			sameFiles = s.matchesFileReference(ctx, tx, old, reference)
+		}
+		if old.ChannelID != channelID || old.RootID != rootID || old.Message != message || old.Type != postType || string(oldProps) != string(rawProps) || !sameFiles {
 			return Post{}, ErrInvalid
 		}
 		return old, nil
 	}
 
-	if len(fileIDs) != 0 {
+	if reference != nil {
+		file, err := s.insertFileReference(ctx, tx, p, reference)
+		if err != nil {
+			return Post{}, err
+		}
+		p.Attachments = []Attachment{file}
+	} else if len(fileIDs) != 0 {
 		p.Attachments, err = s.attachFiles(ctx, tx, u, p, fileIDs)
 		if err != nil {
 			return Post{}, err
 		}
+	}
+	if len(p.Attachments) != 0 {
 		attachments, err := json.Marshal(p.Attachments)
 		if err != nil {
 			return Post{}, err

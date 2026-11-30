@@ -140,6 +140,9 @@ type Driver interface {
 	FileSpaceRestoreCommitted(ctx context.Context, operation string) (bool, error)
 	GetFileSpace(ctx context.Context, id string) (*FileSpace, error)
 	ListFileSpaces(ctx context.Context, userID string) ([]*FileSpace, error)
+	ListSpaceProducts(context.Context, string, string, string) ([]SpaceProduct, error)
+	SetSpaceProduct(context.Context, string, SpaceProduct) error
+	RemoveDeletedSpaceProduct(context.Context, SpaceProduct) error
 	FileSpaceRights(ctx context.Context, id, userID string) (string, error)
 	SaveFileSpace(ctx context.Context, actor string, space *FileSpace) (*FileSpace, error)
 

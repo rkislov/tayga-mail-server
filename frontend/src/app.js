@@ -141,6 +141,92 @@ $("dialog-panel")?.addEventListener("keydown", event => {
 });
 
 const THEMES = {
+  kamchatka: {
+    label: "Камчатка", labelEn: "Kamchatka",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/kamchatka.jpg", image2x: "/assets/kamchatka@2x.jpg",
+  },
+  khabarovsk: {
+    label: "Хабаровск", labelEn: "Khabarovsk",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/khabarovsk.jpg", image2x: "/assets/khabarovsk@2x.jpg",
+  },
+  ekaterinburg: {
+    label: "Екатеринбург", labelEn: "Ekaterinburg",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/ekaterinburg.jpg", image2x: "/assets/ekaterinburg@2x.jpg",
+  },
+  krasnoyarsk: {
+    label: "Красноярск", labelEn: "Krasnoyarsk",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/krasnoyarsk.jpg", image2x: "/assets/krasnoyarsk@2x.jpg",
+  },
+  surgut: {
+    label: "Сургут", labelEn: "Surgut",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/surgut.jpg", image2x: "/assets/surgut@2x.jpg",
+  },
+  anapa: {
+    label: "Анапа", labelEn: "Anapa",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/anapa.jpg", image2x: "/assets/anapa@2x.jpg",
+  },
+  sochi: {
+    label: "Сочи", labelEn: "Sochi",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/sochi.jpg", image2x: "/assets/sochi@2x.jpg",
+  },
+  krasnodar: {
+    label: "Краснодар", labelEn: "Krasnodar",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/krasnodar.jpg", image2x: "/assets/krasnodar@2x.jpg",
+  },
+  saratov: {
+    label: "Саратов", labelEn: "Saratov",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/saratov.jpg", image2x: "/assets/saratov@2x.jpg",
+  },
+  novosibirsk: {
+    label: "Новосибирск", labelEn: "Novosibirsk",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/novosibirsk.jpg", image2x: "/assets/novosibirsk@2x.jpg",
+  },
+  rostov: {
+    label: "Ростов-на-Дону", labelEn: "Rostov",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/rostov.jpg", image2x: "/assets/rostov@2x.jpg",
+  },
+  samara: {
+    label: "Самара", labelEn: "Samara",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/samara.jpg", image2x: "/assets/samara@2x.jpg",
+  },
+  vladivostok: {
+    label: "Владивосток", labelEn: "Vladivostok",
+    blurb: "Пейзаж региона · © Кислова Алиса Романовна",
+    blurbEn: "Regional landscape · © Alisa Romanovna Kislova",
+    image: "/assets/vladivostok.jpg", image2x: "/assets/vladivostok@2x.jpg",
+  },
+  zelenogradsk: {
+    label: "Зеленоградск",
+    labelEn: "Zelenogradsk",
+    blurb: "Набережная Балтийского моря · © Кислова Алиса Романовна",
+    blurbEn: "Baltic Sea promenade · © Alisa Romanovna Kislova",
+    image: "/assets/zelenogradsk.jpg",
+    image2x: "/assets/zelenogradsk@2x.jpg",
+  },
   tayga: {
     label: "Тайга",
     labelEn: "Tayga",

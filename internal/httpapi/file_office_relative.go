@@ -18,7 +18,7 @@ import (
 )
 
 func (s *Server) officeCanWriteRelative(r *http.Request, session officeSession) bool {
-	if !session.Writable {
+	if !session.Writable || session.ChatAttachment != "" {
 		return false
 	}
 	return session.Owner == session.User || s.fileAccessAllowed(r, session.Owner, session.User, cleanRel(filepath.Dir(session.Path)), true)

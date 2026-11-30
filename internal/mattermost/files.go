@@ -35,6 +35,14 @@ func fileModels(files []chat.Attachment) []map[string]any {
 }
 
 func (s *API) files(w http.ResponseWriter, r *http.Request, u *storage.User, route string) {
+	if route == "/files/link" && s.attachmentOffice != nil {
+		if r.Method != http.MethodPost {
+			wrongMethod(w)
+			return
+		}
+		s.attachmentOffice.ServeChatFileLink(w, r, u)
+		return
+	}
 	if route == "/files" {
 		if r.Method != http.MethodPost {
 			wrongMethod(w)
@@ -51,6 +59,14 @@ func (s *API) files(w http.ResponseWriter, r *http.Request, u *storage.User, rou
 	kind := ""
 	if len(parts) == 2 {
 		kind = parts[1]
+		if kind == "office" && s.attachmentOffice != nil {
+			if r.Method != http.MethodPost {
+				wrongMethod(w)
+				return
+			}
+			s.attachmentOffice.ServeChatOffice(w, r, u, parts[0])
+			return
+		}
 		if kind != "info" && kind != "preview" && kind != "thumbnail" {
 			s.unsupported(w, r)
 			return
@@ -67,7 +83,13 @@ func (s *API) files(w http.ResponseWriter, r *http.Request, u *storage.User, rou
 	if kind != "info" && r.Method != http.MethodHead {
 		defer func() { <-s.fileRequests }()
 	}
-	file, content, err := s.chat.Attachment(r.Context(), u, parts[0], kind != "info" && r.Method != http.MethodHead)
+	file, content, err := s.chat.Attachment(r.Context(), u, parts[0], false)
+	if err == nil && s.attachmentOffice != nil && s.attachmentOffice.ServeChatDocument(w, r, u, file, kind) {
+		return
+	}
+	if err == nil && kind != "info" && r.Method != http.MethodHead {
+		file, content, err = s.chat.Attachment(r.Context(), u, parts[0], true)
+	}
 	if err != nil {
 		s.failure(w, err)
 		return

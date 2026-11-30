@@ -43,3 +43,9 @@ cp assets/wallpapers/README.md dist/wallpaper-pack/README.md
 ```
 
 UI embeds 1x/2x under `internal/frontend/dist/assets/` (`tayga-forest`, `cosmic-abstract`, `city`, `kalyazin`, `temple-nerl`, `moscow-city`, `street-art`, `teriberka`).
+
+## Региональная серия
+
+© **Кислова Алиса Романовна**. Камчатка, Хабаровск, Екатеринбург, Красноярск, Сургут, Анапа, Сочи, Краснодар, Саратов, Новосибирск, Ростов-на-Дону, Самара, Владивосток, Зеленоградск.
+
+Исходники и указание прав находятся в папках оформлений. В интерфейсе доступны версии 1× и 2×. Изображения подготовлены с помощью генерации изображений.

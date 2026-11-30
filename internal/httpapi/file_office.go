@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/webdav"
@@ -23,6 +24,7 @@ import (
 // and intentionally cease working on restart; no browser credentials reach CODE.
 type officeSession struct {
 	Owner, User, Path, FileID, OfficeURL  string
+	ChatAttachment                        string
 	Writable                              bool
 	Expires                               time.Time
 	Proof                                 officeProofKeys
@@ -100,24 +102,28 @@ func (s *Server) handleOfficeSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "file not found"})
 		return
 	}
+	s.openOfficeFile(w, r, owner, au.ID, req.Path, base, writable, "")
+}
+
+func (s *Server) openOfficeFile(w http.ResponseWriter, r *http.Request, owner, user, path, base string, writable bool, attachment string) {
 	provider := s.cfgLive().Files.OfficeProvider
 	if provider == "onlyoffice" || provider == "r7" {
-		s.createDocumentServerSession(w, r, owner, au.ID, req.Path, base, writable)
+		s.createDocumentServerSession(w, r, owner, user, path, base, writable, attachment)
 		return
 	}
-	launch, proof, err := officeLaunchURL(r, base, strings.TrimPrefix(strings.ToLower(filepath.Ext(abs)), "."), writable)
+	launch, proof, err := officeLaunchURL(r, base, strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."), writable)
 	if err != nil {
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
 		return
 	}
 	var entropy [32]byte
-	if _, err = rand.Read(entropy[:]); err != nil {
+	if _, err := rand.Read(entropy[:]); err != nil {
 		fileError(w, err)
 		return
 	}
 	token := hex.EncodeToString(entropy[:])
 	expires := time.Now().Add(8 * time.Hour)
-	sess := officeSession{Owner: owner, User: au.ID, Path: cleanRel(req.Path), FileID: officeFileID(owner, req.Path), OfficeURL: base, Writable: writable, Expires: expires}
+	sess := officeSession{Owner: owner, User: user, Path: cleanRel(path), FileID: officeFileID(owner, path), OfficeURL: base, ChatAttachment: attachment, Writable: writable, Expires: expires}
 	sess.Proof = proof
 	s.fileMu.Lock()
 	if s.officeSessions == nil {
@@ -127,7 +133,7 @@ func (s *Server) handleOfficeSession(w http.ResponseWriter, r *http.Request) {
 	for key, value := range s.officeSessions {
 		if time.Now().After(value.Expires) {
 			delete(s.officeSessions, key)
-		} else if value.User == au.ID {
+		} else if value.User == user {
 			count++
 		}
 	}
@@ -232,19 +238,19 @@ func (s *Server) handleWOPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid office proof", 500)
 		return
 	}
+	s.fileMu.Lock()
+	unlockFile := sync.OnceFunc(s.fileMu.Unlock)
+	defer unlockFile()
 	user, err := s.store.GetUserByID(r.Context(), session.User)
-	if err != nil || user == nil || !user.Enabled || !s.fileOwnerActive(r.Context(), session.Owner) {
+	if err != nil || !user.Enabled {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	writable := session.Writable
-	if session.Owner != session.User {
-		if !s.fileAccessAllowed(r, session.Owner, session.User, session.Path, false) {
-			http.Error(w, "not found", 404)
-			return
-		}
-		writable = writable && s.fileAccessAllowed(r, session.Owner, session.User, session.Path, true)
+	if !s.officeAccessLocked(r, session, false) {
+		http.Error(w, "document access denied", 404)
+		return
 	}
+	writable := session.Writable && s.officeAccessLocked(r, session, true)
 	root, err := s.filesRoot(session.Owner)
 	if err != nil {
 		fileError(w, err)
@@ -263,7 +269,9 @@ func (s *Server) handleWOPI(w http.ResponseWriter, r *http.Request) {
 	version := strings.Trim(fileETag(info), `"`)
 	if r.Method == http.MethodGet {
 		if len(parts) == 1 {
-			writeJSON(w, 200, map[string]any{"BaseFileName": info.Name(), "OwnerId": session.Owner, "Size": info.Size(), "Version": version, "UserId": user.ID, "UserFriendlyName": user.DisplayName, "UserCanWrite": writable, "ReadOnly": !writable, "SupportsUpdate": true, "SupportsLocks": true, "SupportsGetLock": true, "UserCanNotWriteRelative": !s.officeCanWriteRelative(r, session), "LastModifiedTime": info.ModTime().UTC().Format(time.RFC3339Nano), "PostMessageOrigin": s.publicBase(), "IsAdminUser": false})
+			canWriteRelative := s.officeCanWriteRelative(r, session)
+			unlockFile()
+			writeJSON(w, 200, map[string]any{"BaseFileName": info.Name(), "OwnerId": session.Owner, "Size": info.Size(), "Version": version, "UserId": user.ID, "UserFriendlyName": user.DisplayName, "UserCanWrite": writable, "ReadOnly": !writable, "SupportsUpdate": true, "SupportsLocks": true, "SupportsGetLock": true, "UserCanNotWriteRelative": !canWriteRelative, "LastModifiedTime": info.ModTime().UTC().Format(time.RFC3339Nano), "PostMessageOrigin": s.publicBase(), "IsAdminUser": false})
 		} else {
 			f, err := os.Open(abs)
 			if err != nil {
@@ -271,12 +279,14 @@ func (s *Server) handleWOPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer f.Close()
+			unlockFile()
 			w.Header().Set("X-WOPI-ItemVersion", version)
 			w.Header().Set("Content-Type", "application/octet-stream")
 			http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 		}
 		return
 	}
+	unlockFile()
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", 405)
 		return
@@ -309,7 +319,7 @@ func (s *Server) handleWOPI(w http.ResponseWriter, r *http.Request) {
 		s.fileMu.Lock()
 		defer s.fileMu.Unlock()
 		// Permissions may have been revoked while a large document was uploading.
-		if session.Owner != session.User && !s.fileAccessAllowed(r, session.Owner, session.User, session.Path, true) {
+		if !s.officeAccessLocked(r, session, true) {
 			http.Error(w, "file access revoked", 403)
 			return
 		}
@@ -362,6 +372,10 @@ func (s *Server) handleWOPI(w http.ResponseWriter, r *http.Request) {
 	}
 	s.fileMu.Lock()
 	defer s.fileMu.Unlock()
+	if !s.officeAccessLocked(r, session, true) {
+		http.Error(w, "document access denied", 403)
+		return
+	}
 	ls := s.locksFor(session.Owner)
 	key := "/" + session.Path
 	lock := ls.office[key]

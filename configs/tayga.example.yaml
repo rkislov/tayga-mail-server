@@ -68,6 +68,9 @@ log:
 
 # Optional Mattermost-compatible chat. Set http.public_url to the public HTTPS URL.
 # mattermost:
+  # Official Web App: python3 scripts/install-mattermost-webapp.py
+  # Desktop server URL: https://mail.example.com/mattermost
+  webapp_dir: ./data/mattermost/client
 #   enabled: true
 #   plugins_enabled: false
 #

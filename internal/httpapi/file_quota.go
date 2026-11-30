@@ -109,6 +109,9 @@ func (s *Server) checkFileQuota(owner string, incoming int64) error {
 }
 
 func (s *Server) fileQuotaLimit(owner string) (int64, error) {
+	if isChatOfficeOwner(owner) {
+		return 8 << 30, nil
+	}
 	if space, err := s.store.GetFileSpace(context.Background(), owner); err == nil {
 		return space.QuotaBytes, nil
 	}

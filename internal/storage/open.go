@@ -182,6 +182,7 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			"085_device_retirement.sqlite.sql",
 			"086_message_header_bytes.sqlite.sql",
 			"087_agent_jobs.sqlite.sql",
+			"088_chat_collaboration.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -272,6 +273,7 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			"085_device_retirement.postgres.sql",
 			"086_message_header_bytes.postgres.sql",
 			"087_agent_jobs.postgres.sql",
+			"088_chat_collaboration.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

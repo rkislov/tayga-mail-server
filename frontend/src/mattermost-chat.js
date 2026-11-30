@@ -66,6 +66,11 @@ const mmChat = (() => {
       try {
         const info=await request('/files/'+encodeURIComponent(id)+'/info');if(epoch!==mediaEpoch)return;
         name.textContent=info.name;const extension=String(info.extension||info.name.split('.').pop()||'FILE').replace(/[^a-z0-9]/gi,'').slice(0,5).toUpperCase();format.textContent=extension||'FILE';format.dataset.format=extension;download.setAttribute('aria-label','Скачать '+info.name);download.title=download.getAttribute('aria-label')?.replace('вложение',info.name)||info.name;
+        if (info.office_enabled) {
+          const office = fileAction(mailImageText('Открыть в редакторе','Open in editor'), () =>
+            openOfficeEditor(info.name, () => request('/files/'+encodeURIComponent(id)+'/office?lang='+encodeURIComponent(document.documentElement.lang||'ru'), {method:'POST'})));
+          card.append(office);
+        }
         const size=document.createElement('small');size.textContent=fmtBytes(info.size);card.append(size);
         if(info.has_preview_image && info.size<=12*1024*1024 && mediaBytes+info.size<=32*1024*1024) {
           mediaBytes+=info.size;

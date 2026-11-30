@@ -61,20 +61,69 @@ function mountFileReaderActions(entry) {
   if(!office){office=fileAction(mailImageText('Открыть в офисе','Open in office'),()=>{});office.id='btn-files-office';$('btn-files-download').after(office)}
   versions.hidden=entry.is_dir||(!!filesState.ownerID&&!(filesState.spaceID===filesState.ownerID&&filesState.spaceRights==='manage'));versions.onclick=()=>openFileHistory('versions',joinPath(filesState.path,entry.name));
   office.hidden=entry.is_dir||!(/\.(odt|ods|odp|odg|docx?|xlsx?|pptx?|rtf|csv|txt)$/i.test(entry.name));office.onclick=()=>openOfficeDocument(joinPath(filesState.path,entry.name),entry.name);
+  let chat=$('btn-files-send-chat');
+  if(!chat){
+    chat=fileAction(mailImageText('Отправить в чат','Send to chat'),()=>{});
+    chat.id='btn-files-send-chat';
+    office.after(chat);
+  }
+  chat.hidden=entry.is_dir||!filesState.spaceID||filesState.ownerID!==filesState.spaceID;
+  chat.onclick=()=>sendSpaceFileToChat(filesState.spaceID,joinPath(filesState.path,entry.name),entry.name);
+
 	let template=$('btn-file-use-template');
 	if(!template){template=fileAction(mailImageText('Использовать как шаблон','Use as template'),()=>{});template.id='btn-file-use-template';office.after(template);}
 	template.hidden=entry.is_dir||!(/\.(docx|xlsx|pptx|odt|ods|odp|rtf|txt|csv)$/i.test(entry.name));
 	template.onclick=()=>openDocumentTemplate({name:entry.name,path:joinPath(filesState.path,entry.name),owner:filesState.ownerID});
 }
-async function openOfficeDocument(path,name) {
-  const owner=filesState.ownerID,v=fileLibraryDialog(name,true);v.status.textContent=mailImageText('Подключение к редактору…','Connecting to editor…');
+async function sendSpaceFileToChat(space,path,name) {
+  const view=fileLibraryDialog(mailImageText('Отправить в чат','Send to chat')+' · '+name);
+  const identity=state.email;
+  const check=()=>{if(state.email!==identity)throw Error(mailImageText('Сессия изменилась','Session changed'));};
   try{
-    const session=await api('/api/v1/files/office?lang='+encodeURIComponent(document.documentElement.lang||'ru'),{method:'POST',body:JSON.stringify({path,owner_id:owner})});if(!v.dialog.open)return;
+    const channels=await api('/api/v4/users/me/channels',{_guard:check});
+    if(!view.dialog.open)return;
+    const handles=new Map();
+    const me=await api('/api/v4/users/me',{_guard:check});
+    const directIDs=channels.filter(channel=>channel.type==='D').map(channel=>channel.name.split('__').find(id=>id!==me.id)).filter(Boolean);
+    for(let start=0;start<directIDs.length;start+=100){
+      const people=await api('/api/v4/users/ids',{method:'POST',body:JSON.stringify(directIDs.slice(start,start+100)),_guard:check});
+      for(const person of people)handles.set(person.id,person.nickname||person.username);
+    }
+    const picker=document.createElement('select');
+    picker.className='field-input';
+    picker.setAttribute('aria-label',mailImageText('Чат или канал','Chat or channel'));
+    picker.add(new Option(mailImageText('Выберите чат или канал','Choose a chat or channel'),''));
+    for(const channel of channels){
+      const label=channel.type==='D'?handles.get(channel.name.split('__').find(id=>id!==me.id))||me.nickname:channel.display_name||channel.name;
+      if(label)picker.add(new Option(label,channel.id));
+    }
+    let pendingID=crypto.randomUUID();
+    picker.onchange=()=>{pendingID=crypto.randomUUID();};
+    const send=fileAction(mailImageText('Отправить ссылку','Send link'),async()=>{
+      if(!picker.value||send.disabled)return;
+      send.disabled=true;
+      try{
+        await api('/api/v4/files/link',{method:'POST',body:JSON.stringify({space_id:space,path,channel_id:picker.value,pending_id:pendingID}),_guard:check});
+        view.dialog.close();
+      }catch(error){view.status.textContent=libraryMessage(error);}
+      finally{send.disabled=false;}
+    });
+    view.body.append(picker,send);
+  }catch(error){view.status.textContent=libraryMessage(error);}
+}
+function openOfficeDocument(path,name) {
+  const owner=filesState.ownerID;
+  return openOfficeEditor(name,()=>api('/api/v1/files/office?lang='+encodeURIComponent(document.documentElement.lang||'ru'),{method:'POST',body:JSON.stringify({path,owner_id:owner})}),refreshFiles);
+}
+async function openOfficeEditor(name,launch,onClose=()=>{}) {
+  const v=fileLibraryDialog(name,true);v.status.textContent=mailImageText('Подключение к редактору…','Connecting to editor…');
+  try{
+    const session=await launch();if(!v.dialog.open)return;
     if(session.provider==='onlyoffice'||session.provider==='r7'){
       const endpoint=new URL(session.url);if(endpoint.origin!==location.origin||endpoint.protocol!=='https:')throw new Error('Invalid office origin');
       const frame=document.createElement('iframe');frame.title=name;frame.allow='clipboard-read; clipboard-write; fullscreen';frame.referrerPolicy='no-referrer';frame.src=endpoint.href;v.body.append(frame);
       v.status.textContent=session.writable?mailImageText('Сохранение — в меню редактора. После закрытия дождитесь сохранения файла на сервере.','Use Save in the editor. After closing, allow time for the file to be saved on the server.'):mailImageText('Только просмотр','Read only');
-      const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Изменения сохранятся после завершения сеанса; это может занять несколько секунд.','Close the editor? Changes are saved after the session ends; this may take a few seconds.')))return;v.dialog.close();refreshFiles()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});return;
+      const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Изменения сохранятся после завершения сеанса; это может занять несколько секунд.','Close the editor? Changes are saved after the session ends; this may take a few seconds.')))return;v.dialog.close();onClose()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});return;
     }
     const endpoint=new URL(session.url);if(endpoint.protocol!=='https:')throw new Error('HTTPS required');
     const frame=document.createElement('iframe');frame.name='tayga-office-'+crypto.randomUUID();frame.title=name;frame.allow='clipboard-read; clipboard-write; fullscreen';frame.referrerPolicy='no-referrer';
@@ -82,7 +131,7 @@ async function openOfficeDocument(path,name) {
     for(const key of ['access_token','access_token_ttl']){const input=document.createElement('input');input.type='hidden';input.name=key;input.value=String(session[key]);form.append(input)}
     v.body.append(frame,form);const send=(MessageId,Values={})=>frame.contentWindow?.postMessage(JSON.stringify({MessageId,SendTime:Date.now(),Values}),endpoint.origin);
     const save=fileAction(t('save'),()=>{send('Action_Save',{DontTerminateEdit:true,Notify:true});v.status.textContent=mailImageText('Сохранение…','Saving…')});save.hidden=!session.writable;v.head.insertBefore(save,v.close);
-    const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Убедитесь, что последние изменения сохранены.','Close the editor? Make sure your latest changes have been saved.')))return;v.dialog.close();refreshFiles()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});
+    const close=async()=>{if(session.writable&&!await askConfirm(mailImageText('Закрыть редактор? Убедитесь, что последние изменения сохранены.','Close the editor? Make sure your latest changes have been saved.')))return;v.dialog.close();onClose()};v.close.onclick=close;v.dialog.addEventListener('cancel',event=>{event.preventDefault();close()});
     const receive=event=>{if(event.source!==frame.contentWindow||event.origin!==endpoint.origin)return;let data;try{data=typeof event.data==='string'?JSON.parse(event.data):event.data}catch{return}
       if(data?.MessageId==='App_LoadingStatus'&&data.Values?.Status==='Document_Loaded')v.status.textContent=session.writable?mailImageText('Изменения сохраняются на сервере Tayga.','Changes are saved on the Tayga server.'):mailImageText('Только просмотр','Read only');
       if(data?.MessageId==='Action_Save_Resp')v.status.textContent=data.Values?.success===false?mailImageText('Не удалось сохранить документ. Не закрывайте редактор.','Save failed. Keep the editor open.'):mailImageText('Сохранено','Saved');
