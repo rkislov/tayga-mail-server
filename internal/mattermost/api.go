@@ -169,7 +169,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"DiagnosticId":               diagnosticID, "Version": CompatibilityVersion, "BuildNumber": "tms-prototype", "SiteName": resolved.SiteName, "SiteURL": s.clientSiteURL(r),
 			"EnableSignInWithEmail": "true", "EnableSignInWithUsername": "false", "EnableUserCreation": "false", "EnableOpenServer": "false",
 			"EnableSignUpWithEmail": "false", "EnableEmailInvitations": "false", "EnableFileAttachments": strconv.FormatBool(resolved.Enabled && s.chat.AttachmentsEnabled()), "MaxFileSize": strconv.Itoa(chat.MaxAttachmentBytes), "EnableCustomEmoji": "false",
-			"EnableCommands": strconv.FormatBool(featurePlugins || s.startChannelCall != nil), "EnablePlugins": strconv.FormatBool(featurePlugins), "PluginsEnabled": strconv.FormatBool(featurePlugins || s.chatOfficeEnabled(r)), "EnableIncomingWebhooks": strconv.FormatBool(resolved.PluginsEnabled), "EnableOutgoingWebhooks": "false", "EnableOAuthServiceProvider": "false",
+			"EnableCommands": strconv.FormatBool(featurePlugins || s.startChannelCall != nil), "EnablePlugins": strconv.FormatBool(featurePlugins), "PluginsEnabled": strconv.FormatBool(featurePlugins || s.chatOfficeEnabled(r) || isWebAppRequest(r)), "EnableIncomingWebhooks": strconv.FormatBool(resolved.PluginsEnabled), "EnableOutgoingWebhooks": "false", "EnableOAuthServiceProvider": "false",
 			"FeatureFlagAppsEnabled": strconv.FormatBool(resolved.Enabled && s.startChannelCall != nil),
 			"SendPushNotifications":  s.canReceivePush(r), "PushNotificationContents": "generic_no_channel",
 			"EnableMultifactorAuthentication": "true", "EnforceMultifactorAuthentication": "false", "EnableSaml": "false", "EnableLdap": "false",
@@ -204,7 +204,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := sessionToken(r)
-	if web, _ := r.Context().Value(webAppRequestKey{}).(bool); web && token == "" && path == "/plugins/webapp" && r.Method == http.MethodGet {
+	if isWebAppRequest(r) && token == "" && path == "/plugins/webapp" && r.Method == http.MethodGet {
 		s.writePublicWebPlugins(w, r)
 		return
 	}
@@ -237,6 +237,16 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if path == "/tms/agents" || strings.HasPrefix(path, "/tms/agents/") {
 		s.agentsHTTP(w, r, u, strings.TrimPrefix(path, "/tms/agents"))
 		return
+	}
+	if isWebAppRequest(r) {
+		switch path {
+		case "/tms/desktop-product-session":
+			s.launchDesktopProduct(w, r, u, token)
+			return
+		case "/tms/desktop-spaces":
+			s.desktopSpaces(w, r, u)
+			return
+		}
 	}
 	if path == "/tms/space-products" {
 		s.spaceProducts(w, r, u)

@@ -139,6 +139,13 @@ func (s *API) ServeScopedPluginHTTP(w http.ResponseWriter, r *http.Request) {
 	uid := ""
 	token := bearer(r)
 	cookieAuth := false
+	if desktopToken, attempted := desktopProductBearer(r); attempted {
+		if desktopToken == "" {
+			fail(w, 401, "tms.products.login_required", "Invalid desktop product session")
+			return
+		}
+		token, cookieAuth = desktopToken, true
+	}
 	if token == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		if cookie, e := r.Cookie("tms_product_session"); e == nil {
 			token = cookie.Value

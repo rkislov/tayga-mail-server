@@ -102,8 +102,13 @@ func WebApp(dir string, api http.Handler) http.Handler {
 // Both URL namespaces share one adapter and therefore one live event stream.
 type webAppRequestKey struct{}
 
+func isWebAppRequest(r *http.Request) bool {
+	ok, _ := r.Context().Value(webAppRequestKey{}).(bool)
+	return ok
+}
+
 func (s *API) clientSiteURL(r *http.Request) string {
-	if web, _ := r.Context().Value(webAppRequestKey{}).(bool); web {
+	if isWebAppRequest(r) {
 		return strings.TrimRight(s.siteURL, "/") + "/mattermost"
 	}
 	return s.siteURL
@@ -115,7 +120,18 @@ func (s *API) webAppPluginAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if parts[0] == "tms-chat-office" && parts[1] == "main.js" && s.attachmentOffice != nil && s.attachmentOffice.ChatOfficeEnabled() {
+	var bundle []byte
+	if parts[1] == "main.js" {
+		switch parts[0] {
+		case desktopProductsID:
+			bundle = desktopProductsBundle
+		case "tms-chat-office":
+			if s.attachmentOffice != nil && s.attachmentOffice.ChatOfficeEnabled() {
+				bundle = chatOfficeWebPlugin
+			}
+		}
+	}
+	if bundle != nil {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			wrongMethod(w)
 			return
@@ -123,10 +139,11 @@ func (s *API) webAppPluginAsset(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodHead {
-			_, _ = w.Write(chatOfficeWebPlugin)
+			_, _ = w.Write(bundle)
 		}
 		return
 	}
+
 	u, err := s.authenticate(r.Context(), sessionToken(r))
 	if err != nil {
 		fail(w, 401, "api.session", "Invalid session")

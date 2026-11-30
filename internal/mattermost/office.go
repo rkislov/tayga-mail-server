@@ -63,7 +63,7 @@ func chatOfficeManifest() *model.Manifest {
 // The Web App initializes plugin actions before showing login. The built-in
 // bundle contains no account or configuration data; installed plugins stay scoped.
 func (s *API) writePublicWebPlugins(w http.ResponseWriter, r *http.Request) {
-	manifests := []*model.Manifest{}
+	manifests := []*model.Manifest{s.desktopProductManifest()}
 	if s.chatOfficeEnabled(r) {
 		manifests = append(manifests, chatOfficeManifest())
 	}

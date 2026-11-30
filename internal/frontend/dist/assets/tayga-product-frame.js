@@ -24,6 +24,36 @@
   }
   const boardStrings = locale === 'ru' ? window.taygaBoardsTemplatesRu : null;
   const base = scope + '/plugins/focalboard/api/v2';
+  let desktop = false;
+  try {
+    desktop = window.parent !== window && window.parent.location.pathname.startsWith('/mattermost/');
+  } catch { /* Cross-origin parents cannot use the Desktop session. */ }
+  if (desktop) {
+    const fetchScoped = window.fetch.bind(window);
+    const productCSRF = () => document.cookie.split('; ').find(item => item.startsWith('TMSDESKTOPCSRF='))?.slice('TMSDESKTOPCSRF='.length);
+    window.fetch = (input, init) => {
+      const request = new Request(input, init);
+      const target = new URL(request.url);
+      if (target.origin !== location.origin) return fetchScoped(request);
+      if (target.pathname.startsWith('/api/v4/')) target.pathname = scope + target.pathname;
+      if (!target.pathname.startsWith(scope + '/')) return fetchScoped(request);
+      const headers = new Headers(request.headers);
+      headers.delete('Authorization');
+      const csrf = productCSRF();
+      if (csrf) headers.set('X-TMS-Desktop-CSRF', csrf);
+      const scoped = target.href === request.url ? request : new Request(target, request);
+      return fetchScoped(new Request(scoped, {headers}));
+    };
+    window.WebSocket = class extends window.WebSocket {
+      constructor(input, protocols) {
+        const target = new URL(input, location.href);
+        if (target.host === location.host && target.pathname === '/api/v4/websocket') {
+          target.pathname = '/mattermost/api/v4/websocket';
+        }
+        super(target, protocols);
+      }
+    };
+  }
   const fetchProduct = window.fetch.bind(window);
   const templates = new Map();
   const profiles = new Map();

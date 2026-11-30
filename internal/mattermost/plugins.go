@@ -59,15 +59,21 @@ func (s *API) pluginAPI(w http.ResponseWriter, r *http.Request, u *storage.User,
 			s.failure(w, err)
 			return
 		}
+		web := isWebAppRequest(r)
 		if err == nil {
-			manifests = append(manifests, runtime.Webapp()...)
-		}
-		if web, _ := r.Context().Value(webAppRequestKey{}).(bool); web {
-			for _, m := range manifests {
-				if m.Webapp != nil {
-					m.Webapp.BundlePath = "/static/plugins/" + m.Id + "/main.js"
+			for _, manifest := range runtime.Webapp() {
+				if web {
+					// The integrated launcher opens these bundles in the scoped Tayga host.
+					if manifest.Id == "focalboard" || manifest.Id == "playbooks" {
+						continue
+					}
+					manifest.Webapp.BundlePath = "/static/plugins/" + manifest.Id + "/main.js"
 				}
+				manifests = append(manifests, manifest)
 			}
+		}
+		if web {
+			manifests = append(manifests, s.desktopProductManifest())
 		}
 		if s.chatOfficeEnabled(r) {
 			manifests = append(manifests, chatOfficeManifest())
