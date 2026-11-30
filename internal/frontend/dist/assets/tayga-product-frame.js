@@ -29,6 +29,41 @@
     desktop = window.parent !== window && window.parent.location.pathname.startsWith('/mattermost/');
   } catch { /* Cross-origin parents cannot use the Desktop session. */ }
   if (desktop) {
+    const root = document.documentElement;
+    root.dataset.taygaDesktop = 'true';
+    const theme = document.createElement('style');
+    theme.textContent = ':root[data-tayga-product][data-tayga-desktop][data-tayga-color] {}';
+    document.head.append(theme);
+    const targetTheme = theme.sheet.cssRules[0].style;
+    function syncTheme() {
+      const source = window.parent.getComputedStyle(window.parent.document.documentElement);
+      for (const name of source) {
+        if (/^--(?:center-channel|sidebar|button|link|mention|error-text|new-message)/.test(name)) {
+          targetTheme.setProperty(name, source.getPropertyValue(name), 'important');
+        }
+      }
+      for (const name of ['center-channel-bg', 'center-channel-color', 'sidebar-bg', 'button-bg']) {
+        if (!targetTheme.getPropertyValue('--' + name)) {
+          targetTheme.setProperty('--' + name, 'rgb(var(--' + name + '-rgb))', 'important');
+        }
+      }
+      const channels = source.getPropertyValue('--center-channel-bg-rgb').split(',').map(value => Number(value.trim()));
+      root.dataset.taygaColor = channels.length === 3 && channels.reduce((sum, value) => sum + value, 0) < 384 ? 'dark' : 'light';
+      const colors = {
+        '--tayga-product-panel': 'var(--center-channel-bg)',
+        '--tayga-product-text': 'var(--center-channel-color)',
+        '--tayga-product-muted': 'rgba(var(--center-channel-color-rgb), .68)',
+        '--tayga-product-sidebar': 'var(--sidebar-bg)',
+        '--tayga-product-line': 'rgba(var(--center-channel-color-rgb), .16)',
+        '--tayga-product-focus': 'var(--button-bg)',
+        '--font-family': 'Open Sans, system-ui, sans-serif',
+      };
+      for (const [name, value] of Object.entries(colors)) targetTheme.setProperty(name, value, 'important');
+    }
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(window.parent.document.documentElement, {attributes: true, attributeFilter: ['style', 'class']});
+    window.addEventListener('pagehide', () => observer.disconnect(), {once: true});
     const fetchScoped = window.fetch.bind(window);
     const productCSRF = () => document.cookie.split('; ').find(item => item.startsWith('TMSDESKTOPCSRF='))?.slice('TMSDESKTOPCSRF='.length);
     window.fetch = (input, init) => {

@@ -30,7 +30,7 @@ func desktopProductManifests() []*model.Manifest {
 	for _, kind := range desktopProductKinds {
 		id := desktopProductPrefix + kind
 		manifests = append(manifests, &model.Manifest{
-			Id: id, Name: "Tayga " + kind, Version: "1.1.0",
+			Id: id, Name: "Tayga " + kind, Version: "1.2.2",
 			Webapp: &model.ManifestWebapp{BundlePath: "/static/plugins/" + id + "/main.js"},
 		})
 	}

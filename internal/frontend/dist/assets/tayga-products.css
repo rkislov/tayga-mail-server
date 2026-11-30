@@ -260,3 +260,8 @@ html[data-tayga-product="playbooks"] .PlaybookRunProfile img {object-fit:cover;f
   #playbooks_update_run_status_dialog .textbox-preview-link {margin-left: auto;}
   #playbooks_update_run_status_dialog .modal-footer > div > div {margin-left: 0;}
 }
+
+/* In the Mattermost product view, the parent supplies the active theme. */
+html[data-tayga-product="playbooks"][data-tayga-desktop] input[type="checkbox"]:checked {
+  background-color: var(--button-bg);
+}
