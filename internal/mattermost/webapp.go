@@ -13,6 +13,13 @@ import (
 //go:embed office_web.js
 var chatOfficeWebPlugin []byte
 
+// The pinned Web App places the edition badge immediately after the Mattermost wordmark.
+const webAppBrandingStyle = `<style>
+#global-header button[aria-controls="product-switcher-menu"] > span[tabindex="-1"] > svg[viewBox="0 0 182 30"] + span:last-child {
+    display: none;
+}
+</style>`
+
 // WebApp mounts the unmodified official client assets alongside the API under a
 // dedicated subpath. No Mattermost server process is used.
 func WebApp(dir string, api http.Handler) http.Handler {
@@ -88,7 +95,7 @@ func WebApp(dir string, api http.Handler) http.Handler {
 				return
 			}
 			html := strings.ReplaceAll(string(data), `"/static/`, `"/mattermost/static/`)
-			html = strings.Replace(html, `<script id="publicPathInWindowScript"></script>`, `<script src="/mattermost/bootstrap.js"></script>`, 1)
+			html = strings.Replace(html, `<script id="publicPathInWindowScript"></script>`, webAppBrandingStyle+`<script src="/mattermost/bootstrap.js"></script>`, 1)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
