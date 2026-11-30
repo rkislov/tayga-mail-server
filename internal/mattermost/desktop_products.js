@@ -128,7 +128,9 @@
                         try {
                             const conversation = await api('/tms/agents/conversations', 'POST', {agent_id: agent.id});
                             if (!/^[a-z0-9]{26}$/.test(conversation.root_id || '')) throw new Error(local('Диалог недоступен', 'Conversation unavailable'));
-                            location.assign(prefix + '/pl/' + conversation.root_id);
+                            const team = location.pathname.slice(prefix.length).match(/^\/([a-z0-9_-]+)\/(?:channels|messages)\//)?.[1];
+                            const permalink = team ? '/' + team + '/pl/' : '/_redirect/pl/';
+                            location.assign(prefix + permalink + conversation.root_id);
                         } catch (error) { view.status.textContent = error.message; }
                     }));
                 }

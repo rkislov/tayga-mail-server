@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/tayga/tms/internal/chat"
 	"github.com/tayga/tms/internal/storage"
 )
@@ -607,6 +608,32 @@ func (s *API) posts(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 		return
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 3 && parts[2] == "info" && r.Method == http.MethodGet {
+		post, err := s.chat.Post(r.Context(), u, parts[1])
+		if err != nil {
+			s.failure(w, err)
+			return
+		}
+		channel, err := s.chat.Channel(r.Context(), u, post.ChannelID)
+		if err != nil {
+			s.failure(w, err)
+			return
+		}
+		info := model.PostInfo{
+			ChannelId: channel.ID, ChannelDisplayName: channel.DisplayName,
+			ChannelType: model.ChannelType(channel.Kind), HasJoinedChannel: true,
+		}
+		if channel.Kind != "D" && channel.Kind != "G" {
+			team, err := s.store.GetTenantByID(r.Context(), channel.TenantID)
+			if err != nil {
+				s.failure(w, err)
+				return
+			}
+			info.TeamId, info.TeamType, info.TeamDisplayName, info.HasJoinedTeam = chat.ID(team.ID), "I", team.Name, true
+		}
+		write(w, http.StatusOK, info)
+		return
+	}
 	if len(parts) == 3 && parts[2] == "files" && r.Method == http.MethodGet {
 		post, err := s.chat.Post(r.Context(), u, parts[1])
 		if err != nil {

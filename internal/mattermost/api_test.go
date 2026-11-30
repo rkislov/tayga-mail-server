@@ -154,6 +154,13 @@ func TestPersistentMessagesThreadsAndIsolation(t *testing.T) {
 	reply := f.call(t, "POST", "/posts", b, map[string]string{"channel_id": id, "root_id": p["id"].(string), "message": "reply"}, 201)
 	f.call(t, "POST", "/posts", b, map[string]string{"channel_id": id, "root_id": reply["id"].(string), "message": "nested"}, 400)
 	f.call(t, "GET", "/posts/"+p["id"].(string), c, nil, 404)
+	postInfo := "/posts/" + p["id"].(string) + "/info"
+	info := f.call(t, "GET", postInfo, b, nil, 200)
+	if info["channel_id"] != id || info["channel_type"] != "P" || info["has_joined_channel"] != true || info["team_id"] != chat.ID(f.users[0].TenantID) {
+		t.Fatal(info)
+	}
+	f.call(t, "GET", postInfo, c, nil, 404)
+	f.call(t, "GET", postInfo, o, nil, 404)
 	f.call(t, "GET", "/channels/"+id, o, nil, 404)
 	f.call(t, "POST", "/channels/"+id+"/members", a, map[string]string{"user_id": chat.ID(f.users[3].ID)}, 404)
 	f.call(t, "GET", "/users/"+chat.ID(f.users[3].ID), a, nil, 404)

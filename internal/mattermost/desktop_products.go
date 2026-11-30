@@ -21,7 +21,7 @@ const desktopProductToken = "TMSDESKTOPPRODUCT"
 const desktopProductCSRF = "TMSDESKTOPCSRF"
 
 func (s *API) desktopProductManifest() *model.Manifest {
-	return &model.Manifest{Id: desktopProductsID, Name: "Tayga Products", Version: "1.0.0", Webapp: &model.ManifestWebapp{BundlePath: "/static/plugins/" + desktopProductsID + "/main.js"}}
+	return &model.Manifest{Id: desktopProductsID, Name: "Tayga Products", Version: "1.0.1", Webapp: &model.ManifestWebapp{BundlePath: "/static/plugins/" + desktopProductsID + "/main.js"}}
 }
 
 func (s *API) launchDesktopProduct(w http.ResponseWriter, r *http.Request, u *storage.User, token string) {
