@@ -1,6 +1,10 @@
 /* Tayga products for the official Mattermost Web App. */
 (() => {
     'use strict';
+    const script = new URL(document.currentScript.src);
+    const plugin = script.pathname.match(/\/(tms-desktop-(boards|playbooks|agents))\/main\.js$/);
+    if (!plugin) return;
+    const [, id, kind] = plugin;
     const prefix = window.basename || '/mattermost';
     const ru = navigator.language.startsWith('ru');
     const local = (russian, english) => ru ? russian : english;
@@ -113,31 +117,57 @@
         view.status.after(form);
     }
 
+    async function openAgentConversation(agent) {
+        const conversation = await api('/tms/agents/conversations', 'POST', {agent_id: agent.id});
+        if (!/^[a-z0-9]{26}$/.test(conversation.root_id || '')) {
+            throw new Error(local('Диалог недоступен', 'Conversation unavailable'));
+        }
+        const team = location.pathname.slice(prefix.length).match(/^\/([a-z0-9_-]+)\/(?:channels|messages)\//)?.[1];
+        const permalink = team ? '/' + team + '/pl/' : '/_redirect/pl/';
+        location.assign(prefix + permalink + conversation.root_id);
+    }
+
+    function AgentCatalog() {
+        const {createElement: h, useEffect, useState} = window.React;
+        const [agents, setAgents] = useState([]);
+        const [status, setStatus] = useState(local('Загрузка…', 'Loading…'));
+        const [opening, setOpening] = useState(false);
+
+        useEffect(() => {
+            let mounted = true;
+            api('/tms/agents').then(data => {
+                if (!mounted) return;
+                const active = (data.catalog?.agents || []).filter(agent => agent.enabled);
+                setAgents(active);
+                setStatus(active.length ? '' : local('Нет доступных агентов.', 'No agents available.'));
+            }).catch(error => {
+                if (mounted) setStatus(error.message);
+            });
+            return () => { mounted = false; };
+        }, []);
+
+        async function open(agent) {
+            setOpening(true);
+            try {
+                await openAgentConversation(agent);
+            } catch (error) {
+                setStatus(error.message);
+                setOpening(false);
+            }
+        }
+
+        return h('section', {style: {display: 'grid', gap: '8px', padding: '16px', justifyItems: 'start'}},
+            status && h('p', {role: 'status'}, status),
+            agents.map(agent => h('button', {
+                key: agent.id, type: 'button', className: 'btn btn-tertiary', disabled: opening,
+                onClick: () => open(agent),
+            }, agent.name)));
+    }
+
     async function openProduct(kind) {
         const view = openDialog(labels[kind]);
         view.status.textContent = local('Загрузка…', 'Loading…');
         try {
-            if (kind === 'agents') {
-                const data = await api('/tms/agents');
-                if (!view.dialog.open) return;
-                const list = el('div', '', {display: 'grid', gap: '8px', padding: '12px 16px', overflow: 'auto', justifyItems: 'start'});
-                const agents = data.catalog?.agents || [];
-                for (const agent of agents) {
-                    if (agent.enabled === false) continue;
-                    list.append(action(agent.name, async () => {
-                        try {
-                            const conversation = await api('/tms/agents/conversations', 'POST', {agent_id: agent.id});
-                            if (!/^[a-z0-9]{26}$/.test(conversation.root_id || '')) throw new Error(local('Диалог недоступен', 'Conversation unavailable'));
-                            const team = location.pathname.slice(prefix.length).match(/^\/([a-z0-9_-]+)\/(?:channels|messages)\//)?.[1];
-                            const permalink = team ? '/' + team + '/pl/' : '/_redirect/pl/';
-                            location.assign(prefix + permalink + conversation.root_id);
-                        } catch (error) { view.status.textContent = error.message; }
-                    }));
-                }
-                view.layout.append(list);
-                view.status.textContent = list.childElementCount ? '' : local('Нет доступных агентов.', 'No agents available.');
-                return;
-            }
             const {url} = await api('/tms/desktop-product-session', 'POST', {kind});
             if (!view.dialog.open) return;
             if (!new RegExp('^/mm/[a-z0-9]{26}/' + kind + '\\?desktop=1$').test(url)) throw new Error('Invalid product URL');
@@ -157,19 +187,20 @@
         }
     }
 
-    window.registerPlugin('tms-desktop-products', {
-        initialize(registry) {
-            for (const [kind, label] of Object.entries(labels)) {
-                registry.registerMainMenuAction(label, () => openProduct(kind));
+    window.registerPlugin(id, {
+        initialize(registry, store) {
+            const label = labels[kind];
+            const iconUrl = new URL('icon.png', script).pathname;
+            if (kind === 'agents') {
+                const {rhsComponent} = registry.registerAppBarComponent({
+                    iconUrl, tooltipText: label, rhsComponent: AgentCatalog, rhsTitle: label,
+                });
+                registry.registerMainMenuAction(label, () => store.dispatch(rhsComponent.toggleRHSPlugin));
+                return;
             }
-            if (window.React) {
-                const h = window.React.createElement;
-                registry.registerLeftSidebarHeaderComponent(() => h('nav', {
-                    'aria-label': local('Разделы Tayga', 'Tayga products'),
-                    style: {display: 'flex', flexWrap: 'wrap', gap: '4px', padding: '4px 10px'},
-                }, Object.entries(labels).map(([kind, label]) =>
-                    h('button', {key: kind, type: 'button', className: 'btn btn-sm btn-tertiary', onClick: () => openProduct(kind)}, label))));
-            }
+            const open = () => openProduct(kind);
+            registry.registerAppBarComponent({iconUrl, action: open, tooltipText: label});
+            registry.registerMainMenuAction(label, open);
         },
     });
 })();

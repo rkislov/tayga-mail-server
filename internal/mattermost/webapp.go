@@ -120,23 +120,17 @@ func (s *API) webAppPluginAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var bundle []byte
-	if parts[1] == "main.js" {
-		switch parts[0] {
-		case desktopProductsID:
-			bundle = desktopProductsBundle
-		case "tms-chat-office":
-			if s.attachmentOffice != nil && s.attachmentOffice.ChatOfficeEnabled() {
-				bundle = chatOfficeWebPlugin
-			}
-		}
+	bundle, contentType := desktopProductAsset(parts[0], parts[1])
+	if parts[0] == "tms-chat-office" && parts[1] == "main.js" && s.attachmentOffice != nil && s.attachmentOffice.ChatOfficeEnabled() {
+		bundle, contentType = chatOfficeWebPlugin, "application/javascript; charset=utf-8"
 	}
+
 	if bundle != nil {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			wrongMethod(w)
 			return
 		}
-		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodHead {
 			_, _ = w.Write(bundle)

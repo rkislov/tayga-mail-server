@@ -171,6 +171,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"EnableSignUpWithEmail": "false", "EnableEmailInvitations": "false", "EnableFileAttachments": strconv.FormatBool(resolved.Enabled && s.chat.AttachmentsEnabled()), "MaxFileSize": strconv.Itoa(chat.MaxAttachmentBytes), "EnableCustomEmoji": "false",
 			"EnableCommands": strconv.FormatBool(featurePlugins || s.startChannelCall != nil), "EnablePlugins": strconv.FormatBool(featurePlugins), "PluginsEnabled": strconv.FormatBool(featurePlugins || s.chatOfficeEnabled(r) || isWebAppRequest(r)), "EnableIncomingWebhooks": strconv.FormatBool(resolved.PluginsEnabled), "EnableOutgoingWebhooks": "false", "EnableOAuthServiceProvider": "false",
 			"FeatureFlagAppsEnabled": strconv.FormatBool(resolved.Enabled && s.startChannelCall != nil),
+			"DisableAppBar":          strconv.FormatBool(!isWebAppRequest(r)),
 			"SendPushNotifications":  s.canReceivePush(r), "PushNotificationContents": "generic_no_channel",
 			"EnableMultifactorAuthentication": "true", "EnforceMultifactorAuthentication": "false", "EnableSaml": "false", "EnableLdap": "false",
 			"CollapsedThreads": "disabled", "FeatureFlagCollapsedThreads": "false", "EnableMobileFileUpload": strconv.FormatBool(resolved.Enabled && s.chat.AttachmentsEnabled()), "EnableMobileFileDownload": strconv.FormatBool(resolved.Enabled),

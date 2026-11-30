@@ -73,7 +73,7 @@ func (s *API) pluginAPI(w http.ResponseWriter, r *http.Request, u *storage.User,
 			}
 		}
 		if web {
-			manifests = append(manifests, s.desktopProductManifest())
+			manifests = append(manifests, desktopProductManifests()...)
 		}
 		if s.chatOfficeEnabled(r) {
 			manifests = append(manifests, chatOfficeManifest())

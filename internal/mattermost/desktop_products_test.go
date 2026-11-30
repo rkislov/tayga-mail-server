@@ -13,14 +13,28 @@ import (
 func TestDesktopProductWebAppAndSession(t *testing.T) {
 	f := setup(t)
 	web := WebApp(t.TempDir(), f.api)
-	for _, path := range []string{
-		"/mattermost/api/v4/plugins/webapp",
-		"/mattermost/static/plugins/" + desktopProductsID + "/main.js",
-	} {
-		w := httptest.NewRecorder()
-		web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if !strings.Contains(w.Body.String(), desktopProductsID) || w.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+	manifests := httptest.NewRecorder()
+	web.ServeHTTP(manifests, httptest.NewRequest(http.MethodGet, "/mattermost/api/v4/plugins/webapp", nil))
+	config := httptest.NewRecorder()
+	web.ServeHTTP(config, httptest.NewRequest(http.MethodGet, "/mattermost/api/v4/config/client", nil))
+	if config.Code != http.StatusOK || !strings.Contains(config.Body.String(), `"DisableAppBar":"false"`) {
+		t.Fatalf("missing app bar config: %d %s", config.Code, config.Body.String())
+	}
+	for _, kind := range desktopProductKinds {
+		id := desktopProductPrefix + kind
+		if manifests.Code != http.StatusOK || !strings.Contains(manifests.Body.String(), id) {
+			t.Fatalf("missing %s manifest: %d %s", id, manifests.Code, manifests.Body.String())
+		}
+		for _, asset := range []struct{ name, contentType string }{
+			{"main.js", "application/javascript; charset=utf-8"},
+			{"icon.png", "image/png"},
+		} {
+			path := "/mattermost/static/plugins/" + id + "/" + asset.name
+			w := httptest.NewRecorder()
+			web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			if w.Code != http.StatusOK || w.Header().Get("Content-Type") != asset.contentType || w.Body.Len() == 0 {
+				t.Fatalf("%s: %d %s", path, w.Code, w.Header().Get("Content-Type"))
+			}
 		}
 	}
 	if err := f.api.EnablePlugins(filepath.Join(t.TempDir(), "plugins"), nil); err != nil {

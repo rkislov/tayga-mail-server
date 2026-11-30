@@ -3,7 +3,7 @@ package mattermost
 import (
 	"crypto/rand"
 	"crypto/subtle"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"net/http"
 	"strings"
@@ -16,12 +16,41 @@ import (
 //go:embed desktop_products.js
 var desktopProductsBundle []byte
 
-const desktopProductsID = "tms-desktop-products"
+//go:embed desktopicons/*.png
+var desktopProductIcons embed.FS
+
+const desktopProductPrefix = "tms-desktop-"
 const desktopProductToken = "TMSDESKTOPPRODUCT"
 const desktopProductCSRF = "TMSDESKTOPCSRF"
 
-func (s *API) desktopProductManifest() *model.Manifest {
-	return &model.Manifest{Id: desktopProductsID, Name: "Tayga Products", Version: "1.0.1", Webapp: &model.ManifestWebapp{BundlePath: "/static/plugins/" + desktopProductsID + "/main.js"}}
+var desktopProductKinds = [...]string{"agents", "playbooks", "boards"}
+
+func desktopProductManifests() []*model.Manifest {
+	manifests := make([]*model.Manifest, 0, len(desktopProductKinds))
+	for _, kind := range desktopProductKinds {
+		id := desktopProductPrefix + kind
+		manifests = append(manifests, &model.Manifest{
+			Id: id, Name: "Tayga " + kind, Version: "1.1.0",
+			Webapp: &model.ManifestWebapp{BundlePath: "/static/plugins/" + id + "/main.js"},
+		})
+	}
+	return manifests
+}
+
+func desktopProductAsset(id, name string) ([]byte, string) {
+	for _, kind := range desktopProductKinds {
+		if id != desktopProductPrefix+kind {
+			continue
+		}
+		switch name {
+		case "main.js":
+			return desktopProductsBundle, "application/javascript; charset=utf-8"
+		case "icon.png":
+			icon, _ := desktopProductIcons.ReadFile("desktopicons/" + kind + ".png")
+			return icon, "image/png"
+		}
+	}
+	return nil, ""
 }
 
 func (s *API) launchDesktopProduct(w http.ResponseWriter, r *http.Request, u *storage.User, token string) {
