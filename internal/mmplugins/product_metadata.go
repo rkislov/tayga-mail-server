@@ -8,6 +8,7 @@ import (
 )
 
 const productCoreSchema = `CREATE TABLE IF NOT EXISTS Users(Id VARCHAR(26) PRIMARY KEY, Username TEXT, Email TEXT, FirstName TEXT, LastName TEXT, Nickname TEXT, DeleteAt BIGINT DEFAULT 0, Roles TEXT);
+ALTER TABLE Users ADD COLUMN IF NOT EXISTS CreateAt BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS UpdateAt BIGINT NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS Teams(Id VARCHAR(26) PRIMARY KEY, Name TEXT, DisplayName TEXT, DeleteAt BIGINT DEFAULT 0, Type TEXT, SchemeId VARCHAR(26));
 CREATE TABLE IF NOT EXISTS Schemes(Id VARCHAR(26) PRIMARY KEY,DefaultPlaybookAdminRole TEXT,DefaultPlaybookMemberRole TEXT,DefaultRunAdminRole TEXT,DefaultRunMemberRole TEXT);
 CREATE TABLE IF NOT EXISTS TeamMembers(TeamId VARCHAR(26),UserId VARCHAR(26),Roles TEXT,DeleteAt BIGINT DEFAULT 0);
@@ -72,7 +73,7 @@ func syncProductMetadata(ctx context.Context, db *sql.DB, options Options) error
 		}
 		model := modelUser(user)
 		visible[user.ID] = model.Id
-		if _, err = tx.ExecContext(ctx, `INSERT INTO Users(Id,Username,Email,FirstName,LastName,Nickname,Roles) VALUES($1,$2,$3,$4,$5,$6,$7)`, model.Id, model.Username, model.Email, model.FirstName, model.LastName, model.Nickname, model.Roles); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO Users(Id,Username,Email,FirstName,LastName,Nickname,Roles,CreateAt,UpdateAt) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, model.Id, model.Username, model.Email, model.FirstName, model.LastName, model.Nickname, model.Roles, model.CreateAt, model.UpdateAt); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO TeamMembers(TeamId,UserId,Roles) VALUES($1,$2,'team_user')`, teamID, model.Id); err != nil {

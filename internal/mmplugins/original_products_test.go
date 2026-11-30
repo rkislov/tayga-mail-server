@@ -258,6 +258,10 @@ func TestOriginalProductBundles(t *testing.T) {
 				}
 				uid := chat.ID(u.ID)
 				team := chat.ID(tenant.ID)
+				members := call("GET", "/teams/"+team+"/users", "", uid)
+				if members.Code != 200 || !strings.Contains(members.Body.String(), uid) || strings.Contains(members.Body.String(), chat.ID(sibling.ID)) {
+					t.Fatal("scoped Boards participants", members.Code, members.Body.String())
+				}
 				created := call("POST", "/boards", `{"teamId":"`+team+`","title":"Original Boards fixture","type":"O","minimumRole":"editor","properties":{}}`, uid)
 				if created.Code != 200 {
 					t.Fatal("create board", created.Code, created.Body.String())
