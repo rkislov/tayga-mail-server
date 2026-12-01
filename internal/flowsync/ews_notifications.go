@@ -146,6 +146,9 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 				return nil, e
 			}
 			for _, v := range items {
+				if _, e := h.ewsCalendarObject(ctx, u.ID, v, false); e != nil {
+					continue
+				}
 				files, err := h.store.ListCalendarEventAttachments(ctx, v.ID)
 				if err != nil {
 					return nil, err

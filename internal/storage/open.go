@@ -16,14 +16,15 @@ import (
 
 // Open creates a Driver for the configured backend and runs migrations.
 func Open(ctx context.Context, cfg config.StorageConfig) (Driver, error) {
-	return openStore(ctx, cfg, false)
+	return openDatabase(ctx, cfg, true, false)
 }
-
-// OpenOffline requires exclusive maintenance access until the returned store closes.
 func OpenOffline(ctx context.Context, cfg config.StorageConfig) (Driver, error) {
-	return openStore(ctx, cfg, true)
+	return openDatabase(ctx, cfg, true, true)
 }
-func openStore(ctx context.Context, cfg config.StorageConfig, offline bool) (Driver, error) {
+func OpenExisting(ctx context.Context, cfg config.StorageConfig) (Driver, error) {
+	return openDatabase(ctx, cfg, false, false)
+}
+func openDatabase(ctx context.Context, cfg config.StorageConfig, apply, offline bool) (Driver, error) {
 	var (
 		db       *sql.DB
 		dialect  Dialect
@@ -80,7 +81,7 @@ func openStore(ctx context.Context, cfg config.StorageConfig, offline bool) (Dri
 			return nil, err
 		}
 	}
-	if err := migrate(ctx, db, dialect); err != nil {
+	if err := migrationPlan(ctx, db, dialect, apply); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -91,6 +92,16 @@ func openStore(ctx context.Context, cfg config.StorageConfig, offline bool) (Dri
 }
 
 func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
+	return migrationPlan(ctx, db, dialect, true)
+}
+
+// CheckSchema verifies the registered application migrations without changing
+// the database. It is also used by metadata-only cluster frontends.
+func CheckSchema(ctx context.Context, db *sql.DB, dialect Dialect) error {
+	return migrationPlan(ctx, db, dialect, false)
+}
+
+func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool) error {
 	var files []string
 	switch dialect {
 	case DialectSQLite:
@@ -183,6 +194,16 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			"086_message_header_bytes.sqlite.sql",
 			"087_agent_jobs.sqlite.sql",
 			"088_chat_collaboration.sqlite.sql",
+			"089_spam_learning_lease.sqlite.sql",
+			"090_imap_import_lease.sqlite.sql",
+			"091_dav_import_receipts.sqlite.sql",
+			"092_oidc_states.sqlite.sql",
+			"093_notifications.sqlite.sql",
+			"094_background_queues.sqlite.sql",
+			"095_outbound_leases.sqlite.sql",
+			"096_mail_reports.sqlite.sql",
+			"097_runtime_observations.sqlite.sql",
+			"098_chat_cluster_events.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -274,11 +295,32 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			"086_message_header_bytes.postgres.sql",
 			"087_agent_jobs.postgres.sql",
 			"088_chat_collaboration.postgres.sql",
+			"089_spam_learning_lease.postgres.sql",
+			"090_imap_import_lease.postgres.sql",
+			"091_dav_import_receipts.postgres.sql",
+			"092_oidc_states.postgres.sql",
+			"093_notifications.postgres.sql",
+			"094_background_queues.postgres.sql",
+			"095_outbound_leases.postgres.sql",
+			"096_mail_reports.postgres.sql",
+			"097_runtime_observations.postgres.sql",
+			"098_chat_cluster_events.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")
 	}
 	for _, filename := range files {
+		if !apply {
+			version := strings.TrimSuffix(filename, ".sql")
+			applied, err := isApplied(ctx, db, dialect, version)
+			if err != nil {
+				return err
+			}
+			if !applied {
+				return fmt.Errorf("database schema requires explicit provisioning: missing migration %s", version)
+			}
+			continue
+		}
 		if err := applyMigration(ctx, db, dialect, filename); err != nil {
 			return err
 		}

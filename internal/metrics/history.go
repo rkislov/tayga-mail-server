@@ -9,12 +9,12 @@ import (
 )
 
 // RunHistory samples independently of browsers and persists 25 hours of observations.
-func RunHistory(ctx context.Context, store storage.Driver, log *slog.Logger) {
+func RunHistory(ctx context.Context, store storage.Driver, log *slog.Logger, sources ...TopologySource) {
 	boot := time.Now().UTC().Format(time.RFC3339Nano)
 	collect := func() {
 		sampleCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
-		if err := collectHistory(sampleCtx, store, boot, time.Now()); err != nil && ctx.Err() == nil {
+		if err := collectHistory(sampleCtx, store, boot, time.Now(), sources...); err != nil && ctx.Err() == nil {
 			log.Warn("metric history sampling failed", "error", err)
 		}
 	}
@@ -30,7 +30,7 @@ func RunHistory(ctx context.Context, store storage.Driver, log *slog.Logger) {
 		}
 	}
 }
-func collectHistory(ctx context.Context, store storage.Driver, boot string, now time.Time) error {
+func collectHistory(ctx context.Context, store storage.Driver, boot string, now time.Time, sources ...TopologySource) error {
 	st, err := store.ServerStats(ctx)
 	if err != nil {
 		return err
@@ -57,6 +57,18 @@ func collectHistory(ctx context.Context, store storage.Driver, boot string, now 
 			for _, dir := range []string{"rx_bytes", "tx_bytes"} {
 				values["network."+iface["name"].(string)+"."+dir] = float64(iface[dir].(uint64))
 			}
+		}
+	}
+	if len(sources) > 0 {
+		snapshot, err := sources[0].Snapshot(ctx)
+		if err == nil && snapshot.Available {
+			mode := 0.
+			if snapshot.Mode == "cluster" {
+				mode = 1
+			}
+			values["deployment.cluster"] = mode
+			values["deployment.nodes"] = float64(snapshot.Total)
+			values["deployment.nodes_up"] = float64(snapshot.Up)
 		}
 	}
 	sample := storage.MetricSample{At: now.UnixMilli(), Boot: boot, Values: values}

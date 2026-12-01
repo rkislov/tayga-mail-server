@@ -2,26 +2,32 @@ package imapserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+	"github.com/tayga/tms/internal/pgnotify"
 )
 
 const idleNotifyChannel = "tayga_idle"
 
 // PGBus fans IMAP IDLE wakeups across Tayga nodes that share a Postgres DSN.
-// Uses LISTEN/NOTIFY on channel tayga_idle. Payload: nodeID\temail\tmailbox.
+// Uses a schema-scoped LISTEN/NOTIFY channel. Payload: nodeID\temail\tmailbox.
 type PGBus struct {
-	hub    *Hub
-	db     *sql.DB
-	dsn    string
-	nodeID string
-	log    *slog.Logger
+	hub     *Hub
+	db      *sql.DB
+	dsn     string
+	nodeID  string
+	log     *slog.Logger
+	mu      sync.RWMutex
+	channel string
+	ctx     context.Context
 }
 
 // NewPGBus creates a cluster bus. dsn must be a lib/pq connection string.
@@ -47,58 +53,100 @@ func (b *PGBus) Publish(email, mailbox string) {
 	if b == nil || b.db == nil {
 		return
 	}
+	b.mu.RLock()
+	channel, parent := b.channel, b.ctx
+	b.mu.RUnlock()
+	if channel == "" || parent == nil || parent.Err() != nil {
+		return
+	}
 	payload := encodeIdlePayload(b.nodeID, email, mailbox)
 	if payload == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	if _, err := b.db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, idleNotifyChannel, payload); err != nil {
+	if _, err := b.db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, channel, payload); err != nil {
 		b.log.Debug("idle cluster notify failed", "err", err)
 	}
 }
 
 // Start listens for peer notifications until ctx is cancelled.
 func (b *PGBus) Start(ctx context.Context) error {
-	if b == nil || b.dsn == "" {
-		return fmt.Errorf("pg idle bus: empty dsn")
+	if b == nil || b.hub == nil || b.db == nil || b.dsn == "" {
+		return fmt.Errorf("pg idle bus: store, hub and dsn required")
 	}
-	listener := pq.NewListener(b.dsn, 10*time.Second, time.Minute, func(ev pq.ListenerEventType, err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var schema string
+	checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	err := b.db.QueryRowContext(checkCtx, `SELECT current_schema()`).Scan(&schema)
+	stop()
+	if err != nil {
+		return err
+	}
+	// PostgreSQL notification channels are database-wide, not schema-local.
+	channel := fmt.Sprintf("%s_%x", idleNotifyChannel, sha256.Sum256([]byte(schema)))
+	channel = channel[:len(idleNotifyChannel)+1+32]
+	b.mu.Lock()
+	if b.ctx != nil {
+		b.mu.Unlock()
+		return fmt.Errorf("pg idle bus: already started")
+	}
+	b.channel = channel
+	b.ctx = ctx
+	b.mu.Unlock()
+	b.hub.busState(false)
+	listener, err := pgnotify.Start(ctx, b.dsn, channel, func(event pq.ListenerEventType, err error) {
 		if err != nil {
-			b.log.Debug("idle cluster listener event", "event", int(ev), "err", err)
+			b.log.Debug("idle cluster listener event", "event", int(event), "err", err)
+		}
+		if event == pq.ListenerEventDisconnected {
+			b.hub.busState(false)
 		}
 	})
-	if err := listener.Listen(idleNotifyChannel); err != nil {
-		_ = listener.Close()
-		return fmt.Errorf("listen %s: %w", idleNotifyChannel, err)
+	if err != nil {
+		b.hub.busState(false)
+		return err
 	}
-	b.log.Info("imap idle cluster bus started", "channel", idleNotifyChannel, "node", b.nodeID)
-
+	b.hub.busState(true)
+	b.log.Info("imap idle cluster bus started", "channel", channel, "node", b.nodeID)
 	go func() {
 		defer listener.Close()
+		defer b.hub.busState(false)
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		// At most one Ping can wait on the connection; cancellation closes it.
+		ping := make(chan error, 1)
+		pending := false
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case n := <-listener.Notify:
-				if n == nil {
-					continue
+			case <-ticker.C:
+				if !pending {
+					pending = true
+					go func() { ping <- listener.Ping() }()
 				}
-				nodeID, email, mailbox, ok := decodeIdlePayload(n.Extra)
+			case err := <-ping:
+				pending = false
+				if err != nil {
+					b.hub.busState(false)
+				} else {
+					b.hub.busHealthy()
+				}
+			case n, ok := <-listener.Notify:
 				if !ok {
+					return
+				}
+				if n == nil {
+					b.hub.busState(true)
 					continue
 				}
-				if nodeID == b.nodeID {
-					continue
+				node, email, mailbox, ok := decodeIdlePayload(n.Extra)
+				if ok && node != b.nodeID {
+					b.hub.NotifyRemote(email, mailbox)
 				}
-				b.hub.NotifyRemote(email, mailbox)
-			case <-time.After(90 * time.Second):
-				// Keepalive / reconnect probe (lib/pq Ping).
-				go func() {
-					if err := listener.Ping(); err != nil {
-						b.log.Debug("idle cluster listener ping", "err", err)
-					}
-				}()
 			}
 		}
 	}()

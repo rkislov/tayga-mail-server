@@ -111,9 +111,9 @@ func (s *Store) GetWebAuthnCredential(ctx context.Context, id string) (*WebAuthn
 
 func (s *Store) UpdateWebAuthnCredential(ctx context.Context, c *WebAuthnCredential) error {
 	now := time.Now().UTC()
-	q := s.rebind(`UPDATE webauthn_credentials SET credential_json = ?, sign_count = ?, updated_at = ? WHERE id = ?`)
-	_, err := s.db.ExecContext(ctx, q, c.CredentialJSON, c.SignCount, now, c.ID)
-	return err
+	q := s.rebind(`UPDATE webauthn_credentials SET credential_json = ?, sign_count = ?, updated_at = ? WHERE id = ? AND user_id = ? AND sign_count <= ?`)
+	result, err := s.db.ExecContext(ctx, q, c.CredentialJSON, c.SignCount, now, c.ID, c.UserID, c.SignCount)
+	return requireAuthRow(result, err)
 }
 
 func (s *Store) DeleteWebAuthnCredential(ctx context.Context, userID, id string) error {
@@ -142,6 +142,7 @@ func (s *Store) CreateWebAuthnSession(ctx context.Context, sess *WebAuthnSession
 		sess.ID = NewID()
 	}
 	sess.CreatedAt = now
+	sess.ExpiresAt = sess.ExpiresAt.UTC()
 	q := s.rebind(`INSERT INTO webauthn_sessions (id, user_id, kind, session_json, expires_at, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`)
 	_, err := s.db.ExecContext(ctx, q, sess.ID, sess.UserID, sess.Kind, sess.SessionJSON, sess.ExpiresAt, now)

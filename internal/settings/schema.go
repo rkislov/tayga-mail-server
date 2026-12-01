@@ -44,13 +44,13 @@ var fieldCatalog = func() map[string]fieldHelp {
 }()
 
 // ConfigSchema follows the actual Go config, including fields of empty maps and lists.
-// Storage and mailstore.root remain visible, but cannot be changed through this API.
+// Storage, cluster and mailstore.root cannot be changed through this API.
 func ConfigSchema() map[string]FieldSchema {
 	out := map[string]FieldSchema{}
 	v := reflect.ValueOf(config.Default()).Elem()
 	for i := 0; i < v.NumField(); i++ {
 		key := v.Type().Field(i).Tag.Get("yaml")
-		out[key] = schemaField(key, key, v.Field(i), key == "storage")
+		out[key] = schemaField(key, key, v.Field(i), key == "storage" || key == "cluster")
 	}
 	return out
 }

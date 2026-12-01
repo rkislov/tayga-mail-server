@@ -86,16 +86,27 @@ func (s *Service) Subscribe(ctx context.Context, user string, sub push.Subscript
 		return err
 	}
 	b, _ := json.Marshal(sub)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if s.postgres {
+		var id string
+		if err = tx.QueryRowContext(ctx, s.query(`SELECT id FROM users WHERE id=? FOR UPDATE`), user).Scan(&id); err != nil {
+			return err
+		}
+	}
 	var count int
-	if err := s.db.QueryRowContext(ctx, s.query("SELECT COUNT(*) FROM webpush_subscriptions WHERE user_id=?"), user).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, s.query("SELECT COUNT(*) FROM webpush_subscriptions WHERE user_id=?"), user).Scan(&count); err != nil {
 		return err
 	}
 	var owner string
-	_ = s.db.QueryRowContext(ctx, s.query("SELECT user_id FROM webpush_subscriptions WHERE endpoint=?"), sub.Endpoint).Scan(&owner)
+	_ = tx.QueryRowContext(ctx, s.query("SELECT user_id FROM webpush_subscriptions WHERE endpoint=?"), sub.Endpoint).Scan(&owner)
 	if count >= 20 && owner != user {
 		return errors.New("subscription limit reached")
 	}
-	result, err := s.db.ExecContext(ctx, s.query("INSERT INTO webpush_subscriptions(endpoint,user_id,subscription) VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription WHERE webpush_subscriptions.user_id=excluded.user_id"), sub.Endpoint, user, string(b))
+	result, err := tx.ExecContext(ctx, s.query("INSERT INTO webpush_subscriptions(endpoint,user_id,subscription) VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription WHERE webpush_subscriptions.user_id=excluded.user_id"), sub.Endpoint, user, string(b))
 	if err != nil {
 		return err
 	}
@@ -103,7 +114,7 @@ func (s *Service) Subscribe(ctx context.Context, user string, sub push.Subscript
 	if n == 0 {
 		return errors.New("subscription belongs to another account")
 	}
-	return nil
+	return tx.Commit()
 }
 func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error {
 	s.subscriptionsMu.Lock()
@@ -127,23 +138,10 @@ func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error 
 func (s *Service) Enqueue(user string, ev notify.Event) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	title := "Новое уведомление"
-	switch ev.Kind {
-	case notify.KindFiles:
-		title = "Получены документы"
-	case notify.KindMail:
-		title = "Новое письмо"
-	case notify.KindTask:
-		title = "Изменение задачи"
-	case notify.KindCalendar:
-		title = "Напоминание о событии"
-	case "chat":
-		title = "Новое сообщение"
-	}
 	if ev.ID == "" {
 		ev.ID = storage.NewID()
 	}
-	payload, _ := json.Marshal(map[string]string{"title": title, "tag": ev.ID, "href": ev.Href})
+	payload := notify.PushPayload(ev)
 	_, err := s.db.ExecContext(ctx, s.query("INSERT INTO webpush_jobs(id,endpoint,payload,next_attempt) SELECT ? || endpoint,endpoint,?,? FROM webpush_subscriptions WHERE user_id=? AND (SELECT COUNT(*) FROM webpush_jobs)<10000 ON CONFLICT(id) DO NOTHING"), ev.ID, string(payload), time.Now().Unix(), user)
 	return err
 }
@@ -161,45 +159,103 @@ func (s *Service) Start(ctx context.Context) {
 		}
 	}()
 }
-func (s *Service) deliver(ctx context.Context) {
-	rows, err := s.db.QueryContext(ctx, s.query("SELECT j.id,j.endpoint,j.payload,j.attempts,s.subscription FROM webpush_jobs j LEFT JOIN webpush_subscriptions s ON j.endpoint=s.endpoint WHERE j.next_attempt<=? ORDER BY j.next_attempt LIMIT 20"), time.Now().Unix())
+
+type deliveryJob struct {
+	id, endpoint, payload, token string
+	attempts                     int
+	sub                          sql.NullString
+}
+
+func (s *Service) claim(ctx context.Context) (*deliveryJob, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return
+		return nil, err
 	}
-	type job struct {
-		id, endpoint, payload string
-		attempts              int
-		sub                   sql.NullString
-	}
-	var jobs []job
-	for rows.Next() {
-		var j job
-		if rows.Scan(&j.id, &j.endpoint, &j.payload, &j.attempts, &j.sub) == nil {
-			jobs = append(jobs, j)
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	if s.postgres {
+		if err = tx.QueryRowContext(ctx, `SELECT floor(EXTRACT(EPOCH FROM clock_timestamp()))::bigint`).Scan(&now); err != nil {
+			return nil, err
 		}
 	}
-	rows.Close()
-	for _, j := range jobs {
+	query := `SELECT j.id,j.endpoint,j.payload,j.attempts,s.subscription FROM webpush_jobs j LEFT JOIN webpush_subscriptions s ON j.endpoint=s.endpoint WHERE j.next_attempt<=? AND j.lease_until<=? ORDER BY j.next_attempt,j.id LIMIT 1`
+	if s.postgres {
+		query += ` FOR UPDATE OF j SKIP LOCKED`
+	}
+	var j deliveryJob
+	if err = tx.QueryRowContext(ctx, s.query(query), now, now).Scan(&j.id, &j.endpoint, &j.payload, &j.attempts, &j.sub); err != nil {
+		return nil, err
+	}
+	j.token = storage.NewID()
+	if _, err = tx.ExecContext(ctx, s.query(`UPDATE webpush_jobs SET lease_token=?,lease_until=? WHERE id=?`), j.token, now+30, j.id); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &j, nil
+}
+
+func (s *Service) leaseClock() string {
+	if s.postgres {
+		return `floor(EXTRACT(EPOCH FROM clock_timestamp()))::bigint`
+	}
+	return `CAST(strftime('%s','now') AS INTEGER)`
+}
+
+func (s *Service) finish(ctx context.Context, j *deliveryJob, remove, expiredSubscription bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Every acknowledgement is conditional on the same unexpired token. A slow
+	// old sender must not delete or reschedule a newer worker's job.
+	predicate := `id=? AND lease_token=? AND lease_until>` + s.leaseClock()
+	if expiredSubscription {
+		_, err = tx.ExecContext(ctx, s.query(`DELETE FROM webpush_subscriptions WHERE endpoint=? AND subscription=? AND EXISTS(SELECT 1 FROM webpush_jobs WHERE `+predicate+`)`), j.endpoint, j.sub.String, j.id, j.token)
+		if err != nil {
+			return err
+		}
+	}
+	if remove || j.attempts >= 4 {
+		_, err = tx.ExecContext(ctx, s.query(`DELETE FROM webpush_jobs WHERE `+predicate), j.id, j.token)
+	} else {
+		_, err = tx.ExecContext(ctx, s.query(`UPDATE webpush_jobs SET attempts=attempts+1,next_attempt=`+s.leaseClock()+`+?,lease_token='',lease_until=0 WHERE `+predicate), int64((time.Duration(1<<j.attempts)*time.Minute)/time.Second), j.id, j.token)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Service) deliver(ctx context.Context) {
+	for range 20 {
 		if ctx.Err() != nil {
+			return
+		}
+		j, err := s.claim(ctx)
+		if err != nil {
 			return
 		}
 		var sub push.Subscription
 		remove := !j.sub.Valid || json.Unmarshal([]byte(j.sub.String), &sub) != nil || Validate(sub) != nil
+		expired := false
 		if !remove {
-			resp, err := push.SendNotificationWithContext(ctx, []byte(j.payload), &sub, &push.Options{HTTPClient: s.client, Subscriber: s.subject, VAPIDPublicKey: s.public, VAPIDPrivateKey: s.private, TTL: 3600})
+			requestCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			resp, err := push.SendNotificationWithContext(requestCtx, []byte(j.payload), &sub, &push.Options{HTTPClient: s.client, Subscriber: s.subject, VAPIDPublicKey: s.public, VAPIDPrivateKey: s.private, TTL: 3600})
 			if err == nil {
 				resp.Body.Close()
 				remove = resp.StatusCode >= 200 && resp.StatusCode < 300
-				if resp.StatusCode == 404 || resp.StatusCode == 410 {
-					_, _ = s.db.ExecContext(ctx, s.query("DELETE FROM webpush_subscriptions WHERE endpoint=?"), j.endpoint)
+				expired = resp.StatusCode == 404 || resp.StatusCode == 410
+				if expired {
 					remove = true
 				}
 			}
+			cancel()
 		}
-		if remove || j.attempts >= 4 {
-			_, _ = s.db.ExecContext(ctx, s.query("DELETE FROM webpush_jobs WHERE id=?"), j.id)
-		} else {
-			_, _ = s.db.ExecContext(ctx, s.query("UPDATE webpush_jobs SET attempts=attempts+1,next_attempt=? WHERE id=?"), time.Now().Add(time.Duration(1<<j.attempts)*time.Minute).Unix(), j.id)
+		if err = s.finish(ctx, j, remove, expired); err != nil {
+			return
 		}
 	}
 }

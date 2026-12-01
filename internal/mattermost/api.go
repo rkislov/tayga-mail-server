@@ -483,3 +483,8 @@ func (s *API) roles(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 200, out)
 }
+
+func (s *API) StartCluster(ctx context.Context, dsn string) error {
+	return s.chat.StartCluster(ctx, dsn)
+}
+func (s *API) ClusterReady() bool { return s.chat.ClusterReady() }

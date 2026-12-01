@@ -30,10 +30,10 @@ type stsCacheEntry struct {
 }
 
 type stsResolver struct {
-	timeout  time.Duration
-	failOpen bool
-	log      *slog.Logger
-	client   *http.Client
+	timeout   time.Duration
+	failOpen  bool
+	log       *slog.Logger
+	client    *http.Client
 	lookupTXT func(name string) ([]string, error)
 
 	mu    sync.Mutex
@@ -54,8 +54,7 @@ func newSTSResolver(timeout time.Duration, failOpen bool, log *slog.Logger) *sts
 				return http.ErrUseLastResponse // RFC 8461: no redirects
 			},
 		},
-		lookupTXT: net.LookupTXT,
-		cache:     map[string]stsCacheEntry{},
+		cache: map[string]stsCacheEntry{},
 	}
 }
 
@@ -64,6 +63,11 @@ func (r *stsResolver) Policy(ctx context.Context, domain string) (*stsPolicy, er
 	if r == nil {
 		return nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if domain == "" {
 		return nil, nil
@@ -77,6 +81,9 @@ func (r *stsResolver) Policy(ctx context.Context, domain string) (*stsPolicy, er
 	r.mu.Unlock()
 
 	pol, err := r.fetch(ctx, domain)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	negTTL := 5 * time.Minute
 	until := time.Now().Add(negTTL)
 	if pol != nil && pol.MaxAge > 0 {
@@ -98,7 +105,7 @@ func (r *stsResolver) Policy(ctx context.Context, domain string) (*stsPolicy, er
 }
 
 func (r *stsResolver) fetch(ctx context.Context, domain string) (*stsPolicy, error) {
-	id, err := r.lookupPolicyID(domain)
+	id, err := r.lookupPolicyIDContext(ctx, domain)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +139,17 @@ func (r *stsResolver) fetch(ctx context.Context, domain string) (*stsPolicy, err
 }
 
 func (r *stsResolver) lookupPolicyID(domain string) (string, error) {
+	return r.lookupPolicyIDContext(context.Background(), domain)
+}
+func (r *stsResolver) lookupPolicyIDContext(ctx context.Context, domain string) (string, error) {
 	lookup := r.lookupTXT
 	if lookup == nil {
-		lookup = net.LookupTXT
+		lookup = func(name string) ([]string, error) { return net.DefaultResolver.LookupTXT(ctx, name) }
 	}
 	txts, err := lookup("_mta-sts." + domain)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err != nil {
 		if dnsErr, ok := err.(*net.DNSError); ok && dnsErr.IsNotFound {
 			return "", nil

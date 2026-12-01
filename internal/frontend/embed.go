@@ -5,6 +5,7 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"strings"
 )
 
 // Dist holds static assets under frontend/dist (including nested assets/).
@@ -19,4 +20,18 @@ func Handler() http.Handler {
 		return http.NotFoundHandler()
 	}
 	return http.FileServer(http.FS(sub))
+}
+
+// IsAssetPath permits only bundled files (and the application root), never
+// directory listings or arbitrary API/DAV/private paths.
+func IsAssetPath(path string) bool {
+	if path == "/" {
+		return true
+	}
+	name := strings.TrimPrefix(path, "/")
+	if !fs.ValidPath(name) {
+		return false
+	}
+	info, err := fs.Stat(Dist, "dist/"+name)
+	return err == nil && !info.IsDir()
 }

@@ -22,7 +22,9 @@ func (s *API) EnablePlugins(directory string, admins []string) error {
 	s.pluginDatabases = bindings
 	s.plugins = runtime
 	s.pluginDirectory = directory
-	s.policy.Defaults.PluginsEnabled = true
+	if !s.policy.Defaults.PluginsEnabled {
+		s.policy.Defaults.PluginsEnabled = true
+	}
 	s.pluginAdmins = append([]string{}, admins...)
 	return nil
 }
@@ -378,3 +380,6 @@ func (s *API) commands(w http.ResponseWriter, r *http.Request, u *storage.User, 
 	}
 	write(w, 200, result)
 }
+
+// SetPluginHostDefault is bootstrap-only, before concurrent API requests.
+func (s *API) SetPluginHostDefault(enabled bool) { s.policy.Defaults.PluginsEnabled = enabled }

@@ -37,6 +37,10 @@ func (s *Store) beginCalendarWrite(ctx context.Context) (*sql.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = s.boundBackgroundTx(ctx, tx); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
 	if s.dialect == DialectPostgres {
 		_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(6071222815910778194)`)
 	} else {

@@ -1,0 +1,47 @@
+# Instantiate as backend-a and backend-b with distinct node_id/endpoint/certificates.
+# The mail/file NFS export must have the same path on both backends.
+server:
+  hostname: mail.example.com
+storage:
+  driver: postgres
+  postgres:
+    dsn: "host=pg-vip.internal connect_timeout=5 dbname=tayga user=tayga sslmode=verify-full sslrootcert=/etc/tayga/pki/postgres-ca.crt"
+mailstore:
+  root: /srv/tayga/maildir
+cluster:
+  mail_sharding: true
+  role: backend
+  node_id: backend-a
+  listen: ":8443"
+  endpoint: https://backend-a.internal:8443
+  capacity: 1
+  timeout: 30s
+  heartbeat: 5s
+  base_port: 18080
+  volume_id: tayga-prod-01
+  # Enable only after implementing and testing the helper for your platform:
+  # fence_helper: /usr/local/libexec/tayga-fence
+  cert_file: /etc/tayga/pki/backend-a.crt
+  key_file: /etc/tayga/pki/backend-a.key
+  ca_file: /etc/tayga/pki/cluster-ca.crt
+  frontends: [frontend-a, frontend-b]
+  mail_peers: [backend-a, backend-b]
+mattermost:
+  enabled: true
+ha:
+  mode: none
+xmpp:
+  enabled: false
+http:
+  public_url: https://mail.example.com
+tls:
+  auto_generate: false
+  cert_file: /srv/tayga/config/mail.crt
+  key_file: /srv/tayga/config/mail.key
+  certs_dir: /srv/tayga/config/cert-store
+# Normal public listener configuration determines which protocols are enabled.
+# Workspace uses base_port..+8; mailbox workers use base_port+11..+18.
+# Reserve twenty consecutive loopback ports; never expose them.
+# Provision shared secrets.key before enabling sharding.
+# Backend certificates require serverAuth and clientAuth EKU.
+# The HTTP workspace uses base_port. Only the mTLS gateway is exposed remotely.

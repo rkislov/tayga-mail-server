@@ -17,16 +17,17 @@ import (
 )
 
 type dmarcReporter struct {
-	store     storage.Driver
-	queue     *OutboundQueue
-	sender    outboundSender
-	orgName   string
-	contact   string
-	hostname  string
-	interval  time.Duration
-	aggregate bool // rua buffering + periodic send
-	failure   bool // per-message ruf
-	log       *slog.Logger
+	store        storage.Driver
+	clusterStore storage.Driver
+	queue        *OutboundQueue
+	sender       outboundSender
+	orgName      string
+	contact      string
+	hostname     string
+	interval     time.Duration
+	aggregate    bool // rua buffering + periodic send
+	failure      bool // per-message ruf
+	log          *slog.Logger
 
 	mu  sync.Mutex
 	buf []*dmarcEvent
@@ -60,6 +61,12 @@ func (r *dmarcReporter) Record(ev *dmarcEvent) {
 	if r == nil || !r.aggregate || ev == nil || ev.Domain == "" {
 		return
 	}
+	if r.clusterStore != nil {
+		copy := *ev
+		copy.EnvelopeFrom = ""
+		recordClusterReport(r.clusterStore, "dmarc", strings.ToLower(ev.Domain), &copy, 1, r.log)
+		return
+	}
 	r.mu.Lock()
 	r.buf = append(r.buf, ev)
 	r.mu.Unlock()
@@ -69,6 +76,12 @@ func (r *dmarcReporter) Start(ctx context.Context) {
 	if r == nil || !r.aggregate {
 		if r != nil && r.failure && r.log != nil {
 			r.log.Info("dmarc ruf reporter enabled", "contact", r.contact)
+		}
+		return
+	}
+	if r.clusterStore != nil {
+		if r.queue != nil {
+			go runClusterReports(ctx, r.clusterStore, "dmarc", r.contact, r.buildClusterReport, r.log)
 		}
 		return
 	}
@@ -333,7 +346,7 @@ type spfAuthXML struct {
 	Result string `xml:"result"`
 }
 
-func buildAggregateXML(org, contact, hostname, domain string, begin, end int64, rows []*storage.DMARCAggRow) ([]byte, error) {
+func buildAggregateXML(org, contact, hostname, domain string, begin, end int64, rows []*storage.DMARCAggRow, reportID ...string) ([]byte, error) {
 	policy := "none"
 	if len(rows) > 0 && rows[0].Policy != "" {
 		policy = rows[0].Policy
@@ -348,6 +361,9 @@ func buildAggregateXML(org, contact, hostname, domain string, begin, end int64, 
 		PolicyPublished: policyPublishedXML{
 			Domain: domain, ADKIM: "r", ASPF: "r", P: policy, SP: policy, Pct: 100,
 		},
+	}
+	if len(reportID) > 0 {
+		fb.ReportMetadata.ReportID = reportID[0]
 	}
 	for _, row := range rows {
 		rec := recordXML{
@@ -384,12 +400,16 @@ func buildAggregateXML(org, contact, hostname, domain string, begin, end int64, 
 	return buf.Bytes(), nil
 }
 
-func buildReportMessage(from string, to []string, domain, day, filename string, gz []byte) ([]byte, error) {
+func buildReportMessage(from string, to []string, domain, day, filename string, gz []byte, reportID ...string) ([]byte, error) {
 	boundary := "tayga_dmarc_" + fmt.Sprintf("%d", time.Now().UnixNano())
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "From: %s\r\n", from)
 	fmt.Fprintf(&out, "To: %s\r\n", strings.Join(to, ", "))
-	fmt.Fprintf(&out, "Subject: Report Domain: %s Submitter: %s Report-ID: %s\r\n", domain, from, day)
+	id := day
+	if len(reportID) > 0 {
+		id = reportID[0]
+	}
+	fmt.Fprintf(&out, "Subject: Report Domain: %s Submitter: %s Report-ID: %s\r\n", domain, from, id)
 	fmt.Fprintf(&out, "MIME-Version: 1.0\r\n")
 	fmt.Fprintf(&out, "Content-Type: multipart/report; report-type=feedback-report; boundary=\"%s\"\r\n", boundary)
 	fmt.Fprintf(&out, "\r\n")

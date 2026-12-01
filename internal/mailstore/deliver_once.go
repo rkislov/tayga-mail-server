@@ -13,6 +13,9 @@ import (
 // stale workers cannot rewrite a message after it becomes visible to clients.
 // On a rollback/crash the same path is reused rather than creating another file.
 func (s *Store) DeliverOnce(email, folder, id string, data []byte) (string, int64, error) {
+	if r, done, err := s.route(Operation{Kind: "deliver-once", Email: email, Folder: folder, ID: id, Data: data}); done || err != nil {
+		return r.Path, r.Size, err
+	}
 	if len(id) != 36 || strings.ContainsAny(id, "/\\\x00") {
 		return "", 0, fmt.Errorf("invalid delivery ID")
 	}

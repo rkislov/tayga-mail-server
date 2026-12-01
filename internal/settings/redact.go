@@ -130,5 +130,6 @@ func preserveBootstrap(bootstrap, cfg *config.Config) {
 		return
 	}
 	cfg.Storage = bootstrap.Storage
+	cfg.Cluster = bootstrap.Cluster
 	cfg.Mailstore.Root = bootstrap.Mailstore.Root
 }

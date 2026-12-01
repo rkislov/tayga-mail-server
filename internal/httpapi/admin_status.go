@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"github.com/tayga/tms/internal/topology"
 	"io"
 	"net/http"
 	"runtime"
@@ -32,6 +34,17 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	var deployment any
+	if s.isGlobalAdminUser(admin) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		snap, err := s.deployment.Snapshot(ctx)
+		cancel()
+		if err != nil {
+			snap = topology.Snapshot{Mode: s.deployment.Mode(), Available: false, Nodes: []topology.Node{}}
+		}
+		deployment = snap
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	var tls any
 	if s.tls != nil {
 		tls = s.tls.Status()
@@ -39,6 +52,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	writeJSON(w, http.StatusOK, map[string]any{
+		"deployment": deployment,
 		"hostname":   s.cfg.Server.Hostname,
 		"version":    version.Version,
 		"commit":     version.Commit,
@@ -104,6 +118,10 @@ func (s *Server) handleAdminBackupRestore(w http.ResponseWriter, r *http.Request
 	}
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if s.cfg.Cluster.Role != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Cluster restore requires all nodes stopped; use the offline restore procedure."})
 		return
 	}
 	if err := r.ParseMultipartForm(512 << 20); err != nil {

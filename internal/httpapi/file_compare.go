@@ -16,6 +16,7 @@ import (
 )
 
 type fileCompareSession struct {
+	Actor                                                                              string
 	Owner, Path, Left, Right, LeftETag, RightETag, Provider, OfficeURL, Language, Mode string
 	SecretHash                                                                         [32]byte
 	Expires                                                                            time.Time
@@ -113,6 +114,10 @@ func (s *Server) handleFileComparison(w http.ResponseWriter, r *http.Request, ow
 		return
 	}
 	s.fileMu.Lock()
+	if !s.requireFileManagement(w, r, owner) {
+		s.fileMu.Unlock()
+		return
+	}
 	left, leftTag, err := s.compareFile(owner, path, req.Left)
 	if err != nil {
 		s.fileMu.Unlock()
@@ -143,6 +148,11 @@ func (s *Server) handleFileComparison(w http.ResponseWriter, r *http.Request, ow
 			return
 		}
 		changes, added, removed, modified := structuredDocumentDiff(a, b)
+		s.fileMu.Lock()
+		defer s.fileMu.Unlock()
+		if !s.requireFileManagement(w, r, owner) {
+			return
+		}
 		writeJSON(w, 200, map[string]any{"mode": "structured", "details": a.details, "scope": a.scope, "path": path, "left": req.Left, "right": req.Right, "left_etag": leftTag, "right_etag": rightTag, "added": added, "removed": removed, "modified": modified, "changes": changes})
 		return
 	}
@@ -163,6 +173,11 @@ func (s *Server) handleFileComparison(w http.ResponseWriter, r *http.Request, ow
 			return
 		}
 		lines, added, removed := documentLineDiff(a, b)
+		s.fileMu.Lock()
+		defer s.fileMu.Unlock()
+		if !s.requireFileManagement(w, r, owner) {
+			return
+		}
 		writeJSON(w, 200, map[string]any{"mode": "text", "path": path, "left": req.Left, "right": req.Right, "left_etag": leftTag, "right_etag": rightTag, "added": added, "removed": removed, "lines": lines, "scope": "document-text"})
 		return
 	}
@@ -199,7 +214,8 @@ func (s *Server) handleFileComparison(w http.ResponseWriter, r *http.Request, ow
 	if s.fileComparisons == nil {
 		s.fileComparisons = map[string]fileCompareSession{}
 	}
-	s.fileComparisons[token] = fileCompareSession{Mode: req.Mode, Owner: owner, Path: path, Left: req.Left, Right: req.Right, LeftETag: leftTag, RightETag: rightTag, Provider: cfg.OfficeProvider, OfficeURL: strings.TrimRight(cfg.OfficeURL, "/"), Language: req.Language, SecretHash: sha256.Sum256([]byte(cfg.OfficeJWTSecret)), Expires: time.Now().Add(30 * time.Minute)}
+	au, _ := s.userFromBearer(r)
+	s.fileComparisons[token] = fileCompareSession{Actor: au.ID, Mode: req.Mode, Owner: owner, Path: path, Left: req.Left, Right: req.Right, LeftETag: leftTag, RightETag: rightTag, Provider: cfg.OfficeProvider, OfficeURL: strings.TrimRight(cfg.OfficeURL, "/"), Language: req.Language, SecretHash: sha256.Sum256([]byte(cfg.OfficeJWTSecret)), Expires: time.Now().Add(30 * time.Minute)}
 	if req.Mode == "motion" {
 		endpoint := "/office/compare/"
 		query := "?access_token=" + token
@@ -242,8 +258,7 @@ func (s *Server) handleOfficeComparison(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid comparison mode", 403)
 		return
 	}
-	user, err := s.store.GetUserByID(r.Context(), sess.Owner)
-	if err != nil || user == nil || !user.Enabled {
+	if !s.fileCanManage(r.Context(), sess.Owner, sess.Actor) {
 		s.fileMu.Unlock()
 		http.Error(w, "unauthorized", 401)
 		return
@@ -316,7 +331,7 @@ func (s *Server) handleOfficeComparison(w http.ResponseWriter, r *http.Request) 
 	endpoint := s.publicBase() + "/office/compare/content?access_token=" + token
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(sess.Path)), ".")
 	generation := sha256.Sum256([]byte("tayga-compare\x00" + token))
-	config := map[string]any{"documentType": "word", "width": "100%", "height": "100%", "document": map[string]any{"fileType": ext, "title": filepath.Base(sess.Path), "key": hex.EncodeToString(generation[:]), "url": endpoint + "&side=left", "permissions": map[string]bool{"edit": false, "review": false, "comment": false, "download": false, "print": false, "copy": false}}, "editorConfig": map[string]any{"mode": "view", "lang": sess.Language, "user": map[string]string{"id": sess.Owner, "name": user.DisplayName}}}
+	config := map[string]any{"documentType": "word", "width": "100%", "height": "100%", "document": map[string]any{"fileType": ext, "title": filepath.Base(sess.Path), "key": hex.EncodeToString(generation[:]), "url": endpoint + "&side=left", "permissions": map[string]bool{"edit": false, "review": false, "comment": false, "download": false, "print": false, "copy": false}}, "editorConfig": map[string]any{"mode": "view", "lang": sess.Language, "user": map[string]string{"id": sess.Actor, "name": s.fileOwnerLabel(r.Context(), sess.Actor)}}}
 	revised := map[string]any{"c": "compare", "fileType": ext, "url": endpoint + "&side=right"}
 	signed, err := signDocumentConfig(config, cfg.OfficeJWTSecret)
 	if err != nil {

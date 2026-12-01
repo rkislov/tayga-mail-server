@@ -12,6 +12,9 @@ import (
 // SubmitAuthenticated reuses SMTP submission policy, quotas, scanning, routing,
 // DKIM and the outbound queue for an already-authenticated protocol caller.
 func (s *Server) SubmitAuthenticated(ctx context.Context, u *storage.User, recipients []string, raw []byte) error {
+	if s.submissionRouter != nil {
+		return s.submissionRouter(ctx, u, recipients, raw)
+	}
 	if s.submission == nil || u == nil || !u.Enabled {
 		return fmt.Errorf("submission unavailable")
 	}

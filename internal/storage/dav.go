@@ -327,6 +327,19 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 		return nil, err
 	}
 	defer tx.Rollback()
+	if lease, importing := ctx.Value(davImportKey{}).(davImport); importing {
+		skip, e := s.prepareDAVImportTx(ctx, tx, lease, o.CalendarID, o.UID, o.HrefName)
+		if e != nil {
+			return nil, e
+		}
+		if skip {
+			if e = tx.Commit(); e != nil {
+				return nil, e
+			}
+			return nil, errDAVImportSkipped
+		}
+		o.CreateOnly = true
+	}
 	if len(files)+len(removed) > 0 {
 		var owner string
 		if err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id FROM calendars WHERE id=?`), o.CalendarID).Scan(&owner); err != nil {

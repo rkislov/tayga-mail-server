@@ -1724,6 +1724,8 @@ function clearSession() {
   setNavOpen(false);
   stopMonitorLive();
   stopNotifyLive();
+  notifyState.cursor = null;
+  notifyState.seen.clear();
   $("compose-backdrop")?.classList.add("hidden");
   $("cal-backdrop")?.classList.add("hidden");
   $("contact-backdrop")?.classList.add("hidden");
@@ -1758,6 +1760,7 @@ async function refreshAccessToken() {
       if (!res.ok || !data?.access_token || state.tokens !== sessionTokens) return false;
       state.tokens = data;
       localStorage.setItem("tayga.tokens", JSON.stringify(data));
+      if (notifyState.es) startNotifyLive();
       return true;
     })().finally(() => {
       if (tokenRefreshPromise === pending) {
@@ -2083,6 +2086,25 @@ function stopMonitorLive() {
   }
 }
 
+function renderDeployment(deployment) {
+  const root=$("monitor-deployment");if(!root)return;
+  root.hidden=!deployment;if(!deployment){root.innerHTML="";return;}
+  const text=(ru,en)=>mailImageText(ru,en);
+  const states={running:text("Работает","Running"),ready:text("Готов","Ready"),active:text("Активна","Active"),listening:text("Порт открыт","Listening"),enabled:text("Включена","Enabled"),reachable:text("Доступна","Reachable"),standby:text("Резерв","Standby"),starting:text("Запускается","Starting"),draining:text("Выводится","Draining"),fenced:text("Изолирован","Fenced"),unreachable:text("Нет связи","Unreachable"),unknown:text("Нет свежих данных","Unknown"),stopped:text("Остановлен","Stopped"),disabled:text("Отключена","Disabled"),error:text("Ошибка проверки","Check failed")};
+  const names={smtp:"SMTP",submission:"Submission",smtps:"SMTPS",imap:"IMAP",imaps:"IMAPS",pop3:"POP3",pop3s:"POP3S",managesieve:"ManageSieve",http:"HTTP",https:"HTTPS",cluster_transport:text("Межузловой транспорт","Cluster transport"),database:text("База данных","Database"),mattermost:"Mattermost",files:text("Файловая служба","Files"),workspace:"Workspace"};
+  const mode=deployment.mode==="cluster"?text("Кластер","Cluster"):"Standalone";
+  let content=`<h4>${text("Серверы и службы","Servers and services")}</h4><p><strong>${mode}</strong>`;
+  if(!deployment.available){root.innerHTML=content+` · ${text("Топология временно недоступна","Topology temporarily unavailable")}</p>`;return;}
+  content+=` · ${text("Всего серверов","Total servers")}: ${Number(deployment.total)||0} · ${text("На связи","Alive")}: ${Number(deployment.up)||0}</p>`;
+  content+=`<p class="meta">${text("«Порт открыт» — проверка TCP; «Включена» — настройка службы. Просроченный отчёт не подтверждает работу служб.","Listening is a TCP check; Enabled describes configuration. An expired report does not prove service health.")}</p>`;
+  for(const node of deployment.nodes||[]){
+    content+=`<section class="card"><h4>${escapeHtml(node.id)} <span class="meta">${escapeHtml(node.role)}</span></h4><p>${escapeHtml(node.hostname||"—")} · <strong>${escapeHtml(states[node.state]||node.state)}</strong></p><p class="meta">${text("Последний отчёт","Last report")}: ${escapeHtml(node.observed_at&&!String(node.observed_at).startsWith("0001")?new Date(node.observed_at).toLocaleString():"—")}</p><dl class="monitor-grid">`;
+    for(const service of node.services||[])content+=`<div><dt>${escapeHtml(names[service.name]||service.name)}</dt><dd>${escapeHtml(states[service.state]||service.state)}</dd></div>`;
+    content+="</dl></section>";
+  }
+  root.innerHTML=content;
+}
+
 async function refreshMonitor() {
   try {
     const request=++monitorRequest;
@@ -2109,6 +2131,7 @@ async function refreshMonitor() {
       `<div><span class="meta">${escapeHtml(k)}</span><br/><strong>${escapeHtml(String(v))}</strong></div>`
     ).join("");
     monitorLastHistory=history;
+    renderDeployment(d.deployment);
     renderMonitorHistory(history);
     setMsg($("monitor-msg"), "", "");
   } catch (err) {
@@ -3566,6 +3589,7 @@ function enterAccount(tokens, email) {
   if (typeof mmChat !== "undefined") mmChat.stop();
   if (typeof omemoCancelOperations === 'function') omemoCancelOperations();
   mmProfileSessions.reset();
+  if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
   state.tokens = tokens;
   state.email = email || state.email;
   localStorage.setItem("tayga.tokens", JSON.stringify(tokens));
@@ -3580,7 +3604,7 @@ function enterAccount(tokens, email) {
   startNotifyLive();
 }
 
-const notifyState = { es: null, seen: new Set() };
+const notifyState = { es: null, seen: new Set(), cursor: null };
 
 function stopNotifyLive() {
   try { notifyState.es?.close(); } catch (_) {}
@@ -3648,11 +3672,16 @@ function startNotifyLive() {
   stopNotifyLive();
   const tok = state.tokens?.access_token;
   if (!tok || typeof EventSource === "undefined") return;
-  const es = new EventSource("/api/v1/notifications/stream?access_token=" + encodeURIComponent(tok));
+  let streamURL = "/api/v1/notifications/stream?access_token=" + encodeURIComponent(tok);
+  if (notifyState.cursor != null) streamURL += "&last_event_id=" + encodeURIComponent(notifyState.cursor);
+  const es = new EventSource(streamURL);
   notifyState.es = es;
+  es.addEventListener("ready", e => { if (notifyState.es === es && e.lastEventId) notifyState.cursor = e.lastEventId; });
   es.addEventListener("notify", (e) => {
+    if (notifyState.es !== es) return;
     try {
       const event = JSON.parse(e.data);
+      if (e.lastEventId) notifyState.cursor = e.lastEventId;
       if (notifyState.seen.has(event.id)) return;
       notifyState.seen.add(event.id);
       if (notifyState.seen.size > 200) notifyState.seen.delete(notifyState.seen.values().next().value);
@@ -3661,8 +3690,29 @@ function startNotifyLive() {
       if (event.kind === 'task' && !$('app-tasks')?.classList.contains('hidden')) refreshTasks();
     } catch (_) {}
   });
-  es.onerror = () => {
-    // EventSource reconnects automatically; leave open
+  es.addEventListener("reset", () => {
+    if (notifyState.es !== es) return;
+    // Resync the visible view when retained history cannot cover the cursor.
+    if (!$('app-mail')?.classList.contains('hidden')) refreshMail();
+    if (!$('app-calendar')?.classList.contains('hidden')) refreshCalendar();
+    if (!$('app-files')?.classList.contains('hidden')) refreshFiles();
+    if (!$('app-tasks')?.classList.contains('hidden')) refreshTasks();
+  });
+  let checkingAuth = false;
+  es.onerror = async () => {
+    if (notifyState.es !== es || checkingAuth) return;
+    checkingAuth = true;
+    try {
+      // A revoked/expired token terminates the authenticated stream. Probe
+      // without api() so a stale account request cannot log out a new account.
+      const response = await fetch('/api/v1/notifications?limit=1', {headers:{Authorization:'Bearer '+tok}});
+      if (notifyState.es !== es || state.tokens?.access_token !== tok) return;
+      if (response.status === 401) {
+        if (!await refreshAccessToken() && notifyState.es === es) forceLogin(t('session_expired'));
+      } else if (response.ok && es.readyState === EventSource.CLOSED) startNotifyLive();
+    } catch (_) {
+      // Keep native EventSource reconnection during transient network failure.
+    } finally { checkingAuth = false; }
   };
 }
 

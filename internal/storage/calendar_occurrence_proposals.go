@@ -158,6 +158,7 @@ func (s *Store) ListCalendarOccurrenceProposals(ctx context.Context, userID stri
 }
 
 func (s *Store) DecideCalendarOccurrenceProposal(ctx context.Context, userID, inviteID, objectID, rid, revision, etag string, accept bool) (*CalendarOccurrenceProposal, error) {
+	ctx = withCalendarActor(ctx, userID)
 	if rid == "" || revision == "" || etag == "" {
 		return nil, ErrCalendarConflict
 	}
@@ -178,7 +179,10 @@ func (s *Store) DecideCalendarOccurrenceProposal(ctx context.Context, userID, in
 		return nil, err
 	}
 	if inv.OrganizerUserID != userID {
-		return nil, ErrUnauthorized
+		if err := s.calendarOrganizerDelegateTx(ctx, tx, userID, inv.OrganizerUserID, objectID); err != nil {
+			return nil, err
+		}
+		userID = inv.OrganizerUserID
 	}
 	if p.Revision != revision || p.ObjectID != objectID || objectID == inv.CalendarObjectID {
 		return nil, ErrCalendarConflict

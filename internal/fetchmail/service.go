@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/mailstore"
@@ -69,20 +70,21 @@ type Settings struct {
 	Enabled      bool   `json:"enabled"`
 }
 type Service struct {
-	store      *storage.Store
-	db         *sql.DB
-	ms         *mailstore.Store
-	log        *slog.Logger
-	key        []byte
-	postgres   bool
-	maxSize    int64
-	localHosts []string
-	Notifier   sieve.MailNotifier
-	Writers    ha.WriterGate
-	deliveryMu sync.Mutex
-	testSlots  chan struct{}
-	dial       func(context.Context, string, int) (net.Conn, error)
-	tlsConfig  func(*Source) *tls.Config
+	store        *storage.Store
+	db           *sql.DB
+	ms           *mailstore.Store
+	log          *slog.Logger
+	key          []byte
+	postgres     bool
+	maxSize      int64
+	localHosts   []string
+	Notifier     sieve.MailNotifier
+	Writers      ha.WriterGate
+	clusterOwner *cluster.Node
+	deliveryMu   sync.Mutex
+	testSlots    chan struct{}
+	dial         func(context.Context, string, int) (net.Conn, error)
+	tlsConfig    func(*Source) *tls.Config
 }
 
 func New(cfg *config.Config, log *slog.Logger, driver storage.Driver, ms *mailstore.Store) (*Service, error) {
@@ -239,14 +241,17 @@ func (s *Service) Save(ctx context.Context, user, id string, in Settings) (*Sour
 	if err := validate(&in); err != nil {
 		return nil, err
 	}
+	now, err := s.now(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var old *Source
-	var err error
 	if id != "" {
 		old, err = s.Get(ctx, user, id)
 		if err != nil {
 			return nil, err
 		}
-		if old.LeaseUntil > time.Now().Unix() {
+		if old.LeaseUntil > now {
 			return nil, ErrBusy
 		}
 	} else {
@@ -268,7 +273,6 @@ func (s *Service) Save(ctx context.Context, user, id string, in Settings) (*Sour
 	if in.Enabled {
 		enabled = 1
 	}
-	now := time.Now().Unix()
 	if old == nil {
 		result, e := s.db.ExecContext(ctx, s.query(`INSERT INTO mail_sources (`+columns+`) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,'pending','',0,0,'',? WHERE (SELECT COUNT(*) FROM mail_sources WHERE user_id=?)<5`), id, user, in.Name, in.Protocol, in.Host, in.Port, in.Security, in.Username, secret, in.SourceFolder, in.TargetFolder, in.Interval, enabled, now, user)
 		if e != nil {
@@ -294,7 +298,11 @@ func (s *Service) Delete(ctx context.Context, user, id string) error {
 	if _, err := s.Get(ctx, user, id); err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, s.query(`DELETE FROM mail_sources WHERE id=? AND user_id=? AND lease_until<=?`), id, user, time.Now().Unix())
+	now, err := s.now(ctx)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, s.query(`DELETE FROM mail_sources WHERE id=? AND user_id=? AND lease_until<=?`), id, user, now)
 	if err != nil {
 		return err
 	}
@@ -312,7 +320,11 @@ func (s *Service) RunNow(ctx context.Context, user, id string) error {
 	if !a.Enabled {
 		return errors.New("enable the account before collecting")
 	}
-	result, err := s.db.ExecContext(ctx, s.query(`UPDATE mail_sources SET next_run=0 WHERE id=? AND user_id=? AND lease_until<=?`), id, user, time.Now().Unix())
+	now, err := s.now(ctx)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, s.query(`UPDATE mail_sources SET next_run=0 WHERE id=? AND user_id=? AND lease_until<=?`), id, user, now)
 	if err != nil {
 		return err
 	}

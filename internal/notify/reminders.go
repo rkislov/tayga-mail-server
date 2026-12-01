@@ -2,15 +2,19 @@ package notify
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/storage"
 )
 
 // ReminderLoop scans calendars for events starting soon and notifies online users and registered background recipients.
 type ReminderLoop struct {
+	Writers         ha.WriterGate
 	AdditionalUsers func(context.Context) ([]string, error)
 	Hub             *Hub
 	Store           storage.Driver
@@ -62,6 +66,9 @@ func (r *ReminderLoop) tick(ctx context.Context) {
 	now := time.Now().UTC()
 	until := now.Add(r.Lead)
 	for _, userID := range ids {
+		if r.Writers != nil && r.Writers.AllowWrite(ctx, userID) != nil {
+			continue
+		}
 		cals, err := r.Store.ListCalendars(ctx, userID)
 		if err != nil {
 			continue
@@ -79,14 +86,13 @@ func (r *ReminderLoop) tick(ctx context.Context) {
 				if start.Before(now) || start.After(until) {
 					continue
 				}
-				key := userID + "|" + o.ID
+				key := userID + "|" + o.ID + "|" + start.Format(time.RFC3339Nano)
 				r.mu.Lock()
 				prev, ok := r.fired[key]
 				if ok && now.Sub(prev) < r.Lead+time.Minute {
 					r.mu.Unlock()
 					continue
 				}
-				r.fired[key] = now
 				r.mu.Unlock()
 
 				title := o.UID
@@ -98,7 +104,16 @@ func (r *ReminderLoop) tick(ctx context.Context) {
 					title = sum
 				}
 				when := start.Local().Format("15:04")
-				r.Hub.PublishCalendar(userID, title, when)
+				id := fmt.Sprintf("reminder:%x", sha256.Sum256([]byte(key)))
+				if r.Writers != nil && r.Writers.AllowWrite(ctx, userID) != nil {
+					continue
+				}
+				if err := r.Hub.Publish(userID, Event{ID: id, Kind: KindCalendar, Title: title, Body: when, Href: "calendar"}); err != nil {
+					continue
+				}
+				r.mu.Lock()
+				r.fired[key] = now
+				r.mu.Unlock()
 			}
 		}
 	}

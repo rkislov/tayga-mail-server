@@ -3,6 +3,7 @@ package imapserver
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap/backend"
@@ -17,10 +18,12 @@ type ClusterPublisher interface {
 // Hub broadcasts mailbox status changes to IDLE/NOOP clients (go-imap BackendUpdater).
 // Each Updates() call creates a fan-out subscription (one per IMAP listener).
 type Hub struct {
-	store   storage.Driver
-	mu      sync.Mutex
-	subs    []chan backend.Update
-	cluster ClusterPublisher
+	store                 storage.Driver
+	mu                    sync.Mutex
+	subs                  []chan backend.Update
+	cluster               ClusterPublisher
+	busRequired, busReady bool
+	connections           map[*updateConnection]struct{}
 }
 
 func NewHub(store storage.Driver) *Hub {
@@ -72,6 +75,7 @@ func (h *Hub) notifyLocal(email, mailbox string) {
 	}
 	status, err := h.mailboxStatus(email, mailbox)
 	if err != nil || status == nil {
+		h.resync()
 		return
 	}
 	h.publish(&backend.MailboxUpdate{
@@ -82,24 +86,27 @@ func (h *Hub) notifyLocal(email, mailbox string) {
 
 func (h *Hub) publish(upd *backend.MailboxUpdate) {
 	h.mu.Lock()
-	subs := append([]chan backend.Update(nil), h.subs...)
-	h.mu.Unlock()
-	for _, ch := range subs {
-		// Each listener closes Done after broadcasting. Never share that channel
-		// between the plain IMAP and IMAPS servers.
-		copy := &backend.MailboxUpdate{
-			Update:        backend.NewUpdate(upd.Username(), upd.Mailbox()),
-			MailboxStatus: upd.MailboxStatus,
-		}
+	var reset []*updateConnection
+	for _, ch := range h.subs {
+		copy := &backend.MailboxUpdate{Update: backend.NewUpdate(upd.Username(), upd.Mailbox()), MailboxStatus: upd.MailboxStatus}
 		select {
 		case ch <- copy:
 		default:
+			// Silent drops leave IDLE clients with stale counts indefinitely. Reset
+			// transports so they SELECT authoritative SQL state after reconnecting.
+			reset = h.detachConnectionsLocked()
+		}
+		if reset != nil {
+			break
 		}
 	}
+	h.mu.Unlock()
+	closeUpdateConnections(reset)
 }
 
 func (h *Hub) mailboxStatus(email, mailbox string) (*imap.MailboxStatus, error) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	u, err := h.store.GetUserByEmail(ctx, email)
 	if err != nil {
 		return nil, err

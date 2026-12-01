@@ -64,6 +64,7 @@ type Config struct {
 	Files       FilesConfig       `yaml:"files"`
 	Seed        SeedConfig        `yaml:"seed"`
 	HA          HAConfig          `yaml:"ha"`
+	Cluster     ClusterConfig     `yaml:"cluster"`
 	Scan        ScanConfig        `yaml:"scan"`
 	Spam        SpamConfig        `yaml:"spam"`
 	SIEM        SIEMConfig        `yaml:"siem"`
@@ -754,6 +755,9 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if err := c.Cluster.Validate(c); err != nil {
+		return err
+	}
 	if c.SMTP.DLP.Enabled {
 		host, port, err := net.SplitHostPort(c.SMTP.DLP.Host)
 		p, pe := strconv.Atoi(port)

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// SenderAddresses lists the account's primary address and current aliases.
+// SenderAddresses lists the account's primary address, aliases and send-as grants.
 // No grants are cached: deleting an alias revokes it on the next submission.
 func (s *Store) SenderAddresses(ctx context.Context, userID string) ([]string, error) {
 	user, err := s.GetUserByID(ctx, userID)
@@ -39,6 +39,22 @@ func (s *Store) SenderAddresses(ctx context.Context, userID string) ([]string, e
 					addresses[address] = true
 				}
 			}
+		}
+	}
+	delegations, err := s.ListDelegationsFor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for _, grant := range delegations {
+		if !grant.CanSendAs {
+			continue
+		}
+		owner, err := s.GetUserByID(ctx, grant.OwnerID)
+		if err != nil {
+			return nil, err
+		}
+		if owner.Enabled && owner.TenantID == user.TenantID && owner.AuthSource != "resource" {
+			addresses[owner.Email] = true
 		}
 	}
 	out := []string{user.Email}
@@ -79,5 +95,5 @@ func (s *Store) CanSendFrom(ctx context.Context, userID, email string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	return grant.CanSendAs, nil
+	return target.Enabled && grant.CanSendAs, nil
 }

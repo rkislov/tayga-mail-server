@@ -34,6 +34,11 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	return setupStore(t, st)
+}
+func setupStore(t *testing.T, st storage.Driver) *fixture {
+	t.Helper()
+	ctx := context.Background()
 	cfg := config.Default()
 	layer := auth.NewLayer(st, config.LDAPConfig{}, cfg.MFA, config.OIDCConfig{})
 	// Fast test-only password hashing; production keeps Layer's default hasher.

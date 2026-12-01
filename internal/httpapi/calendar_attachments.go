@@ -16,6 +16,9 @@ import (
 const maxCalAttachmentBytes = 32 << 20 // 32 MiB
 
 func (s *Server) calendarAttachRoot() (string, error) {
+	if err := s.checkSharedStorage(); err != nil {
+		return "", err
+	}
 	if s.ms == nil {
 		return "", errString("mailstore unavailable")
 	}

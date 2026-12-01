@@ -19,6 +19,7 @@ type directSender struct {
 	tlsrpt   *tlsReporter
 	log      *slog.Logger
 	trace    *deliveryTrace
+	ctx      context.Context
 }
 
 func newDirectSender(timeout time.Duration, hostname string, sts *stsResolver, dane *daneResolver, tlsrpt *tlsReporter, log *slog.Logger) *directSender {
@@ -35,8 +36,12 @@ func (d *directSender) Send(from string, to []string, data []byte) error {
 	return d.SendTrace(from, to, data, &deliveryTrace{log: d.log})
 }
 func (d *directSender) SendTrace(from string, to []string, data []byte, trace *deliveryTrace) error {
+	return d.SendTraceContext(context.Background(), from, to, data, trace)
+}
+func (d *directSender) SendTraceContext(ctx context.Context, from string, to []string, data []byte, trace *deliveryTrace) error {
 	clone := *d
 	clone.trace = trace
+	clone.ctx = ctx
 	d = &clone
 	byDomain := map[string][]string{}
 	for _, rcpt := range to {
@@ -56,14 +61,14 @@ func (d *directSender) SendTrace(from string, to []string, data []byte, trace *d
 
 func (d *directSender) sendDomain(from, domain string, rcpts []string, data []byte) error {
 	d.trace.command("dns", "MX "+domain)
-	hosts, err := mxHosts(domain)
+	hosts, err := mxHostsContext(d.sendContext(), domain)
 	if err != nil {
 		return err
 	}
 	d.trace.record("route", strings.Join(hosts, ", "))
 	var pol *stsPolicy
 	if d.sts != nil {
-		pol, err = d.sts.Policy(context.Background(), domain)
+		pol, err = d.sts.Policy(d.sendContext(), domain)
 		if err != nil {
 			return fmt.Errorf("mta-sts: %w", err)
 		}
@@ -101,7 +106,7 @@ func (d *directSender) sendDomain(from, domain string, rcpts []string, data []by
 func (d *directSender) sendHost(addr, serverName, policyDomain, from string, rcpts []string, data []byte, stsEnforce bool) error {
 	daneReq := false
 	if d.dane != nil {
-		if _, req, err := d.dane.tlsConfigFor(serverName); err == nil {
+		if _, req, err := d.dane.tlsConfigForContext(d.sendContext(), serverName); err == nil {
 			daneReq = req
 		}
 	}
@@ -134,7 +139,7 @@ func (d *directSender) dialAndSend(addr, serverName, policyDomain, from string, 
 	}
 	trace.command("connect", "TCP "+addr)
 	defer func() { result = trace.failure(result) }()
-	conn, err := net.DialTimeout("tcp", addr, d.timeout)
+	conn, err := (&net.Dialer{Timeout: d.timeout}).DialContext(d.sendContext(), "tcp", addr)
 	if err != nil {
 		d.recordTLS(&tlsEvent{
 			PolicyDomain: policyDomain, MXHost: serverName,
@@ -147,7 +152,7 @@ func (d *directSender) dialAndSend(addr, serverName, policyDomain, from string, 
 		trace.peer = serverName + "[" + conn.RemoteAddr().String() + "]"
 	}
 	trace.record("connected", "TCP connected")
-	_ = conn.SetDeadline(time.Now().Add(d.timeout))
+	defer bindSMTPContext(d.sendContext(), conn, d.timeout)()
 	c, err := newTracedClient(conn, serverName, trace)
 	if err != nil {
 		return err
@@ -164,7 +169,7 @@ func (d *directSender) dialAndSend(addr, serverName, policyDomain, from string, 
 			daneReq := false
 			if d.dane != nil {
 				var derr error
-				tlsCfg, daneReq, derr = d.dane.tlsConfigFor(serverName)
+				tlsCfg, daneReq, derr = d.dane.tlsConfigForContext(d.sendContext(), serverName)
 				if derr != nil {
 					d.recordTLS(&tlsEvent{
 						PolicyDomain: policyDomain, MXHost: serverName,
@@ -240,8 +245,18 @@ func (d *directSender) recordTLS(ev *tlsEvent) {
 	d.tlsrpt.Record(ev)
 }
 
-func mxHosts(domain string) ([]string, error) {
-	mxs, err := net.LookupMX(domain)
+func (d *directSender) sendContext() context.Context {
+	if d.ctx != nil {
+		return d.ctx
+	}
+	return context.Background()
+}
+func mxHosts(domain string) ([]string, error) { return mxHostsContext(context.Background(), domain) }
+func mxHostsContext(ctx context.Context, domain string) ([]string, error) {
+	mxs, err := net.DefaultResolver.LookupMX(ctx, domain)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		// Fall back to A/AAAA of the domain itself (implicit MX).
 		return []string{domain}, nil

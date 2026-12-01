@@ -47,13 +47,11 @@ type OutboundQueue struct {
 	store        storage.Driver
 	sender       outboundSender
 	dkim         *dkimSigner
-	sieve        *sieve.Engine
 	hostname     string
 	cfg          QueueConfig
 	log          *slog.Logger
 	ha           ha.Gate
 	fenceWriters bool
-	writers      ha.WriterGate
 	siem         *siem.Exporter
 }
 
@@ -66,14 +64,6 @@ func (q *OutboundQueue) SetHA(gate ha.Gate, fenceWriters bool) {
 	q.fenceWriters = fenceWriters
 }
 
-// SetWriters gates DSN local delivery under sticky/cluster writer policy.
-func (q *OutboundQueue) SetWriters(w ha.WriterGate) {
-	if q == nil {
-		return
-	}
-	q.writers = w
-}
-
 // SetSIEM attaches CEF syslog export for queue mail-log events.
 func (q *OutboundQueue) SetSIEM(e *siem.Exporter) {
 	if q != nil {
@@ -81,12 +71,12 @@ func (q *OutboundQueue) SetSIEM(e *siem.Exporter) {
 	}
 }
 
-func newOutboundQueue(store storage.Driver, sender outboundSender, dkim *dkimSigner, eng *sieve.Engine, hostname string, cfg QueueConfig, log *slog.Logger) *OutboundQueue {
+func newOutboundQueue(store storage.Driver, sender outboundSender, dkim *dkimSigner, _ *sieve.Engine, hostname string, cfg QueueConfig, log *slog.Logger) *OutboundQueue {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &OutboundQueue{
-		store: store, sender: sender, dkim: dkim, sieve: eng,
+		store: store, sender: sender, dkim: dkim,
 		hostname: hostname, cfg: defaultQueueConfig(cfg), log: log,
 	}
 }
@@ -143,17 +133,51 @@ func (q *OutboundQueue) drain(ctx context.Context, worker int) {
 	if q.fenceWriters && q.ha != nil && !q.ha.IsLeader() {
 		return
 	}
-	items, err := q.store.ClaimOutboundDue(ctx, q.cfg.BatchSize)
-	if err != nil {
-		q.log.Warn("outbound claim failed", "worker", worker, "err", err)
-		return
+	for i := 0; i < q.cfg.BatchSize && ctx.Err() == nil; i++ {
+		// Claim just before sending; queued batch members must not expire in memory.
+		items, err := q.store.ClaimOutboundDue(ctx, 1)
+		if err != nil {
+			q.log.Warn("outbound claim failed", "worker", worker, "err", err)
+			return
+		}
+		if len(items) == 0 {
+			return
+		}
+		q.process(ctx, items[0])
 	}
-	for _, it := range items {
-		q.process(ctx, it)
-	}
+
 }
 
 func (q *OutboundQueue) process(ctx context.Context, it *storage.OutboundItem) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if err := q.store.RenewOutboundLease(ctx, it); err != nil {
+		q.log.Warn("outbound lease unavailable", "id", it.ID, "err", err)
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(20 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				renewCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+				err := q.store.RenewOutboundLease(renewCtx, it)
+				stop()
+				if err != nil {
+					q.log.Warn("outbound lease renewal failed; canceling SMTP attempt", "id", it.ID, "err", err)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-done }()
+
 	data := it.Data
 	trace := &deliveryTrace{log: q.log, queueID: it.ID, messageID: it.MessageID, attempt: it.Attempts + 1}
 	start := time.Now()
@@ -168,14 +192,17 @@ func (q *OutboundQueue) process(ctx context.Context, it *storage.OutboundItem) {
 		data, err = signer.Sign(data)
 	}
 	if err == nil {
-		err = sendTraced(q.sender, it.EnvelopeFrom, []string{it.EnvelopeTo}, data, trace)
+		err = sendTracedContext(ctx, q.sender, it.EnvelopeFrom, []string{it.EnvelopeTo}, data, trace)
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	if len(trace.lines) > 0 {
 		q.writeMailLog(it, "smtp_dialogue", trace.summary())
 	}
 	detail := fmt.Sprintf("peer=%s duration_ms=%d", trace.peer, time.Since(start).Milliseconds())
 	if err == nil {
-		if delErr := q.store.DeleteOutbound(ctx, it.ID); delErr != nil {
+		if delErr := q.store.AckOutbound(ctx, it); delErr != nil {
 			q.log.Warn("outbound delete after success", "id", it.ID, "err", delErr)
 		} else {
 			q.log.Info("outbound delivered", "to", it.EnvelopeTo, "attempts", it.Attempts+1)
@@ -191,10 +218,10 @@ func (q *OutboundQueue) process(ctx context.Context, it *storage.OutboundItem) {
 	var reply *textproto.Error
 	permanent := errors.As(err, &reply) && reply.Code >= 500 && reply.Code < 600
 	if permanent || attempts >= it.MaxAttempts {
-		if bounceErr := q.bounceDSN(ctx, it, err); bounceErr != nil {
-			q.log.Warn("dsn bounce failed", "to", it.EnvelopeFrom, "err", bounceErr)
+		if failErr := q.store.FailOutbound(ctx, it, buildDSN(q.hostname, it, err), "mailer-daemon@"+q.hostname); failErr != nil {
+			q.log.Warn("outbound failure handoff retained for retry", "id", it.ID, "err", failErr)
+			return
 		}
-		_ = q.store.DeleteOutbound(ctx, it.ID)
 		q.writeMailLog(it, "failed", detail+" "+truncateErr(err))
 		return
 	}
@@ -202,7 +229,7 @@ func (q *OutboundQueue) process(ctx context.Context, it *storage.OutboundItem) {
 	next := time.Now().UTC().Add(backoff(attempts))
 	detail += fmt.Sprintf(" attempt %d/%d next %s: %s", attempts, it.MaxAttempts, next.Format(time.RFC3339), truncateErr(err))
 	q.writeMailLog(it, "deferred", detail)
-	if resErr := q.store.RescheduleOutbound(ctx, it.ID, attempts, next, truncateErr(err)); resErr != nil {
+	if resErr := q.store.RetryOutbound(ctx, it, attempts, next, truncateErr(err)); resErr != nil {
 		q.log.Warn("outbound reschedule failed", "id", it.ID, "err", resErr)
 	}
 }
@@ -269,30 +296,6 @@ func truncateErr(err error) string {
 		return s[:500]
 	}
 	return s
-}
-
-func (q *OutboundQueue) bounceDSN(ctx context.Context, it *storage.OutboundItem, fail error) error {
-	from := normalizeAddr(it.EnvelopeFrom)
-	if from == "" || strings.EqualFold(from, "<>") {
-		return nil
-	}
-	u, err := q.store.ResolveRecipient(ctx, from)
-	if err != nil {
-		// External envelope-from: no local mailbox to bounce into.
-		q.log.Info("dsn skipped; sender not local", "from", from, "failed_to", it.EnvelopeTo)
-		return nil
-	}
-	if q.writers != nil {
-		if err := q.writers.AllowWrite(ctx, u.ID); err != nil {
-			return err
-		}
-	}
-	dsn := buildDSN(q.hostname, it, fail)
-	msgid := extractMessageID(dsn)
-	if q.sieve != nil {
-		return q.sieve.Deliver(ctx, u, "mailer-daemon@"+q.hostname, from, dsn, msgid)
-	}
-	return fmt.Errorf("no local delivery engine for DSN")
 }
 
 func buildDSN(hostname string, it *storage.OutboundItem, fail error) []byte {

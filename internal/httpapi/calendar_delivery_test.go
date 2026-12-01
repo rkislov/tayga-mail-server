@@ -250,3 +250,77 @@ func TestCalendarDeliveryFailureRollsBackEventAndCancellation(t *testing.T) {
 		t.Fatal(err, len(msgs))
 	}
 }
+
+func TestOutboundDSNDeliverySurvivesRestart(t *testing.T) {
+	f := newFileFixture(t)
+	ctx := context.Background()
+	st := f.s.store
+	user, err := st.GetUserByID(ctx, f.users[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.EnqueueOutbound(ctx, &storage.OutboundItem{EnvelopeFrom: user.Email, EnvelopeTo: "outside@example.net", Data: []byte("original")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.ClaimOutboundDue(ctx, 1)
+	if err != nil || len(items) != 1 {
+		t.Fatal(err, len(items))
+	}
+	raw := []byte("From: mailer-daemon@example.com\r\nTo: " + user.Email + "\r\nSubject: Undelivered\r\nMessage-ID: <dsn.test@example.com>\r\n\r\nNo such recipient\r\n")
+	if err = st.FailOutbound(ctx, items[0], raw, "mailer-daemon@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	var seq int
+	var name, path string
+	if err = st.DB().QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = storage.Open(ctx, config.StorageConfig{Driver: "sqlite", SQLite: config.SQLiteConfig{Path: path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	f.s.store = st
+	hub := notify.NewHub()
+	f.s.SetNotify(hub)
+	var event notify.Event
+	hub.SetSink(func(id string, e notify.Event) error {
+		if id != user.ID {
+			t.Fatal("wrong DSN notification recipient")
+		}
+		event = e
+		return nil
+	})
+	if err = f.s.drainCalendarDeliveries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mb, err := st.GetMailbox(ctx, user.ID, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := st.ListMessages(ctx, mb.ID)
+	if err != nil || len(messages) != 1 {
+		t.Fatal(err, len(messages))
+	}
+	if messages[0].MessageID != "<dsn.test@example.com>" || event.Kind != notify.KindMail || event.Href != "mail" {
+		t.Fatal("DSN headers or notification changed", messages[0].MessageID, event)
+	}
+	delivered, err := f.s.ms.Read(messages[0].FilePath)
+	if err != nil || string(delivered) != string(raw) {
+		t.Fatal("DSN changed", err)
+	}
+	if err = f.s.drainCalendarDeliveries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	messages, err = st.ListMessages(ctx, mb.ID)
+	if err != nil || len(messages) != 1 {
+		t.Fatal("duplicate DSN", err, len(messages))
+	}
+	if n, err := st.CountOutbound(ctx); err != nil || n != 0 {
+		t.Fatal("DSN returned to external outbox", n, err)
+	}
+}

@@ -111,7 +111,7 @@ func (s *Server) runTravelJobs(ctx context.Context) {
 }
 func (s *Server) drainTravelJobs(ctx context.Context) error {
 	for i := 0; i < 16; i++ {
-		job, err := s.store.ClaimTravelJob(ctx)
+		job, err := s.claimTravelJob(ctx)
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil
 		}
@@ -125,13 +125,14 @@ func (s *Server) drainTravelJobs(ctx context.Context) error {
 			warning = "analysis_failed"
 			s.log.Warn("travel analysis retry", "message_id", job.MessageID, "attempt", job.Attempts)
 		}
-		if e := s.store.FinishTravelJob(ctx, job, warning, err != nil); e != nil {
+		if e := s.store.FinishTravelJob(ctx, job, warning, err != nil); e != nil && !errors.Is(e, storage.ErrJobLease) {
 			return e
 		}
 	}
 	return nil
 }
 func (s *Server) processTravelJob(ctx context.Context, job *storage.TravelJob) (string, error) {
+	ctx = storage.WithTravelJob(ctx, job)
 	mode, err := s.store.TravelMode(ctx, job.UserID)
 	if err != nil {
 		return "", err
@@ -160,7 +161,11 @@ func (s *Server) processTravelJob(ctx context.Context, job *storage.TravelJob) (
 	if msg.Size > 32<<20 {
 		return "message_size_limit", nil
 	}
-	raw, err := s.ms.Read(msg.FilePath)
+	ms, err := s.jobMailstore(ctx, job.UserID)
+	if err != nil {
+		return "", err
+	}
+	raw, err := ms.Read(msg.FilePath)
 	if err != nil {
 		return "", err
 	}

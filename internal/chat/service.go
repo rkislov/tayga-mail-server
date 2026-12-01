@@ -59,16 +59,19 @@ type Event struct {
 }
 
 type Service struct {
-	attachmentDir string
-	store         storage.Driver
-	db            *sql.DB
-	postgres      bool
-	mu            sync.Mutex
-	subscribers   map[chan Event]struct{}
+	nodeID                       string
+	installationID               string
+	clusterStarted, clusterReady bool
+	attachmentDir                string
+	store                        storage.Driver
+	db                           *sql.DB
+	postgres                     bool
+	mu                           sync.Mutex
+	subscribers                  map[chan Event]struct{}
 }
 
 func New(store storage.Driver) *Service {
-	s := &Service{store: store, db: store.DB(), subscribers: make(map[chan Event]struct{})}
+	s := &Service{nodeID: uuid.NewString(), store: store, db: store.DB(), subscribers: make(map[chan Event]struct{})}
 	if d, ok := store.(interface{ DialectName() string }); ok {
 		s.postgres = d.DialectName() == "postgres"
 	}
@@ -440,6 +443,15 @@ func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, 
 	if err != nil {
 		return Post{}, err
 	}
+	if s.postgres {
+		installation, err := s.clusterInstallation(ctx)
+		if err != nil {
+			return Post{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `SELECT pg_notify($1,$2)`, chatNotifyChannel, installation+"\t"+s.nodeID+"\t"+p.ID); err != nil {
+			return Post{}, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return Post{}, err
 	}
@@ -463,6 +475,10 @@ func (s *Service) Subscribe() (<-chan Event, func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ch := make(chan Event, 64)
+	if s.clusterStarted && !s.clusterReady {
+		close(ch)
+		return ch, func() {}
+	}
 	s.subscribers[ch] = struct{}{}
 	return ch, func() {
 		s.mu.Lock()
@@ -532,6 +548,20 @@ func (s *Service) ServerID(ctx context.Context) (string, error) {
 
 // PublishEvent delivers an immutable event; transports enforce its audience.
 func (s *Service) PublishEvent(event Event) error {
+	s.mu.Lock()
+	clustered := s.clusterStarted
+	s.mu.Unlock()
+	if s.postgres && clustered {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := s.publishClusterEvent(ctx, event); err != nil {
+			s.clusterState(false)
+			return err
+		}
+	}
+	return s.publishLocal(event)
+}
+func (s *Service) publishLocal(event Event) error {
 	raw, err := json.Marshal(event)
 	if err != nil {
 		return err
@@ -564,3 +594,5 @@ func (s *Service) federationMemberAllowed(ctx context.Context, channelID string,
 	}
 	return nil
 }
+
+func (s *Service) broadcast(p Post) { _ = s.publishLocal(Event{Post: p}) }

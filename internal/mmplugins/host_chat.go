@@ -160,7 +160,7 @@ func (a *hostAPI) SendEphemeralPost(userID string, p *model.Post) *model.Post {
 	if _, err = a.runtime.options.Chat.Channel(context.Background(), u, p.ChannelId); err != nil {
 		return nil
 	}
-	clone := *p
+	clone := p.Clone()
 	clone.Id = chat.ID(fmt.Sprintf("ephemeral:%s:%d", a.manifest.Id, time.Now().UnixNano()))
 	clone.Type = "system_ephemeral"
 	clone.CreateAt = time.Now().UnixMilli()
@@ -172,7 +172,7 @@ func (a *hostAPI) SendEphemeralPost(userID string, p *model.Post) *model.Post {
 	if err = a.runtime.options.Chat.PublishEvent(chat.Event{Type: "ephemeral_message", UserID: userID, Data: map[string]any{"post": string(raw)}}); err != nil {
 		return nil
 	}
-	return &clone
+	return clone
 }
 func (a *hostAPI) PublishWebSocketEvent(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 	if b == nil {

@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/tls"
@@ -34,17 +35,27 @@ func newDANEResolver(timeout time.Duration, failOpen bool, log *slog.Logger) *da
 		timeout = 10 * time.Second
 	}
 	r := &daneResolver{timeout: timeout, failOpen: failOpen, log: log}
-	r.exchange = r.lookupTLSA
 	return r
 }
 
 // tlsConfigFor returns a tls.Config for STARTTLS. If TLSA records exist, DANE verification is required
 // and plaintext fallback must not be used (caller checks daneRequired).
-func (r *daneResolver) tlsConfigFor(serverName string) (cfg *tls.Config, daneRequired bool, err error) {
+func (r *daneResolver) tlsConfigFor(serverName string) (*tls.Config, bool, error) {
+	return r.tlsConfigForContext(context.Background(), serverName)
+}
+func (r *daneResolver) tlsConfigForContext(ctx context.Context, serverName string) (cfg *tls.Config, daneRequired bool, err error) {
 	if r == nil {
 		return &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12}, false, nil
 	}
-	recs, err := r.exchange(serverName)
+	var recs []tlsaRecord
+	if r.exchange != nil {
+		recs, err = r.exchange(serverName)
+	} else {
+		recs, err = r.lookupTLSAContext(ctx, serverName)
+	}
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
 	if err != nil {
 		if r.failOpen {
 			if r.log != nil {
@@ -81,17 +92,20 @@ func (r *daneResolver) tlsConfigFor(serverName string) (cfg *tls.Config, daneReq
 }
 
 func (r *daneResolver) lookupTLSA(host string) ([]tlsaRecord, error) {
+	return r.lookupTLSAContext(context.Background(), host)
+}
+func (r *daneResolver) lookupTLSAContext(ctx context.Context, host string) ([]tlsaRecord, error) {
 	name := "_25._tcp." + dns.Fqdn(host)
 	c := &dns.Client{Timeout: r.timeout, Net: "udp"}
 	m := new(dns.Msg)
 	m.SetQuestion(name, dns.TypeTLSA)
 	m.RecursionDesired = true
 
-	in, _, err := c.Exchange(m, dnsResolver())
+	in, _, err := c.ExchangeContext(ctx, m, dnsResolver())
 	if err != nil {
 		// Retry TCP
 		c.Net = "tcp"
-		in, _, err = c.Exchange(m, dnsResolver())
+		in, _, err = c.ExchangeContext(ctx, m, dnsResolver())
 		if err != nil {
 			return nil, err
 		}

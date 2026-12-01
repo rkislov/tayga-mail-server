@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -23,6 +24,9 @@ type davOptions struct {
 }
 
 func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
+	if err := s.checkImportLease(ctx, job); err != nil {
+		return err
+	}
 	password, err := decryptPassword(s.key, job.PasswordCiphertext)
 	if err != nil {
 		return err
@@ -30,6 +34,9 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 	user, err := s.store.GetUserByID(ctx, job.UserID)
 	if err != nil {
 		return err
+	}
+	if !user.Enabled {
+		return fmt.Errorf("local account unavailable")
 	}
 	if err := s.store.EnsureDAVDefaults(ctx, user.ID); err != nil {
 		return err
@@ -81,6 +88,9 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 		return fmt.Errorf("no calendars found at the source URL")
 	}
 
+	if err = s.checkImportLease(ctx, job); err != nil {
+		return err
+	}
 	dbCal, err := s.store.EnsureCalendar(ctx, user.ID, localName, localName)
 	if err != nil {
 		return err
@@ -91,8 +101,8 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 	recordError := func(href string, err error) {
 		errs++
 		lastError = href + ": " + err.Error()
-		s.log.Warn("calendar migration object", "job", job.ID, "path", href, "err", err)
-		_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, lastError, "")
+		s.log.Warn("calendar migration object", "job", job.ID, "err", s.safeImportError(job, lastError))
+		_ = s.bumpProgress(ctx, job, copied, skipped, errs, lastError, "")
 	}
 	query := &caldav.CalendarQuery{
 		CompRequest: caldav.CalendarCompRequest{
@@ -102,12 +112,18 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 	}
 
 	for _, cal := range cals {
+		if err = s.checkImportLease(ctx, job); err != nil {
+			return err
+		}
 		if opts.CalendarPath != "" && !strings.Contains(cal.Path, opts.CalendarPath) {
 			continue
 		}
 		if ctx.Err() != nil || s.isCancelled(ctx, job.ID) {
 			job.Copied, job.Skipped, job.Errors = copied, skipped, errs
-			return ctx.Err()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return context.Canceled
 		}
 		objs, err := cli.QueryCalendar(ctx, cal.Path, query)
 		// SOGo needs an explicit component filter; import tasks separately as well.
@@ -119,18 +135,24 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 				objs = append(objs, tasks...)
 			} else {
 				errs++
-				_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, tasksErr.Error(), "")
+				_ = s.bumpProgress(ctx, job, copied, skipped, errs, tasksErr.Error(), "")
 			}
 		}
 		if err != nil {
 			errs++
-			_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, err.Error(), `{"cal":`+jsonString(cal.Path)+`}`)
+			_ = s.bumpProgress(ctx, job, copied, skipped, errs, err.Error(), `{"cal":`+jsonString(cal.Path)+`}`)
 			continue
 		}
 		for _, obj := range objs {
+			if err = s.checkImportLease(ctx, job); err != nil {
+				return err
+			}
 			if ctx.Err() != nil || s.isCancelled(ctx, job.ID) {
 				job.Copied, job.Skipped, job.Errors = copied, skipped, errs
-				return ctx.Err()
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return context.Canceled
 			}
 			if obj.Data == nil {
 				continue
@@ -143,10 +165,15 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 				recordError(obj.Path, verr)
 				continue
 			}
-			exists, err := s.store.CalendarObjectExistsByUID(ctx, dbCal.ID, uid)
-			if err == nil && exists {
-				skipped++
-				continue
+			if job.LeaseToken == "" {
+				exists, e := s.store.CalendarObjectExistsByUID(ctx, dbCal.ID, uid)
+				if e != nil {
+					return e
+				}
+				if exists {
+					skipped++
+					continue
+				}
 			}
 			var buf bytes.Buffer
 			if err := ical.NewEncoder(&buf).Encode(obj.Data); err != nil {
@@ -158,7 +185,7 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 				href = uid + ".ics"
 			}
 			dtStart, dtEnd := extractEventTimes(obj.Data)
-			_, err = s.store.UpsertCalendarObject(ctx, &storage.CalendarObject{
+			inserted, e := s.importCalendar(ctx, job, &storage.CalendarObject{
 				CalendarID: dbCal.ID,
 				UID:        uid,
 				HrefName:   href,
@@ -167,20 +194,30 @@ func (s *Service) runCalDAV(ctx context.Context, job *Job) error {
 				DTStart:    dtStart,
 				DTEnd:      dtEnd,
 			})
-			if err != nil {
-				recordError(obj.Path, err)
+			if e != nil {
+				if errors.Is(e, storage.ErrImportReceipt) {
+					continue
+				}
+				if errors.Is(e, storage.ErrImportLease) {
+					return e
+				}
+				recordError(obj.Path, e)
 				continue
 			}
-			copied++
+			if inserted {
+				copied++
+			} else {
+				skipped++
+			}
 			if (copied+skipped+errs)%20 == 0 {
-				_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, lastError, `{"cal":`+jsonString(cal.Path)+`}`)
+				_ = s.bumpProgress(ctx, job, copied, skipped, errs, lastError, `{"cal":`+jsonString(cal.Path)+`}`)
 			}
 		}
-		_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, lastError, `{"cal":`+jsonString(cal.Path)+`}`)
+		_ = s.bumpProgress(ctx, job, copied, skipped, errs, lastError, `{"cal":`+jsonString(cal.Path)+`}`)
 	}
 	job.Copied, job.Skipped, job.Errors = copied, skipped, errs
 	job.LastError = lastError
-	_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, lastError, "{}")
+	_ = s.bumpProgress(ctx, job, copied, skipped, errs, lastError, "{}")
 	return nil
 }
 

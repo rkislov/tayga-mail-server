@@ -27,7 +27,7 @@ func TestHistoryPersistsWithoutBrowser(t *testing.T) {
 	if err = store.SaveMetricSample(ctx, "server", old); err != nil {
 		t.Fatal(err)
 	}
-	if err = collectHistory(ctx, store, "boot", now); err != nil {
+	if err = collectHistory(ctx, store, "boot", now, topologyFixture{}); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.Close(); err != nil {
@@ -43,6 +43,10 @@ func TestHistoryPersistsWithoutBrowser(t *testing.T) {
 		if err != nil || len(rows) != 1 || rows[0].Boot != "boot" {
 			t.Fatalf("scope=%s rows=%v err=%v", scope, rows, err)
 		}
+	}
+	serverRows, e := store.MetricHistory(ctx, "server", 0)
+	if e != nil || len(serverRows) != 1 || serverRows[0].Values["deployment.cluster"] != 1 || serverRows[0].Values["deployment.nodes"] != 2 || serverRows[0].Values["deployment.nodes_up"] != 1 {
+		t.Fatal("deployment history not persisted", serverRows, e)
 	}
 	rows, err := store.MetricHistory(ctx, "tenant:other", 0)
 	if err != nil || len(rows) != 0 {

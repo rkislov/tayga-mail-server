@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/tayga/tms/internal/storage"
 	"log/slog"
 	"net"
 	"strings"
@@ -20,14 +21,15 @@ type tlsEvent struct {
 }
 
 type tlsReporter struct {
-	queue    *OutboundQueue
-	sender   outboundSender
-	orgName  string
-	contact  string
-	hostname string
-	interval time.Duration
-	log      *slog.Logger
-	lookupTXT func(name string) ([]string, error)
+	queue        *OutboundQueue
+	clusterStore storage.Driver
+	sender       outboundSender
+	orgName      string
+	contact      string
+	hostname     string
+	interval     time.Duration
+	log          *slog.Logger
+	lookupTXT    func(name string) ([]string, error)
 
 	mu  sync.Mutex
 	buf []*tlsEvent
@@ -45,7 +47,7 @@ func newTLSReporter(org, contact, hostname string, interval time.Duration, log *
 	}
 	return &tlsReporter{
 		orgName: org, contact: contact, hostname: hostname,
-		interval: interval, log: log, lookupTXT: net.LookupTXT,
+		interval: interval, log: log, lookupTXT: nil,
 	}
 }
 
@@ -64,6 +66,13 @@ func (r *tlsReporter) Record(ev *tlsEvent) {
 	if ev.Count <= 0 {
 		ev.Count = 1
 	}
+	if r.clusterStore != nil {
+		copy := *ev
+		count := copy.Count
+		copy.Count = 0
+		recordClusterReport(r.clusterStore, "tlsrpt", strings.ToLower(ev.PolicyDomain), &copy, int64(count), r.log)
+		return
+	}
 	r.mu.Lock()
 	// Coalesce identical keys
 	for _, e := range r.buf {
@@ -80,6 +89,12 @@ func (r *tlsReporter) Record(ev *tlsEvent) {
 
 func (r *tlsReporter) Start(ctx context.Context) {
 	if r == nil {
+		return
+	}
+	if r.clusterStore != nil {
+		if r.queue != nil {
+			go runClusterReports(ctx, r.clusterStore, "tlsrpt", r.contact, r.buildClusterReport, r.log)
+		}
 		return
 	}
 	go func() {
@@ -161,11 +176,17 @@ func (r *tlsReporter) deliver(ctx context.Context, from, to string, data []byte)
 }
 
 func (r *tlsReporter) lookupRUA(domain string) ([]string, error) {
+	return r.lookupRUAContext(context.Background(), domain)
+}
+func (r *tlsReporter) lookupRUAContext(ctx context.Context, domain string) ([]string, error) {
 	lookup := r.lookupTXT
 	if lookup == nil {
-		lookup = net.LookupTXT
+		lookup = func(name string) ([]string, error) { return net.DefaultResolver.LookupTXT(ctx, name) }
 	}
 	txts, err := lookup("_smtp._tls." + domain)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		if dnsErr, ok := err.(*net.DNSError); ok && dnsErr.IsNotFound {
 			return nil, nil
@@ -205,11 +226,11 @@ func (r *tlsReporter) lookupRUA(domain string) ([]string, error) {
 }
 
 type tlsReportJSON struct {
-	OrganizationName string             `json:"organization-name"`
-	DateRange        tlsDateRange       `json:"date-range"`
-	ContactInfo      string             `json:"contact-info"`
-	ReportID         string             `json:"report-id"`
-	Policies         []tlsPolicyJSON    `json:"policies"`
+	OrganizationName string          `json:"organization-name"`
+	DateRange        tlsDateRange    `json:"date-range"`
+	ContactInfo      string          `json:"contact-info"`
+	ReportID         string          `json:"report-id"`
+	Policies         []tlsPolicyJSON `json:"policies"`
 }
 
 type tlsDateRange struct {
@@ -235,13 +256,13 @@ type tlsSummary struct {
 }
 
 type tlsFailure struct {
-	ResultType            string `json:"result-type"`
-	SendingMTAIP          string `json:"sending-mta-ip,omitempty"`
-	ReceivingMXHostname   string `json:"receiving-mx-hostname,omitempty"`
-	FailedSessionCount    int    `json:"failed-session-count"`
+	ResultType          string `json:"result-type"`
+	SendingMTAIP        string `json:"sending-mta-ip,omitempty"`
+	ReceivingMXHostname string `json:"receiving-mx-hostname,omitempty"`
+	FailedSessionCount  int    `json:"failed-session-count"`
 }
 
-func buildTLSReportJSON(org, contact, hostname, domain string, begin, end time.Time, events []*tlsEvent) ([]byte, error) {
+func buildTLSReportJSON(org, contact, hostname, domain string, begin, end time.Time, events []*tlsEvent, reportID ...string) ([]byte, error) {
 	success, failure := 0, 0
 	var fails []tlsFailure
 	for _, ev := range events {
@@ -276,15 +297,22 @@ func buildTLSReportJSON(org, contact, hostname, domain string, begin, end time.T
 			FailureDetails: fails,
 		}},
 	}
+	if len(reportID) > 0 {
+		rep.ReportID = reportID[0]
+	}
 	return json.MarshalIndent(rep, "", "  ")
 }
 
-func buildTLSReportMessage(from string, to []string, domain string, jsonBody []byte) ([]byte, error) {
+func buildTLSReportMessage(from string, to []string, domain string, jsonBody []byte, reportID ...string) ([]byte, error) {
 	boundary := "tayga_tlsrpt_" + fmt.Sprintf("%d", time.Now().UnixNano())
 	var out strings.Builder
 	fmt.Fprintf(&out, "From: %s\r\n", from)
 	fmt.Fprintf(&out, "To: %s\r\n", strings.Join(to, ", "))
-	fmt.Fprintf(&out, "Subject: Report Domain: %s Submitter: %s Report-ID: %s\r\n", domain, from, time.Now().UTC().Format("2006-01-02"))
+	id := time.Now().UTC().Format("2006-01-02")
+	if len(reportID) > 0 {
+		id = reportID[0]
+	}
+	fmt.Fprintf(&out, "Subject: Report Domain: %s Submitter: %s Report-ID: %s\r\n", domain, from, id)
 	fmt.Fprintf(&out, "MIME-Version: 1.0\r\n")
 	fmt.Fprintf(&out, "Content-Type: multipart/report; report-type=tlsrpt; boundary=\"%s\"\r\n", boundary)
 	fmt.Fprintf(&out, "\r\n")

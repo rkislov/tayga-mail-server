@@ -50,6 +50,9 @@ func TestConfigSchemaCoversEveryField(t *testing.T) {
 	if !schema["storage"].ReadOnly {
 		t.Fatal("bootstrap storage is editable")
 	}
+	if !schema["cluster"].ReadOnly {
+		t.Fatal("cluster bootstrap is editable")
+	}
 	if !schema["mailstore"].Fields[0].ReadOnly {
 		t.Fatal("maildir root is editable")
 	}
@@ -111,6 +114,9 @@ func TestCatalogRedactsAndPreservesSecrets(t *testing.T) {
 	}
 	if err := hub.PutSection(ctx, "storage", []byte(`{"driver":"postgres"}`)); err == nil {
 		t.Fatal("bootstrap storage accepted for editing")
+	}
+	if err := hub.PutSection(ctx, "cluster", []byte(`{"role":"backend"}`)); err == nil {
+		t.Fatal("cluster bootstrap accepted for editing")
 	}
 }
 

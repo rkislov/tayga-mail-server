@@ -670,12 +670,33 @@ func (s *Store) InsertCollectedMessage(ctx context.Context, msg *Message, source
 	return s.insertMessage(ctx, msg, sourceID, remoteKey, "")
 }
 
-func (s *Store) insertMessage(ctx context.Context, msg *Message, sourceID, remoteKey, copyFrom string) (*Message, error) {
+// InsertCollectedMessageLeased validates and locks the source lease in the
+// same transaction as the receipt and mailbox metadata, rejecting stale jobs.
+func (s *Store) InsertCollectedMessageLeased(ctx context.Context, msg *Message, sourceID, remoteKey, token string) (*Message, error) {
+	if sourceID == "" || remoteKey == "" || token == "" {
+		return nil, ErrCollectionLeaseExpired
+	}
+	return s.insertMessage(ctx, msg, sourceID, remoteKey, "", token)
+}
+
+func (s *Store) insertMessage(ctx context.Context, msg *Message, sourceID, remoteKey, copyFrom string, leaseToken ...string) (*Message, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if len(leaseToken) > 0 {
+		q := `SELECT 1 FROM mail_sources src JOIN mailboxes b ON b.id=? AND b.user_id=src.user_id WHERE src.id=? AND src.lease_token=? AND src.enabled=1 AND src.lease_until>CAST(strftime('%s','now') AS INTEGER)`
+		if s.dialect == DialectPostgres {
+			q = `SELECT 1 FROM mail_sources src JOIN mailboxes b ON b.id=? AND b.user_id=src.user_id WHERE src.id=? AND src.lease_token=? AND src.enabled=1 AND src.lease_until>extract(epoch FROM clock_timestamp()) FOR UPDATE OF src`
+		}
+		var valid int
+		if err = tx.QueryRowContext(ctx, s.rebind(q), msg.MailboxID, sourceID, leaseToken[0]).Scan(&valid); errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrCollectionLeaseExpired
+		} else if err != nil {
+			return nil, err
+		}
+	}
 
 	if sourceID != "" {
 		result, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO mail_source_receipts(source_id,remote_key,created_at) VALUES(?,?,?) ON CONFLICT(source_id,remote_key) DO NOTHING`), sourceID, remoteKey, time.Now().Unix())
