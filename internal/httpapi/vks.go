@@ -158,6 +158,17 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+			rooms, err := s.store.ListCalendarVideoMeetings(r.Context(), user)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			for _, room := range rooms {
+				m, err := meetings.CalendarMeeting(r.Context(), room)
+				if err == nil && s.allowsVKSMeeting(r.Context(), m, user) {
+					items = append(items, m)
+				}
+			}
 			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider})
 			return
 		}

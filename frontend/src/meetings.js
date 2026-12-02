@@ -2,7 +2,7 @@
   const dialog = $('meeting-dialog');
   if (!dialog) return;
   const kinds = ['audio', 'video', 'video'];
-  const stageSize = 6;
+  const legacyStageSize = 6;
   const endpoint = '/api/v1/vks/sfu';
   const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
   let room;
@@ -20,6 +20,7 @@
 
   function show(view) {
     for (const id of ['preview', 'room']) $('meeting-' + id).hidden = view !== id;
+    $('meeting-close').hidden = view === 'room';
     const title = $('meeting-title');
     if (room) {
       title.removeAttribute('data-i18n');
@@ -195,9 +196,6 @@
     controls.forEach((button, index) => {
       button.setAttribute('aria-pressed', flags[index] ? 'true' : 'false');
     });
-    const label = flags[2] ? 'meetings_stop_screen' : 'meetings_screen';
-    controls[2].setAttribute('data-i18n', label);
-    controls[2].textContent = t(label);
   }
 
   function mediaFailed(current, message) {
@@ -251,6 +249,7 @@
       current.path = endpoint + '/' + current.room.id + '/participants/' + data.session;
       if (connection !== current) { leaveRemote(current.path); return; }
       current.slot = data.slot;
+      const stageSize = data.room?.stage_size ?? legacyStageSize;
       const pc = current.pc = new RTCPeerConnection({bundlePolicy:'max-bundle', iceServers:data.ice_servers || []});
       const receive = new Map();
       if (current.slot >= 0) {
@@ -295,6 +294,7 @@
       $('meeting-role').hidden = current.slot >= 0;
       show('room');
       paint(current);
+      (current.slot >= 0 ? controls[0] : $('meeting-leave')).focus();
       current.timer = setInterval(() => sync(current), current.slot < 0 ? 6000 : 2000);
       sync(current);
     } catch (error) {
@@ -362,7 +362,7 @@
   $('meeting-close').onclick = () => dialog.close();
   $('meeting-leave').onclick = () => {
     stopConnection();
-    showPreview(room);
+    dialog.close();
   };
   $('meeting-audio').onclick = () => {
     if (!connection) return;
@@ -375,6 +375,11 @@
   dialog.addEventListener('close', () => {
     viewVersion++;
     stopConnection();
+    const url = new URL(location.href);
+    if (room && url.searchParams.get('room') === room.id) {
+      url.searchParams.delete('room');
+      history.replaceState(history.state, '', url);
+    }
     room = null;
   });
   window.addEventListener('pagehide', () => {

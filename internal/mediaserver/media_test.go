@@ -39,11 +39,36 @@ func TestForwardsSeparateMeetingTracks(t *testing.T) {
 	stage, stageAPI := start()
 	edge, _ := start()
 	room := uuid.NewString()
-	tracks, source, _ := connectMeetingPeer(t, ctx, stage, room, 0, "")
-	_, sink, received := connectMeetingPeer(t, ctx, edge, room, -1, stageAPI.URL)
+	tracks, source, _ := connectMeetingPeer(t, ctx, stage, room, 0, 0, "")
+	_, sink, received := connectMeetingPeer(t, ctx, edge, room, -1, 0, stageAPI.URL)
+	expectMeetingTracks(t, ctx, tracks, received, 0, source, sink)
+}
+
+func TestTwentyParticipantMeeting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	node, err := Start(ctx, Options{Listen: "127.0.0.1:0", Token: "test-token-with-at-least-thirty-two-characters", Capacity: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(node.Close)
+	room := uuid.NewString()
+	_, first, received := connectMeetingPeer(t, ctx, node, room, 0, 20, "")
+	for slot := 1; slot < 19; slot++ {
+		connectMeetingPeer(t, ctx, node, room, slot, 20, "")
+	}
+	tracks, last, _ := connectMeetingPeer(t, ctx, node, room, 19, 20, "")
+	expectMeetingTracks(t, ctx, tracks, received, 19, last, first)
+}
+
+func expectMeetingTracks(t *testing.T, ctx context.Context, tracks [mediaCount]*webrtc.TrackLocalStaticRTP, received <-chan meetingPacket, slot int, source, sink *webrtc.PeerConnection) {
+	t.Helper()
 	ticker := time.NewTicker(30 * time.Millisecond)
 	defer ticker.Stop()
-	pending := map[string]byte{"slot-0-audio": 1, "slot-0-camera": 2, "slot-0-screen": 3}
+	pending := make(map[string]byte, mediaCount)
+	for i, medium := range trackNames {
+		pending[fmt.Sprintf("slot-%d-%s", slot, medium)] = byte(i + 1)
+	}
 	var sequence uint16
 	for len(pending) > 0 {
 		select {
@@ -76,7 +101,7 @@ type meetingPacket struct {
 	marker byte
 }
 
-func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room string, slot int, upstream string) ([mediaCount]*webrtc.TrackLocalStaticRTP, *webrtc.PeerConnection, <-chan meetingPacket) {
+func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room string, slot, stageSize int, upstream string) ([mediaCount]*webrtc.TrackLocalStaticRTP, *webrtc.PeerConnection, <-chan meetingPacket) {
 	t.Helper()
 	var settings webrtc.SettingEngine
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
@@ -106,7 +131,11 @@ func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room st
 			}
 		}
 	}
-	for remote := range Capacity {
+	mediaSlots := stageSize
+	if mediaSlots == 0 {
+		mediaSlots = meetingmedia.WebinarStageSize
+	}
+	for remote := range mediaSlots {
 		if remote == slot {
 			continue
 		}
@@ -116,7 +145,7 @@ func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room st
 			}
 		}
 	}
-	received := make(chan meetingPacket, Capacity*mediaCount)
+	received := make(chan meetingPacket, mediaSlots*mediaCount)
 	pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 		packet, _, err := track.ReadRTP()
 		if err == nil && len(packet.Payload) == 2 {
@@ -136,7 +165,7 @@ func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room st
 		t.Fatal(ctx.Err())
 	case <-ready:
 	}
-	answer, err := server.connect(ctx, room, uuid.NewString(), meetingmedia.Offer{Slot: slot, Upstream: upstream, SDP: pc.LocalDescription().SDP})
+	answer, err := server.connect(ctx, room, uuid.NewString(), meetingmedia.Offer{Slot: slot, StageSize: stageSize, Upstream: upstream, SDP: pc.LocalDescription().SDP})
 	if err != nil {
 		t.Fatal(err)
 	}

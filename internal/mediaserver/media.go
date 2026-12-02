@@ -89,7 +89,7 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		}
 	}
 	var receives [Capacity][mediaCount]*outboundTrack
-	for slot := 0; slot < Capacity; slot++ {
+	for slot := range room.stageSize {
 		if slot == peer.slot {
 			continue
 		}
@@ -121,7 +121,7 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			n.remove(room, peer)
 		case webrtc.PeerConnectionStateConnected:
-			for slot := range Capacity {
+			for slot := range room.stageSize {
 				if slot != peer.slot {
 					room.requestKeyframe(slot, cameraMedia)
 					room.requestKeyframe(slot, screenMedia)
@@ -133,7 +133,7 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		return "", meetingmedia.ErrInvalid
 	}
 	answer, err := pc.CreateAnswer(nil)
-	if err != nil || len(pc.GetTransceivers()) != Capacity*mediaCount {
+	if err != nil || len(pc.GetTransceivers()) != room.stageSize*mediaCount {
 		return "", meetingmedia.ErrInvalid
 	}
 	ready := webrtc.GatheringCompletePromise(pc)
@@ -165,10 +165,10 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 	return local.SDP, nil
 }
 
-func validOffer(wire string, slot int) bool {
+func validOffer(wire string, slot, stageSize int) bool {
 	var offer sdp.SessionDescription
 	if len(wire) == 0 || len(wire) > meetingmedia.MaxOfferSize || offer.UnmarshalString(wire) != nil ||
-		len(offer.MediaDescriptions) != Capacity*mediaCount {
+		len(offer.MediaDescriptions) != stageSize*mediaCount {
 		return false
 	}
 	seen := make(map[string]bool)

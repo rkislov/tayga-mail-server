@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	StageSize    = 6
-	MaxAudience  = 1000
-	MaxOfferSize = 96 << 10
-	Path         = "/internal/v1/meetings/"
+	StageSize        = 20
+	WebinarStageSize = 6
+	MaxAudience      = 1000
+	MaxOfferSize     = 256 << 10
+	Path             = "/internal/v1/meetings/"
 )
 
 var (
@@ -28,9 +29,10 @@ var (
 )
 
 type Offer struct {
-	SDP      string `json:"sdp"`
-	Slot     int    `json:"slot"` // -1 subscribes to the stage without publishing.
-	Upstream string `json:"upstream,omitempty"`
+	SDP       string `json:"sdp"`
+	Slot      int    `json:"slot"`                 // -1 subscribes to the stage without publishing.
+	StageSize int    `json:"stage_size,omitempty"` // Legacy coordinators omit this for six-slot sessions.
+	Upstream  string `json:"upstream,omitempty"`
 }
 
 type Answer struct {

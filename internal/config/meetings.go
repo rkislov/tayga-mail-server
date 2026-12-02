@@ -38,8 +38,8 @@ func (c MeetingsConfig) Validate() error {
 	seen := map[string]bool{}
 	for _, node := range c.Nodes {
 		key := strings.ToLower(node.URL)
-		if !meetingmedia.ValidOrigin(node.URL) || node.Capacity < meetingmedia.StageSize || node.Capacity > meetingmedia.MaxAudience || seen[key] {
-			return fmt.Errorf("meetings nodes require unique HTTPS origins and capacity from %d to %d", meetingmedia.StageSize, meetingmedia.MaxAudience)
+		if !meetingmedia.ValidOrigin(node.URL) || node.Capacity < meetingmedia.WebinarStageSize || node.Capacity > meetingmedia.MaxAudience || seen[key] {
+			return fmt.Errorf("meetings nodes require unique HTTPS origins and capacity from %d to %d", meetingmedia.WebinarStageSize, meetingmedia.MaxAudience)
 		}
 		seen[key] = true
 	}

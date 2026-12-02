@@ -28,7 +28,7 @@ type CalendarDelivery struct {
 }
 
 func CalendarEventMail(from, name string, ev calutil.Event, cancel bool) ([]CalendarMail, error) {
-	method, subject, text := "REQUEST", "Invitation: "+ev.Summary, "Meeting: "+ev.Summary+"\n"+calutil.FormatWhen(ev.Start, ev.End)
+	method, subject, text := "REQUEST", "Invitation: "+ev.Summary, calendarRequestText(ev)
 	var ics string
 	var err error
 	if cancel {
@@ -41,6 +41,14 @@ func CalendarEventMail(from, name string, ev calutil.Event, cancel bool) ([]Cale
 		return nil, err
 	}
 	return calendarAttendeeMail(from, name, ev.Attendees, subject, text, ics, method), nil
+}
+
+func calendarRequestText(ev calutil.Event) string {
+	text := "Meeting: " + ev.Summary + "\n" + calutil.FormatWhen(ev.Start, ev.End)
+	if ev.VideoMeetingURL != "" {
+		text += "\nVideo meeting: " + ev.VideoMeetingURL
+	}
+	return text
 }
 
 func calendarAttendeeMail(from, name string, attendees []calutil.Attendee, subject, text, ics, method string) []CalendarMail {

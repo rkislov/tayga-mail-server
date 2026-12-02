@@ -36,20 +36,21 @@ type Event struct {
 	// source preserves recurrence, time zones, alarms and extension properties on edits.
 	source string
 
-	UID         string
-	Summary     string
-	Location    string
-	Geo         string
-	Description string
-	Start       *time.Time
-	End         *time.Time
-	AllDay      bool
-	Sequence    int
-	Status      string // CONFIRMED, CANCELLED, TENTATIVE
-	Organizer   Attendee
-	Attendees   []Attendee
-	Attachments []Attachment
-	Comment     string
+	UID             string
+	Summary         string
+	Location        string
+	Geo             string
+	Description     string
+	VideoMeetingURL string
+	Start           *time.Time
+	End             *time.Time
+	AllDay          bool
+	Sequence        int
+	Status          string // CONFIRMED, CANCELLED, TENTATIVE
+	Organizer       Attendee
+	Attendees       []Attendee
+	Attachments     []Attachment
+	Comment         string
 }
 
 // ParseResult is a decoded calendar event with scheduling metadata.
@@ -141,6 +142,13 @@ func buildCalendar(method string, ev Event) (*ical.Calendar, error) {
 	}
 	if ev.Description != "" {
 		event.Props.SetText(ical.PropDescription, ev.Description)
+	}
+	if uri, err := url.Parse(ev.VideoMeetingURL); err == nil && uri.Scheme == "https" && uri.Host != "" {
+		conference := ical.NewProp("CONFERENCE")
+		conference.SetURI(uri)
+		conference.Params.Set("FEATURE", "VIDEO")
+		conference.Params.Set("LABEL", "Tayga")
+		event.Props.Add(conference)
 	}
 	if ev.Comment != "" {
 		event.Props.SetText(ical.PropComment, ev.Comment)
@@ -299,6 +307,13 @@ func DecodeICS(data string) (*ical.Calendar, ParseResult, error) {
 		}
 		out.Location, _ = event.Props.Text(ical.PropLocation)
 		out.Description, _ = event.Props.Text(ical.PropDescription)
+		for _, prop := range event.Props.Values("CONFERENCE") {
+			if uri, err := prop.URI(); err == nil && uri != nil && uri.Scheme == "https" && uri.Host != "" &&
+				strings.EqualFold(prop.Params.Get("LABEL"), "Tayga") {
+				out.VideoMeetingURL = uri.String()
+				break
+			}
+		}
 		out.Comment, _ = event.Props.Text(ical.PropComment)
 		out.Status, _ = event.Props.Text(ical.PropStatus)
 		if prop := event.Props.Get(ical.PropSequence); prop != nil {

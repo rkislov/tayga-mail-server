@@ -6356,8 +6356,55 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
   background: #0c111dd9;
   font-size: .85rem;
 }
-.meeting-controls button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent, #5358ca); }
-.meeting-leave { margin-inline-start: auto; }
+.meeting-controls {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding: .5rem;
+  border: 1px solid var(--work-line);
+  border-radius: .85rem;
+  background: var(--work-panel);
+}
+.meeting-controls .meeting-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  flex: 0 0 auto;
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: .65rem;
+  line-height: 1.2;
+}
+.meeting-controls .meeting-control[hidden], .meeting-control[aria-pressed="true"] [data-icon-off],
+.meeting-control[aria-pressed="false"] [data-icon-on] { display: none; }
+.meeting-control-icon {
+  display: block;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.meeting-controls .meeting-control[aria-pressed="true"] {
+  border-color: var(--work-line);
+  background: var(--work-selected);
+  color: var(--work-text);
+}
+.meeting-controls .meeting-leave {
+  width: auto;
+  margin-inline-start: auto;
+  padding-inline: .75rem;
+  background: #ad313e;
+  color: #fff;
+  font-weight: 600;
+}
+.meeting-controls .meeting-leave:hover { background: #982936; }
 
 .sip-diagnostics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .sip-diagnostics section { min-width: 0; margin-block: 12px; }
@@ -6438,6 +6485,11 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
 
 /* Communication settings and workspaces. */
 .communications-page { display: grid; align-content: start; gap: 16px; }
+.cal-video-option { display: flex; align-items: flex-start; gap: 8px; padding-block: 4px; cursor: pointer; }
+.cal-video-option[hidden] { display: none; }
+.cal-video-option input { margin-top: .2em; }
+.cal-video-option small { display: block; color: var(--work-muted); }
+#cal-read-video-link { color: var(--work-accent); text-decoration: underline; text-underline-offset: .15em; }
 .communications-title { margin: 0; font-size: clamp(1.35rem, 3vw, 1.8rem); }
 .communications-card {
   min-width: 0;

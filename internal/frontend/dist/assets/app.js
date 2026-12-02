@@ -66,8 +66,8 @@ const I18N = {
     meetings_invite:"Ссылка для коллег", meetings_copy:"Скопировать ссылку", meetings_copied:"Ссылка скопирована",
     meetings_webinar:"Вебинар до 1000 участников", meetings_speakers:"Почта докладчиков, до пяти через запятую", meetings_viewer:"Вы подключены как зритель",
     meetings_join:"Войти во встречу", meetings_back:"К списку встреч", meetings_participants:"Участники",
-    meetings_mic:"Микрофон", meetings_camera:"Камера", meetings_screen:"Показать экран", meetings_stop_screen:"Остановить показ",
-    meetings_leave:"Выйти", meetings_play_audio:"Воспроизвести звук", meetings_you:"вы", meetings_loading:"Загрузка…",
+    meetings_mic:"Микрофон", meetings_camera:"Камера", meetings_screen:"Демонстрация экрана",
+    meetings_leave:"Выйти из комнаты", meetings_copy_link:"Скопировать ссылку", meetings_play_audio:"Воспроизвести звук", meetings_you:"вы", meetings_loading:"Загрузка…",
     meetings_connecting:"Подключение…", meetings_disconnected:"Связь прервалась. Можно войти снова.",
     meetings_media_error:"Не удалось включить устройство или демонстрацию экрана.", meetings_secure:"Для встречи нужен браузер с WebRTC и защищённое подключение HTTPS.",
     meeting_disabled:"Видеовстречи выключены.", meeting_access:"Видеовстреча недоступна для этой учётной записи.",
@@ -509,6 +509,10 @@ const I18N = {
     calendar_title: "Календарь",
     calendars: "Календари",
     new_event: "Событие",
+    cal_video_meeting: "Видеовстреча",
+    cal_video_create: "Создать видеовстречу в Tayga",
+    cal_video_hint: "Ссылка попадёт в событие и приглашения. Войти смогут приглашённые пользователи этого домена.",
+    cal_video_join: "Войти в Tayga",
     select_event: "Выберите событие",
     empty_calendar: "Нет событий",
     cal_new: "Новый календарь",
@@ -691,8 +695,8 @@ contacts_search: "Поиск контактов…",
     meetings_invite:"Link for colleagues", meetings_copy:"Copy link", meetings_copied:"Link copied",
     meetings_webinar:"Webinar for up to 1,000 participants", meetings_speakers:"Presenter emails, up to five separated by commas", meetings_viewer:"You joined as an attendee",
     meetings_join:"Join meeting", meetings_back:"Back to meetings", meetings_participants:"Participants",
-    meetings_mic:"Microphone", meetings_camera:"Camera", meetings_screen:"Share screen", meetings_stop_screen:"Stop sharing",
-    meetings_leave:"Leave", meetings_play_audio:"Play sound", meetings_you:"you", meetings_loading:"Loading…",
+    meetings_mic:"Microphone", meetings_camera:"Camera", meetings_screen:"Screen sharing",
+    meetings_leave:"Leave room", meetings_copy_link:"Copy link", meetings_play_audio:"Play sound", meetings_you:"you", meetings_loading:"Loading…",
     meetings_connecting:"Connecting…", meetings_disconnected:"Connection lost. You can rejoin.",
     meetings_media_error:"Could not start the device or screen sharing.", meetings_secure:"Meetings need a WebRTC browser and a secure HTTPS connection.",
     meeting_disabled:"Video meetings are disabled.", meeting_access:"Video meetings are unavailable for this account.",
@@ -1135,6 +1139,10 @@ contacts_search: "Поиск контактов…",
     calendar_title: "Calendar",
     calendars: "Calendars",
     new_event: "Event",
+    cal_video_meeting: "Video meeting",
+    cal_video_create: "Create a Tayga video meeting",
+    cal_video_hint: "The link will appear in the event and invitations. Invited users from this domain can join.",
+    cal_video_join: "Join in Tayga",
     select_event: "Select an event",
     empty_calendar: "No events",
     cal_new: "New calendar",
@@ -1613,8 +1621,6 @@ function renderThemeGallery(active) {
     btn.addEventListener("click", () => applyTheme(key));
     gallery.appendChild(btn);
   });
-  const more=document.createElement('details');more.className='workspace-other-backgrounds';const title=document.createElement('summary');title.textContent=lang==='en'?'More backgrounds':'Другие фоны';const grid=document.createElement('div');grid.className='workspace-other-background-grid';more.append(title,grid);
-  gallery.querySelectorAll('.theme-tile').forEach(button=>{if(!['tayga','cosmos','city','teriberka'].includes(button.dataset.theme))grid.append(button)});if(grid.children.length){more.open=!!grid.querySelector('.is-active');gallery.append(more)}
 }
 
 function normalizeThemeKey(name) {
@@ -4793,6 +4799,8 @@ function showCalCompose(open) {
  if(dialog){if(open&&!dialog.open)dialog.showModal();if(!open&&dialog.open)dialog.close()}
  syncEventCalendarChoice();
   if (open) {
+    $("cal-create-video").checked = false;
+    $("cal-video-option").hidden = !state.me?.can_create_tayga_meeting;
     const title=$('event-editor-title');if(title){title.removeAttribute('data-i18n');title.textContent=t('new_event');}
     if($('event-calendar-choice'))$('event-calendar-choice').disabled=false;
     setMsg($("cal-msg"), "");
@@ -5520,6 +5528,18 @@ function showCalReader(ev) {
   $("cal-read-start").textContent = fmtCalEventWhen(ev,ev.start);
   $("cal-read-end").textContent = fmtCalEventWhen(ev,ev.end);
   $("cal-read-location").textContent = ev.location || "—";
+  const videoLink = $("cal-read-video-link");
+  let room;
+  if (ev.video_meeting_url && !ev.busy_only && ev.status !== "CANCELLED") {
+    try {
+      const video = new URL(ev.video_meeting_url);
+      if (video.pathname === "/" && video.searchParams.get("app") === "vks") room = video.searchParams.get("room");
+    } catch { /* An imported event may contain an invalid conference URI. */ }
+  }
+  const videoParams = /^tms-[a-f0-9]{32}$/.test(room || "") ? new URLSearchParams({app:"vks", room}) : null;
+  if (videoParams) videoLink.href = "/?" + videoParams;
+  else videoLink.removeAttribute("href");
+  $("cal-read-video-row").classList.toggle("hidden", !videoParams);
   renderCalendarMap(ev.geo);
   $("cal-read-body").textContent = ev.description || "";
   const row = $("cal-read-attendees-row");
@@ -5760,6 +5780,7 @@ $("form-cal-event")?.addEventListener("submit", async (e) => {
         start: editing?.all_day ? $("cal-start").value+'T00:00:00.000Z' : localInputToISO($("cal-start").value),
         end: editing?.all_day ? $("cal-end").value+'T00:00:00.000Z' : localInputToISO($("cal-end").value),
         recurrence,
+        create_video_meeting: !editing && $("cal-create-video").checked,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         attendees: calState.attendees.map((a) => ({
           email: a.email,
@@ -8827,7 +8848,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   const dialog = $('meeting-dialog');
   if (!dialog) return;
   const kinds = ['audio', 'video', 'video'];
-  const stageSize = 6;
+  const legacyStageSize = 6;
   const endpoint = '/api/v1/vks/sfu';
   const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
   let room;
@@ -8845,6 +8866,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
 
   function show(view) {
     for (const id of ['preview', 'room']) $('meeting-' + id).hidden = view !== id;
+    $('meeting-close').hidden = view === 'room';
     const title = $('meeting-title');
     if (room) {
       title.removeAttribute('data-i18n');
@@ -9020,9 +9042,6 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     controls.forEach((button, index) => {
       button.setAttribute('aria-pressed', flags[index] ? 'true' : 'false');
     });
-    const label = flags[2] ? 'meetings_stop_screen' : 'meetings_screen';
-    controls[2].setAttribute('data-i18n', label);
-    controls[2].textContent = t(label);
   }
 
   function mediaFailed(current, message) {
@@ -9076,6 +9095,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       current.path = endpoint + '/' + current.room.id + '/participants/' + data.session;
       if (connection !== current) { leaveRemote(current.path); return; }
       current.slot = data.slot;
+      const stageSize = data.room?.stage_size ?? legacyStageSize;
       const pc = current.pc = new RTCPeerConnection({bundlePolicy:'max-bundle', iceServers:data.ice_servers || []});
       const receive = new Map();
       if (current.slot >= 0) {
@@ -9120,6 +9140,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       $('meeting-role').hidden = current.slot >= 0;
       show('room');
       paint(current);
+      (current.slot >= 0 ? controls[0] : $('meeting-leave')).focus();
       current.timer = setInterval(() => sync(current), current.slot < 0 ? 6000 : 2000);
       sync(current);
     } catch (error) {
@@ -9187,7 +9208,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   $('meeting-close').onclick = () => dialog.close();
   $('meeting-leave').onclick = () => {
     stopConnection();
-    showPreview(room);
+    dialog.close();
   };
   $('meeting-audio').onclick = () => {
     if (!connection) return;
@@ -9200,6 +9221,11 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   dialog.addEventListener('close', () => {
     viewVersion++;
     stopConnection();
+    const url = new URL(location.href);
+    if (room && url.searchParams.get('room') === room.id) {
+      url.searchParams.delete('room');
+      history.replaceState(history.state, '', url);
+    }
     room = null;
   });
   window.addEventListener('pagehide', () => {
@@ -11518,6 +11544,7 @@ async function editCalendarRecord(selected) {
     calState.uploadedFiles=new Set();
     showCalCompose(true);
     calState.editingEvent=record;
+    $('cal-video-option').hidden=true;
     form.dataset.editorUser=userID;
     const series=!!record.recurrence?.raw;
     const title=$('event-editor-title');title.removeAttribute('data-i18n');

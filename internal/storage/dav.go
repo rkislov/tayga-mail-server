@@ -30,11 +30,12 @@ type Calendar struct {
 // CalendarObject is an iCalendar resource inside a calendar.
 type CalendarObject struct {
 	// Optional write preconditions; not persisted or returned to clients.
-	ExpectedETag        string `json:"-"`
-	ExpectedScheduleTag string `json:"-"`
-	StrictETag          bool   `json:"-"`
-	ScheduleTag         string `json:"-"`
-	CreateOnly          bool   `json:"-"`
+	ExpectedETag        string                `json:"-"`
+	ExpectedScheduleTag string                `json:"-"`
+	StrictETag          bool                  `json:"-"`
+	ScheduleTag         string                `json:"-"`
+	CreateOnly          bool                  `json:"-"`
+	VideoMeeting        *CalendarVideoMeeting `json:"-"`
 	ID                  string
 	CalendarID          string
 	UID                 string
@@ -471,6 +472,14 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 	}
 	if err = s.saveCalendarObjectTx(ctx, tx, o); err != nil {
 		return nil, err
+	}
+	if o.VideoMeeting != nil {
+		if !o.CreateOnly || actorID == "" || clientWrite {
+			return nil, ErrUnauthorized
+		}
+		if err = s.createCalendarVideoMeeting(ctx, tx, o); err != nil {
+			return nil, err
+		}
 	}
 	for _, file := range files {
 		if file == nil || file.ID == "" || file.CalendarObjectID != o.ID || file.UserID != attachmentActorID {

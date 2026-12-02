@@ -56,6 +56,7 @@ async function editCalendarRecord(selected) {
     calState.uploadedFiles=new Set();
     showCalCompose(true);
     calState.editingEvent=record;
+    $('cal-video-option').hidden=true;
     form.dataset.editorUser=userID;
     const series=!!record.recurrence?.raw;
     const title=$('event-editor-title');title.removeAttribute('data-i18n');

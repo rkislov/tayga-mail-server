@@ -42,6 +42,7 @@ type Node struct {
 
 type conference struct {
 	id, upstream string
+	stageSize    int
 	ctx          context.Context
 	cancel       context.CancelFunc
 	peers        map[string]*peer // protected by Node.mu
@@ -176,9 +177,7 @@ func (n *Node) servePeer(w http.ResponseWriter, r *http.Request, roomID, id stri
 	switch r.Method {
 	case http.MethodPost:
 		var offer meetingmedia.Offer
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*meetingmedia.MaxOfferSize)).Decode(&offer) != nil ||
-			offer.Slot < -1 || offer.Slot >= Capacity || (offer.Upstream != "" && (offer.Slot != -1 || !meetingmedia.ValidOrigin(offer.Upstream))) ||
-			!validOffer(offer.SDP, offer.Slot) {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*meetingmedia.MaxOfferSize)).Decode(&offer) != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -223,9 +222,9 @@ func (n *Node) servePeer(w http.ResponseWriter, r *http.Request, roomID, id stri
 	}
 }
 
-func (n *Node) getRoom(id, upstream string) (*conference, error) {
+func (n *Node) getRoom(id, upstream string, stageSize int) (*conference, error) {
 	if room := n.rooms[id]; room != nil {
-		if room.upstream != upstream {
+		if room.upstream != upstream || room.stageSize != stageSize {
 			return nil, meetingmedia.ErrConflict
 		}
 		return room, nil
@@ -235,8 +234,8 @@ func (n *Node) getRoom(id, upstream string) (*conference, error) {
 	}
 	ctx, cancel := context.WithCancel(n.ctx)
 	room := &conference{
-		id: id, upstream: upstream, ctx: ctx, cancel: cancel, peers: make(map[string]*peer), links: make(map[*cascadeStream]bool),
-		keepUntil: time.Now().Add(peerLease), keyframes: make(chan meetingmedia.Keyframe, Capacity*mediaCount),
+		id: id, upstream: upstream, stageSize: stageSize, ctx: ctx, cancel: cancel, peers: make(map[string]*peer), links: make(map[*cascadeStream]bool),
+		keepUntil: time.Now().Add(peerLease), keyframes: make(chan meetingmedia.Keyframe, stageSize*mediaCount),
 	}
 	room.routes.Store(&routeTable{})
 	n.rooms[id] = room
@@ -248,12 +247,21 @@ func (n *Node) getRoom(id, upstream string) (*conference, error) {
 }
 
 func (n *Node) connect(ctx context.Context, roomID, id string, offer meetingmedia.Offer) (string, error) {
+	stageSize := offer.StageSize
+	if stageSize == 0 {
+		stageSize = meetingmedia.WebinarStageSize
+	}
+	if stageSize < 1 || stageSize > Capacity || offer.Slot < -1 || offer.Slot >= stageSize ||
+		(offer.Upstream != "" && (stageSize != meetingmedia.WebinarStageSize || offer.Slot != -1 || !meetingmedia.ValidOrigin(offer.Upstream))) ||
+		!validOffer(offer.SDP, offer.Slot, stageSize) {
+		return "", meetingmedia.ErrInvalid
+	}
 	n.mu.Lock()
 	if n.ctx.Err() != nil || n.peers >= n.capacity {
 		n.mu.Unlock()
 		return "", meetingmedia.ErrCapacity
 	}
-	room, err := n.getRoom(roomID, offer.Upstream)
+	room, err := n.getRoom(roomID, offer.Upstream, stageSize)
 	if err != nil {
 		n.mu.Unlock()
 		return "", err

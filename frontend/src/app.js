@@ -326,8 +326,6 @@ function renderThemeGallery(active) {
     btn.addEventListener("click", () => applyTheme(key));
     gallery.appendChild(btn);
   });
-  const more=document.createElement('details');more.className='workspace-other-backgrounds';const title=document.createElement('summary');title.textContent=lang==='en'?'More backgrounds':'Другие фоны';const grid=document.createElement('div');grid.className='workspace-other-background-grid';more.append(title,grid);
-  gallery.querySelectorAll('.theme-tile').forEach(button=>{if(!['tayga','cosmos','city','teriberka'].includes(button.dataset.theme))grid.append(button)});if(grid.children.length){more.open=!!grid.querySelector('.is-active');gallery.append(more)}
 }
 
 function normalizeThemeKey(name) {
@@ -3506,6 +3504,8 @@ function showCalCompose(open) {
  if(dialog){if(open&&!dialog.open)dialog.showModal();if(!open&&dialog.open)dialog.close()}
  syncEventCalendarChoice();
   if (open) {
+    $("cal-create-video").checked = false;
+    $("cal-video-option").hidden = !state.me?.can_create_tayga_meeting;
     const title=$('event-editor-title');if(title){title.removeAttribute('data-i18n');title.textContent=t('new_event');}
     if($('event-calendar-choice'))$('event-calendar-choice').disabled=false;
     setMsg($("cal-msg"), "");
@@ -4233,6 +4233,18 @@ function showCalReader(ev) {
   $("cal-read-start").textContent = fmtCalEventWhen(ev,ev.start);
   $("cal-read-end").textContent = fmtCalEventWhen(ev,ev.end);
   $("cal-read-location").textContent = ev.location || "—";
+  const videoLink = $("cal-read-video-link");
+  let room;
+  if (ev.video_meeting_url && !ev.busy_only && ev.status !== "CANCELLED") {
+    try {
+      const video = new URL(ev.video_meeting_url);
+      if (video.pathname === "/" && video.searchParams.get("app") === "vks") room = video.searchParams.get("room");
+    } catch { /* An imported event may contain an invalid conference URI. */ }
+  }
+  const videoParams = /^tms-[a-f0-9]{32}$/.test(room || "") ? new URLSearchParams({app:"vks", room}) : null;
+  if (videoParams) videoLink.href = "/?" + videoParams;
+  else videoLink.removeAttribute("href");
+  $("cal-read-video-row").classList.toggle("hidden", !videoParams);
   renderCalendarMap(ev.geo);
   $("cal-read-body").textContent = ev.description || "";
   const row = $("cal-read-attendees-row");
@@ -4473,6 +4485,7 @@ $("form-cal-event")?.addEventListener("submit", async (e) => {
         start: editing?.all_day ? $("cal-start").value+'T00:00:00.000Z' : localInputToISO($("cal-start").value),
         end: editing?.all_day ? $("cal-end").value+'T00:00:00.000Z' : localInputToISO($("cal-end").value),
         recurrence,
+        create_video_meeting: !editing && $("cal-create-video").checked,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         attendees: calState.attendees.map((a) => ({
           email: a.email,

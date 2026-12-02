@@ -31,7 +31,7 @@ func encodeFrame(slot, media int, version uint64, packet []byte) []byte {
 
 func (n *Node) serveCascade(w http.ResponseWriter, r *http.Request, id string) {
 	n.mu.Lock()
-	room, err := n.getRoom(id, "")
+	room, err := n.getRoom(id, "", meetingmedia.WebinarStageSize)
 	if err != nil || len(room.links) >= 32 {
 		n.mu.Unlock()
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -99,7 +99,7 @@ func (r *conference) consumeCascade(input io.Reader) {
 		slot, media := int(header[0]), int(header[1])
 		size := int(binary.BigEndian.Uint16(header[2:4]))
 		version := binary.BigEndian.Uint64(header[4:12])
-		if slot >= Capacity || media >= mediaCount || size < 12 || size > len(buf) || version == 0 {
+		if slot >= r.stageSize || media >= mediaCount || size < 12 || size > len(buf) || version == 0 {
 			return
 		}
 		if _, err := io.ReadFull(input, buf[:size]); err != nil {

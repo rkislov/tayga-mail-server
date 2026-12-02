@@ -53,6 +53,7 @@ type Room struct {
 	Expires      time.Time `json:"expires_at"`
 	Participants int       `json:"participants"`
 	Capacity     int       `json:"capacity"`
+	StageSize    int       `json:"stage_size"`
 	Webinar      bool      `json:"webinar"`
 }
 
@@ -94,6 +95,7 @@ type meetingRoom struct {
 	byUser                   map[string]*member
 	speakers                 map[string]int
 	slots                    [Capacity]*member
+	mediaSlots               int
 	ready                    int
 	stage                    *mediaNode
 	reserved                 bool
@@ -118,15 +120,16 @@ type member struct {
 }
 
 type Service struct {
-	mu         sync.Mutex
-	rooms      map[string]*meetingRoom
-	nodes      []*mediaNode
-	http       *http.Client
-	turnURLs   []string
-	turnSecret []byte
-	ctx        context.Context
-	cancel     context.CancelFunc
-	done       chan struct{}
+	mu           sync.Mutex
+	rooms        map[string]*meetingRoom
+	nodes        []*mediaNode
+	roomCapacity int
+	http         *http.Client
+	turnURLs     []string
+	turnSecret   []byte
+	ctx          context.Context
+	cancel       context.CancelFunc
+	done         chan struct{}
 }
 
 func Start(ctx context.Context, cfg config.MeetingsConfig) (*Service, error) {
@@ -152,6 +155,7 @@ func Start(ctx context.Context, cfg config.MeetingsConfig) (*Service, error) {
 	s := &Service{rooms: make(map[string]*meetingRoom), http: client, turnURLs: slices.Clone(cfg.TURNURLs),
 		turnSecret: turnSecret, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	for _, node := range cfg.Nodes {
+		s.roomCapacity = max(s.roomCapacity, min(Capacity, node.Capacity))
 		s.nodes = append(s.nodes, &mediaNode{client: meetingmedia.Client{Origin: node.URL, Token: token, HTTP: client}, capacity: node.Capacity})
 	}
 	go s.maintain()
@@ -172,7 +176,7 @@ func (s *Service) EnsureRoom(owner Account, id string, input CreateOptions) (Roo
 func (s *Service) create(account Account, id string, input CreateOptions) (Room, error) {
 	title := strings.TrimSpace(input.Title)
 	if title == "" || !utf8.ValidString(title) || len(title) > 240 || strings.ContainsFunc(title, unicode.IsControl) ||
-		len(input.Speakers) > Capacity-1 || (!input.Webinar && len(input.Speakers) > 0) {
+		len(input.Speakers) > meetingmedia.WebinarStageSize-1 || (!input.Webinar && len(input.Speakers) > 0) {
 		return Room{}, ErrInvalid
 	}
 	speakers := make(map[string]int, len(input.Speakers))
@@ -219,7 +223,11 @@ func (s *Service) create(account Account, id string, input CreateOptions) (Room,
 	if own >= 4 || tenant >= 256 {
 		return Room{}, ErrLimit
 	}
-	room := &meetingRoom{id: id, title: title, tenant: account.TenantID, owner: account.UserID,
+	mediaSlots := s.roomCapacity
+	if input.Webinar {
+		mediaSlots = meetingmedia.WebinarStageSize
+	}
+	room := &meetingRoom{id: id, title: title, tenant: account.TenantID, owner: account.UserID, mediaSlots: mediaSlots,
 		expires: time.Now().Add(roomLifetime), members: make(map[string]*member), byUser: make(map[string]*member), webinar: input.Webinar, speakers: speakers}
 	s.rooms[room.id] = room
 	return room.view(), nil
@@ -273,7 +281,7 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 			slot = speaker
 		}
 	} else {
-		for i, occupant := range r.slots {
+		for i, occupant := range r.slots[:r.mediaSlots] {
 			if occupant == nil {
 				slot = i
 				break
@@ -359,7 +367,7 @@ func (s *Service) Negotiate(ctx context.Context, account Account, id, session, o
 	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
-	answer, err := p.node.client.Connect(setup, id, session, meetingmedia.Offer{SDP: offer, Slot: p.slot, Upstream: upstream})
+	answer, err := p.node.client.Connect(setup, id, session, meetingmedia.Offer{SDP: offer, Slot: p.slot, StageSize: r.mediaSlots, Upstream: upstream})
 	s.mu.Lock()
 	if err == nil && setup.Err() == nil && r.members[p.id] == p && time.Now().Before(r.expires) {
 		p.negotiating, p.ready, p.expires = false, true, time.Now().Add(memberLease)
@@ -411,7 +419,7 @@ func (s *Service) State(ctx context.Context, account Account, id, session string
 		p.state = input
 	}
 	result := State{Room: r.view(), Participants: []Participant{}}
-	for _, other := range r.slots {
+	for _, other := range r.slots[:r.mediaSlots] {
 		if other != nil && other.ready {
 			result.Participants = append(result.Participants, Participant{ID: other.id, Name: other.name, Slot: other.slot, MediaState: other.state})
 		}
@@ -454,18 +462,18 @@ func (r *meetingRoom) capacity() int {
 	if r.webinar {
 		return meetingmedia.MaxAudience
 	}
-	return Capacity
+	return r.mediaSlots
 }
 
 func (r *meetingRoom) stageSize() int {
 	if r.webinar {
 		return len(r.speakers) + 1
 	}
-	return Capacity
+	return r.mediaSlots
 }
 
 func (r *meetingRoom) view() Room {
-	return Room{ID: r.id, Title: r.title, Expires: r.expires, Participants: r.ready, Capacity: r.capacity(), Webinar: r.webinar}
+	return Room{ID: r.id, Title: r.title, Expires: r.expires, Participants: r.ready, Capacity: r.capacity(), StageSize: r.mediaSlots, Webinar: r.webinar}
 }
 
 func (s *Service) iceServers(r *meetingRoom, p *member) []ICEServer {

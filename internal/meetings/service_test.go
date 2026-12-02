@@ -14,7 +14,7 @@ func TestRoomCapacityAndLease(t *testing.T) {
 	s := testService(t)
 	owner := Account{TenantID: "tenant", UserID: "owner"}
 	room, err := s.Create(owner, CreateOptions{Title: "  Test room  "})
-	if err != nil || room.Title != "Test room" {
+	if err != nil || room.Title != "Test room" || room.Capacity != 20 || room.StageSize != 20 {
 		t.Fatalf("create room: %+v %v", room, err)
 	}
 	if _, err := s.Room(Account{TenantID: "other", UserID: owner.UserID}, room.ID); !errors.Is(err, ErrNotFound) {
@@ -91,7 +91,7 @@ func TestWebinarPlacementAtRoomLimit(t *testing.T) {
 	s := testService(t)
 	owner := Account{TenantID: "same", UserID: "owner", Email: "owner@example.test"}
 	room, err := s.Create(owner, CreateOptions{Title: "Webinar", Webinar: true, Speakers: []string{"speaker@example.test"}})
-	if err != nil || room.Capacity != 1000 {
+	if err != nil || room.Capacity != 1000 || room.StageSize != 6 {
 		t.Fatalf("webinar: %+v %v", room, err)
 	}
 	other := Account{TenantID: "same", UserID: "speaker", Email: "speaker@example.test"}
