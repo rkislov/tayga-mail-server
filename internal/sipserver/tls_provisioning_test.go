@@ -121,7 +121,7 @@ func TestSecureSIPAndTFTPProvisioning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{"*43", "*65", "*72", "*73", "*78", "*79", "*97"} {
+	for _, code := range []string{"*43", "*52", "*53", "*65", "*72", "*73", "*78", "*79", "*90", "*91", "*97"} {
 		if !strings.Contains(book, code) || !strings.Contains(cards, code) || strings.Contains(cards, pass) {
 			t.Fatalf("TFTP service code %s is missing or its file contains SIP credentials", code)
 		}

@@ -3,15 +3,17 @@ package storage
 import "context"
 
 type SIPExtension struct {
-	UserID        string `json:"user_id"`
-	TenantID      string `json:"-"`
-	DomainID      string `json:"-"`
-	Number        string `json:"extension"`
-	DigestSHA256  string `json:"-"`
-	DigestMD5     string `json:"-"`
-	CredentialID  string `json:"-"`
-	ForwardUserID string `json:"-"`
-	DoNotDisturb  bool   `json:"-"`
+	UserID                string `json:"user_id"`
+	TenantID              string `json:"-"`
+	DomainID              string `json:"-"`
+	Number                string `json:"extension"`
+	DigestSHA256          string `json:"-"`
+	DigestMD5             string `json:"-"`
+	CredentialID          string `json:"-"`
+	ForwardUserID         string `json:"-"`
+	ForwardBusyUserID     string `json:"-"`
+	ForwardNoAnswerUserID string `json:"-"`
+	DoNotDisturb          bool   `json:"-"`
 }
 
 type SIPCall struct {
@@ -41,11 +43,12 @@ func (s *Store) FindSIPExtension(ctx context.Context, tenantID, extension string
 func (s *Store) readSIPExtension(ctx context.Context, filter string, args ...any) (*SIPExtension, error) {
 	var e SIPExtension
 	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT e.user_id,e.tenant_id,u.domain_id,e.extension,e.digest_sha256,e.digest_md5,e.credential_id,
-			COALESCE(p.forward_user_id,''),COALESCE(p.do_not_disturb,FALSE)
+			COALESCE(p.forward_user_id,''),COALESCE(p.forward_busy_user_id,''),COALESCE(p.forward_no_answer_user_id,''),
+			COALESCE(p.do_not_disturb,FALSE)
 		FROM sip_extensions e JOIN users u ON u.id=e.user_id AND u.tenant_id=e.tenant_id
 		LEFT JOIN sip_call_preferences p ON p.user_id=e.user_id `+filter),
 		args...).Scan(&e.UserID, &e.TenantID, &e.DomainID, &e.Number, &e.DigestSHA256, &e.DigestMD5,
-		&e.CredentialID, &e.ForwardUserID, &e.DoNotDisturb)
+		&e.CredentialID, &e.ForwardUserID, &e.ForwardBusyUserID, &e.ForwardNoAnswerUserID, &e.DoNotDisturb)
 	if err != nil {
 		return nil, mapErr(err)
 	}

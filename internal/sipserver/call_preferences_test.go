@@ -35,28 +35,6 @@ func testSIPCallForwardingAndDND(t *testing.T, store storage.Driver) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := func(p *phone, code, number, prompt string) {
-		t.Helper()
-		invite, answer := dialVoiceService(p, code, p.sound())
-		if number != "" {
-			readDialServiceRTP(t, p, time.Now().Add(2*time.Second))
-			for i, digit := range number + "#" {
-				info := p.dialogRequest(sip.INFO, invite, answer, true)
-				info.CSeq().SeqNo += uint32(i + 1)
-				info.AppendHeader(sip.NewHeader("Content-Type", "application/dtmf-relay"))
-				info.SetBody([]byte("Signal=" + string(digit) + "\r\nDuration=160\r\n"))
-				p.send(info)
-				p.response(200)
-			}
-		}
-		audio, err := clockAnnouncement("ru", "female", []string{prompt})
-		if err != nil {
-			t.Fatal(err)
-		}
-		expectServiceAudio(t, p, audio, number != "")
-		bye := p.request(sip.BYE)
-		p.send(sip.NewResponseFromRequest(bye, 200, "OK", nil))
-	}
 	line := func(user *storage.User) *storage.SIPExtension {
 		t.Helper()
 		line, err := store.GetSIPExtension(t.Context(), user.ID)
@@ -87,18 +65,18 @@ func testSIPCallForwardingAndDND(t *testing.T, store storage.Driver) {
 		from.send(from.dialogRequest(sip.ACK, req, rejection, false))
 	}
 
-	code(owner, "*72", "103", "forward_enable_ok")
+	applySIPPreferenceCode(t, owner, "*72", "103", "forward_enable_ok")
 	if got := line(ownerUser).ForwardUserID; got != targetUser.ID {
 		t.Fatal("forwarding destination was not saved")
 	}
-	code(target, "*72", "102", "forward_invalid")
+	applySIPPreferenceCode(t, target, "*72", "102", "forward_invalid")
 	if line(targetUser).ForwardUserID != "" {
 		t.Fatal("reciprocal forwarding was saved")
 	}
 	expectRinging(caller, "102", target)
 	expectRinging(carrier, did, target)
 
-	code(target, "*78", "", "dnd_enable_ok")
+	applySIPPreferenceCode(t, target, "*78", "", "dnd_enable_ok")
 	if !line(targetUser).DoNotDisturb {
 		t.Fatal("DND was not saved")
 	}
@@ -124,13 +102,13 @@ func testSIPCallForwardingAndDND(t *testing.T, store storage.Driver) {
 		t.Fatal(err)
 	}
 
-	code(target, "*79", "", "dnd_disable_ok")
+	applySIPPreferenceCode(t, target, "*79", "", "dnd_disable_ok")
 	if line(targetUser).DoNotDisturb {
 		t.Fatal("DND remained enabled")
 	}
 	expectRinging(caller, "102", target)
 
-	code(owner, "*73", "", "forward_disable_ok")
+	applySIPPreferenceCode(t, owner, "*73", "", "forward_disable_ok")
 	if line(ownerUser).ForwardUserID != "" {
 		t.Fatal("forwarding remained enabled")
 	}
@@ -160,8 +138,8 @@ func testSIPForwardPreferencePersistsAndRejectsConcurrentCycle(t *testing.T, sto
 		t.Fatal(err)
 	}
 	results := make(chan error, 2)
-	go func() { results <- store.SetSIPCallForward(ctx, a, b.UserID) }()
-	go func() { results <- store.SetSIPCallForward(ctx, b, a.UserID) }()
+	go func() { results <- store.SetSIPCallForward(ctx, a, storage.SIPForwardAlways, b.UserID) }()
+	go func() { results <- store.SetSIPCallForward(ctx, b, storage.SIPForwardBusy, a.UserID) }()
 	errorsSeen := []error{<-results, <-results}
 	if !((errorsSeen[0] == nil && errors.Is(errorsSeen[1], storage.ErrSIPForwardLoop)) ||
 		(errorsSeen[1] == nil && errors.Is(errorsSeen[0], storage.ErrSIPForwardLoop))) {
@@ -176,7 +154,7 @@ func testSIPForwardPreferencePersistsAndRejectsConcurrentCycle(t *testing.T, sto
 		t.Fatal(err)
 	}
 	_, foreign := callbackTestPhone(t, server, store, otherTenant, otherDomain, "103")
-	if err := store.SetSIPCallForward(ctx, a, foreign.ID); !errors.Is(err, storage.ErrNotFound) {
+	if err := store.SetSIPCallForward(ctx, a, storage.SIPForwardNoAnswer, foreign.ID); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("forwarding to another tenant returned %v", err)
 	}
 
@@ -190,14 +168,17 @@ func testSIPForwardPreferencePersistsAndRejectsConcurrentCycle(t *testing.T, sto
 			t.Fatal(err)
 		}
 	}
-	expected := current.ForwardUserID
+	expected := current
+	if expected.ForwardUserID == "" && expected.ForwardBusyUserID == "" {
+		t.Fatal("neither condition was stored")
+	}
 	if err := store.SetSIPDoNotDisturb(ctx, current, true); err != nil {
 		t.Fatal(err)
 	}
 	server.Close()
 	reloaded := startCallbackTestServer(t, store)
 	line, err := reloaded.findExtension(ctx, current.TenantID, current.Number)
-	if err != nil || line.ForwardUserID != expected || !line.DoNotDisturb {
+	if err != nil || line.ForwardUserID != expected.ForwardUserID || line.ForwardBusyUserID != expected.ForwardBusyUserID || !line.DoNotDisturb {
 		t.Fatalf("settings lost on restart: %+v, %v", line, err)
 	}
 }
@@ -213,4 +194,27 @@ func TestSIPCallPreferenceVoiceClips(t *testing.T) {
 			}
 		}
 	}
+}
+
+func applySIPPreferenceCode(t *testing.T, p *phone, code, number, prompt string) {
+	t.Helper()
+	invite, answer := dialVoiceService(p, code, p.sound())
+	if number != "" {
+		readDialServiceRTP(t, p, time.Now().Add(2*time.Second))
+		for i, digit := range number + "#" {
+			info := p.dialogRequest(sip.INFO, invite, answer, true)
+			info.CSeq().SeqNo += uint32(i + 1)
+			info.AppendHeader(sip.NewHeader("Content-Type", "application/dtmf-relay"))
+			info.SetBody([]byte("Signal=" + string(digit) + "\r\nDuration=160\r\n"))
+			p.send(info)
+			p.response(200)
+		}
+	}
+	audio, err := clockAnnouncement("ru", "female", []string{prompt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectServiceAudio(t, p, audio, number != "")
+	bye := p.request(sip.BYE)
+	p.send(sip.NewResponseFromRequest(bye, 200, "OK", nil))
 }

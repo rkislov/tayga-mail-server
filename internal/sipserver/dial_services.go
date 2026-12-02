@@ -21,11 +21,15 @@ type DialServiceCode struct {
 
 var builtinDialServices = []DialServiceCode{
 	{Action: "echo_test", Code: "*43", ru: "Эхо-тест", en: "Echo test"},
+	{Action: "forward_no_answer_enable", Code: "*52", ru: "Включить переадресацию по неответу", en: "Enable forwarding on no answer"},
+	{Action: "forward_no_answer_disable", Code: "*53", ru: "Отключить переадресацию по неответу", en: "Disable forwarding on no answer"},
 	{Action: "my_extension", Code: "*65", ru: "Мой добавочный", en: "My extension"},
 	{Action: "forward_enable", Code: "*72", ru: "Включить переадресацию", en: "Enable call forwarding"},
 	{Action: "forward_disable", Code: "*73", ru: "Отключить переадресацию", en: "Disable call forwarding"},
 	{Action: "dnd_enable", Code: "*78", ru: "Включить «Не беспокоить»", en: "Enable Do Not Disturb"},
 	{Action: "dnd_disable", Code: "*79", ru: "Отключить «Не беспокоить»", en: "Disable Do Not Disturb"},
+	{Action: "forward_busy_enable", Code: "*90", ru: "Включить переадресацию по занятости", en: "Enable forwarding when busy"},
+	{Action: "forward_busy_disable", Code: "*91", ru: "Отключить переадресацию по занятости", en: "Disable forwarding when busy"},
 	{Action: "my_voicemail", Code: myVoicemailCode, ru: "Моя голосовая почта", en: "My voicemail"},
 }
 
@@ -84,7 +88,8 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 		v.play(v.ctx, v.serviceSpeech(pack, words...))
 	case "my_voicemail":
 		v.playMailbox(caller, pack)
-	case "forward_enable", "forward_disable", "dnd_enable", "dnd_disable":
+	case "forward_enable", "forward_disable", "dnd_enable", "dnd_disable",
+		"forward_busy_enable", "forward_busy_disable", "forward_no_answer_enable", "forward_no_answer_disable":
 		v.changeCallPreference(caller, pack, service.Action)
 	}
 	return true

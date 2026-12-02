@@ -486,16 +486,29 @@ func (v *voiceSession) routeVoiceTarget(record *storage.SIPCall, voice *tenantVo
 	if callee.Number != extension {
 		traceRoute(v.trace, "call_forward", callee.Number, "")
 	}
-	if callee.DoNotDisturb {
-		traceProblem(v.trace, "do_not_disturb")
-	}
-	if v.dialVoicePeer(v.ctx, record, voice, nil, callee, func() bool { return true }) || !voice.voicemail || v.ctx.Err() != nil {
+	visited := make(map[string]bool)
+	for v.ctx.Err() == nil {
+		visited[callee.UserID] = true
+		if callee.DoNotDisturb {
+			traceProblem(v.trace, "do_not_disturb")
+		}
+		connected, condition := v.dialVoicePeer(v.ctx, record, voice, nil, callee, func() bool { return true })
+		if connected || v.ctx.Err() != nil {
+			return
+		}
+		next := v.s.conditionalDestination(v.ctx, v.trace, callee, condition, visited)
+		if next != nil {
+			callee = next
+			continue
+		}
+		if voice.voicemail {
+			record.CalleeID = callee.UserID
+			record.CalleeExtension = callee.Number
+			v.captureVoicemail(record, voice)
+			v.s.saveVoiceCall(record)
+		}
 		return
 	}
-	record.CalleeID = callee.UserID
-	record.CalleeExtension = callee.Number
-	v.captureVoicemail(record, voice)
-	v.s.saveVoiceCall(record)
 }
 
 func (s *Server) releaseUser(id string) {
@@ -513,21 +526,25 @@ func (v *voiceSession) dialAgent(ctx context.Context, record *storage.SIPCall, v
 	if err != nil {
 		return false
 	}
-	return v.dialVoicePeer(ctx, record, voice, visit, callee, connect)
+	connected, _ := v.dialVoicePeer(ctx, record, voice, visit, callee, connect)
+	return connected
 }
 
-func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCall, voice *tenantVoice, visit *queueVisit, callee *storage.SIPExtension, connect func() bool) bool {
+func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCall, voice *tenantVoice, visit *queueVisit, callee *storage.SIPExtension, connect func() bool) (bool, storage.SIPForwardCondition) {
 	if !v.s.reserve("", callee.UserID) {
-		return false
+		return false, storage.SIPForwardBusy
 	}
 	defer v.s.releaseUser(callee.UserID)
 	peer := v.s.phonePeer(callee)
+	if peer.dnd {
+		return false, storage.SIPForwardBusy
+	}
 	if peer.source == "" {
-		return false
+		return false, storage.SIPForwardNoAnswer
 	}
 	destination, err := netip.ParseAddrPort(peer.source)
 	if err != nil {
-		return false
+		return false, 0
 	}
 	var queue *VoiceQueue
 	var key queueOfferKey
@@ -537,7 +554,7 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 		key = queueOfferKey{queueKey{record.TenantID, queue.Extension}, callee.UserID}
 		offer = v.s.beginQueueOffer(ctx, key, callee)
 		if offer == nil {
-			return false
+			return false, 0
 		}
 		defer v.s.finishQueueOffer(key, offer)
 		ctx = offer.ctx
@@ -559,14 +576,18 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	if peer.transport == "TLS" {
 		request.SetTransport("TLS")
 	}
-	setup, cancel := context.WithTimeoutCause(ctx, 12*time.Second, errQueueOfferTimeout)
+	ringTimeout := 12 * time.Second
+	if visit == nil && callee.ForwardNoAnswerUserID != "" {
+		ringTimeout = conditionalRingTimeout
+	}
+	setup, cancel := context.WithTimeoutCause(ctx, ringTimeout, errQueueOfferTimeout)
 	defer cancel()
 	if setup.Err() != nil {
-		return false
+		return false, 0
 	}
 	out, err := v.s.phoneDialogs(peer.transport).WriteInvite(setup, request)
 	if err != nil {
-		return false
+		return false, 0
 	}
 	defer out.Close()
 	tracePeerCallID(v.trace, out.InviteRequest.CallID())
@@ -584,28 +605,30 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	if visit != nil && missedQueueOffer(ctx, setup, ringing, answerErr) {
 		visit.agents[callee.UserID] = storage.SIPQueueCallAgent{Extension: callee.Number}
 	}
-	// If CANCEL crossed a 2xx response, the dialog still needs ACK and BYE.
-	if answerErr != nil && (offer == nil || setup.Err() == nil || out.InviteResponse == nil ||
-		!out.InviteResponse.IsSuccess() || out.InviteResponse.Source() != peer.source) {
-		return false
+	if answerErr != nil {
+		if res := out.InviteResponse; res != nil && res.IsSuccess() && res.Source() == peer.source {
+			out.InviteResponse = peerAnswer(res, peer)
+			if out.Ack(v.s.ctx) == nil {
+				v.s.endLeg(out.Bye)
+			}
+		}
+		if errors.Is(setup.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			return false, storage.SIPForwardNoAnswer
+		}
+		return false, failedSIPOffer(answerErr).condition
 	}
-	res := out.InviteResponse.Clone()
-	for res.RemoveHeader("Record-Route") {
-	}
-	for res.RemoveHeader("Contact") {
-	}
-	res.AppendHeader(&sip.ContactHeader{Address: peer.uri})
+	res := peerAnswer(out.InviteResponse, peer)
 	out.InviteResponse = res
 	if out.Ack(v.s.ctx) != nil {
-		return false
+		return false, 0
 	}
-	if offer != nil && (!v.s.finishQueueOffer(key, offer) || answerErr != nil) {
+	if offer != nil && !v.s.finishQueueOffer(key, offer) {
 		v.s.endLeg(out.Bye)
-		return false
+		return false, 0
 	}
 	if _, err := v.relay.rewrite(1, res.Body()); err != nil || !connect() {
 		v.s.endLeg(out.Bye)
-		return false
+		return false, 0
 	}
 	record.CalleeID, record.CalleeExtension = callee.UserID, callee.Number
 	defer v.s.saveVoiceCall(record)
@@ -641,7 +664,7 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	if out.Context().Err() == nil {
 		v.s.endLeg(out.Bye)
 	}
-	return true
+	return true, 0
 }
 
 func (s *Server) saveQueueVisit(visit *queueVisit) {
@@ -695,14 +718,4 @@ func (s *Server) voicemail(req *sip.Request, tx sip.ServerTransaction, record *s
 	voice := s.routing.active.Load().voice[record.TenantID]
 	v.captureVoicemail(record, voice)
 	return true
-}
-
-func (s *Server) unreachableVoicemail(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, provider *trunk) bool {
-	if record.CallerID != "" {
-		if !s.reserve(record.CallerID, "") {
-			return false
-		}
-		defer s.releaseUser(record.CallerID)
-	}
-	return s.voicemail(req, tx, record, provider, nil, nil)
 }

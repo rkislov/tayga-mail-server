@@ -49,7 +49,7 @@ type Driver interface {
 	FindSIPExtension(context.Context, string, string) (*SIPExtension, error)
 	SaveSIPExtension(context.Context, *User, *SIPExtension) error
 	DeleteSIPExtension(context.Context, string) error
-	SetSIPCallForward(context.Context, *SIPExtension, string) error
+	SetSIPCallForward(context.Context, *SIPExtension, SIPForwardCondition, string) error
 	SetSIPDoNotDisturb(context.Context, *SIPExtension, bool) error
 	SaveSIPCall(context.Context, SIPCall) error
 	ListSIPCalls(context.Context, string, string) ([]SIPCall, error)

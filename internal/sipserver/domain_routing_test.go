@@ -136,7 +136,7 @@ func TestDomainSIPDialplanAndOwnedProvisioning(t *testing.T) {
 		content, err := io.ReadAll(file)
 		file.Close()
 		requireSIPValue(t, content, err)
-		for _, code := range []string{"*43", "*65", "*72", "*73", "*78", "*79", "*97"} {
+		for _, code := range []string{"*43", "*52", "*53", "*65", "*72", "*73", "*78", "*79", "*90", "*91", "*97"} {
 			if !bytes.Contains(content, []byte(code)) || bytes.Contains(content, []byte(password)) {
 				t.Fatalf("%s is missing %s or contains configuration credentials", filename, code)
 			}

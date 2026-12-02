@@ -41,6 +41,7 @@ type callPeer struct {
 	trunk     *trunk
 	webKey    string
 	voice     *tenantVoice
+	line      *storage.SIPExtension
 }
 
 func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
@@ -193,23 +194,23 @@ func (s *Server) resolveExtension(req *sip.Request, tx sip.ServerTransaction, sc
 
 func (s *Server) phonePeer(callee *storage.SIPExtension) callPeer {
 	if callee.DoNotDisturb {
-		return callPeer{dnd: true}
+		return callPeer{dnd: true, line: callee}
 	}
 	if p := s.webDestination(callee); p != nil {
 		uri, err := sourceURI(callee.Number, p.source)
 		if err == nil {
-			return callPeer{uri: uri, identity: s.localIdentity(callee.Number), source: p.source, webKey: p.key}
+			return callPeer{uri: uri, identity: s.localIdentity(callee.Number), source: p.source, webKey: p.key, line: callee}
 		}
 	}
 	reg, ok := s.lookupRegistration(callee.CredentialID)
 	if !ok {
-		return callPeer{}
+		return callPeer{line: callee}
 	}
 	uri, err := flowURI(reg.contact.User, reg.source, reg.transport)
 	if err != nil {
-		return callPeer{}
+		return callPeer{line: callee}
 	}
-	return callPeer{uri: uri, identity: s.localIdentity(callee.Number), source: reg.source, transport: reg.transport}
+	return callPeer{uri: uri, identity: s.localIdentity(callee.Number), source: reg.source, transport: reg.transport, line: callee}
 }
 
 func (s *Server) localIdentity(number string) sip.Uri {
@@ -227,31 +228,98 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 			s.log.Warn("cannot record SIP call", "error", err)
 		}
 	}()
+	if record.CallerID != "" {
+		if !s.reserveFor(record.CallerID, "", req.Recipient.User) {
+			traceProblem(tx, "line_busy")
+			record.Status = 486
+			respond(req, tx, 486, "Busy Here")
+			return
+		}
+		defer s.releaseUser(record.CallerID)
+	}
+
+	callerURI, err := flowURI(req.Contact().Address.User, req.Source(), req.Transport())
+	if err != nil {
+		record.Status = 400
+		respond(req, tx, 400, "Bad Source Address")
+		return
+	}
+	ua := s.phoneDialogs(req.Transport())
+	if to.trunk != nil && !to.carrier {
+		ua = &to.trunk.dialogs
+	}
+	inReq := req.Clone()
+	for inReq.RemoveHeader("Record-Route") {
+	}
+	inReq.Contact().Address = callerURI
+	in, err := ua.ReadInvite(inReq, tx)
+	if err != nil {
+		record.Status = 400
+		respond(req, tx, 400, "Invalid INVITE")
+		return
+	}
+	defer in.Close()
+	if err := in.Respond(100, "Trying", nil); err != nil {
+		return
+	}
+
+	visited := make(map[string]bool)
+	for in.Context().Err() == nil && s.ctx.Err() == nil {
+		if to.line != nil {
+			record.CalleeID, record.CalleeExtension = to.line.UserID, to.line.Number
+			visited[to.line.UserID] = true
+		}
+		failure := s.offerCall(req, tx, &record, identity, to, in, callerURI)
+		if failure.code == 0 {
+			return
+		}
+		if in.Context().Err() != nil {
+			break
+		}
+		if target := s.conditionalDestination(in.Context(), tx, to.line, failure.condition, visited); target != nil {
+			next := s.phonePeer(target)
+			next.trunk, next.voice = to.trunk, to.voice
+			to = next
+			continue
+		}
+
+		record.Status = failure.code
+		if (failure.code == 480 || failure.code == 486 || failure.code == 603) &&
+			to.canVoicemail(&record) && record.CallerID != record.CalleeID &&
+			s.voicemail(req, tx, &record, to.trunk, in, nil) {
+			return
+		}
+		_ = in.Respond(failure.code, failure.reason, nil)
+		return
+	}
+	if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
+		record.Status = 487
+	}
+}
+
+type callFailure struct {
+	code      int
+	reason    string
+	condition storage.SIPForwardCondition
+}
+
+func (s *Server) offerCall(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, identity sip.Uri, to callPeer, in *sipgo.DialogServerSession, callerURI sip.Uri) callFailure {
+	if to.dnd {
+		traceProblem(tx, "do_not_disturb")
+		return callFailure{486, "Busy Here", storage.SIPForwardBusy}
+	}
 	if to.source == "" {
-		code, reason, problem := 480, "Temporarily Unavailable", "destination_unregistered"
-		if to.dnd {
-			code, reason, problem = 486, "Busy Here", "do_not_disturb"
-		}
-		traceProblem(tx, problem)
-		if to.canVoicemail(&record) && record.CallerID != record.CalleeID && s.unreachableVoicemail(req, tx, &record, to.trunk) {
-			return
-		}
-		record.Status = code
-		respond(req, tx, code, reason)
-		return
+		traceProblem(tx, "destination_unregistered")
+		return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
 	}
-	if !s.reserveFor(record.CallerID, record.CalleeID, req.Recipient.User) {
-		traceProblem(tx, "line_busy")
-		if to.canVoicemail(&record) && record.CallerID != record.CalleeID && s.unreachableVoicemail(req, tx, &record, to.trunk) {
-			return
+	if record.CalleeID != "" {
+		if record.CallerID == record.CalleeID || !s.reserve("", record.CalleeID) {
+			traceProblem(tx, "line_busy")
+			return callFailure{486, "Busy Here", storage.SIPForwardBusy}
 		}
-		record.Status = 486
-		respond(req, tx, 486, "Busy Here")
-		return
+		defer s.releaseUser(record.CalleeID)
 	}
-	defer s.releaseUser(record.CallerID)
-	defer s.releaseUser(record.CalleeID)
-	s.connect(req, tx, &record, identity, to)
+	return s.connectPeer(req, tx, record, identity, to, in, callerURI)
 }
 
 func (to callPeer) canVoicemail(record *storage.SIPCall) bool {
@@ -284,13 +352,9 @@ func (s *Server) reserveFor(caller, callee, number string) bool {
 	return true
 }
 
-func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, identity sip.Uri, to callPeer) {
-	callerURI, err := flowURI(req.Contact().Address.User, req.Source(), req.Transport())
-	if err != nil {
-		respond(req, tx, 400, "Bad Source Address")
-		return
-	}
-	inUA, outUA := s.phoneDialogs(req.Transport()), s.phoneDialogs(to.transport)
+func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, identity sip.Uri, to callPeer, in *sipgo.DialogServerSession, callerURI sip.Uri) callFailure {
+	outUA := s.phoneDialogs(to.transport)
+	var err error
 	secureIn, secureOut := req.Transport() == "TLS", to.transport == "TLS"
 	auth := sipgo.DigestAuth{}
 	offer := req.Body()
@@ -303,16 +367,12 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 		provider := 0
 		if to.carrier {
 			provider, outUA, auth = 1, &t.dialogs, t.credentials
-		} else {
-			inUA = &t.dialogs
 		}
 		advertise[provider], peers[provider].networks = t.mediaIP, t.mediaNets
 		relay, err = t.ports.relay(advertise, peers)
 		if err != nil {
 			traceProblem(tx, "media_resources")
-			record.Status = 503
-			respond(req, tx, 503, "Media Resources Unavailable")
-			return
+			return callFailure{code: 503, reason: "Media Resources Unavailable"}
 		}
 		defer relay.close()
 		traceMedia(tx, relay)
@@ -321,18 +381,14 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 		offer, err = relay.rewrite(0, offer)
 		if err != nil {
 			traceProblem(tx, "invalid_offer")
-			record.Status = 488
-			respond(req, tx, 488, "Unsupported Media Offer")
-			return
+			return callFailure{code: 488, reason: "Unsupported Media Offer"}
 		}
 	}
 	if relay == nil && (secureIn || secureOut || to.voice != nil && to.voice.recording || to.canVoicemail(record)) {
 		relay, err = s.voiceRelay(req, nil, to.source)
 		if err != nil {
 			traceProblem(tx, "media_resources")
-			record.Status = 503
-			respond(req, tx, 503, "Media Resources Unavailable")
-			return
+			return callFailure{code: 503, reason: "Media Resources Unavailable"}
 		}
 		defer relay.close()
 		traceMedia(tx, relay)
@@ -341,25 +397,9 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 		offer, err = relay.rewrite(0, offer)
 		if err != nil {
 			traceProblem(tx, "invalid_offer")
-			record.Status = 488
-			respond(req, tx, 488, "Unsupported Media Offer")
-			return
+			return callFailure{code: 488, reason: "Unsupported Media Offer"}
 		}
 	}
-	inReq := req.Clone()
-	for inReq.RemoveHeader("Record-Route") {
-	}
-	inReq.Contact().Address = callerURI
-	in, err := inUA.ReadInvite(inReq, tx)
-	if err != nil {
-		respond(req, tx, 400, "Invalid INVITE")
-		return
-	}
-	defer in.Close()
-	if err := in.Respond(100, "Trying", nil); err != nil {
-		return
-	}
-
 	outReq := sip.NewRequest(sip.INVITE, to.uri)
 	from := &sip.FromHeader{Address: identity, Params: sip.NewParams()}
 	if !to.carrier {
@@ -379,16 +419,18 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 		outReq.SetTransport("UDP")
 	}
 	outReq.SetDestination(to.source)
-	setup, cancelSetup := context.WithTimeout(in.Context(), 45*time.Second)
+	ringTimeout := 45 * time.Second
+	if to.line != nil && to.line.ForwardNoAnswerUserID != "" {
+		ringTimeout = conditionalRingTimeout
+	}
+	setup, cancelSetup := context.WithTimeout(in.Context(), ringTimeout)
 	defer cancelSetup()
 	stopOnShutdown := context.AfterFunc(s.ctx, cancelSetup)
 	defer stopOnShutdown()
 	out, err := outUA.WriteInvite(setup, outReq)
 	if err != nil {
 		traceProblem(tx, "destination_send_failure")
-		record.Status = 503
-		_ = in.Respond(503, "Service Unavailable", nil)
-		return
+		return callFailure{503, "Service Unavailable", storage.SIPForwardNoAnswer}
 	}
 	defer out.Close()
 	tracePeerCallID(tx, out.InviteRequest.CallID())
@@ -399,7 +441,7 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 		tracePeerResponse(tx, res.StatusCode)
 		if res.StatusCode == 180 || res.StatusCode == 183 {
 			if hasAudioSDP(res.ContentType(), res.Body()) && (secureOut || !secureSDP(res.Body())) {
-				if to.canVoicemail(record) {
+				if to.canVoicemail(record) || (to.line != nil && (to.line.ForwardBusyUserID != "" || to.line.ForwardNoAnswerUserID != "")) {
 					return in.Respond(180, "Ringing", nil)
 				}
 				body := res.Body()
@@ -417,45 +459,25 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 		return nil
 	}})
 	if err != nil {
-		if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
-			record.Status = 487 // sipgo's server transaction already sent the final response.
-			return
-		}
-		code, reason := 480, "Temporarily Unavailable"
-		var rejection *sipgo.ErrDialogResponse
-		if errors.As(err, &rejection) {
-			switch rejection.Res.StatusCode {
-			case 404, 484:
-				code, reason = 404, "Not Found"
-			case 486, 600:
-				code, reason = 486, "Busy Here"
-			case 488, 415:
-				code, reason = 488, "Not Acceptable Here"
-			case 603:
-				code, reason = 603, "Decline"
+		// If a final answer crossed CANCEL, end that dialog before routing to another line.
+		if res := out.InviteResponse; res != nil && res.IsSuccess() && res.Source() == to.source {
+			out.InviteResponse = peerAnswer(res, to)
+			if out.Ack(s.ctx) == nil {
+				s.endLeg(out.Bye)
 			}
-		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(setup.Err(), context.DeadlineExceeded) {
+		}
+		if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
+			record.Status = 487
+			return callFailure{}
+		}
+		if errors.Is(setup.Err(), context.DeadlineExceeded) {
 			traceProblem(tx, "destination_timeout")
+			return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
 		}
-		record.Status = code
-		if (code == 480 || code == 486 || code == 603) && to.canVoicemail(record) && s.voicemail(req, tx, record, to.trunk, in, relay) {
-			return
-		}
-		_ = in.Respond(code, reason, nil)
-		return
+		return failedSIPOffer(err)
 	}
 
-	// Each leg has its own dialog. Keep subsequent signaling on the authenticated
-	// device's observed address and pass only its SDP to the other device.
-	res := out.InviteResponse.Clone()
-	for res.RemoveHeader("Record-Route") {
-	}
-	if contact := res.Contact(); contact != nil {
-		contact.Address, _ = flowURI(contact.Address.User, to.source, to.transport)
-	} else {
-		address, _ := flowURI(to.uri.User, to.source, to.transport)
-		res.AppendHeader(&sip.ContactHeader{Address: address})
-	}
+	res := peerAnswer(out.InviteResponse, to)
 	out.InviteResponse = res
 	bridge := &bridge{ended: make(chan bool, 1)}
 	first := callLeg{source: req.Source(), transport: req.Transport(), bridge: bridge, incoming: in, tenantID: record.TenantID}
@@ -478,7 +500,7 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 	if err := out.Ack(s.ctx); err != nil {
 		record.Status = 502
 		_ = in.Respond(502, "Bad Gateway", nil)
-		return
+		return callFailure{}
 	}
 	answer := res.Body()
 	validAnswer := hasAudioSDP(res.ContentType(), answer) && (secureOut || !secureSDP(answer))
@@ -491,14 +513,14 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 		record.Status = 488
 		s.endLeg(out.Bye)
 		_ = in.Respond(488, "Audio SDP Answer Required", nil)
-		return
+		return callFailure{}
 	}
 	if err := in.RespondSDP(answer); err != nil {
 		if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
 			record.Status = 487
 		}
 		s.endLeg(out.Bye)
-		return
+		return callFailure{}
 	}
 	record.Status, record.AnsweredAt = 200, time.Now().Unix()
 	if to.voice != nil && to.voice.recording && relay != nil {
@@ -522,6 +544,39 @@ func (s *Server) connect(req *sip.Request, tx sip.ServerTransaction, record *sto
 	case <-s.ctx.Done():
 		finishConversation()
 	}
+	return callFailure{}
+}
+
+func peerAnswer(answer *sip.Response, to callPeer) *sip.Response {
+	res := answer.Clone()
+	for res.RemoveHeader("Record-Route") {
+	}
+	if contact := res.Contact(); contact != nil {
+		contact.Address, _ = flowURI(contact.Address.User, to.source, to.transport)
+	} else {
+		address, _ := flowURI(to.uri.User, to.source, to.transport)
+		res.AppendHeader(&sip.ContactHeader{Address: address})
+	}
+	return res
+}
+
+func failedSIPOffer(err error) callFailure {
+	var rejection *sipgo.ErrDialogResponse
+	if errors.As(err, &rejection) {
+		switch rejection.Res.StatusCode {
+		case 404, 484:
+			return callFailure{code: 404, reason: "Not Found"}
+		case 486, 600:
+			return callFailure{486, "Busy Here", storage.SIPForwardBusy}
+		case 408, 480:
+			return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
+		case 488, 415:
+			return callFailure{code: 488, reason: "Not Acceptable Here"}
+		case 603:
+			return callFailure{code: 603, reason: "Decline"}
+		}
+	}
+	return callFailure{code: 480, reason: "Temporarily Unavailable"}
 }
 
 func (s *Server) findLeg(req *sip.Request) callLeg {
