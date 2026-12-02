@@ -317,11 +317,11 @@ func webDialNumber(n string) bool {
 		return false
 	}
 	for i, c := range n {
-		if !(c >= '0' && c <= '9' || i == 0 && c == '+') {
+		if !(c >= '0' && c <= '9' || i == 0 && (c == '+' || c == '*')) {
 			return false
 		}
 	}
-	return n != "+"
+	return n != "+" && n != "*"
 }
 
 func (p *webPhone) control(ctx context.Context, req WebRequest) (WebState, error) {

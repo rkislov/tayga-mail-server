@@ -33,6 +33,7 @@ var promptKinds = []string{
 	promptIVR, promptLanguageMenu, promptIVRExtension, promptIVROperator, promptIVRInvalid,
 }
 var notificationLanguages = []string{"ru", "en"}
+var notificationVoices = []string{"female", "male"}
 
 type voiceNotifications struct {
 	Language string                       `json:"language"`
@@ -59,7 +60,7 @@ func loadStockVoicePrompts() (map[string]stockPrompt, error) {
 	out := make(map[string]stockPrompt)
 	kinds := append(slices.Clone(promptKinds), promptCallbackOffer, promptCallbackKeys)
 	for _, language := range notificationLanguages {
-		for _, voice := range []string{"female", "male"} {
+		for _, voice := range notificationVoices {
 			for _, kind := range kinds {
 				key := language + "/" + voice + "/" + kind
 				wav, err := stockVoiceFS.ReadFile("voice_prompts/" + key + ".wav")

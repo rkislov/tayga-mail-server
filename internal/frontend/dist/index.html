@@ -7,7 +7,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.3.13-vks.5" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.3.13-vks.6" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -217,6 +217,7 @@
             </div>
           </details>
           <details id="sip-phone-history"><summary data-i18n="sip_history">Недавние звонки</summary><ul id="sip-phone-history-list" class="sip-phone-tool-content sip-phone-list"></ul></details>
+          <details id="sip-phone-service-codes"><summary data-i18n="sip_service_codes">Сервисные коды</summary><ul id="sip-phone-service-code-list" class="sip-phone-tool-content sip-phone-list" aria-live="polite"></ul></details>
           <details id="sip-phone-voicemail"><summary data-i18n="sip_voicemail">Голосовая почта</summary><div id="sip-phone-voicemail-list" class="sip-phone-tool-content"></div></details>
           <details class="hidden" id="sip-phone-queues"><summary data-i18n="sip_queues">Мои очереди</summary><div id="sip-phone-queues-list" class="sip-phone-tool-content"></div><p id="sip-phone-queues-status" class="meta" role="status"></p></details>
           <details class="hidden" id="sip-phone-wrapups"><summary data-i18n="sip_wrap_title">Постобработка</summary><div id="sip-phone-wrapups-form" class="sip-phone-tool-content"></div><p class="meta" role="status" id="sip-phone-wrapups-status"></p></details>
@@ -1230,6 +1231,7 @@ keep;</textarea>
             <button type="button" id="sip-admin-call-log" class="btn-secondary" data-i18n="sip_call_log" disabled>Журнал звонков</button>
             <button type="button" id="sip-admin-provisioning" class="btn-secondary" data-i18n="sip_provisioning" disabled>Автонастройка телефонов</button>
             <button type="button" id="sip-admin-organization" class="btn-secondary" data-i18n="sip_admin_organization" disabled>Голосовые сервисы организации</button>
+            <button type="button" id="sip-admin-service-codes" class="btn-secondary" data-i18n="sip_service_codes" disabled>Сервисные коды</button>
             <button type="button" id="sip-admin-voice-notifications" class="btn-secondary" data-i18n="sip_voice_notifications" disabled>Голосовые уведомления</button>
             <button type="button" id="sip-admin-diagnostics" class="btn-secondary" data-i18n="sip_diagnostics" disabled>Диагностика телефонии</button>
             <button type="button" id="sip-admin-supervisor" class="btn-secondary" data-i18n="sip_supervisor" disabled>Панель супервизора</button>
@@ -1472,6 +1474,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.13-vks.5"></script>
+  <script src="/assets/app.js?v=1.3.13-vks.6"></script>
 </body>
 </html>

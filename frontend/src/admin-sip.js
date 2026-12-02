@@ -546,7 +546,7 @@ function sipCallCardRenderer(label, text, date) {
     unknown_did: label('Входящий номер отсутствует в диалплане', 'Inbound number has no route'),
     dialplan: label('Правило диалплана', 'Dial plan rule'), trunk_prefix: label('Префикс транка', 'Trunk prefix'),
     external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
-    ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'),
+    ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'), time_service: t('sip_time_service'),
   };
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
   const problems = {
@@ -1060,6 +1060,109 @@ async function openSIPExtension(user) {
   number.defaultValue = number.value;
 }
 
+async function openSIPServiceCodes(tenant) {
+  const account = state.me?.id;
+  const dialog = directoryDialog(t('sip_service_codes') + ' · ' + tenant.name);
+  const endpoint = '/api/v1/admin/tenants/' + encodeURIComponent(tenant.id) + '/sip/service-codes';
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role', 'status');
+  dialog.append(status);
+  const active = () => dialog.open && state.me?.id === account;
+  try {
+    let settings = await api(endpoint);
+    if (!active()) return;
+
+    const form = document.createElement('form');
+    form.className = 'sip-notification-panel';
+    const title = document.createElement('h3');
+    title.textContent = t('sip_time_service');
+    const enabled = document.createElement('input');
+    enabled.type = 'checkbox';
+    const activation = document.createElement('label');
+    activation.append(enabled, ' ' + mailImageText('Объявлять время по телефону', 'Announce the time by phone'));
+    const number = document.createElement('input');
+    number.type = 'tel';
+    number.maxLength = 9;
+    number.pattern = '[*][0-9]{2,8}';
+    number.placeholder = '*100';
+    const zone = document.createElement('input');
+    zone.maxLength = 128;
+    zone.placeholder = 'Europe/Moscow';
+    zone.spellcheck = false;
+    const zones = document.createElement('datalist');
+    zones.id = dialog.querySelector('h2').id + '-zones';
+    zone.setAttribute('list', zones.id);
+    for (const item of Intl.supportedValuesOf?.('timeZone') || []) zones.append(new Option(item));
+
+    const fields = document.createElement('div');
+    fields.className = 'communications-fields';
+    for (const [label, input] of [[mailImageText('Код набора', 'Dial code'), number], [mailImageText('Часовой пояс', 'Time zone'), zone]]) {
+      const field = document.createElement('label');
+      field.className = 'field';
+      input.className = 'field-input';
+      input.required = true;
+      field.append(label, input);
+      fields.append(field);
+    }
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'btn-primary';
+    save.textContent = t('save');
+    const actions = document.createElement('div');
+    actions.className = 'communications-actions';
+    actions.append(save);
+    form.append(title, activation, fields, zones, actions);
+
+    const queueTitle = document.createElement('h3');
+    queueTitle.textContent = mailImageText('Коды операторов очереди', 'Queue agent codes');
+    const help = document.createElement('p');
+    help.className = 'meta';
+    help.textContent = mailImageText('После кода наберите номер своей очереди.', 'Enter your queue extension immediately after the prefix.');
+    const list = document.createElement('ul');
+    list.className = 'sip-phone-list';
+    for (const entry of settings.queue) {
+      const row = document.createElement('li'), code = document.createElement('code');
+      code.textContent = entry.prefix;
+      row.append(t('sip_queue_' + entry.action), code);
+      list.append(row);
+    }
+    dialog.insertBefore(form, status);
+    dialog.append(queueTitle, help, list);
+
+    const apply = () => {
+      enabled.checked = settings.time.enabled;
+      number.value = settings.time.code;
+      zone.value = settings.time.time_zone;
+    };
+    apply();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!active()) return;
+      save.disabled = true;
+      setMsg(status, '');
+      try {
+        settings = await api(endpoint, {
+          method: 'PUT',
+          body: JSON.stringify({revision: settings.revision, time: {
+            enabled: enabled.checked, code: number.value.trim(), time_zone: zone.value.trim()
+          }})
+        });
+        if (active()) {
+          apply();
+          setMsg(status, mailImageText('Настройки сохранены.', 'Settings saved.'), 'ok');
+        }
+      } catch (failure) {
+        if (active()) setMsg(status, failure.message, 'err');
+      } finally {
+        save.disabled = false;
+      }
+    };
+  } catch (failure) {
+    if (active()) setMsg(status, failure.message, 'err');
+  }
+}
+
 let sipAdminTenants = [];
 let sipAdminDomains = [];
 let sipAdminRequest = 0;
@@ -1067,6 +1170,7 @@ const sipAdminTenant = $('sip-admin-tenant');
 const sipAdminDomain = $('sip-admin-domain');
 const sipAdminOrganizationActions = [
   [$('sip-admin-organization'), tenant => openAdminSIP(tenant)],
+  [$('sip-admin-service-codes'), tenant => openSIPServiceCodes(tenant)],
   [$('sip-admin-voice-notifications'), tenant => openSIPVoiceNotifications(tenant)],
   [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
   [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],

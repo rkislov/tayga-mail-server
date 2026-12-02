@@ -103,6 +103,8 @@
     directory = [];
     queuePending = false;
     $("sip-phone-queues").open = false;
+    $("sip-phone-service-codes").open = false;
+    $("sip-phone-service-code-list").replaceChildren();
     clearWrapups();
     $("sip-phone-queues-list").replaceChildren();
     $("sip-phone-directory-list").replaceChildren();
@@ -285,7 +287,7 @@
     subtitle.textContent = detail;
     info.append(name, subtitle);
     row.append(info);
-    if (/^\+?[0-9]{2,24}$/.test(number)) {
+    if (/^[+*]?[0-9]{2,24}$/.test(number)) {
       row.append(directoryButton(mailImageText("Набрать", "Dial"), () => setNumber(number)));
     }
     return row;
@@ -317,6 +319,28 @@
       renderDirectory();
     } catch (failure) {
       if (ticket === generation) phoneListMessage($("sip-phone-directory-list"), failure.message);
+    }
+  };
+  const serviceCodes = $("sip-phone-service-codes");
+  serviceCodes.ontoggle = async () => {
+    if (!serviceCodes.open) return;
+    const ticket = generation, list = $("sip-phone-service-code-list");
+    list.replaceChildren();
+    try {
+      const codes = await api('/api/v1/sip/service-codes');
+      if (ticket !== generation || !serviceCodes.open) return;
+      if (codes.time.enabled) {
+        list.append(phoneListItem(t('sip_time_service'), codes.time.code + ' · ' + codes.time.time_zone, codes.time.code));
+      }
+      for (const extension of codes.queue_extensions) {
+        for (const entry of codes.queue) {
+          const number = entry.prefix + extension;
+          list.append(phoneListItem(t('sip_queue_' + entry.action) + ' · ' + t('sip_queue_number') + ' ' + extension, number, number));
+        }
+      }
+      if (!list.childElementCount) phoneListMessage(list, t('sip_service_codes_empty'));
+    } catch (failure) {
+      if (ticket === generation && serviceCodes.open) phoneListMessage(list, failure.message);
     }
   };
   async function loadHistory() {
@@ -517,7 +541,10 @@
   $("sip-phone-queues").ontoggle = event => {
     if (event.target.open) refreshQueues();
   };
-  dialog.addEventListener("close", () => { $("sip-phone-queues").open = false; });
+  dialog.addEventListener("close", () => {
+    $("sip-phone-queues").open = false;
+    serviceCodes.open = false;
+  });
   window.addEventListener("pagehide", disconnect);
   window.TaygaPhone = { check, disconnect, open: openPhone };
   if (state.tokens?.access_token && !$("view-account").classList.contains("hidden")) check();

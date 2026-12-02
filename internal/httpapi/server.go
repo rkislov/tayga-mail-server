@@ -151,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 
 	s.mountAuthenticationRoutes(mux)
 	mux.HandleFunc("/api/v1/sip/calls", s.handleSIPCalls)
+	mux.HandleFunc("/api/v1/sip/service-codes", s.handleSIPServiceCodes)
 	mux.HandleFunc("/api/v1/admin/sip/calls", s.handleSIPCallLog)
 	mux.HandleFunc("/api/v1/sip/web", s.handleSIPWeb)
 	mux.HandleFunc("/api/v1/sip/provisioning", s.handleUserPhoneProvisioning)

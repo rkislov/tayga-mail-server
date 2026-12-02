@@ -73,6 +73,10 @@ func (s *Server) handleSIPRouting(w http.ResponseWriter, r *http.Request, tenant
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	s.writeSIPSettingsResult(w, result, err)
+}
+
+func (s *Server) writeSIPSettingsResult(w http.ResponseWriter, result any, err error) {
 	if err == nil {
 		writeJSON(w, http.StatusOK, result)
 		return

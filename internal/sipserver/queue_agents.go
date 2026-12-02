@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/emiago/sipgo/sip"
@@ -24,6 +25,27 @@ const (
 	QueuePause  QueueAction = "pause"
 	QueueResume QueueAction = "resume"
 )
+
+type QueueServiceCode struct {
+	Prefix string      `json:"prefix"`
+	Action QueueAction `json:"action"`
+}
+
+var queueServiceCodes = []QueueServiceCode{
+	{Prefix: "*81", Action: QueueJoin},
+	{Prefix: "*82", Action: QueueLeave},
+	{Prefix: "*83", Action: QueuePause},
+	{Prefix: "*84", Action: QueueResume},
+}
+
+func matchQueueServiceCode(number string) (QueueServiceCode, string, bool) {
+	for _, code := range queueServiceCodes {
+		if extension, found := strings.CutPrefix(number, code.Prefix); found {
+			return code, extension, true
+		}
+	}
+	return QueueServiceCode{}, "", false
+}
 
 var ErrQueueNotJoined = errors.New("join the queue before changing its pause state")
 
@@ -165,23 +187,11 @@ func (s *Server) finishQueueOffer(key queueOfferKey, offer *queueOffer) bool {
 
 func (s *Server) queueCode(req *sip.Request, tx sip.ServerTransaction, agent *storage.SIPExtension) bool {
 	code := req.Recipient.User
-	if len(code) < 3 {
+	command, extension, found := matchQueueServiceCode(code)
+	if !found {
 		return false
 	}
-	extension := code[3:]
-	var action QueueAction
-	switch code[:3] {
-	case "*81":
-		action = QueueJoin
-	case "*82":
-		action = QueueLeave
-	case "*83":
-		action = QueuePause
-	case "*84":
-		action = QueueResume
-	default:
-		return false
-	}
+	action := command.Action
 	traceRoute(tx, "queue_code", extension, "")
 	if !validExtension(extension) || s.assignedQueue(agent, extension) == nil {
 		respond(req, tx, 404, "Queue Not Found")

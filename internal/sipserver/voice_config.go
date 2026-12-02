@@ -9,10 +9,11 @@ import (
 )
 
 type VoiceConfig struct {
-	Voicemail bool         `json:"voicemail"`
-	Recording bool         `json:"recording"`
-	Menus     []VoiceMenu  `json:"menus"`
-	Queues    []VoiceQueue `json:"queues"`
+	Voicemail   bool                 `json:"voicemail"`
+	Recording   bool                 `json:"recording"`
+	Menus       []VoiceMenu          `json:"menus"`
+	Queues      []VoiceQueue         `json:"queues"`
+	TimeService *TimeServiceSettings `json:"time_service,omitempty"`
 }
 
 type VoiceMenu struct {
@@ -64,18 +65,23 @@ type tenantVoice struct {
 	prompts              map[string]map[string][]byte
 	defaultLanguage      string
 	languageMenu         []byte
+	timeService          timeService
 	voicemail, recording bool
 	menus                map[string]voiceMenu
 	queues               map[string]*VoiceQueue
 }
 
 func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*tenantVoice, error) {
+	clock, err := compileTimeService(cfg.TimeService)
+	if err != nil {
+		return nil, err
+	}
 	pack := notificationConfig.effective()
 	prompts, err := compileNotifications(pack)
 	if err != nil {
 		return nil, err
 	}
-	v := &tenantVoice{config: cfg, notificationConfig: notificationConfig, prompts: prompts, defaultLanguage: pack.Language,
+	v := &tenantVoice{config: cfg, notificationConfig: notificationConfig, prompts: prompts, defaultLanguage: pack.Language, timeService: clock,
 		languageMenu: slices.Concat(prompts["ru"][promptLanguageMenu], prompts["en"][promptLanguageMenu]),
 		voicemail:    cfg.Voicemail, recording: cfg.Recording, menus: make(map[string]voiceMenu), queues: make(map[string]*VoiceQueue)}
 	for _, q := range cfg.Queues {

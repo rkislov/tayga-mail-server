@@ -210,13 +210,15 @@ func (s *Server) changeRouting(ctx context.Context, scope routingScope, revision
 }
 
 func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) (routingDocument, error) {
-	if row.DomainID != "" && (plan.Voice.Voicemail || plan.Voice.Recording || len(plan.Voice.Menus) != 0 || len(plan.Voice.Queues) != 0) {
+	if row.DomainID != "" && (plan.Voice.Voicemail || plan.Voice.Recording || len(plan.Voice.Menus) != 0 || len(plan.Voice.Queues) != 0 || plan.Voice.TimeService != nil) {
 		return routingDocument{}, fmt.Errorf("%w: voice services are configured for the organization", ErrSIPRoutingInvalid)
 	}
 	old, err := s.document(row)
 	if err != nil {
 		return routingDocument{}, err
 	}
+	// Service codes are managed separately from the dialplan.
+	plan.Voice.TimeService = old.Voice.TimeService
 	byName := make(map[string]storedTrunk, len(old.Trunks))
 	for _, t := range old.Trunks {
 		byName[t.Name] = t
@@ -293,7 +295,7 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 					return nil, fmt.Errorf("organization %s: %w", row.TenantName, err)
 				}
 			}
-			if !s.addr.Addr().Is4() && (voice.recording || voice.voicemail || len(voice.menus) > 0 || len(voice.queues) > 0) {
+			if !s.addr.Addr().Is4() && (doc.Voice.TimeService != nil && voice.timeService.Enabled || voice.recording || voice.voicemail || len(voice.menus) > 0 || len(voice.queues) > 0) {
 				return nil, fmt.Errorf("SIP voice services require an IPv4 listener")
 			}
 			next.voice[row.TenantID] = voice

@@ -103,7 +103,7 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 }
 
 func (s *Server) dial(req *sip.Request, tx sip.ServerTransaction, routes *routingSnapshot, caller *storage.SIPExtension) {
-	if s.queueCode(req, tx, caller) {
+	if s.serveTimeService(req, tx, routes.voice[caller.TenantID], caller) || s.queueCode(req, tx, caller) {
 		return
 	}
 	number := req.Recipient.User
@@ -114,6 +114,9 @@ func (s *Server) dial(req *sip.Request, tx sip.ServerTransaction, routes *routin
 		}
 		traceRoute(tx, "extension", number, "")
 		s.callExtension(req, tx, caller, number)
+	case strings.HasPrefix(number, "*"):
+		traceProblem(tx, "destination_unknown")
+		respond(req, tx, 404, "Service Code Not Found")
 	case len(routes.trunks) > 0:
 		s.outgoingTrunkCall(req, tx, routes, caller, number)
 	default:
