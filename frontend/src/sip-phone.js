@@ -18,6 +18,7 @@
   let timer;
   let pc;
   let microphone;
+  const browserSupportsWebRTC = () => !!(window.RTCPeerConnection && navigator.mediaDevices?.getUserMedia);
 
   function closeMedia() {
     pc?.close();
@@ -32,7 +33,9 @@
     const live = call && call.state !== "ended";
     const ringing = live && call.direction === "inbound" && call.state === "ringing";
     $("sip-phone-extension").textContent = extension ? `${t("sip_extension")} ${extension}` : "";
-    let status = t(session ? "sip_ready" : "sip_offline");
+    const phoneEnabled = !!state.me?.sip_web_enabled;
+    let status = t(session ? "sip_ready" : webAvailable ? "sip_offline"
+      : phoneEnabled ? (browserSupportsWebRTC() ? "sip_extension_required" : "sip_browser_required") : "sip_offline");
     if (call) {
       const label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
         : call.state === "connecting" ? "sip_connecting" : call.direction === "inbound" ? "sip_incoming" : "sip_outgoing";
@@ -40,8 +43,8 @@
       if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` (${call.sip_status})`;
     }
     $("sip-phone-status").textContent = error || status;
-    $("sip-phone-status").classList.toggle("hidden", !webAvailable);
-    $("sip-phone-open").classList.toggle("hidden", !webAvailable && !queues.length);
+    $("sip-phone-status").classList.toggle("hidden", !webAvailable && !phoneEnabled);
+    $("sip-phone-open").classList.toggle("hidden", !webAvailable && !phoneEnabled && !queues.length);
     $("sip-phone-queues").classList.toggle("hidden", !queues.length);
     $("sip-phone-enable").classList.toggle("hidden", !webAvailable || !!session);
     $("sip-phone-disable").classList.toggle("hidden", !session);
@@ -103,7 +106,7 @@
   async function check() {
     const ticket = generation;
     refreshQueues();
-    if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return;
+    if (!browserSupportsWebRTC()) { render(); return; }
     try {
       const status = await api(uri);
       if (ticket !== generation) return;

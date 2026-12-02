@@ -33,10 +33,12 @@
   }
   serviceHost.querySelector('table')?.remove();
   const table=document.createElement('table');
-  table.innerHTML='<tbody>'+rows.map(({name,address,state})=>{
+  table.innerHTML='<tbody>'+rows.map(({name,address,state,connections})=>{
    const active=state==='configured'||state==='running';
+   const live=Number.isInteger(connections)
+    ? ' · '+words('WebSocket на узле','WebSockets on this node')+': '+connections : '';
    return '<tr><td><span class="workspace-service-dot '+(active?'is-on':'')+'"></span>'+esc(name)+
-    '</td><td>'+esc(address||'—')+'</td><td><span class="badge">'+esc(states[state]||states.unavailable)+'</span></td></tr>';
+    '</td><td>'+esc((address||'—')+live)+'</td><td><span class="badge">'+esc(states[state]||states.unavailable)+'</span></td></tr>';
   }).join('')+'</tbody>';
   serviceHost.append(table);
  };

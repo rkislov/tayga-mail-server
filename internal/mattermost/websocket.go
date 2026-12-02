@@ -14,6 +14,8 @@ import (
 	"golang.org/x/net/websocket"
 )
 
+const ConnectionProtocol = "Mattermost WebSocket"
+
 // A fresh hello/connection_id on reconnect requires the client to resync REST
 // history. This prototype does not advertise event replay across connections.
 func (s *API) websocket(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +101,8 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 			return
 		}
 	}
+	connectionID := s.auth.TrackSession(u, ConnectionProtocol, r.RemoteAddr, r.UserAgent(), storage.NewID(), true, ws.Close)
+	defer s.auth.ForgetSession(connectionID)
 	if event("hello", map[string]any{"server_version": CompatibilityVersion, "connection_id": chat.ID(fmt.Sprintf("%s:%d", u.ID, time.Now().UnixNano()))}, "") != nil {
 		return
 	}
@@ -119,6 +123,7 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 				return
 			}
 			if req.Action == "ping" {
+				s.auth.TouchSession(connectionID, "")
 				if send(map[string]any{"status": "OK", "seq_reply": req.Seq, "data": map[string]string{"text": "pong"}}) != nil {
 					return
 				}

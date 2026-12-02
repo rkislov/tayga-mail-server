@@ -1,5 +1,7 @@
 const I18N = {
   ru: {
+    sip_extension_required: "Попросите администратора назначить вам добавочный SIP.",
+    sip_browser_required: "Для звонков нужен HTTPS и браузер с поддержкой WebRTC.",
     nav_telephony: "Телефония",
     nav_sfu: "Tayga SFU",
     sip_admin_tenant: "Организация",
@@ -584,6 +586,8 @@ contacts_search: "Поиск контактов…",
     save: "Сохранить",
   },
   en: {
+    sip_extension_required: "Ask your administrator to assign you a SIP extension.",
+    sip_browser_required: "Calls require HTTPS and a browser with WebRTC support.",
     nav_telephony: "Telephony",
     nav_sfu: "Tayga SFU",
     sip_admin_tenant: "Organization",
@@ -10067,6 +10071,7 @@ $('sip-admin-bootstrap').addEventListener('click', () => openCommunicationBootst
   let timer;
   let pc;
   let microphone;
+  const browserSupportsWebRTC = () => !!(window.RTCPeerConnection && navigator.mediaDevices?.getUserMedia);
 
   function closeMedia() {
     pc?.close();
@@ -10081,7 +10086,9 @@ $('sip-admin-bootstrap').addEventListener('click', () => openCommunicationBootst
     const live = call && call.state !== "ended";
     const ringing = live && call.direction === "inbound" && call.state === "ringing";
     $("sip-phone-extension").textContent = extension ? `${t("sip_extension")} ${extension}` : "";
-    let status = t(session ? "sip_ready" : "sip_offline");
+    const phoneEnabled = !!state.me?.sip_web_enabled;
+    let status = t(session ? "sip_ready" : webAvailable ? "sip_offline"
+      : phoneEnabled ? (browserSupportsWebRTC() ? "sip_extension_required" : "sip_browser_required") : "sip_offline");
     if (call) {
       const label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
         : call.state === "connecting" ? "sip_connecting" : call.direction === "inbound" ? "sip_incoming" : "sip_outgoing";
@@ -10089,8 +10096,8 @@ $('sip-admin-bootstrap').addEventListener('click', () => openCommunicationBootst
       if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` (${call.sip_status})`;
     }
     $("sip-phone-status").textContent = error || status;
-    $("sip-phone-status").classList.toggle("hidden", !webAvailable);
-    $("sip-phone-open").classList.toggle("hidden", !webAvailable && !queues.length);
+    $("sip-phone-status").classList.toggle("hidden", !webAvailable && !phoneEnabled);
+    $("sip-phone-open").classList.toggle("hidden", !webAvailable && !phoneEnabled && !queues.length);
     $("sip-phone-queues").classList.toggle("hidden", !queues.length);
     $("sip-phone-enable").classList.toggle("hidden", !webAvailable || !!session);
     $("sip-phone-disable").classList.toggle("hidden", !session);
@@ -10152,7 +10159,7 @@ $('sip-admin-bootstrap').addEventListener('click', () => openCommunicationBootst
   async function check() {
     const ticket = generation;
     refreshQueues();
-    if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return;
+    if (!browserSupportsWebRTC()) { render(); return; }
     try {
       const status = await api(uri);
       if (ticket !== generation) return;
@@ -14098,14 +14105,20 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const theme=oldHeader.querySelector('.color-mode-switch'),language=$('topbar-language');
  if(theme)headerActions.append(theme);
  if(language)headerActions.append(language);
- for(const id of ['sip-phone-open','sip-supervisor-open']) {
-  const control=oldHeader.querySelector('#'+id);
-  if(control)headerActions.append(control);
- }
+ const phone=oldHeader.querySelector('#sip-phone-open'),supervisor=oldHeader.querySelector('#sip-supervisor-open');
+ if(supervisor)headerActions.append(supervisor);
  oldHeader.replaceWith(header);oldNav.replaceWith(nav);
  notify.className='workspace-notify';notify.innerHTML=workspaceIcon('bell');headerActions.append(notify);
  const menu=document.createElement('details');menu.className='workspace-profile-dropdown';menu.innerHTML='<summary id="workspace-profile" aria-label="'+words('Меню пользователя','User menu')+'"><span></span><i>⌄</i></summary><div class="workspace-profile-menu"></div>';header.querySelector('.workspace-header-actions').append(menu);
- for(const row of [['profile','Профиль','Profile','contacts'],['vks','Видеоконференции','Video meetings','chat'],['migration','Перенос данных','Import data','migration']]){const b=button(menu.lastElementChild,...row);b.addEventListener('click',()=>menu.open=false)}menu.lastElementChild.append(logout);
+ for(const row of [['profile','Профиль','Profile','contacts'],['vks','Видеоконференции','Video meetings','chat'],['migration','Перенос данных','Import data','migration']]){const b=button(menu.lastElementChild,...row);b.addEventListener('click',()=>menu.open=false)}
+ if(phone){
+  phone.classList.add('nav-btn');
+  phone.removeAttribute('data-i18n');
+  phone.innerHTML='<span class="nav-ico">'+workspaceIcon('phone')+'</span><span data-i18n="sip_phone">'+t('sip_phone')+'</span>';
+  phone.addEventListener('click',()=>menu.open=false);
+  menu.lastElementChild.querySelector('[data-app="vks"]').after(phone);
+ }
+ menu.lastElementChild.append(logout);
  header.querySelector('form').onsubmit=e=>{e.preventDefault();const query=$('workspace-search').value.trim();showApp('mail');$('mail-search').value=query;mailState.searchQ=query;mailState.offset=0;refreshMailMessages()};
  let collapsed=false;try{collapsed=localStorage.getItem('tayga.sidebarCollapsed')==='true'}catch{}
  const settingsApps=new Set(['profile','security','appearance','filters','language']);const adminApps=new Set(['monitor','backups','sessions','devices','tenants','outbound','antispam','maillog','migration','tls','mattermost','telephony','sfu','server','cos']);
@@ -14349,10 +14362,12 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
   }
   serviceHost.querySelector('table')?.remove();
   const table=document.createElement('table');
-  table.innerHTML='<tbody>'+rows.map(({name,address,state})=>{
+  table.innerHTML='<tbody>'+rows.map(({name,address,state,connections})=>{
    const active=state==='configured'||state==='running';
+   const live=Number.isInteger(connections)
+    ? ' · '+words('WebSocket на узле','WebSockets on this node')+': '+connections : '';
    return '<tr><td><span class="workspace-service-dot '+(active?'is-on':'')+'"></span>'+esc(name)+
-    '</td><td>'+esc(address||'—')+'</td><td><span class="badge">'+esc(states[state]||states.unavailable)+'</span></td></tr>';
+    '</td><td>'+esc((address||'—')+live)+'</td><td><span class="badge">'+esc(states[state]||states.unavailable)+'</span></td></tr>';
   }).join('')+'</tbody>';
   serviceHost.append(table);
  };

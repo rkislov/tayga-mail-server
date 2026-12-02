@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tayga/tms/internal/backup"
+	"github.com/tayga/tms/internal/mattermost"
 	"github.com/tayga/tms/internal/metrics"
 	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/version"
@@ -16,11 +17,12 @@ import (
 var startedAt = time.Now().UTC()
 
 type adminServiceStatus struct {
-	State   string `json:"state"`
-	Address string `json:"address,omitempty"`
+	State       string `json:"state"`
+	Address     string `json:"address,omitempty"`
+	Connections *int   `json:"connections,omitempty"`
 }
 
-func (s *Server) adminCommunicationServices() map[string]adminServiceStatus {
+func (s *Server) adminCommunicationServices(includeConnections bool) map[string]adminServiceStatus {
 	cfg := s.cfgLive()
 	sip := adminServiceStatus{State: "disabled"}
 	if cfg.SIP.Enabled {
@@ -33,15 +35,19 @@ func (s *Server) adminCommunicationServices() map[string]adminServiceStatus {
 			sip.State = "running"
 		}
 	}
-	mattermost := adminServiceStatus{State: "disabled"}
+	messaging := adminServiceStatus{State: "disabled"}
 	if cfg.Mattermost.Enabled {
-		mattermost.State = "unavailable"
-		mattermost.Address = "/mattermost/"
+		messaging.State = "unavailable"
+		messaging.Address = "/mattermost/"
 		if s.mattermostAPI != nil {
-			mattermost.State = "running"
+			messaging.State = "running"
 		}
 	}
-	return map[string]adminServiceStatus{"sip": sip, "mattermost": mattermost}
+	if includeConnections {
+		count := s.authn.ProtocolConnections(mattermost.ConnectionProtocol)
+		messaging.Connections = &count
+	}
+	return map[string]adminServiceStatus{"sip": sip, "mattermost": messaging}
 }
 
 func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +104,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"server":     global,
 		"tenant":     tenant,
 		"tls":        tls,
-		"services":   s.adminCommunicationServices(),
+		"services":   s.adminCommunicationServices(s.isGlobalAdminUser(admin)),
 		"listeners": map[string]string{
 			"smtp_mx":         s.cfg.SMTP.MX,
 			"smtp_submission": s.cfg.SMTP.Submission,

@@ -80,6 +80,17 @@ func (a *Layer) Sessions() []SessionInfo {
 	}
 	return out
 }
+func (a *Layer) ProtocolConnections(protocol string) int {
+	a.sessions.mu.Lock()
+	defer a.sessions.mu.Unlock()
+	count := 0
+	for _, entry := range a.sessions.items {
+		if entry.Connection && entry.Protocol == protocol {
+			count++
+		}
+	}
+	return count
+}
 func (a *Layer) SessionOwner(id string) string {
 	a.sessions.mu.Lock()
 	defer a.sessions.mu.Unlock()

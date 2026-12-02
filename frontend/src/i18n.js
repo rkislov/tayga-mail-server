@@ -1,5 +1,7 @@
 const I18N = {
   ru: {
+    sip_extension_required: "Попросите администратора назначить вам добавочный SIP.",
+    sip_browser_required: "Для звонков нужен HTTPS и браузер с поддержкой WebRTC.",
     nav_telephony: "Телефония",
     nav_sfu: "Tayga SFU",
     sip_admin_tenant: "Организация",
@@ -584,6 +586,8 @@ contacts_search: "Поиск контактов…",
     save: "Сохранить",
   },
   en: {
+    sip_extension_required: "Ask your administrator to assign you a SIP extension.",
+    sip_browser_required: "Calls require HTTPS and a browser with WebRTC support.",
     nav_telephony: "Telephony",
     nav_sfu: "Tayga SFU",
     sip_admin_tenant: "Organization",
