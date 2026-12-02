@@ -13,6 +13,8 @@ var ErrTrunkProbeBusy = errors.New("SIP trunk was checked recently")
 
 type TrunkDiagnostic struct {
 	Name            string      `json:"name"`
+	DomainID        string      `json:"domain_id,omitempty"`
+	DomainName      string      `json:"domain_name,omitempty"`
 	Peer            string      `json:"peer"`
 	Registers       bool        `json:"registers"`
 	Registration    *trunkCheck `json:"registration,omitempty"`
@@ -38,7 +40,7 @@ type trunkObservation struct {
 
 // trunkDiagnostic is called under the server lock.
 func (s *Server) trunkDiagnostic(t *trunk) TrunkDiagnostic {
-	row := TrunkDiagnostic{Name: t.name, Peer: t.peer.String(), Registers: t.register}
+	row := TrunkDiagnostic{Name: t.name, DomainID: t.domainID, DomainName: t.domainName, Peer: t.peer.String(), Registers: t.register}
 	if observation := s.routing.trunks[t.observationKey()]; observation != nil {
 		row.Probe, row.Registration = observation.probe, observation.registration
 		row.RegisteredUntil = observation.registeredUntil
@@ -47,6 +49,10 @@ func (s *Server) trunkDiagnostic(t *trunk) TrunkDiagnostic {
 }
 
 func (s *Server) ProbeTrunk(ctx context.Context, tenantID, name string) (TrunkDiagnostic, error) {
+	return s.ProbeDomainTrunk(ctx, tenantID, "", name)
+}
+
+func (s *Server) ProbeDomainTrunk(ctx context.Context, tenantID, domainID, name string) (TrunkDiagnostic, error) {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -54,7 +60,7 @@ func (s *Server) ProbeTrunk(ctx context.Context, tenantID, name string) (TrunkDi
 	}
 	var selected *trunk
 	for _, trunk := range s.routing.active.Load().trunks {
-		if trunk.name == name && trunk.tenantID == tenantID {
+		if trunk.name == name && trunk.tenantID == tenantID && trunk.domainID == domainID {
 			selected = trunk
 			break
 		}

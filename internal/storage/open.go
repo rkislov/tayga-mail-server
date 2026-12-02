@@ -223,6 +223,8 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"110_sip_queue_stats.sqlite.sql",
 			"111_sip_queue_wrapups.sqlite.sql",
 			"112_sip_queue_callbacks.sqlite.sql",
+			"113_sip_domain_routing.sqlite.sql",
+			"114_sip_call_log.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -338,6 +340,8 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"110_sip_queue_stats.postgres.sql",
 			"111_sip_queue_wrapups.postgres.sql",
 			"112_sip_queue_callbacks.postgres.sql",
+			"113_sip_domain_routing.postgres.sql",
+			"114_sip_call_log.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

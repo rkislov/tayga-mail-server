@@ -6435,3 +6435,183 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
   margin-inline-end: auto;
 }
 .admin-users-pagination select { width: auto; }
+
+/* Communication settings and workspaces. */
+.communications-page { display: grid; align-content: start; gap: 16px; }
+.communications-title { margin: 0; font-size: clamp(1.35rem, 3vw, 1.8rem); }
+.communications-card {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--work-line);
+  border-radius: 12px;
+  background: var(--work-panel);
+}
+.communications-card h4 { margin: 0; font-size: .95rem; font-weight: 650; }
+.communications-section-head, .communications-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.communications-section-head { justify-content: space-between; }
+.communications-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.communications-fields .field-input { min-width: 0; }
+.communications-status, .communications-card .msg:empty, .communications-page > .msg:empty { margin: 0; }
+.communications-card .msg:empty, .communications-page > .msg:empty { display: none; }
+.communications-status:not(:empty) {
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--work-text);
+  background: var(--work-soft);
+}
+.vks-room-layout, .sfu-admin-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) minmax(300px, 3fr);
+  align-items: start;
+  gap: 14px;
+}
+.sfu-admin-layout { grid-template-columns: minmax(260px, 2fr) minmax(300px, 3fr); }
+.vks-create > button { justify-self: start; }
+.vks-room-list #vks-meetings { display: grid; gap: 8px; }
+.vks-room-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--work-line);
+  border-radius: 8px;
+}
+.vks-room-item strong { min-width: 0; overflow-wrap: anywhere; }
+.vks-room-item button { min-height: 34px; }
+.communications-conference:not(:has(iframe, a, #vks-leave:not(.hidden))) { display: none; }
+.sfu-policy { grid-column: 2; }
+.sfu-node-overview[hidden] + .sfu-policy { grid-column: 1 / -1; max-width: 770px; }
+.sfu-policy form, .sfu-network-field { display: grid; gap: 12px; }
+.sfu-network {
+  border: 1px solid var(--work-line);
+  border-radius: 8px;
+  padding: 10px;
+}
+.sfu-network[hidden], .sfu-node-overview[hidden] { display: none; }
+.communications-card[hidden], .communications-fields > [hidden] { display: none; }
+.sfu-network summary { cursor: pointer; font-weight: 600; }
+.sfu-network[open] > .communications-fields { margin-top: 12px; }
+.sfu-network-field textarea { resize: vertical; }
+.sfu-node-list { display: grid; gap: 8px; }
+.sfu-node {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--work-line);
+  border-radius: 8px;
+}
+.sfu-node strong { overflow-wrap: anywhere; font-size: .9rem; }
+.sfu-node dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.sfu-node dt { color: var(--work-muted); font-size: .76rem; }
+.sfu-node dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+.sip-phone {
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 24px));
+  padding: clamp(14px, 2vw, 22px);
+}
+.sip-phone-header { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.sip-phone-header h3 { margin: 0; }
+.sip-phone-header .meta { margin: 4px 0 0; }
+.sip-phone-status {
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--work-soft);
+}
+.sip-phone-status.is-warning { border-inline-start: 3px solid #bf8c49; }
+.sip-phone-layout, .sip-phone-controls, .sip-phone-tools, .sip-phone-dial, .sip-phone-tool-content {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.sip-phone-layout { grid-template-columns: minmax(235px, 9fr) minmax(200px, 10fr); gap: 16px; }
+.sip-phone-layout.is-tools-only { grid-template-columns: minmax(0, 1fr); }
+.sip-phone-layout.is-tools-only .sip-phone-controls { display: none; }
+.sip-phone-controls .field { margin: 0; }
+.sip-phone-controls .hidden, .sip-phone-tools .hidden { display: none; }
+.sip-phone-number-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.sip-phone-number-row input { min-width: 0; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.sip-phone-keys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.sip-phone-keys button {
+  min-height: 38px;
+  border: 1px solid var(--work-line);
+  border-radius: 8px;
+  background: var(--work-soft);
+  color: var(--work-text);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.sip-phone-keys button:not(:disabled):hover { background: var(--work-selected); }
+.sip-phone-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: start; }
+.sip-phone-actions button[aria-pressed=true] { background: var(--work-selected); }
+.sip-phone-tools > details {
+  border: 1px solid var(--work-line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.sip-phone-tools > details > summary {
+  padding: 9px 10px;
+  font-size: .88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sip-phone-tool-content { padding: 0 10px 10px; }
+.sip-phone-tool-content > button { justify-self: start; }
+.sip-phone-list { padding-inline-start: 0; margin: 0; list-style: none; }
+.sip-phone-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+}
+.sip-phone-list li + li { border-top: 1px solid var(--work-line); }
+.sip-phone-list strong, .sip-phone-list small { display: block; overflow-wrap: anywhere; }
+.sip-phone-list small { color: var(--work-muted); }
+.sip-supervisor-tabs, .sip-supervisor-metrics { display: flex; flex-wrap: wrap; gap: 8px; }
+.sip-supervisor-tabs { margin-block: 0 12px; }
+.sip-supervisor-tabs button[aria-pressed=true] { background: var(--work-selected); color: var(--work-text); }
+.sip-supervisor-metrics { margin-block-end: 12px; }
+.sip-supervisor-metrics > div {
+  min-width: 8rem;
+  padding: 10px 12px;
+  border: 1px solid var(--work-line);
+  border-radius: 8px;
+}
+.sip-supervisor-metrics span { display: block; color: var(--work-muted); }
+.sip-supervisor-metrics strong { font-variant-numeric: tabular-nums; font-size: 1.15rem; }
+.sip-supervisor .sip-supervisor-panel > summary { display: none; }
+.sip-call-log .communications-actions { margin-block: 8px; }
+.sip-call-log .communications-fields { margin-block: 12px; }
+.sip-provisioning-editor { display: grid; align-content: start; gap: 12px; }
+.sip-provisioning-editor > button { justify-self: start; }
+@media (max-width: 760px) {
+  .vks-room-layout, .sfu-admin-layout { grid-template-columns: minmax(0, 1fr); }
+  .sfu-policy { grid-column: auto; }
+}
+@media (max-width: 540px) {
+  .communications-fields, .sip-phone-layout { grid-template-columns: minmax(0, 1fr); }
+  .sip-supervisor-metrics > div { flex: 1 1 7rem; }
+}
+@media (max-width: 390px) {
+  .vks-room-item { grid-template-columns: minmax(0, 1fr); }
+}

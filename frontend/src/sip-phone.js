@@ -3,6 +3,7 @@
   const queueURI = "/api/v1/sip/queues";
   const dialog = $("sip-phone-dialog");
   if (!dialog) return;
+  const numberInput = $("sip-phone-number");
 
   let webAvailable = false;
   let queues = [];
@@ -39,10 +40,12 @@
     if (call) {
       const label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
         : call.state === "connecting" ? "sip_connecting" : call.direction === "inbound" ? "sip_incoming" : "sip_outgoing";
-      status = [t(label), call.name, call.number].filter(Boolean).join(" · ");
-      if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` (${call.sip_status})`;
+      status = [t(call.state === "ended" && call.sip_status === 480 ? "sip_unavailable_target" : label),
+        call.name, call.number].filter(Boolean).join(" · ");
+      if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` · SIP ${call.sip_status}`;
     }
     $("sip-phone-status").textContent = error || status;
+    $("sip-phone-status").classList.toggle("is-warning", !!error || (call?.state === "ended" && call.sip_status >= 300));
     $("sip-phone-status").classList.toggle("hidden", !webAvailable && !phoneEnabled);
     $("sip-phone-open").classList.toggle("hidden", !webAvailable && !phoneEnabled && !queues.length);
     $("sip-phone-queues").classList.toggle("hidden", !queues.length);
@@ -51,6 +54,13 @@
     $("sip-phone-dial").classList.toggle("hidden", !session || !!live);
     $("sip-phone-answer").classList.toggle("hidden", !ringing);
     $("sip-phone-hangup").classList.toggle("hidden", !live);
+    const mute = $("sip-phone-mute");
+    const microphoneMuted = microphone?.getAudioTracks().some(track => !track.enabled) || false;
+    mute.classList.toggle("hidden", call?.state !== "active" || !microphone);
+    mute.setAttribute("aria-pressed", String(microphoneMuted));
+    mute.dataset.i18n = microphoneMuted ? "sip_unmute" : "sip_mute";
+    mute.textContent = t(mute.dataset.i18n);
+    dialog.querySelector(".sip-phone-layout").classList.toggle("is-tools-only", !session && !webAvailable);
     $("sip-phone-dtmf-wrap")?.classList.toggle("hidden", call?.state !== "active" || call?.direction !== "outbound");
     dialog.querySelectorAll("button:not(#sip-phone-close), input").forEach(control => {
       if (!control.closest("#sip-phone-queues, #sip-phone-wrapups")) control.disabled = pending;
@@ -66,8 +76,10 @@
     const incoming = result.call?.direction === "inbound" && result.call.state === "ringing" && call?.id !== result.call.id;
     session = result.session || session;
     extension = result.extension || extension;
+    const ended = result.call?.state === "ended" && (result.call.id !== call?.id || call?.state !== "ended");
     call = result.call || null;
     if (call?.state === "ended") closeMedia();
+    if (ended && $("sip-phone-history").open) loadHistory();
     if (incoming && !dialog.open) dialog.showModal();
     render();
   }
@@ -88,10 +100,14 @@
     clearTimeout(timer);
     webAvailable = false;
     queues = [];
+    directory = [];
     queuePending = false;
     $("sip-phone-queues").open = false;
     clearWrapups();
     $("sip-phone-queues-list").replaceChildren();
+    $("sip-phone-directory-list").replaceChildren();
+    $("sip-phone-history-list").replaceChildren();
+    search.value = numberInput.value = "";
     $("sip-phone-queues-status").textContent = "";
     session = "";
     extension = "";
@@ -116,8 +132,7 @@
       const link = new URL(location.href);
       const target = link.searchParams.get("sip_call");
       if (webAvailable && /^[0-9]{2,8}$/.test(target || "")) {
-        $("sip-phone-number").value = target;
-        if (!dialog.open) dialog.showModal();
+        openPhone(target);
         link.searchParams.delete("sip_call");
         history.replaceState(history.state, "", link);
       }
@@ -216,7 +231,17 @@
     apply(result);
   }
 
-  $("sip-phone-open").addEventListener("click", () => { if (!dialog.open) dialog.showModal(); });
+  function setNumber(value) {
+    numberInput.value = value;
+    if (session && (!call || call.state === "ended")) numberInput.focus();
+  }
+
+  function openPhone(number) {
+    if (!dialog.open) dialog.showModal();
+    if (number) setNumber(number);
+  }
+
+  $("sip-phone-open").addEventListener("click", () => openPhone());
   $("sip-phone-close").addEventListener("click", () => dialog.close());
   $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
   $("sip-phone-enable").addEventListener("click", () => run(async ticket => {
@@ -227,7 +252,7 @@
   }));
   $("sip-phone-dial").addEventListener("submit", event => {
     event.preventDefault();
-    const number = $("sip-phone-number").value.replace(/[\s()-]/g, "");
+    const number = numberInput.value.replace(/[\s()-]/g, "");
     run(ticket => connect(ticket, "dial", { number }));
   });
   $("sip-phone-answer").addEventListener("click", () => run(ticket => connect(ticket, "answer", { call_id: call?.id })));
@@ -235,6 +260,17 @@
     const result = await command("hangup", { call_id: call?.id });
     if (ticket === generation) { closeMedia(); apply(result); }
   }));
+  $("sip-phone-mute").addEventListener("click", () => {
+    const tracks = microphone?.getAudioTracks() || [];
+    const enable = tracks.some(track => !track.enabled);
+    for (const track of tracks) track.enabled = enable;
+    render();
+  });
+  $("sip-phone-keys").addEventListener("click", event => {
+    const digit = event.target.closest("button[data-digit]")?.dataset.digit;
+    if (digit && numberInput.value.length < numberInput.maxLength) setNumber(numberInput.value + digit);
+  });
+  $("sip-phone-erase").addEventListener("click", () => setNumber(numberInput.value.slice(0, -1)));
   $("sip-phone-dtmf").onchange = async event => {
     const digit=event.target.value;
     event.target.value='';
@@ -242,23 +278,67 @@
   };
   let directory = [];
   const search = $("sip-phone-search");
+  function phoneListItem(title, detail, number) {
+    const row = document.createElement("li"), info = document.createElement("span");
+    const name = document.createElement("strong"), subtitle = document.createElement("small");
+    name.textContent = title;
+    subtitle.textContent = detail;
+    info.append(name, subtitle);
+    row.append(info);
+    if (/^\+?[0-9]{2,24}$/.test(number)) {
+      row.append(directoryButton(mailImageText("Набрать", "Dial"), () => setNumber(number)));
+    }
+    return row;
+  }
+
+  function phoneListMessage(list, text) {
+    const item = document.createElement("li");
+    item.className = "meta";
+    item.textContent = text;
+    list.replaceChildren(item);
+  }
+
   function renderDirectory() {
     const query=search.value.toLocaleLowerCase().trim();
     const list=$("sip-phone-directory-list");list.replaceChildren();
     for(const entry of directory.filter(entry=>`${entry.name} ${entry.email} ${entry.extension}`.toLocaleLowerCase().includes(query))){
-      const row=directoryButton(`${entry.extension} · ${entry.name||entry.email}`,()=>{
-        $("sip-phone-number").value=entry.extension;
-        if(session && (!call || call.state==='ended')) $("sip-phone-number").focus();
-      });
-      list.append(row);
+      list.append(phoneListItem(entry.name || entry.email, entry.extension, entry.extension));
     }
+    if (!list.childElementCount) phoneListMessage(list, t("sip_directory_empty"));
   }
   search.oninput=renderDirectory;
   $("sip-phone-directory").ontoggle=async event=>{
     if(!event.target.open)return;
-    try {directory=(await api('/api/v1/sip/directory')).entries;renderDirectory();}
-    catch(failure){$("sip-phone-directory-list").textContent=failure.message;}
+    const ticket = generation;
+    try {
+      const {entries} = await api('/api/v1/sip/directory');
+      if (ticket !== generation) return;
+      directory = entries || [];
+      renderDirectory();
+    } catch (failure) {
+      if (ticket === generation) phoneListMessage($("sip-phone-directory-list"), failure.message);
+    }
   };
+  async function loadHistory() {
+    const ticket = generation, list = $("sip-phone-history-list");
+    try {
+      const {calls} = await api('/api/v1/sip/calls');
+      if (ticket !== generation) return;
+      if (!calls?.length) {
+        phoneListMessage(list, t("sip_history_empty"));
+        return;
+      }
+      list.replaceChildren(...calls.slice(0, 20).map(item => {
+        const inbound = item.direction === "inbound" || (!item.direction && item.callee_id === state.me?.id);
+        const number = inbound ? item.caller_extension : item.callee_extension;
+        const detail = `${t(inbound ? "sip_incoming" : "sip_outgoing")} · ${new Date(item.started_at * 1000).toLocaleString(lang)} · SIP ${item.sip_status}`;
+        return phoneListItem(number || "—", detail, number || "");
+      }));
+    } catch (failure) {
+      if (ticket === generation) phoneListMessage(list, failure.message);
+    }
+  }
+  $("sip-phone-history").ontoggle = event => { if (event.target.open) loadHistory(); };
   $("sip-phone-voicemail").ontoggle=event=>{
     if(event.target.open)loadSIPAudioList('/api/v1/sip/voicemail',$("sip-phone-voicemail-list"),t('sip_voicemail_empty'));
   };
@@ -439,6 +519,6 @@
   };
   dialog.addEventListener("close", () => { $("sip-phone-queues").open = false; });
   window.addEventListener("pagehide", disconnect);
-  window.TaygaPhone = { check, disconnect };
+  window.TaygaPhone = { check, disconnect, open: openPhone };
   if (state.tokens?.access_token && !$("view-account").classList.contains("hidden")) check();
 })();

@@ -64,6 +64,7 @@ type Server struct {
 	tlsPort       int
 	tlsHost       string
 	requireTLS    bool
+	admission     *admission
 	provisioning  *phoneProvisioning
 	routing       routingManager
 	diagnostics   diagnostics
@@ -101,6 +102,10 @@ func Start(ctx context.Context, cfg config.SIPConfig, hostname string, store sto
 
 // StartWithCertificates lets the SIP TLS listener use certificates issued from the admin panel.
 func StartWithCertificates(ctx context.Context, cfg config.SIPConfig, hostname string, store storage.Driver, log *slog.Logger, certificates SIPCertificates, secretsKey ...[]byte) (*Server, error) {
+	admission, err := newAdmission(cfg.Security)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := net.ListenPacket("udp", cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -119,7 +124,8 @@ func StartWithCertificates(ctx context.Context, cfg config.SIPConfig, hostname s
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		log: log, store: store, ctx: ctx, cancel: cancel, conn: conn, addr: addr, host: hostname, ua: ua,
+		admission: admission,
+		log:       log, store: store, ctx: ctx, cancel: cancel, conn: conn, addr: addr, host: hostname, ua: ua,
 		registrations: make(map[string]registration), nonces: make(map[string]time.Time),
 		legs: make(map[string]callLeg), busy: make(map[string]int), transfers: make(map[string]transferTicket), done: make(chan struct{}),
 		webPhones: make(map[string]*webPhone), webSources: make(map[string]*webPhone),
@@ -185,15 +191,15 @@ func StartWithCertificates(ctx context.Context, cfg config.SIPConfig, hostname s
 		conn.Close()
 		return nil, err
 	}
-	server.OnRegister(s.handle(s.register))
-	server.OnInvite(s.handle(s.invite))
+	server.OnRegister(s.handle(s.admit(s.register)))
+	server.OnInvite(s.handle(s.admit(s.invite)))
 	server.OnAck(s.handle(s.ack))
 	server.OnBye(s.handle(s.bye))
 	server.OnRefer(s.handle(s.refer))
 	server.OnInfo(s.handle(s.receiveDigit))
-	server.OnOptions(s.handle(func(req *sip.Request, tx sip.ServerTransaction) {
+	server.OnOptions(s.handle(s.admit(func(req *sip.Request, tx sip.ServerTransaction) {
 		respond(req, tx, 200, "OK", sip.NewHeader("Allow", "REGISTER, INVITE, ACK, CANCEL, BYE, REFER, OPTIONS"))
-	}))
+	})))
 	if cfg.TLS != nil {
 		if err := s.startTLS(server, *cfg.TLS, certificates); err != nil {
 			cancel()
@@ -281,11 +287,13 @@ func (s *Server) handle(fn func(*sip.Request, sip.ServerTransaction)) func(*sip.
 func (s *Server) expire() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	var lastPrune time.Time
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case now := <-ticker.C:
+			s.admission.expire(now)
 			s.mu.Lock()
 			for id, reg := range s.registrations {
 				if !now.Before(reg.expires) {
@@ -303,6 +311,15 @@ func (s *Server) expire() {
 				}
 			}
 			s.mu.Unlock()
+			if now.Sub(lastPrune) >= time.Hour {
+				ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+				if err := s.store.PruneSIPCallLog(ctx, now.AddDate(0, 0, -30).UnixMilli()); err == nil {
+					lastPrune = now
+				} else if s.ctx.Err() == nil {
+					s.log.Warn("cannot prune the SIP call log", "error", err)
+				}
+				cancel()
+			}
 		}
 	}
 }

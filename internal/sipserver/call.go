@@ -50,7 +50,7 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 	routes := s.routing.active.Load()
 	if t, did, ext, known := routes.incomingRoute(req); known && req.Transport() == "UDP" {
 		if t == nil {
-			if owner, name := routes.inboundOwner(req.Source()); owner != "" {
+			if owner, name := routes.inboundOwner(req.Source()); owner.tenantID != "" {
 				did := e164(req.Recipient.User)
 				if did == "" {
 					did = e164(req.To().Address.User)
@@ -62,7 +62,7 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 			}
 			respond(req, tx, 404, "Unknown DID")
 		} else {
-			trace := s.traceInvite(req, tx, t.tenantID, trunkCallerNumber(req), did, "inbound", req.Transport())
+			trace := s.traceInvite(req, tx, routingScope{t.tenantID, t.domainID}, trunkCallerNumber(req), did, "inbound", req.Transport())
 			defer trace.finish()
 			traceRoute(trace, "did", ext, t.name)
 			if validOffer(req, trace) {
@@ -76,7 +76,7 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 			respond(req, tx, 403, "Forbidden")
 			return
 		}
-		trace := s.traceInvite(req, tx, caller.TenantID, caller.Number, req.Recipient.User, "internal", "WebRTC")
+		trace := s.traceInvite(req, tx, routingScope{caller.TenantID, caller.DomainID}, caller.Number, req.Recipient.User, "internal", "WebRTC")
 		defer trace.finish()
 		if validOffer(req, trace) {
 			s.dial(req, trace, routes, caller)
@@ -87,7 +87,7 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 	if user == nil {
 		return
 	}
-	trace := s.traceInvite(req, tx, caller.TenantID, caller.Number, req.Recipient.User, "internal", req.Transport())
+	trace := s.traceInvite(req, tx, routingScope{caller.TenantID, caller.DomainID}, caller.Number, req.Recipient.User, "internal", req.Transport())
 	defer trace.finish()
 	from, registered := s.lookupRegistration(caller.CredentialID)
 	if !registered || from.source != req.Source() || from.transport != req.Transport() || req.From().Address.User != caller.Number ||
@@ -145,7 +145,7 @@ func validOffer(req *sip.Request, tx sip.ServerTransaction) bool {
 }
 
 func (s *Server) callExtension(req *sip.Request, tx sip.ServerTransaction, caller *storage.SIPExtension, number string) {
-	callee := s.resolveExtension(req, tx, caller.TenantID, number)
+	callee := s.resolveExtension(req, tx, routingScope{tenantID: caller.TenantID}, number)
 	if callee == nil {
 		return
 	}
@@ -154,10 +154,13 @@ func (s *Server) callExtension(req *sip.Request, tx sip.ServerTransaction, calle
 	s.placeCall(req, tx, record, s.localIdentity(caller.Number), s.phonePeer(callee))
 }
 
-func (s *Server) resolveExtension(req *sip.Request, tx sip.ServerTransaction, tenantID, number string) *storage.SIPExtension {
+func (s *Server) resolveExtension(req *sip.Request, tx sip.ServerTransaction, scope routingScope, number string) *storage.SIPExtension {
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
-	callee, err := s.findExtension(ctx, tenantID, number)
+	callee, err := s.findExtension(ctx, scope.tenantID, number)
+	if err == nil && scope.domainID != "" && callee.DomainID != scope.domainID {
+		err = storage.ErrNotFound
+	}
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			traceProblem(tx, "destination_unknown")

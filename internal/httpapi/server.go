@@ -124,6 +124,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/vks/", s.handleVKS)
 	mux.HandleFunc("/.well-known/vks/keys/", s.handleVKS)
 	mux.HandleFunc("/api/v1/admin/vks", s.handleVKSSettings)
+	mux.HandleFunc("/api/v1/admin/vks/nodes", s.handleSFUNodes)
 	if s.cfgLive().Mattermost.Enabled {
 		s.mattermostHandler()
 		mux.Handle("/api/v4/", s.mattermostAPI)
@@ -149,7 +150,10 @@ func (s *Server) Handler() http.Handler {
 
 	s.mountAuthenticationRoutes(mux)
 	mux.HandleFunc("/api/v1/sip/calls", s.handleSIPCalls)
+	mux.HandleFunc("/api/v1/admin/sip/calls", s.handleSIPCallLog)
 	mux.HandleFunc("/api/v1/sip/web", s.handleSIPWeb)
+	mux.HandleFunc("/api/v1/sip/provisioning", s.handleUserPhoneProvisioning)
+	mux.HandleFunc("/api/v1/sip/provisioning/", s.handleUserPhoneProvisioning)
 	mux.HandleFunc("/api/v1/sip/directory", s.handleSIPDirectory)
 	mux.HandleFunc("/api/v1/sip/phonebook", s.handleSIPPhonebook)
 	mux.HandleFunc("/api/v1/sip/queues", s.handleSIPQueues)

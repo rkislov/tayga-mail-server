@@ -10,6 +10,7 @@ var ErrSIPRoutingConflict = errors.New("SIP routing was changed by another admin
 
 type SIPRoutingRecord struct {
 	TenantID, TenantName string
+	DomainID, DomainName string
 	Revision             int64
 	Document             string
 }
@@ -23,8 +24,12 @@ func (s *Store) ListSIPRouting(ctx context.Context) ([]SIPRoutingRecord, error) 
 }
 
 func readSIPRouting(ctx context.Context, db sipRoutingReader) ([]SIPRoutingRecord, error) {
-	r, err := db.QueryContext(ctx, `SELECT t.id,t.name,COALESCE(p.revision,0),COALESCE(p.document,'') FROM tenants t
-		LEFT JOIN sip_routing p ON p.tenant_id=t.id ORDER BY t.id`)
+	r, err := db.QueryContext(ctx, `SELECT t.id,t.name,'' AS domain_id,'' AS domain_name,COALESCE(p.revision,0),COALESCE(p.document,'')
+		FROM tenants t LEFT JOIN sip_routing p ON p.tenant_id=t.id
+		UNION ALL
+		SELECT t.id,t.name,d.id,d.name,COALESCE(p.revision,0),COALESCE(p.document,'')
+		FROM domains d JOIN tenants t ON t.id=d.tenant_id LEFT JOIN sip_domain_routing p ON p.domain_id=d.id
+		ORDER BY 1,3`)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +37,7 @@ func readSIPRouting(ctx context.Context, db sipRoutingReader) ([]SIPRoutingRecor
 	var records []SIPRoutingRecord
 	for r.Next() {
 		var item SIPRoutingRecord
-		if err := r.Scan(&item.TenantID, &item.TenantName, &item.Revision, &item.Document); err != nil {
+		if err := r.Scan(&item.TenantID, &item.TenantName, &item.DomainID, &item.DomainName, &item.Revision, &item.Document); err != nil {
 			return nil, err
 		}
 		records = append(records, item)
@@ -41,7 +46,7 @@ func readSIPRouting(ctx context.Context, db sipRoutingReader) ([]SIPRoutingRecor
 }
 
 // Serializing saves also protects inbound uniqueness across organizations that share a SIP peer.
-func (s *Store) ChangeSIPRouting(ctx context.Context, tenantID string, revision int64, prepare func([]SIPRoutingRecord) (string, error)) ([]SIPRoutingRecord, error) {
+func (s *Store) ChangeSIPRouting(ctx context.Context, tenantID, domainID string, revision int64, prepare func([]SIPRoutingRecord) (string, error)) ([]SIPRoutingRecord, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -55,7 +60,7 @@ func (s *Store) ChangeSIPRouting(ctx context.Context, tenantID string, revision 
 		return nil, err
 	}
 	for i, item := range items {
-		if item.TenantID != tenantID {
+		if item.TenantID != tenantID || item.DomainID != domainID {
 			continue
 		}
 		if item.Revision != revision {
@@ -66,8 +71,13 @@ func (s *Store) ChangeSIPRouting(ctx context.Context, tenantID string, revision 
 			return nil, err
 		}
 		next := revision + 1
-		_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO sip_routing(tenant_id,revision,document) VALUES(?,?,?)
-			ON CONFLICT(tenant_id) DO UPDATE SET revision=excluded.revision,document=excluded.document`), tenantID, next, doc)
+		if domainID == "" {
+			_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO sip_routing(tenant_id,revision,document) VALUES(?,?,?)
+				ON CONFLICT(tenant_id) DO UPDATE SET revision=excluded.revision,document=excluded.document`), tenantID, next, doc)
+		} else {
+			_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO sip_domain_routing(domain_id,revision,document) VALUES(?,?,?)
+				ON CONFLICT(domain_id) DO UPDATE SET revision=excluded.revision,document=excluded.document`), domainID, next, doc)
+		}
 		if err != nil {
 			return nil, err
 		}

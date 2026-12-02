@@ -759,6 +759,8 @@ async function loadMe() {
     const me = await api("/api/v1/me");
     state.me = me;
     $("sip-supervisor-open")?.classList.toggle("hidden", !me.can_view_sip_queues);
+    $("mm-chat-sip")?.classList.toggle("hidden", !me.sip_web_enabled);
+    if (!$("app-profile")?.classList.contains("hidden")) refreshPhoneAssignments();
     window.TaygaPhone?.check();
     refreshBranding();
     refreshMailImagePreferences();

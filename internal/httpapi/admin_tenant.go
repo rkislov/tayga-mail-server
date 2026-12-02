@@ -199,6 +199,16 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 		s.handleDomainAliases(w, r, admin, parts)
 		return
 	}
+	if len(parts) >= 2 && parts[0] != "" && parts[1] == "sip" {
+		switch {
+		case len(parts) == 2:
+			s.handleDomainSIP(w, r, admin, parts[0], false)
+			return
+		case len(parts) == 3 && parts[2] == "provisioning":
+			s.handleDomainSIP(w, r, admin, parts[0], true)
+			return
+		}
+	}
 
 	switch {
 	case r.Method == http.MethodGet && path == "":

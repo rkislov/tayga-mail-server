@@ -86,6 +86,14 @@ const mmChat = (() => {
   function setupControls() {
     iconButton(el('thread').querySelector('[data-pane-back]'),'back','К списку чатов');
     for(const [id,name,title] of [['refresh','refresh','Обновить'],['new','new','Новый диалог'],['create','channel','Создать канал'],['browse','browse','Открытые каналы'],['members','members','Участники'],['call','call','Видеозвонок'],['reply-cancel','close','Отменить ответ']])iconButton(el(id),name,title);
+    const sip = el('sip');
+    if (sip) {
+      sip.classList.add('mm-icon-button');
+      sip.innerHTML = workspaceIcon('phone');
+      sip.dataset.i18nTitle = 'sip_phone';
+      sip.setAttribute('aria-label', t('sip_phone'));
+      sip.title = t('sip_phone');
+    }
     const identity=el('self').parentElement, profile=document.createElement('div');profile.className='mm-profile-text';profile.append(el('self'),el('connection'));identity.append(profile);
     const status=document.createElement('select');status.id='mm-chat-status';status.className='mm-status';status.setAttribute('aria-label','Мой статус');
     for(const [value,title] of [['online','В сети'],['away','Отошёл'],['dnd','Не беспокоить'],['offline','Не в сети']])status.add(new Option(title,value));profile.append(status);
@@ -467,6 +475,26 @@ const mmChat = (() => {
     finally { button.disabled = false; }
   }
 
+  async function startSIPCall() {
+    if (!state.me?.sip_web_enabled || !window.TaygaPhone) return;
+    const channel = selected, check = guard(), button = el('sip');
+    if (!channel || channels.find(item => item.id === channel)?.type !== 'D') {
+      window.TaygaPhone.open();
+      return;
+    }
+    button.disabled = true;
+    try {
+      const members = await request('/channels/' + channel + '/members');
+      const peer = members.find(item => item.user_id !== me.id)?.user_id;
+      if (peer) await getUsers([peer]);
+      const {entries} = await api('/api/v1/sip/directory', {_guard:check});
+      check();
+      if (selected === channel) window.TaygaPhone.open(entries.find(entry => entry.email === users.get(peer)?.email)?.extension);
+    } catch (error) {
+      if (selected === channel) report(error);
+    } finally { button.disabled = false; }
+  }
+
   async function browseChannels(append = false) {
     if (!await ensure() || !el('browse-dialog').open) return;
     const results = el('browse-results'), more = el('browse-more');
@@ -523,6 +551,7 @@ const mmChat = (() => {
   }
 
   el('call')?.addEventListener('click', startCall);
+  el('sip')?.addEventListener('click', startSIPCall);
   el('browse')?.addEventListener('click', () => {
     el('browse-query').value = '';
     el('browse-dialog').showModal();

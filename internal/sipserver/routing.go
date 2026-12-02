@@ -33,9 +33,10 @@ type RoutingTrunk struct {
 }
 
 type routingDocument struct {
-	Trunks   []storedTrunk        `json:"trunks"`
-	Dialplan []config.SIPDialRule `json:"dialplan"`
-	Voice    VoiceConfig          `json:"voice"`
+	Trunks       []storedTrunk             `json:"trunks"`
+	Dialplan     []config.SIPDialRule      `json:"dialplan"`
+	Voice        VoiceConfig               `json:"voice"`
+	Provisioning *storedDomainProvisioning `json:"provisioning,omitempty"`
 }
 
 type storedTrunk struct {
@@ -46,8 +47,22 @@ type storedTrunk struct {
 type routingSnapshot struct {
 	records       []storage.SIPRoutingRecord
 	trunks        []*trunk
-	outboundRules map[string][]outboundRule
+	outboundRules map[routingScope][]outboundRule
 	voice         map[string]*tenantVoice
+	provisioning  domainProvisioning
+}
+
+type routingScope struct{ tenantID, domainID string }
+
+func scopeOf(row storage.SIPRoutingRecord) routingScope {
+	return routingScope{row.TenantID, row.DomainID}
+}
+
+func (scope routingScope) key() string {
+	if scope.domainID != "" {
+		return scope.tenantID + "/" + scope.domainID
+	}
+	return scope.tenantID
 }
 
 type routingManager struct {
@@ -59,12 +74,13 @@ type routingManager struct {
 }
 
 type registrarKey struct {
-	Tenant, Name, Peer, Domain, Contact, User, Password string
-	Register                                            bool
+	Scope                                       routingScope
+	Name, Peer, Domain, Contact, User, Password string
+	Register                                    bool
 }
 
 func (t *trunk) observationKey() registrarKey {
-	return registrarKey{t.tenantID, t.name, t.peer.String(), t.domain, t.dialogs.ContactHDR.Address.String(),
+	return registrarKey{routingScope{t.tenantID, t.domainID}, t.name, t.peer.String(), t.domain, t.dialogs.ContactHDR.Address.String(),
 		t.credentials.Username, t.credentials.Password, t.register}
 }
 
@@ -74,6 +90,9 @@ func (s *Server) document(row storage.SIPRoutingRecord) (routingDocument, error)
 		if err := json.Unmarshal([]byte(row.Document), &doc); err != nil {
 			return doc, err
 		}
+		return doc, nil
+	}
+	if row.DomainID != "" {
 		return doc, nil
 	}
 	for _, spec := range s.routing.bootstrap.TrunkList() {
@@ -90,12 +109,16 @@ func (s *Server) document(row storage.SIPRoutingRecord) (routingDocument, error)
 }
 
 func (s *Server) GetRouting(ctx context.Context, tenantID string) (RoutingPlan, error) {
+	return s.GetDomainRouting(ctx, tenantID, "")
+}
+
+func (s *Server) GetDomainRouting(ctx context.Context, tenantID, domainID string) (RoutingPlan, error) {
 	rows, err := s.store.ListSIPRouting(ctx)
 	if err != nil {
 		return RoutingPlan{}, err
 	}
 	for _, r := range rows {
-		if r.TenantID == tenantID {
+		if r.TenantID == tenantID && r.DomainID == domainID {
 			return s.routingView(r)
 		}
 	}
@@ -108,8 +131,11 @@ func (s *Server) routingView(row storage.SIPRoutingRecord) (RoutingPlan, error) 
 		return RoutingPlan{}, err
 	}
 	view := RoutingPlan{Revision: row.Revision, Source: "database", Trunks: []RoutingTrunk{}, Dialplan: append([]config.SIPDialRule{}, doc.Dialplan...), Voice: doc.Voice}
-	if row.Revision == 0 {
+	if row.Revision == 0 || (row.DomainID != "" && doc.Trunks == nil) {
 		view.Source = "bootstrap"
+		if row.DomainID != "" {
+			view.Source = "organization"
+		}
 	}
 	for _, item := range doc.Trunks {
 		spec := item.SIPTrunkConfig
@@ -130,15 +156,29 @@ func (s *Server) routingView(row storage.SIPRoutingRecord) (RoutingPlan, error) 
 }
 
 func (s *Server) PutRouting(ctx context.Context, tenantID string, plan RoutingPlan) (RoutingPlan, error) {
+	return s.PutDomainRouting(ctx, tenantID, "", plan)
+}
+
+func (s *Server) PutDomainRouting(ctx context.Context, tenantID, domainID string, plan RoutingPlan) (RoutingPlan, error) {
+	row, err := s.changeRouting(ctx, routingScope{tenantID, domainID}, plan.Revision, func(row storage.SIPRoutingRecord) (routingDocument, error) {
+		return s.updatedRouting(row, plan)
+	})
+	if err != nil {
+		return RoutingPlan{}, err
+	}
+	return s.routingView(row)
+}
+
+func (s *Server) changeRouting(ctx context.Context, scope routingScope, revision int64, update func(storage.SIPRoutingRecord) (routingDocument, error)) (storage.SIPRoutingRecord, error) {
 	s.routing.mu.Lock()
 	defer s.routing.mu.Unlock()
 	var next *routingSnapshot
-	rows, err := s.store.ChangeSIPRouting(ctx, tenantID, plan.Revision, func(items []storage.SIPRoutingRecord) (string, error) {
+	rows, err := s.store.ChangeSIPRouting(ctx, scope.tenantID, scope.domainID, revision, func(items []storage.SIPRoutingRecord) (string, error) {
 		for i, row := range items {
-			if row.TenantID != tenantID {
+			if scopeOf(row) != scope {
 				continue
 			}
-			doc, err := s.updatedRouting(row, plan)
+			doc, err := update(row)
 			if err != nil {
 				return "", err
 			}
@@ -157,18 +197,21 @@ func (s *Server) PutRouting(ctx context.Context, tenantID string, plan RoutingPl
 		return "", storage.ErrNotFound
 	})
 	if err != nil {
-		return RoutingPlan{}, err
+		return storage.SIPRoutingRecord{}, err
 	}
 	s.publishRouting(next)
 	for _, r := range rows {
-		if r.TenantID == tenantID {
-			return s.routingView(r)
+		if scopeOf(r) == scope {
+			return r, nil
 		}
 	}
-	return RoutingPlan{}, storage.ErrNotFound
+	return storage.SIPRoutingRecord{}, storage.ErrNotFound
 }
 
 func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) (routingDocument, error) {
+	if row.DomainID != "" && (plan.Voice.Voicemail || plan.Voice.Recording || len(plan.Voice.Menus) != 0 || len(plan.Voice.Queues) != 0) {
+		return routingDocument{}, fmt.Errorf("%w: voice services are configured for the organization", ErrSIPRoutingInvalid)
+	}
 	old, err := s.document(row)
 	if err != nil {
 		return routingDocument{}, err
@@ -177,7 +220,7 @@ func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) 
 	for _, t := range old.Trunks {
 		byName[t.Name] = t
 	}
-	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice}
+	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice, Provisioning: old.Provisioning}
 	for _, input := range plan.Trunks {
 		spec := input.SIPTrunkConfig
 		if spec.PasswordEnv != "" {
@@ -190,7 +233,7 @@ func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) 
 			if len(*input.Password) > 1024 || spec.Username == "" {
 				return doc, fmt.Errorf("%w: a trunk password requires a username", ErrSIPRoutingInvalid)
 			}
-			item.Secret, err = migrate.SealScopedSecret(s.routing.key, secretScope(row.TenantID, spec.Name), *input.Password)
+			item.Secret, err = migrate.SealScopedSecret(s.routing.key, secretScope(scopeOf(row).key(), spec.Name), *input.Password)
 			if err != nil {
 				return doc, err
 			}
@@ -212,32 +255,50 @@ func sameCredentialTarget(a, b config.SIPTrunkConfig) bool {
 func secretScope(id, name string) string { return "tayga-sip-trunk-v1\x00" + id + "\x00" + name }
 
 func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapshot, error) {
-	next := &routingSnapshot{records: rows, voice: make(map[string]*tenantVoice)}
+	next := &routingSnapshot{records: rows, voice: make(map[string]*tenantVoice), outboundRules: make(map[routingScope][]outboundRule)}
 	effective := config.SIPConfig{Enabled: true, Listen: s.addr.String()}
 	var inputs []storedTrunk
-	owners := make(map[string]string, len(rows))
+	owners := make(map[string]storage.SIPRoutingRecord, len(rows))
 	for _, row := range rows {
-		owners[row.TenantName] = row.TenantID
+		scope := scopeOf(row)
+		group := scope.key()
+		if row.DomainID != "" {
+			if row.Revision == 0 {
+				continue
+			}
+		}
+		owners[group] = row
 		doc, err := s.document(row)
 		if err != nil {
 			return nil, err
 		}
-		var voice *tenantVoice
-		if current := s.routing.active.Load(); current != nil {
-			voice = current.voice[row.TenantID]
-		}
-		if voice == nil || !reflect.DeepEqual(voice.config, doc.Voice) {
-			voice, err = compileVoice(doc.Voice)
-			if err != nil {
-				return nil, fmt.Errorf("organization %s: %w", row.TenantName, err)
+		if row.DomainID != "" {
+			if doc.Trunks != nil {
+				// A saved domain plan owns its outgoing calls, even with no rules.
+				next.outboundRules[scope] = nil
+			}
+			if err := s.compileDomainProvisioning(&next.provisioning, row, doc.Provisioning); err != nil {
+				return nil, err
 			}
 		}
-		if !s.addr.Addr().Is4() && (voice.recording || voice.voicemail || len(voice.menus) > 0 || len(voice.queues) > 0) {
-			return nil, fmt.Errorf("SIP voice services require an IPv4 listener")
+		if row.DomainID == "" {
+			var voice *tenantVoice
+			if current := s.routing.active.Load(); current != nil {
+				voice = current.voice[row.TenantID]
+			}
+			if voice == nil || !reflect.DeepEqual(voice.config, doc.Voice) {
+				voice, err = compileVoice(doc.Voice)
+				if err != nil {
+					return nil, fmt.Errorf("organization %s: %w", row.TenantName, err)
+				}
+			}
+			if !s.addr.Addr().Is4() && (voice.recording || voice.voicemail || len(voice.menus) > 0 || len(voice.queues) > 0) {
+				return nil, fmt.Errorf("SIP voice services require an IPv4 listener")
+			}
+			next.voice[row.TenantID] = voice
 		}
-		next.voice[row.TenantID] = voice
 		for _, item := range doc.Trunks {
-			item.Tenant = row.TenantName
+			item.Tenant = group
 			item.HasPassword = len(item.Secret) > 0
 			inputs = append(inputs, item)
 			effective.Trunks = append(effective.Trunks, item.SIPTrunkConfig)
@@ -249,7 +310,7 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 			}
 		}
 		for _, rule := range doc.Dialplan {
-			rule.Tenant = row.TenantName
+			rule.Tenant = group
 			effective.Dialplan = append(effective.Dialplan, rule)
 		}
 	}
@@ -259,14 +320,14 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 	for _, item := range inputs {
 		var password string
 		var err error
-		tenantID := owners[item.Tenant]
+		owner := owners[item.Tenant]
 		if len(item.Secret) > 0 {
-			password, err = migrate.OpenScopedSecret(s.routing.key, secretScope(tenantID, item.Name), item.Secret)
+			password, err = migrate.OpenScopedSecret(s.routing.key, secretScope(scopeOf(owner).key(), item.Name), item.Secret)
 			if err != nil {
 				return nil, fmt.Errorf("trunk %s/%s password could not be decrypted", item.Tenant, item.Name)
 			}
 		}
-		t, err := s.openTrunk(item.SIPTrunkConfig, tenantID, password)
+		t, err := s.openTrunk(item.SIPTrunkConfig, owner, password)
 		if err != nil {
 			return nil, err
 		}

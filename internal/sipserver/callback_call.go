@@ -65,7 +65,7 @@ func (s *Server) callbackPeer(ctx context.Context, job *queueCallback, routes *r
 	}
 	if allowedCallbackNumber(queue.Callback, job.Number) {
 		for _, t := range routes.trunks {
-			if t.tenantID == job.TenantID && t.name == queue.Callback.Trunk && t.callerID != "" {
+			if t.tenantID == job.TenantID && t.domainID == "" && t.name == queue.Callback.Trunk && t.callerID != "" {
 				uri := t.remoteURI(job.Number)
 				return callPeer{uri: uri, identity: uri, source: t.peer.String(), carrier: true, trunk: t}, nil
 			}

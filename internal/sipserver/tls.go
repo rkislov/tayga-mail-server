@@ -55,10 +55,11 @@ func (s *Server) startTLS(server *sipgo.Server, cfg config.SIPTLSConfig, certifi
 		}
 		return &cert.Leaf.NotAfter
 	}
-	listener, err := tls.Listen("tcp4", cfg.Listen, tlsConfig)
+	raw, err := net.Listen("tcp4", cfg.Listen)
 	if err != nil {
 		return err
 	}
+	listener := tls.NewListener(&admittedListener{Listener: raw, gate: s.admission, slots: make(chan struct{}, 2048)}, tlsConfig)
 	address := listener.Addr().(*net.TCPAddr)
 	client, err := sipgo.NewClient(s.ua, sipgo.WithClientAddr(net.JoinHostPort(cfg.Host, fmt.Sprint(address.Port))), sipgo.WithClientNAT(), sipgo.WithClientLogger(s.log))
 	if err != nil {

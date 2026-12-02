@@ -18,6 +18,23 @@ import (
 
 func (s *Server) SetMeetings(service *meetings.Service) { s.meetings = service }
 
+func (s *Server) handleSFUNodes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := s.requireGlobalAdmin(w, r); !ok {
+		return
+	}
+	nodes := []meetings.NodeStatus{}
+	if s.meetings != nil {
+		nodes = s.meetings.NodeStatuses(r.Context())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes})
+}
+
 func (s *Server) handleVKSSFU(w http.ResponseWriter, r *http.Request, user *storage.User, policy vks.Effective, roomPath string) {
 	parts := strings.Split(roomPath, "/")
 	meeting, err := (vks.Meetings{Store: s.store}).Get(r.Context(), parts[0])

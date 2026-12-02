@@ -19,13 +19,18 @@ func (s *Server) vksPolicies() vks.Policies {
 	return vks.Policies{Store: s.store, Defaults: vks.Effective{Enabled: c.Enabled, Provider: vks.Provider(c.Provider), STUNURLs: c.STUNURLs, TURNURLs: c.TURNURLs}}
 }
 
+func (s *Server) jitsiConfigured() bool {
+	config := s.cfgLive().VKS
+	return config.Enabled && config.PublicURL != "" && config.SigningKeyFile != ""
+}
+
 func (s *Server) vksAvailable(policy vks.Effective) bool {
 	if !policy.Enabled {
 		return false
 	}
 	switch policy.Provider {
 	case vks.ProviderJitsi:
-		return s.cfgLive().VKS.Enabled && s.cfgLive().VKS.PublicURL != ""
+		return s.jitsiConfigured()
 	case vks.ProviderSFU:
 		return s.meetings != nil
 	case vks.ProviderKontur:
@@ -261,6 +266,10 @@ func (s *Server) handleVKSSettings(w http.ResponseWriter, r *http.Request) {
 		if !decodeVKS(w, r, &value) {
 			return
 		}
+		if value.Provider != nil && *value.Provider == vks.ProviderJitsi && !s.jitsiConfigured() {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Jitsi is not configured"})
+			return
+		}
 		if err := policies.Save(r.Context(), scope, value); err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
@@ -280,7 +289,8 @@ func (s *Server) handleVKSSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hostEnabled := s.cfgLive().VKS.Enabled
-	writeJSON(w, 200, map[string]any{"scope": scope, "overrides": value, "effective": effective, "host_enabled": hostEnabled, "available": s.vksAvailable(effective)})
+	writeJSON(w, 200, map[string]any{"scope": scope, "overrides": value, "effective": effective, "host_enabled": hostEnabled,
+		"available": s.vksAvailable(effective), "jitsi_configured": s.jitsiConfigured()})
 }
 
 // Native Jitsi's nginx listens only on loopback. TMS retains ports 80/443 and

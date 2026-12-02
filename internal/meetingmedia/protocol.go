@@ -48,6 +48,27 @@ type Client struct {
 	HTTP   *http.Client
 }
 
+type Health struct {
+	Ready       bool   `json:"ready"`
+	Rooms       int    `json:"rooms"`
+	Peers       int    `json:"peers"`
+	Capacity    int    `json:"capacity"`
+	CascadeDrop uint64 `json:"cascade_packets_dropped"`
+}
+
+func (c Client) Health(ctx context.Context) (Health, error) {
+	var health Health
+	res, err := c.request(ctx, http.MethodGet, "/healthz", nil)
+	if err != nil {
+		return health, err
+	}
+	defer res.Body.Close()
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&health); err != nil {
+		return Health{}, ErrUnavailable
+	}
+	return health, nil
+}
+
 func ValidOrigin(value string) bool {
 	u, err := url.Parse(value)
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
@@ -88,7 +109,11 @@ func (c Client) Call(ctx context.Context, method, path string, input, result any
 }
 
 func (c Client) Request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.Origin+Path+path, body)
+	return c.request(ctx, method, Path+path, body)
+}
+
+func (c Client) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.Origin+path, body)
 	if err != nil {
 		return nil, ErrInvalid
 	}

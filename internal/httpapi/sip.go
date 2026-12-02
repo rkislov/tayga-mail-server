@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -23,6 +24,32 @@ func (s *Server) handleTenantSIP(w http.ResponseWriter, r *http.Request, admin *
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "organization admin required"})
 		return
 	}
+	s.handleSIPRouting(w, r, tenantID, "")
+}
+
+func (s *Server) handleDomainSIP(w http.ResponseWriter, r *http.Request, admin *storage.User, domainID string, provisioning bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !s.adminCanManageDomain(r, admin, domainID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "domain admin required"})
+		return
+	}
+	domain, err := s.store.GetDomainByID(r.Context(), domainID)
+	if errors.Is(err, storage.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "domain lookup failed"})
+		return
+	}
+	if provisioning {
+		s.handleDomainProvisioning(w, r, domain)
+		return
+	}
+	s.handleSIPRouting(w, r, domain.TenantID, domain.ID)
+}
+
+func (s *Server) handleSIPRouting(w http.ResponseWriter, r *http.Request, tenantID, domainID string) {
 	if s.sip == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "SIP is disabled"})
 		return
@@ -31,7 +58,7 @@ func (s *Server) handleTenantSIP(w http.ResponseWriter, r *http.Request, admin *
 	var err error
 	switch r.Method {
 	case http.MethodGet:
-		result, err = s.sip.GetRouting(r.Context(), tenantID)
+		result, err = s.sip.GetDomainRouting(r.Context(), tenantID, domainID)
 	case http.MethodPut:
 		var plan sipserver.RoutingPlan
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20))
@@ -40,7 +67,7 @@ func (s *Server) handleTenantSIP(w http.ResponseWriter, r *http.Request, admin *
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid SIP settings"})
 			return
 		}
-		result, err = s.sip.PutRouting(r.Context(), tenantID, plan)
+		result, err = s.sip.PutDomainRouting(r.Context(), tenantID, domainID, plan)
 	default:
 		w.Header().Set("Allow", "GET, PUT")
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -53,7 +80,7 @@ func (s *Server) handleTenantSIP(w http.ResponseWriter, r *http.Request, admin *
 	code, message := http.StatusInternalServerError, "cannot save SIP settings"
 	switch {
 	case errors.Is(err, storage.ErrNotFound):
-		code, message = http.StatusNotFound, "organization not found"
+		code, message = http.StatusNotFound, "SIP settings scope not found"
 	case errors.Is(err, storage.ErrSIPRoutingConflict):
 		code, message = http.StatusConflict, err.Error()
 	case errors.Is(err, sipserver.ErrSIPRoutingInvalid):
@@ -175,9 +202,38 @@ func (s *Server) handleSIPQueues(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (s *Server) canViewSIPQueueOverview(user *storage.User, tenantID string) bool {
-	return s.isGlobalAdminUser(user) || (user.TenantID == tenantID &&
-		(storage.HasRole(user.Roles, storage.RoleTenantAdmin) || storage.HasRole(user.Roles, storage.RoleSIPSupervisor)))
+func (s *Server) canViewSIPQueueOverview(ctx context.Context, user *storage.User, tenantID string) bool {
+	if s.isGlobalAdminUser(user) {
+		return true
+	}
+	if user.TenantID != tenantID {
+		return false
+	}
+	if storage.HasRole(user.Roles, storage.RoleTenantAdmin) || storage.HasRole(user.Roles, storage.RoleSIPSupervisor) {
+		return true
+	}
+	if !storage.HasRole(user.Roles, storage.RoleDomainAdmin) {
+		return false
+	}
+	// Queue data includes callers and operators across the organization.
+	domains, err := s.store.ListDomainsByTenant(ctx, tenantID)
+	if err != nil || len(domains) == 0 {
+		return false
+	}
+	managed, err := s.store.ListDomainAdminDomains(ctx, user.ID)
+	if err != nil {
+		return false
+	}
+	set := make(map[string]bool, len(managed))
+	for _, id := range managed {
+		set[id] = true
+	}
+	for _, domain := range domains {
+		if !set[domain.ID] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) sipQueueReadScope(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -187,15 +243,21 @@ func (s *Server) sipQueueReadScope(w http.ResponseWriter, r *http.Request) (stri
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return "", false
 	}
-	user := s.sipUser(w, r)
-	if user == nil {
+	account, err := s.userFromBearer(r)
+	if err != nil {
+		writeAuthError(w, err)
+		return "", false
+	}
+	user, err := s.store.GetUserByID(r.Context(), account.ID)
+	if err != nil || !user.Enabled {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "user unavailable"})
 		return "", false
 	}
 	tenantID := r.URL.Query().Get("tenant_id")
 	if tenantID == "" {
 		tenantID = user.TenantID
 	}
-	if !s.canViewSIPQueueOverview(user, tenantID) {
+	if !s.canViewSIPQueueOverview(r.Context(), user, tenantID) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "SIP supervisor access required"})
 		return "", false
 	}

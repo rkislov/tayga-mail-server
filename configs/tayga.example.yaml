@@ -103,6 +103,11 @@ log:
 #     cert_file: "./data/certs/sip.crt" # Omit both PEM paths when issuing from the admin UI.
 #     key_file: "./data/certs/sip.key"
 #     require_phones: true
+#   security:
+#     allowed_networks: ["192.168.10.0/24"] # Optional SIP signaling ACL. SIP trunks use their configured peers.
+#     requests_per_ip: 50 # Initial requests per second, with a burst of 100.
+#     requests_total: 1000 # Initial requests per second across the server.
+#     sha256_only: false # Enable for SIP phones supporting SHA-256 Digest.
 #   provisioning:
 #     listen: "192.168.10.5:69"
 #     allowed_networks: ["192.168.10.0/24"] # Required source IPv4 CIDRs.

@@ -54,9 +54,13 @@ func (s *Server) ServeOpenStageProvisioning(w http.ResponseWriter, r *http.Reque
 	remote, err := netip.ParseAddrPort(r.RemoteAddr)
 	ip := remote.Addr().Unmap()
 	device, found := dls.devices[ip]
-	if err != nil || !found || !allowedProvisioningIP(dls.networks, ip) {
+	assigned := s.routing.active.Load().provisioning.dls[ip]
+	if err != nil || (assigned == nil && (!found || !allowedProvisioningIP(dls.networks, ip))) {
 		http.NotFound(w, r)
 		return
+	}
+	if assigned != nil {
+		device = assigned.config
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -85,7 +89,14 @@ func (s *Server) ServeOpenStageProvisioning(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		user, values, err := s.provisionValues(ctx, device, dls.host, dls.port)
+		var user *storage.User
+		var values profileValues
+		var err error
+		if assigned != nil {
+			user, values, err = s.provisionAssignedValues(ctx, assigned)
+		} else {
+			user, values, err = s.provisionValues(ctx, device, dls.host, dls.port)
+		}
 		cancel()
 		if err != nil {
 			http.NotFound(w, r)

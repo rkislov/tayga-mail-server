@@ -1,8 +1,10 @@
-async function openAdminSIP(tenant) {
+async function openAdminSIP(tenant, domain) {
   if (!tenant.id) return;
   const label = mailImageText;
-  const dialog = directoryDialog(`${t('sip_routing_admin')} · ${tenant.name}`, 'org-editor');
-  const endpoint = `/api/v1/admin/tenants/${encodeURIComponent(tenant.id)}/sip`;
+  const heading = domain ? t('sip_routing_admin') : t('sip_admin_organization');
+  const dialog = directoryDialog(`${heading} · ${domain?.name || tenant.name}`, 'org-editor');
+  const endpoint = domain ? `/api/v1/admin/domains/${encodeURIComponent(domain.id)}/sip`
+    : `/api/v1/admin/tenants/${encodeURIComponent(tenant.id)}/sip`;
   const status = document.createElement('p');
   status.className = 'msg';
   status.setAttribute('role', 'status');
@@ -14,8 +16,11 @@ async function openAdminSIP(tenant) {
   const save = directoryButton(t('save'), null, true);
   save.type = 'submit';
   const reload = directoryButton(label('Обновить', 'Reload'), () => load());
-  toolbar.append(save, reload, directoryButton(t('sip_supervisor'), () => openSIPQueueOverview(tenant)));
-  toolbar.append(directoryButton(t('sip_diagnostics'), () => openSIPDiagnostics(tenant)));
+  toolbar.append(save, reload);
+  if (!domain) {
+    if (state.me?.can_view_sip_queues) toolbar.append(directoryButton(t('sip_supervisor'), () => openSIPQueueOverview(tenant)));
+    toolbar.append(directoryButton(t('sip_diagnostics'), () => openSIPDiagnostics(tenant)));
+  }
   form.append(fields, toolbar);
   dialog.append(status, form);
   let plan;
@@ -192,7 +197,7 @@ async function openAdminSIP(tenant) {
     outgoing.append(directoryButton(label('Добавить исходящее правило','Add outbound rule'), () => {
       plan.dialplan.push({trunk:plan.trunks[0]?.name || '',prefix:'',strip:0,prepend:'',extensions:[]}); render();
     }));
-    fields.replaceChildren(trunks, outgoing, renderVoice());
+    fields.replaceChildren(trunks, outgoing, ...(domain ? [] : [renderVoice()]));
     syncTrunkOptions();
   }
 
@@ -332,7 +337,7 @@ async function openAdminSIP(tenant) {
   async function load() {
     if (busy) return;
     lock(true);
-    try { setPlan(await api(endpoint)); setMsg(status,'',''); }
+    try { setPlan(await api(endpoint)); setMsg(status, plan.source === 'organization' ? t('sip_domain_inherit') : ''); }
     catch (error) { setMsg(status,error.status === 503 ? label('SIP-сервис выключен','SIP service is disabled') : error.message,'err'); }
     finally { lock(false); }
   }
@@ -436,7 +441,7 @@ function openSIPDiagnostics(tenant) {
 
   function trunkCard(trunk) {
     const card = document.createElement('article');
-    card.append(text('strong', `${trunk.name} · ${trunk.peer}`));
+    card.append(text('strong', [trunk.name, trunk.domain_name, trunk.peer].filter(Boolean).join(' · ')));
     if (trunk.registers) {
       card.append(text('p', `REGISTER · ${checkSummary(trunk.registration)}`));
       if (trunk.registered_until) {
@@ -453,7 +458,8 @@ function openSIPDiagnostics(tenant) {
       check.disabled = true;
       result.textContent = label('Ожидаем ответ на SIP OPTIONS…', 'Waiting for SIP OPTIONS response…');
       try {
-        const data = await api(`${endpoint}/${encodeURIComponent(trunk.name)}/check`, {method:'POST', signal:controller.signal});
+        const scope = trunk.domain_id ? '?domain_id=' + encodeURIComponent(trunk.domain_id) : '';
+        const data = await api(`${endpoint}/${encodeURIComponent(trunk.name)}/check${scope}`, {method:'POST', signal:controller.signal});
         result.textContent = `OPTIONS · ${checkSummary(data.probe)}`;
       } catch (error) {
         if (dialog.open) result.textContent = error.status === 429
@@ -464,65 +470,7 @@ function openSIPDiagnostics(tenant) {
     return card;
   }
 
-  const routes = {
-    extension: label('Добавочный', 'Extension'), did: label('Входящий номер', 'Inbound number'),
-    unknown_did: label('Входящий номер отсутствует в диалплане', 'Inbound number has no route'),
-    dialplan: label('Правило диалплана', 'Dial plan rule'), trunk_prefix: label('Префикс транка', 'Trunk prefix'),
-    external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
-    ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'),
-  };
-  const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
-  const problems = {
-    registration_mismatch: label('Запрос не совпал с активной регистрацией', 'Request did not match the active registration'),
-    secure_audio_requires_tls: label('Для SRTP требуется SIP TLS', 'SRTP requires SIP TLS'),
-    invalid_offer: label('Телефония не приняла параметры звука в INVITE', 'Audio settings in the INVITE were rejected'),
-    invalid_answer: label('Назначение вернуло неподдерживаемые параметры звука', 'Destination returned unsupported audio settings'),
-    destination_unknown: label('Добавочный не найден', 'Extension was not found'),
-    destination_unregistered: label('У назначения нет активной регистрации', 'Destination has no active registration'),
-    line_busy: label('Линия занята', 'Line is busy'),
-    media_resources: label('Нет доступных портов для звука', 'No media ports available'),
-    destination_send_failure: label('Отправка INVITE не удалась', 'Could not send INVITE'),
-    destination_timeout: label('Истекло время ожидания назначения', 'Destination timed out'),
-  };
-  const sideLabel = side => side === 'caller' ? label('Абоненту', 'To caller') : label('От назначения', 'From destination');
-  function callCard(call, expanded) {
-    const card = document.createElement('details');
-    card.dataset.callKey = JSON.stringify([call.call_id, call.started_at]);
-    card.open = expanded.has(card.dataset.callKey);
-    const sip = call.responses.filter(response => response.side === 'caller').at(-1)?.code;
-    const summary = text('summary', [
-      `${call.caller || '—'} → ${call.dialed || '—'}`, date(call.started_at), sip && `SIP ${sip}`,
-      !call.ended_at && label('Идёт', 'In progress'),
-    ].filter(Boolean).join(' · '));
-    const work = [
-      directions[call.direction], call.transport, routes[call.route], call.trunk,
-      call.rule && `№ ${call.rule}`,
-      call.prefix && `${label('префикс', 'prefix')} ${call.prefix}`,
-      call.target && `${label('назначение', 'target')} ${call.target}`,
-    ].filter(Boolean);
-    card.append(summary, text('p', work.join(' · ')), text('p', `Call-ID ${call.call_id || '—'}`, 'meta'));
-    for (const id of call.peer_call_ids || []) {
-      card.append(text('p', `${label('Call-ID назначения', 'Destination Call-ID')} ${id}`, 'meta'));
-    }
-    if (problems[call.problem]) card.append(text('p', problems[call.problem], 'meta'));
-    if (call.responses.length) {
-      const responses = document.createElement('ol');
-      responses.className = 'sip-diagnostics-responses';
-      for (const response of call.responses) {
-        responses.append(text('li', `${date(response.at)} · ${sideLabel(response.side)} · SIP ${response.code}`));
-      }
-      card.append(responses);
-    }
-    for (const metric of call.media || []) {
-      const side = metric.side === 'caller' ? label('Со стороны абонента', 'Caller side') : label('Со стороны назначения', 'Destination side');
-      const quality = metric.rtcp ? [
-        `${label('потери по RTCP', 'RTCP loss')} ${Number(metric.rtcp.loss_percent.toFixed(2)).toLocaleString()}%`,
-        `${label('джиттер', 'jitter')} ${metric.rtcp.jitter_rtp_units} ${label('отсчётов RTP', 'RTP ticks')}`,
-      ] : [];
-      card.append(text('p', [side, `RTP ${fmtNum(metric.rtp_packets)}`, ...quality].join(' · '), 'meta'));
-    }
-    return card;
-  }
+  const callCard = sipCallCardRenderer(label, text, date);
 
   async function load() {
     search.disabled = refresh.disabled = true;
@@ -553,8 +501,74 @@ function openSIPDiagnostics(tenant) {
   load();
 }
 
+function sipCallCardRenderer(label, text, date) {
+  const routes = {
+    extension: label('Добавочный', 'Extension'), did: label('Входящий номер', 'Inbound number'),
+    unknown_did: label('Входящий номер отсутствует в диалплане', 'Inbound number has no route'),
+    dialplan: label('Правило диалплана', 'Dial plan rule'), trunk_prefix: label('Префикс транка', 'Trunk prefix'),
+    external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
+    ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'),
+  };
+  const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
+  const problems = {
+    registration_mismatch: label('Запрос не совпал с активной регистрацией', 'Request did not match the active registration'),
+    secure_audio_requires_tls: label('Для SRTP требуется SIP TLS', 'SRTP requires SIP TLS'),
+    invalid_offer: label('Телефония не приняла параметры звука в INVITE', 'Audio settings in the INVITE were rejected'),
+    invalid_answer: label('Назначение вернуло неподдерживаемые параметры звука', 'Destination returned unsupported audio settings'),
+    destination_unknown: label('Добавочный не найден', 'Extension was not found'),
+    destination_unregistered: label('У назначения нет активной регистрации', 'Destination has no active registration'),
+    line_busy: label('Линия занята', 'Line is busy'),
+    media_resources: label('Нет доступных портов для звука', 'No media ports available'),
+    destination_send_failure: label('Отправка INVITE не удалась', 'Could not send INVITE'),
+    destination_timeout: label('Истекло время ожидания назначения', 'Destination timed out'),
+  };
+  const sideLabel = side => side === 'caller' ? label('Абоненту', 'To caller') : label('От назначения', 'From destination');
+  return function callCard(call, expanded) {
+    const card = document.createElement('details');
+    card.dataset.callKey = JSON.stringify([call.call_id, call.started_at]);
+    card.open = expanded.has(card.dataset.callKey);
+    const sip = call.responses.filter(response => response.side === 'caller').at(-1)?.code;
+    const summary = text('summary', [
+      `${call.caller || '—'} → ${call.dialed || '—'}`, date(call.started_at), sip && `SIP ${sip}`,
+      !call.ended_at && label('Идёт', 'In progress'),
+    ].filter(Boolean).join(' · '));
+    const work = [
+      directions[call.direction], call.transport, routes[call.route], call.trunk,
+      call.rule && `№ ${call.rule}`,
+      call.prefix && `${label('префикс', 'prefix')} ${call.prefix}`,
+      call.target && `${label('назначение', 'target')} ${call.target}`,
+    ].filter(Boolean);
+    card.append(summary, text('p', work.join(' · ')), text('p', `Call-ID ${call.call_id || '—'}`, 'meta'));
+    if (call.ended_at) {
+      const seconds = Math.max(0, Math.round((new Date(call.ended_at) - new Date(call.started_at)) / 1000));
+      card.append(text('p', `${label('Завершён', 'Ended')} ${date(call.ended_at)} · ${seconds} ${label('с', 's')}`, 'meta'));
+    }
+    for (const id of call.peer_call_ids || []) {
+      card.append(text('p', `${label('Call-ID назначения', 'Destination Call-ID')} ${id}`, 'meta'));
+    }
+    if (problems[call.problem]) card.append(text('p', problems[call.problem], 'meta'));
+    if (call.responses.length) {
+      const responses = document.createElement('ol');
+      responses.className = 'sip-diagnostics-responses';
+      for (const response of call.responses) {
+        responses.append(text('li', `${date(response.at)} · ${sideLabel(response.side)} · SIP ${response.code}`));
+      }
+      card.append(responses);
+    }
+    for (const metric of call.media || []) {
+      const side = metric.side === 'caller' ? label('Со стороны абонента', 'Caller side') : label('Со стороны назначения', 'Destination side');
+      const quality = metric.rtcp ? [
+        `${label('потери по RTCP', 'RTCP loss')} ${Number(metric.rtcp.loss_percent.toFixed(2)).toLocaleString()}%`,
+        `${label('джиттер', 'jitter')} ${metric.rtcp.jitter_rtp_units} ${label('отсчётов RTP', 'RTP ticks')}`,
+      ] : [];
+      card.append(text('p', [side, `RTP ${fmtNum(metric.rtp_packets)}`, ...quality].join(' · '), 'meta'));
+    }
+    return card;
+  };
+}
+
 function openSIPQueueOverview(tenant) {
-  if ($('sip-supervisor-dialog')?.open) return;
+  if (!state.me?.can_view_sip_queues || $('sip-supervisor-dialog')?.open) return;
   const title = tenant ? `${t('sip_supervisor')} · ${tenant.name}` : t('sip_supervisor');
   const dialog = directoryDialog(title, 'sip-supervisor');
   dialog.id = 'sip-supervisor-dialog';
@@ -567,7 +581,33 @@ function openSIPQueueOverview(tenant) {
   const statistics = sipQueueStatistics(tenant, controller.signal);
   const wrapups = sipWrapupOverview(tenant, controller.signal);
   const callbacks = sipCallbackOverview(tenant, controller.signal);
-  dialog.append(status, statistics, callbacks.panel, wrapups, overview);
+  const metrics = document.createElement('div');
+  metrics.className = 'sip-supervisor-metrics';
+  const live = document.createElement('section');
+  live.append(metrics, overview);
+  const tabs = document.createElement('nav');
+  tabs.className = 'sip-supervisor-tabs';
+  tabs.setAttribute('aria-label', t('sip_supervisor'));
+  const panels = [
+    [mailImageText('Сейчас', 'Live'), live],
+    [statistics.querySelector('summary').textContent, statistics],
+    [callbacks.panel.querySelector('summary').textContent, callbacks.panel],
+    [wrapups.querySelector('summary').textContent, wrapups],
+  ];
+  for (const [label, panel] of panels) {
+    if (panel instanceof HTMLDetailsElement) panel.classList.add('sip-supervisor-panel');
+    tabs.append(directoryButton(label, () => selectPanel(panel)));
+  }
+  function selectPanel(selected) {
+    panels.forEach(([, panel], index) => {
+      const active = selected === panel;
+      panel.hidden = !active;
+      if (panel instanceof HTMLDetailsElement) panel.open = active;
+      tabs.children[index].setAttribute('aria-pressed', String(active));
+    });
+  }
+  dialog.append(tabs, status, ...panels.map(([, panel]) => panel));
+  selectPanel(live);
   let previous;
   let timer;
 
@@ -635,6 +675,20 @@ function openSIPQueueOverview(tenant) {
       const revision = JSON.stringify([lang, queues]);
       if (revision !== previous) {
         overview.replaceChildren(...queues.map(renderQueue));
+        const countAgents = key => new Set(queues.flatMap(queue => queue.agents.filter(agent => agent[key]).map(agent => agent.extension))).size;
+        const totals = [
+          [t('sip_supervisor_waiting'), queues.reduce((sum, queue) => sum + queue.waiting, 0)],
+          [mailImageText('В очередях', 'In queues'), countAgents('joined')],
+          [mailImageText('На паузе', 'Paused'), countAgents('paused')],
+          [mailImageText('Разговаривают', 'Talking'), countAgents('talking')],
+        ];
+        metrics.replaceChildren(...totals.map(([caption, total]) => {
+          const tile = document.createElement('div'), label = document.createElement('span'), value = document.createElement('strong');
+          label.textContent = caption;
+          value.textContent = fmtNum(total);
+          tile.append(label, value);
+          return tile;
+        }));
         if (!queues.length) overview.textContent = t('sip_supervisor_empty');
         previous = revision;
       }
@@ -644,6 +698,8 @@ function openSIPQueueOverview(tenant) {
       setMsg(status, t('sip_supervisor_error'), 'err');
       if ([401, 403, 404, 503].includes(error.status)) {
         overview.replaceChildren();
+        metrics.replaceChildren();
+        tabs.remove();
         statistics.remove();
         wrapups.remove();
         callbacks.panel.remove();
@@ -966,28 +1022,72 @@ async function openSIPExtension(user) {
 }
 
 let sipAdminTenants = [];
+let sipAdminDomains = [];
 let sipAdminRequest = 0;
 const sipAdminTenant = $('sip-admin-tenant');
-const sipAdminActions = [
-  [$('sip-admin-routing'), openAdminSIP],
-  [$('sip-admin-diagnostics'), openSIPDiagnostics],
-  [$('sip-admin-supervisor'), openSIPQueueOverview],
+const sipAdminDomain = $('sip-admin-domain');
+const sipAdminOrganizationActions = [
+  [$('sip-admin-organization'), tenant => openAdminSIP(tenant)],
+  [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
+  [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],
 ];
 
 function canManageTelephony(account) {
-  return account?.is_global_admin || account?.admin_scope === 'tenant';
+  return !!account?.is_admin;
+}
+
+function syncSIPActions() {
+  const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
+  const account = state.me;
+  const organizationAdmin = account?.is_global_admin || account?.admin_scope === 'tenant';
+  for (const [button] of sipAdminOrganizationActions) {
+    const supervisor = button.id === 'sip-admin-supervisor';
+    button.hidden = supervisor ? !account?.can_view_sip_queues : !organizationAdmin;
+    button.disabled = !tenant;
+  }
+  const hasDomain = sipAdminDomains.some(domain => domain.id === sipAdminDomain.value);
+  for (const id of ['sip-admin-routing', 'sip-admin-call-log', 'sip-admin-provisioning']) $(id).disabled = !hasDomain;
+}
+
+async function refreshSIPDomains(preferred = '') {
+  const request = ++sipAdminRequest;
+  const account = state.me?.id;
+  const tenant = sipAdminTenant.value;
+  sipAdminDomains = [];
+  sipAdminDomain.replaceChildren();
+  sipAdminDomain.disabled = true;
+  syncSIPActions();
+  if (!tenant) return;
+  try {
+    const {domains} = await api('/api/v1/admin/domains?tenant_id=' + encodeURIComponent(tenant));
+    if (request !== sipAdminRequest || state.me?.id !== account) return;
+    sipAdminDomains = domains || [];
+    sipAdminDomain.replaceChildren(...sipAdminDomains.map(domain => new Option(domain.name, domain.id)));
+    if (sipAdminDomains.some(domain => domain.id === preferred)) sipAdminDomain.value = preferred;
+    sipAdminDomain.disabled = sipAdminDomains.length < 2;
+    syncSIPActions();
+    setMsg($('sip-admin-msg'), sipAdminDomains.length ? '' : mailImageText('Нет доступных доменов.', 'No domains available.'));
+  } catch (error) {
+    if (request === sipAdminRequest && state.me?.id === account) setMsg($('sip-admin-msg'), error.message, 'err');
+  }
 }
 
 async function refreshTelephony() {
   const request = ++sipAdminRequest;
   const account = state.me;
   const preferred = sipAdminTenant.value || tenantNav.tenantID || account?.tenant_id;
+  const preferredDomain = sipAdminDomain.value || account?.domain_id;
   sipAdminTenant.disabled = true;
-  sipAdminActions.forEach(([button]) => {button.disabled = true;});
+  sipAdminTenants = [];
+  sipAdminDomains = [];
+  sipAdminDomain.replaceChildren();
+  sipAdminDomain.disabled = true;
+  syncSIPActions();
   $('sip-admin-bootstrap').hidden = !account?.is_global_admin;
+  $('sip-admin-provisioning-listener').hidden = !account?.is_global_admin;
   if (!canManageTelephony(account)) {
     sipAdminTenant.replaceChildren();
-    setMsg($('sip-admin-msg'), mailImageText('Доступно администраторам организации.', 'Available to organization administrators.'));
+    setMsg($('sip-admin-msg'), mailImageText('Доступно администраторам.', 'Available to administrators.'));
     return;
   }
   try {
@@ -997,28 +1097,151 @@ async function refreshTelephony() {
     sipAdminTenant.replaceChildren(...sipAdminTenants.map(tenant => new Option(tenant.name, tenant.id)));
     if (sipAdminTenants.some(tenant => tenant.id === preferred)) sipAdminTenant.value = preferred;
     sipAdminTenant.disabled = sipAdminTenants.length < 2;
-    sipAdminActions.forEach(([button]) => {button.disabled = sipAdminTenants.length === 0;});
-    setMsg($('sip-admin-msg'), sipAdminTenants.length ? '' : mailImageText('Нет доступных организаций.', 'No organizations available.'));
+    if (sipAdminTenants.length) await refreshSIPDomains(preferredDomain);
+    else setMsg($('sip-admin-msg'), mailImageText('Нет доступных организаций.', 'No organizations available.'));
   } catch (error) {
     if (request === sipAdminRequest && state.me?.id === account.id) setMsg($('sip-admin-msg'), error.message, 'err');
   }
 }
 
-for (const [button, open] of sipAdminActions) {
+sipAdminTenant.addEventListener('change', () => refreshSIPDomains());
+sipAdminDomain.addEventListener('change', syncSIPActions);
+$('sip-admin-routing').addEventListener('click', () => {
+  const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
+  const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
+  if (tenant && domain) openAdminSIP(tenant, domain);
+});
+for (const [button, open] of sipAdminOrganizationActions) {
   button.addEventListener('click', () => {
     const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
     if (tenant) open(tenant);
   });
 }
 
-async function openCommunicationBootstrap(section, status) {
+async function openCommunicationBootstrap(section, status, view) {
   if (!state.me?.is_global_admin) return;
   try {
     await refreshSettings();
     if (!settingsState.all?.schema?.[section]) throw new Error(t('config_no_results'));
-    await openAdminConfig(section);
+    await openAdminConfig(section, view);
   } catch (error) {
     setMsg(status, error.message, 'err');
   }
 }
 $('sip-admin-bootstrap').addEventListener('click', () => openCommunicationBootstrap('sip', $('sip-admin-msg')));
+$('sip-admin-provisioning-listener').addEventListener('click', () =>
+  openCommunicationBootstrap('sip', $('sip-admin-msg'), 'provisioning'));
+
+function openSIPCallLog(tenant, selectedDomain, domains) {
+  const label = mailImageText;
+  const dialog = directoryDialog(t('sip_call_log') + ' · ' + tenant.name, 'sip-diagnostics sip-call-log');
+  const controller = new AbortController();
+  const form = document.createElement('form'), filters = document.createElement('div');
+  filters.className = 'communications-fields';
+  function field(title, control) {
+    const field = document.createElement('label');
+    field.className = 'field-label';
+    control.className = 'field-input';
+    field.append(title, control);
+    filters.append(field);
+    return control;
+  }
+  const scope = field(t('sip_admin_domain'), document.createElement('select'));
+  if (state.me?.is_global_admin || state.me?.admin_scope === 'tenant') {
+    scope.add(new Option(label('Все домены организации', 'All organization domains'), ''));
+  }
+  for (const domain of domains) scope.add(new Option(domain.name, domain.id));
+  scope.value = selectedDomain.id;
+  const direction = field(label('Направление', 'Direction'), document.createElement('select'));
+  for (const [value, caption] of [
+    ['', label('Все вызовы', 'All calls')],
+    ['internal', label('Внутренние', 'Internal')],
+    ['inbound', label('Входящие', 'Inbound')],
+    ['outbound', label('Исходящие', 'Outbound')],
+  ]) direction.add(new Option(caption, value));
+  const from = field(label('Начало периода', 'Start date'), document.createElement('input'));
+  const to = field(label('Конец периода', 'End date'), document.createElement('input'));
+  from.type = to.type = 'date';
+  from.required = to.required = true;
+  const localDate = date => [
+    date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0'),
+  ].join('-');
+  const today = new Date(), weekAgo = new Date(today);
+  weekAgo.setDate(today.getDate() - 6);
+  from.value = localDate(weekAgo);
+  to.value = localDate(today);
+  const search = field(label('Номер, транк или Call-ID', 'Number, trunk or Call-ID'), document.createElement('input'));
+  search.type = 'search';
+  search.maxLength = 256;
+  const apply = directoryButton(label('Найти звонки', 'Find calls'), null, true);
+  apply.type = 'submit';
+  form.append(filters, apply);
+  const results = document.createElement('div');
+  results.className = 'sip-diagnostics-items';
+  const paging = document.createElement('div');
+  paging.className = 'communications-actions';
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role', 'status');
+  const prev = directoryButton(label('Назад', 'Previous'), () => load(page - 1));
+  const next = directoryButton(label('Вперёд', 'Next'), () => load(page + 1));
+  const indicator = document.createElement('span');
+  indicator.className = 'meta';
+  paging.append(prev, indicator, next);
+  dialog.append(form, status, results, paging);
+  dialog.addEventListener('close', () => controller.abort(), {once: true});
+
+  const text = (tag, content, style) => {
+    const node = document.createElement(tag);
+    node.textContent = content;
+    if (style) node.className = style;
+    return node;
+  };
+  const date = value => new Date(value).toLocaleString(lang);
+  const callCard = sipCallCardRenderer(label, text, date);
+  let page = 0, filtersSnapshot, inFlight = 0;
+  async function load(index) {
+    const request = ++inFlight;
+    prev.disabled = next.disabled = true;
+    const params = new URLSearchParams(filtersSnapshot);
+    params.set('page', index);
+    try {
+      setMsg(status, label('Загрузка…', 'Loading…'));
+      const { calls, has_more: more } = await api('/api/v1/admin/sip/calls?' + params, {signal: controller.signal});
+      if (request !== inFlight || controller.signal.aborted) return;
+      page = index;
+      indicator.textContent = label('Страница ', 'Page ') + (page + 1);
+      results.replaceChildren(...calls.map(call => callCard(call, new Set())));
+      setMsg(status, calls.length ? '' : label('За этот период звонков не найдено.', 'No calls matched this period.'));
+      prev.disabled = page === 0;
+      next.disabled = !more;
+    } catch (error) {
+      if (request !== inFlight || controller.signal.aborted) return;
+      indicator.textContent = '';
+      results.replaceChildren();
+      setMsg(status, error.message, 'err');
+    }
+  }
+  function applyFilters() {
+    const start = new Date(from.value + 'T00:00:00'), end = new Date(to.value + 'T00:00:00');
+    end.setDate(end.getDate() + 1);
+    const until = new Date(Math.min(end.getTime(), Date.now() + 1000));
+    if (!(until > start) || until - start > 32*86400000) {
+      setMsg(status, label('Укажите период до 31 дня.', 'Select a period of up to 31 days.'), 'err');
+      return;
+    }
+    filtersSnapshot = {
+      tenant_id: tenant.id, domain_id: scope.value, direction: direction.value,
+      from: start.toISOString(), to: until.toISOString(), q: search.value.trim(),
+    };
+    load(0);
+  }
+  form.onsubmit = event => { event.preventDefault(); applyFilters(); };
+  applyFilters();
+}
+
+$('sip-admin-call-log').addEventListener('click', () => {
+  const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
+  const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
+  if (tenant && domain) openSIPCallLog(tenant, domain, sipAdminDomains);
+});

@@ -1,6 +1,6 @@
 /* Typed configuration forms follow the schema exposed by the server. */
 const CONFIG_GROUPS = [
-  { title: ["Почта и клиенты", "Mail and clients"], icon: "mail", sections: ["smtp", "imap", "pop3", "managesieve", "flowsync", "mattermost", "sip", "meetings"] },
+  { title: ["Почта и клиенты", "Mail and clients"], icon: "mail", sections: ["smtp", "imap", "pop3", "managesieve", "flowsync", "mattermost"] },
   { title: ["Защита почты", "Mail protection"], icon: "lock", sections: ["spam", "scan", "dkim_verify", "spf", "iprev", "helo", "greylist", "dmarc", "arc"] },
   { title: ["Вход и пользователи", "Identity and users"], icon: "user", sections: ["ldap", "oidc", "mfa", "seed"] },
   { title: ["Хранение и доступность", "Storage and availability"], icon: "files", sections: ["storage", "mailstore", "files", "ha"] },
@@ -38,7 +38,7 @@ const CONFIG_SECTIONS = {
   log: ["Журнал сервера", "Уровень, формат и файл журналирования."],
   siem: ["Экспорт событий SIEM", "Отправка событий безопасности по syslog / CEF."],
 };
-const configEditor = { section: "", draft: null, initial: "", focus: null, busy: false, controls: [] };
+const configEditor = { section: "", view: "", draft: null, initial: "", focus: null, busy: false, controls: [] };
 function configText(ru, en) { return lang === "en" ? en : ru; }
 function configLabel(section) { return lang === "en" ? section.replaceAll("_", " ").toUpperCase() : CONFIG_SECTIONS[section]?.[0] || section; }
 function configDescription(section) { return lang === "en" ? `Configuration for ${configLabel(section)}.` : CONFIG_SECTIONS[section]?.[1] || section; }
@@ -50,7 +50,7 @@ function renderAdminCatalog() {
   const schema = settingsState.all.schema;
   let count = 0;
   const known = CONFIG_GROUPS.flatMap(group => group.sections);
-  const extra = Object.keys(schema).filter(key => key!=="xmpp"&&!known.includes(key));
+  const extra = Object.keys(schema).filter(key => !["xmpp", "sip", "meetings"].includes(key) && !known.includes(key));
   const groups = [...CONFIG_GROUPS, ...(extra.length ? [{title:["Другие настройки", "Other settings"],icon:"server",sections:extra}] : [])];
   host.innerHTML = groups.map(group => {
     const sections = group.sections.filter(section => schema[section] && `${section} ${configLabel(section)} ${configDescription(section)} ${JSON.stringify(schema[section])}`.toLowerCase().includes(query));
@@ -105,7 +105,17 @@ function configFieldHTML(field, path, locked = false) {
 function renderConfigFields() {
   configEditor.controls = [];
   const schema = settingsState.all.schema[configEditor.section];
-  $("config-fields").innerHTML = `<div class="config-field-grid">${schema.fields.map(field => configFieldHTML(field, [field.key], schema.read_only)).join("")}</div>`;
+  let fields = schema.fields;
+  if (configEditor.section === "sip") {
+    if (configEditor.view === "provisioning") {
+      fields = fields.filter(field => field.key === "provisioning").map(field => ({
+        ...field, fields: field.fields.filter(item => ["listen", "allowed_networks"].includes(item.key)),
+      }));
+    } else {
+      fields = fields.filter(field => !["trunk", "trunks", "dialplan", "provisioning"].includes(field.key));
+    }
+  }
+  $("config-fields").innerHTML = `<div class="config-field-grid">${fields.map(field => configFieldHTML(field, [field.key], schema.read_only)).join("")}</div>`;
   configEditor.controls.forEach(({field, path, readonly}, index) => {
     const input = $(`config-field-${index}`);
     if (!input) return;
@@ -153,17 +163,18 @@ function filterConfigFields() {
     if (query) group.open = true;
   });
 }
-async function openAdminConfig(section) {
+async function openAdminConfig(section, view = "") {
   const schema = settingsState.all?.schema?.[section];
   if (!schema) return;
   configEditor.section = section;
+  configEditor.view = view;
   configEditor.draft = structuredClone(settingsState.all.settings[section] || configDefault(schema));
   configEditor.initial = JSON.stringify(configEditor.draft);
   configEditor.focus = document.activeElement;
-  $("config-title").textContent = configLabel(section);
+  $("config-title").textContent = view === "provisioning" ? t("sip_provisioning_listener") : configLabel(section);
   const group = CONFIG_GROUPS.find(group => group.sections.includes(section));
   $("config-category").textContent = group ? configText(...group.title) : "";
-  $("config-lede").textContent = configDescription(section);
+  $("config-lede").textContent = view === "provisioning" ? "" : configDescription(section);
   $("config-notice").textContent = section === "files" ? configText("Изменения применяются сразу. После смены подключения откройте документы заново.", "Changes apply immediately. Reopen documents after changing the connection.") : t(schema.read_only ? "config_bootstrap_hint" : "config_restart_hint");
   $("config-save").classList.toggle("hidden", !!schema.read_only);
   $("config-search").value = "";

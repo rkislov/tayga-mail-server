@@ -5,6 +5,7 @@ import "context"
 type SIPExtension struct {
 	UserID       string `json:"user_id"`
 	TenantID     string `json:"-"`
+	DomainID     string `json:"-"`
 	Number       string `json:"extension"`
 	DigestSHA256 string `json:"-"`
 	DigestMD5    string `json:"-"`
@@ -32,14 +33,14 @@ func (s *Store) GetSIPExtension(ctx context.Context, userID string) (*SIPExtensi
 }
 
 func (s *Store) FindSIPExtension(ctx context.Context, tenantID, extension string) (*SIPExtension, error) {
-	return s.readSIPExtension(ctx, `JOIN users u ON u.id=e.user_id AND u.tenant_id=e.tenant_id
-		WHERE e.tenant_id=? AND e.extension=? AND u.enabled AND u.auth_source<>'resource'`, tenantID, extension)
+	return s.readSIPExtension(ctx, `WHERE e.tenant_id=? AND e.extension=? AND u.enabled AND u.auth_source<>'resource'`, tenantID, extension)
 }
 
 func (s *Store) readSIPExtension(ctx context.Context, filter string, args ...any) (*SIPExtension, error) {
 	var e SIPExtension
-	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT e.user_id,e.tenant_id,e.extension,e.digest_sha256,e.digest_md5,e.credential_id
-		FROM sip_extensions e `+filter), args...).Scan(&e.UserID, &e.TenantID, &e.Number, &e.DigestSHA256, &e.DigestMD5, &e.CredentialID)
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT e.user_id,e.tenant_id,u.domain_id,e.extension,e.digest_sha256,e.digest_md5,e.credential_id
+		FROM sip_extensions e JOIN users u ON u.id=e.user_id AND u.tenant_id=e.tenant_id `+filter),
+		args...).Scan(&e.UserID, &e.TenantID, &e.DomainID, &e.Number, &e.DigestSHA256, &e.DigestMD5, &e.CredentialID)
 	if err != nil {
 		return nil, mapErr(err)
 	}

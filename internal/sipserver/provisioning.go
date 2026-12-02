@@ -160,13 +160,7 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 		if _, found := files[book]; found {
 			return nil, fmt.Errorf("duplicate phonebook filename %q", book)
 		}
-		tpl, err := template.New(name).Funcs(template.FuncMap{
-			"xml": xmlValue,
-			"json": func(value string) (string, error) {
-				encoded, err := json.Marshal(value)
-				return string(encoded), err
-			},
-		}).Option("missingkey=error").Parse(entry.body)
+		tpl, err := parsePhoneTemplate(name, entry.body)
 		if err != nil {
 			return nil, fmt.Errorf("cannot parse template for phone %s: %w", device.MAC, err)
 		}
@@ -200,13 +194,18 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 	provisioning := &phoneProvisioning{conn: conn, done: make(chan struct{}), dls: dls}
 	slots := make(chan struct{}, 32)
 	provisioning.server = tftp.NewServer(func(filename string, transfer io.ReaderFrom) error {
-		item, ok := files[strings.ToLower(filename)]
 		sender, valid := transfer.(tftp.OutgoingTransfer)
-		if !ok || !valid {
+		if !valid {
 			return os.ErrNotExist
 		}
 		remote := sender.RemoteAddr()
-		if remote.AddrPort().Addr().Unmap() != item.ip {
+		ip := remote.AddrPort().Addr().Unmap()
+		name := strings.ToLower(filename)
+		assigned, assignedOK := s.routing.active.Load().provisioning.files[provisioningFileKey{ip, name}]
+		item, legacyOK := files[name]
+		if assignedOK {
+			item = assigned.file
+		} else if !legacyOK || item.ip != ip {
 			return os.ErrNotExist
 		}
 		select {
@@ -216,7 +215,14 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 			return errors.New("provisioning server is busy")
 		}
 		ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
-		user, values, err := s.provisionValues(ctx, item.device, host, port)
+		var user *storage.User
+		var values profileValues
+		var err error
+		if assignedOK {
+			user, values, err = s.provisionAssignedValues(ctx, assigned.phone)
+		} else {
+			user, values, err = s.provisionValues(ctx, item.device, host, port)
+		}
 		if err != nil {
 			cancel()
 			return os.ErrNotExist
@@ -269,6 +275,22 @@ func (s *Server) provisionData(ctx context.Context, item provisionFile, user *st
 }
 
 func (s *Server) provisionValues(ctx context.Context, device config.SIPProvisioningDevice, host, port string) (*storage.User, profileValues, error) {
+	user, values, err := s.provisionValuesWithSecret(ctx, device, host, port, os.Getenv(device.PasswordEnv))
+	if err != nil || s.routing.active.Load().provisioning.domains[user.DomainID] {
+		return nil, profileValues{}, os.ErrNotExist
+	}
+	return user, values, nil
+}
+
+func matchesProvisioningPassword(email, secret, digest string) bool {
+	if secret == "" || strings.ContainsAny(secret+email, "\r\n\x00") {
+		return false
+	}
+	hash := sha256.Sum256([]byte(email + ":" + realm + ":" + secret))
+	return subtle.ConstantTimeCompare([]byte(hex.EncodeToString(hash[:])), []byte(digest)) == 1
+}
+
+func (s *Server) provisionValuesWithSecret(ctx context.Context, device config.SIPProvisioningDevice, host, port, secret string) (*storage.User, profileValues, error) {
 	user, err := s.store.GetUserByEmail(ctx, device.User)
 	if err != nil || user == nil || !user.Enabled || user.AuthSource == "resource" || !storage.ServiceAllowed(ctx, s.store, user, "sip") {
 		return nil, profileValues{}, os.ErrNotExist
@@ -277,9 +299,7 @@ func (s *Server) provisionValues(ctx context.Context, device config.SIPProvision
 	if err != nil || line.TenantID != user.TenantID {
 		return nil, profileValues{}, os.ErrNotExist
 	}
-	secret := os.Getenv(device.PasswordEnv)
-	hash := sha256.Sum256([]byte(user.Email + ":" + realm + ":" + secret))
-	if secret == "" || strings.ContainsAny(secret+user.Email, "\r\n\x00") || subtle.ConstantTimeCompare([]byte(hex.EncodeToString(hash[:])), []byte(line.DigestSHA256)) != 1 {
+	if !matchesProvisioningPassword(user.Email, secret, line.DigestSHA256) {
 		return nil, profileValues{}, os.ErrNotExist
 	}
 	if device.Secure {
@@ -292,6 +312,16 @@ func (s *Server) provisionValues(ctx context.Context, device config.SIPProvision
 	values := profileValues{Host: host, Port: port, Registrar: net.JoinHostPort(host, port),
 		Extension: line.Number, User: user.Email, Password: secret, Name: name, MAC: device.MAC, Secure: device.Secure}
 	return user, values, nil
+}
+
+func parsePhoneTemplate(name, body string) (*template.Template, error) {
+	return template.New(name).Funcs(template.FuncMap{
+		"xml": xmlValue,
+		"json": func(value string) (string, error) {
+			encoded, err := json.Marshal(value)
+			return string(encoded), err
+		},
+	}).Option("missingkey=error").Parse(body)
 }
 
 func xmlValue(value string) string {

@@ -19,6 +19,8 @@ type trunk struct {
 	name         string
 	organization string
 	tenantID     string
+	domainID     string
+	domainName   string
 	peer         netip.AddrPort
 	domain       string
 	callerID     string
@@ -33,7 +35,7 @@ type trunk struct {
 	ports        mediaPortPool
 }
 
-func (s *Server) openTrunk(cfg config.SIPTrunkConfig, tenantID, password string) (*trunk, error) {
+func (s *Server) openTrunk(cfg config.SIPTrunkConfig, owner storage.SIPRoutingRecord, password string) (*trunk, error) {
 	peer, err := netip.ParseAddrPort(cfg.Peer)
 	if err != nil {
 		return nil, fmt.Errorf("sip.trunk.peer: %w", err)
@@ -48,7 +50,8 @@ func (s *Server) openTrunk(cfg config.SIPTrunkConfig, tenantID, password string)
 	if peer == s.addr || peer == advertise {
 		return nil, fmt.Errorf("sip.trunk.peer must differ from the Tayga SIP address")
 	}
-	t := &trunk{name: cfg.Name, organization: cfg.Tenant, tenantID: tenantID, peer: peer, register: cfg.Register, callerID: cfg.CallerID,
+	t := &trunk{name: cfg.Name, organization: owner.TenantName, tenantID: owner.TenantID, domainID: owner.DomainID, domainName: owner.DomainName,
+		peer: peer, register: cfg.Register, callerID: cfg.CallerID,
 		domain: cfg.Domain, inbound: cfg.Inbound, prefixes: cfg.OutboundPrefixes,
 		extensions: make(map[string]bool, len(cfg.OutboundExtensions)), mediaIP: advertise.Addr(),
 		ports: mediaPortPool{bind: s.addr.Addr(), min: int(cfg.MediaPorts[0]), max: int(cfg.MediaPorts[1])}}
@@ -98,7 +101,7 @@ func (s *Server) openTrunk(cfg config.SIPTrunkConfig, tenantID, password string)
 func (t *trunk) accepts(source string) bool { return t != nil && source == t.peer.String() }
 
 func (t *trunk) allowedPrefix(caller *storage.SIPExtension, number string) (string, bool) {
-	if t == nil || t.tenantID != caller.TenantID || !t.extensions[caller.Number] {
+	if t == nil || t.tenantID != caller.TenantID || t.domainID != "" || !t.extensions[caller.Number] {
 		return "", false
 	}
 	for _, prefix := range t.prefixes {
@@ -125,11 +128,11 @@ type outboundDestination struct {
 }
 
 func (s *routingSnapshot) loadDialplan(rules []config.SIPDialRule) {
-	s.outboundRules = make(map[string][]outboundRule)
 	for _, rule := range rules {
 		for _, t := range s.trunks {
-			if t.organization == rule.Tenant && t.name == rule.Trunk {
-				s.outboundRules[t.tenantID] = append(s.outboundRules[t.tenantID], outboundRule{rule, t})
+			scope := routingScope{t.tenantID, t.domainID}
+			if scope.key() == rule.Tenant && t.name == rule.Trunk {
+				s.outboundRules[scope] = append(s.outboundRules[scope], outboundRule{rule, t})
 				break
 			}
 		}
@@ -137,7 +140,11 @@ func (s *routingSnapshot) loadDialplan(rules []config.SIPDialRule) {
 }
 
 func (s *routingSnapshot) dialTrunk(caller *storage.SIPExtension, dialed string) outboundDestination {
-	if rules, explicit := s.outboundRules[caller.TenantID]; explicit {
+	rules, explicit := s.outboundRules[routingScope{caller.TenantID, caller.DomainID}]
+	if !explicit {
+		rules, explicit = s.outboundRules[routingScope{tenantID: caller.TenantID}]
+	}
+	if explicit {
 		for i, entry := range rules {
 			if number, match := entry.rule.Destination(caller.Number, dialed); match {
 				if config.IsSIPTrunkNumber(number) {
@@ -198,28 +205,31 @@ func (s *routingSnapshot) incomingRoute(req *sip.Request) (*trunk, string, strin
 }
 
 // An unmatched DID can be shown only when the peer identifies one organization.
-func (s *routingSnapshot) inboundOwner(source string) (tenantID, trunkName string) {
+func (s *routingSnapshot) inboundOwner(source string) (owner routingScope, trunkName string) {
 	for _, trunk := range s.trunks {
 		if !trunk.accepts(source) {
 			continue
 		}
-		if tenantID == "" {
-			tenantID, trunkName = trunk.tenantID, trunk.name
-		} else if tenantID != trunk.tenantID {
-			return "", ""
+		if owner.tenantID == "" {
+			owner, trunkName = routingScope{trunk.tenantID, trunk.domainID}, trunk.name
+		} else if owner.tenantID != trunk.tenantID {
+			return routingScope{}, ""
 		} else {
+			if owner.domainID != trunk.domainID {
+				owner.domainID = ""
+			}
 			trunkName = ""
 		}
 	}
-	return tenantID, trunkName
+	return owner, trunkName
 }
 
 func (s *Server) incomingTrunkCall(req *sip.Request, tx sip.ServerTransaction, t *trunk, did, extension string) {
 	number := trunkCallerNumber(req)
-	if s.findVoiceRoute(req, tx, t.tenantID, "", number, extension, did, t) {
+	if t.domainID == "" && s.findVoiceRoute(req, tx, t.tenantID, "", number, extension, did, t) {
 		return
 	}
-	callee := s.resolveExtension(req, tx, t.tenantID, extension)
+	callee := s.resolveExtension(req, tx, routingScope{t.tenantID, t.domainID}, extension)
 	if callee == nil {
 		return
 	}

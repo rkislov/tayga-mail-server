@@ -2,6 +2,7 @@ package sipserver
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -89,12 +90,14 @@ type callDiagnostic struct {
 
 type diagnosticTransaction struct {
 	sip.ServerTransaction
-	owner *diagnostics
-	call  *callDiagnostic
+	owner    *diagnostics
+	call     *callDiagnostic
+	server   *Server
+	domainID string
 }
 
-func (s *Server) traceInvite(req *sip.Request, tx sip.ServerTransaction, tenantID, caller, dialed, direction, transport string) *diagnosticTransaction {
-	call := &callDiagnostic{tenantID: tenantID, CallDiagnostic: CallDiagnostic{
+func (s *Server) traceInvite(req *sip.Request, tx sip.ServerTransaction, scope routingScope, caller, dialed, direction, transport string) *diagnosticTransaction {
+	call := &callDiagnostic{tenantID: scope.tenantID, CallDiagnostic: CallDiagnostic{
 		CallID: diagnosticCallID(req.CallID().Value()), Caller: caller, Dialed: diagnosticNumber(dialed),
 		Direction: direction, Transport: transport, Started: time.Now(), Responses: []DiagnosticResponse{},
 	}}
@@ -103,7 +106,7 @@ func (s *Server) traceInvite(req *sip.Request, tx sip.ServerTransaction, tenantI
 	d.calls[d.next] = call
 	d.next = (d.next + 1) % len(d.calls)
 	d.mu.Unlock()
-	wrapped := &diagnosticTransaction{ServerTransaction: tx, owner: d, call: call}
+	wrapped := &diagnosticTransaction{ServerTransaction: tx, owner: d, call: call, server: s, domainID: scope.domainID}
 	tx.OnCancel(func(*sip.Request) { wrapped.addResponse("caller", 487) })
 	return wrapped
 }
@@ -150,7 +153,30 @@ func (t *diagnosticTransaction) finish() {
 	now := time.Now()
 	t.owner.mu.Lock()
 	t.call.Ended = &now
+	record := t.call.snapshot()
 	t.owner.mu.Unlock()
+	raw, err := json.Marshal(record)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		err = t.server.store.SaveSIPCallLog(ctx, storage.SIPCallLogRecord{
+			TenantID: t.call.tenantID, DomainID: t.domainID, Direction: record.Direction, StartedMS: record.Started.UnixMilli(),
+			Search:   strings.Join(append([]string{record.CallID, record.Caller, record.Dialed, record.Target, record.Trunk}, record.PeerCallIDs...), " "),
+			Document: string(raw),
+		})
+	}
+	if err != nil {
+		t.server.log.Warn("cannot persist SIP call diagnostics", "error", err)
+	}
+}
+
+// snapshot is used while holding diagnostics.mu.
+func (call *callDiagnostic) snapshot() CallDiagnostic {
+	detail := call.CallDiagnostic
+	detail.Responses = append([]DiagnosticResponse{}, call.Responses...)
+	detail.PeerCallIDs = slices.Clone(call.PeerCallIDs)
+	detail.Media = call.media.snapshot()
+	return detail
 }
 
 func traceRoute(tx sip.ServerTransaction, route, target, trunk string) {
@@ -268,11 +294,7 @@ func (s *Server) Diagnostics(ctx context.Context, tenantID, query string) (SIPDi
 		if call == nil || call.tenantID != tenantID || !matchesDiagnosticCall(call, query) {
 			continue
 		}
-		copy := call.CallDiagnostic
-		copy.Responses = append([]DiagnosticResponse{}, call.Responses...)
-		copy.PeerCallIDs = slices.Clone(call.PeerCallIDs)
-		copy.Media = call.media.snapshot()
-		result.Calls = append(result.Calls, copy)
+		result.Calls = append(result.Calls, call.snapshot())
 	}
 	d.mu.Unlock()
 	for i := range result.Phones {

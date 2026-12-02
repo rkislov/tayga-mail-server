@@ -7,7 +7,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.3.13-profile.1" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.3.13-communications.1" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -173,30 +173,55 @@
       <button type="button" class="btn-secondary btn-sm hidden" id="sip-supervisor-open" data-i18n="sip_supervisor">Панель супервизора</button>
     </header>
 
-    <dialog class="migration-dialog" id="sip-phone-dialog" aria-labelledby="sip-phone-title">
-      <div class="pane-head">
-        <h3 class="heading" id="sip-phone-title" data-i18n="sip_phone">Телефон</h3>
+    <dialog class="migration-dialog sip-phone" id="sip-phone-dialog" aria-labelledby="sip-phone-title">
+      <header class="sip-phone-header">
+        <div>
+          <h3 class="heading" id="sip-phone-title" data-i18n="sip_phone">Телефон</h3>
+          <p class="meta" id="sip-phone-extension"></p>
+        </div>
         <button type="button" class="btn-secondary" id="sip-phone-close" data-i18n="close">Закрыть</button>
+      </header>
+      <p class="sip-phone-status" id="sip-phone-status" role="status" aria-live="polite"></p>
+      <div class="sip-phone-layout">
+        <div class="sip-phone-controls">
+          <button type="button" class="btn-primary" id="sip-phone-enable" data-i18n="sip_enable">Включить телефон</button>
+          <form class="sip-phone-dial hidden" id="sip-phone-dial">
+            <label class="field-label" for="sip-phone-number" data-i18n="sip_number">Добавочный или городской номер</label>
+            <div class="sip-phone-number-row">
+              <input class="field-input" type="tel" id="sip-phone-number" maxlength="25" autocomplete="off" required />
+              <button type="button" class="btn-secondary" id="sip-phone-erase" data-i18n-title="sip_erase" aria-label="Удалить символ">⌫</button>
+            </div>
+            <div class="sip-phone-keys" id="sip-phone-keys" role="group" data-i18n-title="sip_keypad" aria-label="Клавиатура">
+              <button type="button" data-digit="1">1</button><button type="button" data-digit="2">2</button><button type="button" data-digit="3">3</button>
+              <button type="button" data-digit="4">4</button><button type="button" data-digit="5">5</button><button type="button" data-digit="6">6</button>
+              <button type="button" data-digit="7">7</button><button type="button" data-digit="8">8</button><button type="button" data-digit="9">9</button>
+              <button type="button" data-digit="*">*</button><button type="button" data-digit="0">0</button><button type="button" data-digit="#">#</button>
+            </div>
+            <button type="submit" class="btn-primary" data-i18n="sip_dial">Позвонить</button>
+          </form>
+          <div class="sip-phone-actions">
+            <button type="button" class="btn-primary hidden" id="sip-phone-answer" data-i18n="sip_answer">Ответить</button>
+            <button type="button" class="btn-secondary hidden" id="sip-phone-hangup" data-i18n="sip_hangup">Завершить</button>
+            <button type="button" class="btn-secondary hidden" id="sip-phone-mute" data-i18n="sip_mute" aria-pressed="false">Выключить микрофон</button>
+            <button type="button" class="btn-secondary hidden" id="sip-phone-disable" data-i18n="sip_disable">Выключить телефон</button>
+          </div>
+          <audio id="sip-phone-audio" class="hidden" autoplay></audio>
+          <label id="sip-phone-dtmf-wrap" class="field hidden"><span data-i18n="sip_dtmf">Клавиша меню</span><select id="sip-phone-dtmf" class="field-input"><option value="">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>0</option><option>*</option><option>#</option></select></label>
+        </div>
+        <div class="sip-phone-tools">
+          <details id="sip-phone-directory"><summary data-i18n="sip_directory">Телефонный справочник</summary>
+            <div class="sip-phone-tool-content">
+              <input class="field-input" id="sip-phone-search" type="search" data-i18n-placeholder="sip_directory_search" data-i18n-title="sip_directory_search" aria-label="Поиск"/>
+              <ul id="sip-phone-directory-list" class="sip-phone-list"></ul>
+              <button type="button" class="btn-secondary" id="sip-phone-download-book" data-i18n="sip_book_download">Скачать справочник</button>
+            </div>
+          </details>
+          <details id="sip-phone-history"><summary data-i18n="sip_history">Недавние звонки</summary><ul id="sip-phone-history-list" class="sip-phone-tool-content sip-phone-list"></ul></details>
+          <details id="sip-phone-voicemail"><summary data-i18n="sip_voicemail">Голосовая почта</summary><div id="sip-phone-voicemail-list" class="sip-phone-tool-content"></div></details>
+          <details class="hidden" id="sip-phone-queues"><summary data-i18n="sip_queues">Мои очереди</summary><div id="sip-phone-queues-list" class="sip-phone-tool-content"></div><p id="sip-phone-queues-status" class="meta" role="status"></p></details>
+          <details class="hidden" id="sip-phone-wrapups"><summary data-i18n="sip_wrap_title">Постобработка</summary><div id="sip-phone-wrapups-form" class="sip-phone-tool-content"></div><p class="meta" role="status" id="sip-phone-wrapups-status"></p></details>
+        </div>
       </div>
-      <p class="meta" id="sip-phone-extension"></p>
-      <p class="msg" id="sip-phone-status" role="status" aria-live="polite"></p>
-      <button type="button" class="btn-primary" id="sip-phone-enable" data-i18n="sip_enable">Включить телефон</button>
-      <form class="migration-form hidden" id="sip-phone-dial">
-        <label class="field-label" for="sip-phone-number" data-i18n="sip_number">Добавочный или городской номер</label>
-        <input class="field-input" type="tel" id="sip-phone-number" maxlength="25" autocomplete="off" required />
-        <button type="submit" class="btn-primary" data-i18n="sip_dial">Позвонить</button>
-      </form>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn-primary hidden" id="sip-phone-answer" data-i18n="sip_answer">Ответить</button>
-        <button type="button" class="btn-secondary hidden" id="sip-phone-hangup" data-i18n="sip_hangup">Завершить</button>
-        <button type="button" class="btn-secondary hidden" id="sip-phone-disable" data-i18n="sip_disable">Выключить телефон</button>
-      </div>
-      <audio id="sip-phone-audio" class="hidden" autoplay controls></audio>
-      <label id="sip-phone-dtmf-wrap" class="field hidden"><span data-i18n="sip_dtmf">Клавиша меню</span><select id="sip-phone-dtmf" class="field-input"><option value="">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>0</option><option>*</option><option>#</option></select></label>
-      <details class="admin-create" id="sip-phone-directory"><summary data-i18n="sip_directory">Телефонный справочник</summary><input class="field-input" id="sip-phone-search" type="search" data-i18n-placeholder="sip_directory_search" aria-label="Поиск"/><div id="sip-phone-directory-list"></div><button type="button" class="btn-secondary" id="sip-phone-download-book" data-i18n="sip_book_download">Скачать справочник</button></details>
-      <details class="admin-create" id="sip-phone-voicemail"><summary data-i18n="sip_voicemail">Голосовая почта</summary><div id="sip-phone-voicemail-list"></div></details>
-      <details class="admin-create hidden" id="sip-phone-queues"><summary data-i18n="sip_queues">Мои очереди</summary><div id="sip-phone-queues-list"></div><p id="sip-phone-queues-status" class="meta" role="status"></p></details>
-      <details class="admin-create hidden" id="sip-phone-wrapups"><summary data-i18n="sip_wrap_title">Постобработка</summary><div id="sip-phone-wrapups-form"></div><p class="meta" role="status" id="sip-phone-wrapups-status"></p></details>
     </dialog>
 
     <div class="nav-backdrop" id="nav-backdrop" hidden></div>
@@ -675,7 +700,7 @@
         <section class="mail-read panel-pane chat-thread-pane">
           <div id="mm-chat-empty" class="empty-state">Выберите канал или начните личный диалог</div>
           <div id="mm-chat-thread" class="hidden chat-thread">
-            <div class="reader-actions chat-thread-head"><button type="button" class="btn-secondary btn-sm mobile-only" data-pane-back>К списку</button><h2 id="mm-chat-title" class="heading reader-subject"></h2><button type="button" class="btn-secondary btn-sm" id="mm-chat-members">Участники</button><button type="button" class="btn-secondary btn-sm" id="mm-chat-call">Звонок Jitsi</button></div>
+            <div class="reader-actions chat-thread-head"><button type="button" class="btn-secondary btn-sm mobile-only" data-pane-back>К списку</button><h2 id="mm-chat-title" class="heading reader-subject"></h2><button type="button" class="btn-secondary btn-sm" id="mm-chat-members">Участники</button><button type="button" class="btn-secondary btn-sm" id="mm-chat-call">Видеозвонок</button><button type="button" class="btn-secondary btn-sm hidden" id="mm-chat-sip">Телефон</button></div>
             <div id="mm-chat-posts" class="chat-messages" aria-label="Сообщения" role="log" aria-live="polite"></div>
             <div id="mm-chat-reply" class="hidden mm-chat-reply"><span id="mm-chat-reply-label"></span><button type="button" class="btn-secondary btn-sm" id="mm-chat-reply-cancel">Отменить ответ</button></div>
             <form id="mm-chat-send" class="chat-compose"><label class="sr-only" for="mm-chat-body">Сообщение</label><textarea class="field-input" id="mm-chat-body" placeholder="Сообщение…" rows="2" maxlength="16000"></textarea><button type="submit" class="btn-spray btn-ico" title="Отправить" aria-label="Отправить"><span class="ico" data-ico="send" aria-hidden="true"></span></button></form>
@@ -717,6 +742,11 @@
           </div>
         </div>
 <section class="card" id="travel-profile" aria-live="polite"></section>
+<section class="card communications-card" id="sip-profile-devices" hidden>
+  <h3 class="heading" data-i18n="sip_profile_devices">Мои телефоны</h3>
+  <ul id="sip-profile-device-list" class="sip-phone-list"></ul>
+  <p id="sip-profile-device-status" class="msg" role="status"></p>
+</section>
 <section class="card"><h3 class="heading" data-i18n="signature_title"></h3><p class="field-hint" data-i18n="signature_hint"></p><form id="signature-form"><label class="field-label" for="profile-signature" data-i18n="signature_title"></label><textarea class="field-input" id="profile-signature" rows="5" maxlength="10000"></textarea><label class="field-check"><input type="checkbox" id="signature-new"/><span data-i18n="signature_new"></span></label><label class="field-check"><input type="checkbox" id="signature-reply"/><span data-i18n="signature_reply"></span></label><p class="field-label" data-i18n="signature_preview"></p><div id="signature-preview" class="signature-preview"></div><div class="actions"><button type="submit" class="btn-spray" data-i18n="save"></button></div><p class="msg" id="signature-msg" role="status"></p></form></section><h3 class="heading" data-i18n="nav_security"></h3>      <!-- SECURITY -->
       <div id="profile-security" class="profile-security">
         <section class="card stack-gap" id="mm-session-card" aria-labelledby="mm-session-title">
@@ -1149,45 +1179,96 @@ keep;</textarea>
       </div>
 
       <div id="app-vks" class="app-page hidden panel-page panel-page-wide">
- <div class="card"><h3 class="heading" data-i18n="nav_vks">Видеоконференции</h3>
- <form id="vks-create" class="grid gap-3 mb-4">
- <label class="field-label">Название встречи<input id="vks-title" class="field-input" required maxlength="120"></label>
- <label class="field-check hidden" id="vks-webinar-field"><input type="checkbox" id="vks-webinar"><span data-i18n="meetings_webinar">Вебинар до 1000 участников</span></label>
- <label class="field-label"><span id="vks-participants-label">Email участников своего домена (через пробел)</span><input id="vks-participants" class="field-input"></label>
- <button class="btn-spray" type="submit">Создать встречу</button></form>
- <p class="msg" id="vks-msg" role="status"></p><div id="vks-meetings"></div>
- <h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden">Завершить участие</button><div id="vks-conference"></div>
+        <div class="card communications-page">
+          <h3 class="heading communications-title" data-i18n="nav_vks">Видеоконференции</h3>
+          <p id="vks-msg" class="msg" role="status"></p>
+          <div class="vks-room-layout">
+            <form id="vks-create" class="communications-card vks-create">
+              <h4 data-i18n="vks_new_meeting">Новая встреча</h4>
+              <label class="field-label"><span data-i18n="vks_meeting_name">Название встречи</span><input id="vks-title" class="field-input" required maxlength="120"></label>
+              <label class="field-check hidden" id="vks-webinar-field"><input type="checkbox" id="vks-webinar"><span data-i18n="vks_webinar_type">Вебинар</span></label>
+              <label class="field-label"><span id="vks-participants-label" data-i18n="vks_invite">Участники из вашего домена</span><input id="vks-participants" class="field-input" data-i18n-placeholder="vks_invite_hint" placeholder="Email через пробел или запятую"></label>
+              <button class="btn-spray" type="submit" data-i18n="vks_create">Создать встречу</button>
+            </form>
+            <section class="communications-card vks-room-list" aria-labelledby="vks-meetings-title">
+              <h4 id="vks-meetings-title" data-i18n="vks_available_meetings">Доступные встречи</h4>
+              <div id="vks-meetings"></div>
+            </section>
+          </div>
+          <div class="communications-conference"><h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden" data-i18n="vks_leave">Завершить участие</button><div id="vks-conference"></div></div>
         </div>
       </div>
       <div id="app-telephony" class="app-page hidden panel-page panel-page-wide">
         <div class="card">
           <h3 class="heading" data-i18n="nav_telephony">Телефония</h3>
-          <label class="field-label" for="sip-admin-tenant" data-i18n="sip_admin_tenant">Организация</label>
-          <select id="sip-admin-tenant" class="field-input" disabled></select>
+          <div class="communications-fields">
+            <label class="field-label"><span data-i18n="sip_admin_tenant">Организация</span>
+              <select id="sip-admin-tenant" class="field-input" disabled></select>
+            </label>
+            <label class="field-label"><span data-i18n="sip_admin_domain">Домен</span>
+              <select id="sip-admin-domain" class="field-input" disabled></select>
+            </label>
+          </div>
           <div class="actions">
             <button type="button" id="sip-admin-routing" class="btn-spray" data-i18n="sip_routing_admin" disabled>Транки и диалплан</button>
+            <button type="button" id="sip-admin-call-log" class="btn-secondary" data-i18n="sip_call_log" disabled>Журнал звонков</button>
+            <button type="button" id="sip-admin-provisioning" class="btn-secondary" data-i18n="sip_provisioning" disabled>Автонастройка телефонов</button>
+            <button type="button" id="sip-admin-organization" class="btn-secondary" data-i18n="sip_admin_organization" disabled>Голосовые сервисы организации</button>
             <button type="button" id="sip-admin-diagnostics" class="btn-secondary" data-i18n="sip_diagnostics" disabled>Диагностика телефонии</button>
             <button type="button" id="sip-admin-supervisor" class="btn-secondary" data-i18n="sip_supervisor" disabled>Панель супервизора</button>
             <button type="button" id="sip-admin-bootstrap" class="btn-secondary" data-i18n="sip_admin_bootstrap" hidden>Параметры SIP-сервера</button>
+            <button type="button" id="sip-admin-provisioning-listener" class="btn-secondary" data-i18n="sip_provisioning_listener" hidden>Слушатель TFTP</button>
           </div>
           <p class="msg" id="sip-admin-msg" role="status"></p>
         </div>
       </div>
       <div id="app-sfu" class="app-page hidden panel-page panel-page-wide">
-        <div class="card">
-          <div class="pane-head">
-            <h3 class="heading" data-i18n="nav_sfu">Tayga SFU</h3>
-            <button type="button" id="sfu-admin-bootstrap" class="btn-secondary" data-i18n="sfu_admin_bootstrap" hidden>Медиаузлы</button>
+        <div class="card communications-page">
+          <h3 class="heading communications-title">Tayga SFU</h3>
+          <div class="sfu-admin-layout">
+            <section id="sfu-node-overview" class="communications-card sfu-node-overview" hidden>
+              <header class="communications-section-head">
+                <h4 data-i18n="sfu_admin_bootstrap">Медиаузлы</h4>
+                <div class="communications-actions">
+                  <button type="button" id="sfu-nodes-refresh" class="btn-secondary" data-i18n="refresh">Обновить</button>
+                  <button type="button" id="sfu-admin-bootstrap" class="btn-secondary" data-i18n="sfu_node_settings">Параметры подключения</button>
+                </div>
+              </header>
+              <p id="sfu-nodes-status" class="msg" role="status"></p>
+              <div id="sfu-node-list" class="sfu-node-list"></div>
+            </section>
+            <section class="communications-card sfu-policy">
+              <h4 data-i18n="sfu_policy">Политика видеоконференций</h4>
+              <label class="field-label"><span data-i18n="sfu_scope">Область</span><select id="vks-scope" class="field-input"></select></label>
+              <p id="vks-policy-status" class="communications-status" role="status"></p>
+              <form id="vks-policy-form" inert>
+                <div class="communications-fields">
+                  <label class="field-label"><span data-i18n="sfu_access">Доступ к ВКС</span><select id="vks-enabled" class="field-input"><option value="inherit" data-i18n="sfu_inherit">Наследовать</option><option value="on" data-i18n="sfu_allow">Разрешить</option><option value="off" data-i18n="sfu_deny">Запретить</option></select></label>
+                  <label class="field-label"><span data-i18n="sfu_provider">Видеосервис</span><select id="vks-provider" class="field-input"><option value="inherit" data-i18n="sfu_inherit">Наследовать</option><option value="tayga_sfu">Tayga SFU</option><option value="jitsi">Jitsi Meet</option><option value="kontur_talk">Контур.Толк</option></select></label>
+                </div>
+                <div id="vks-kontur-fields" class="sfu-network" hidden>
+                  <label class="field-check"><input type="checkbox" id="vks-kontur-inherit"><span data-i18n="sfu_kontur_inherit">Наследовать адрес Контур.Толка</span></label>
+                  <label class="field-label"><span data-i18n="sfu_kontur_url">Адрес пространства Контур.Толка</span><input id="vks-kontur-url" class="field-input" placeholder="https://team.ktalk.ru"></label>
+                </div>
+                <details class="sfu-network">
+                  <summary data-i18n="sfu_ice">Сеть WebRTC · STUN и TURN</summary>
+                  <div class="communications-fields">
+                    <div class="sfu-network-field">
+                      <label class="field-check"><input type="checkbox" id="vks-stun-inherit"><span data-i18n="sfu_stun_inherit">Наследовать STUN</span></label>
+                      <label class="field-label"><span data-i18n="sfu_stun_urls">STUN URL, по одному на строку</span><textarea rows="3" id="vks-stun" class="field-input"></textarea></label>
+                    </div>
+                    <div class="sfu-network-field">
+                      <label class="field-check"><input type="checkbox" id="vks-turn-inherit"><span data-i18n="sfu_turn_inherit">Наследовать TURN</span></label>
+                      <label class="field-label"><span data-i18n="sfu_turn_urls">TURN URL, по одному на строку</span><textarea rows="3" id="vks-turn" class="field-input"></textarea></label>
+                    </div>
+                  </div>
+                </details>
+                <div class="communications-actions"><button class="btn-spray" data-i18n="sfu_save">Сохранить область</button><p class="msg" id="vks-policy-msg" role="status"></p></div>
+              </form>
+            </section>
           </div>
- <label class="field-label">Область<select id="vks-scope" class="field-input"></select></label><p class="field-hint" id="vks-policy-status"></p>
- <form id="vks-policy-form" class="grid gap-3" inert>
- <label class="field-label">Доступ к ВКС<select id="vks-enabled" class="field-input"><option value="inherit">Наследовать</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
- <label class="field-label">Видеосервис<select id="vks-provider" class="field-input"><option value="inherit">Наследовать</option><option value="tayga_sfu">Tayga SFU</option><option value="jitsi">Jitsi Meet с Videobridge</option><option value="kontur_talk">Контур.Толк</option></select></label>
- <label class="field-label"><input type="checkbox" id="vks-kontur-inherit" checked> Наследовать адрес Контур.Толка</label>
- <label class="field-label">Адрес пространства Контур.Толка<input id="vks-kontur-url" class="field-input" type="url" placeholder="https://team.ktalk.ru"></label>
- <label class="field-label"><input type="checkbox" id="vks-stun-inherit" checked> Наследовать STUN</label><label class="field-label">STUN URL (по одному на строку)<textarea id="vks-stun" class="field-input"></textarea></label>
- <label class="field-label"><input type="checkbox" id="vks-turn-inherit" checked> Наследовать TURN</label><label class="field-label">TURN URL (по одному на строку)<textarea id="vks-turn" class="field-input"></textarea></label>
- <button class="btn-spray">Сохранить область</button><p class="msg" id="vks-policy-msg" role="status"></p></form>        </div>
+        </div>
+      </div>
       </div>
       <div id="app-mattermost" class="app-page hidden panel-page panel-page-wide">
         <div class="card">
@@ -1336,6 +1417,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.13"></script>
+  <script src="/assets/app.js?v=1.3.13-communications.1"></script>
 </body>
 </html>

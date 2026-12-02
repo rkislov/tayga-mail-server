@@ -16,7 +16,31 @@ type SIPConfig struct {
 	Dialplan     []SIPDialRule          `yaml:"dialplan,omitempty"`
 	WebRTC       *SIPWebRTCConfig       `yaml:"webrtc,omitempty"`
 	TLS          *SIPTLSConfig          `yaml:"tls,omitempty"`
+	Security     SIPSecurityConfig      `yaml:"security,omitempty"`
 	Provisioning *SIPProvisioningConfig `yaml:"provisioning,omitempty"`
+}
+
+type SIPSecurityConfig struct {
+	AllowedNetworks []string `yaml:"allowed_networks,omitempty"`
+	RequestsPerIP   int      `yaml:"requests_per_ip,omitempty"`
+	RequestsTotal   int      `yaml:"requests_total,omitempty"`
+	SHA256Only      bool     `yaml:"sha256_only,omitempty"`
+}
+
+func (c SIPSecurityConfig) Networks() ([]netip.Prefix, error) {
+	if len(c.AllowedNetworks) > 256 || c.RequestsPerIP < 0 || c.RequestsPerIP > 10000 ||
+		c.RequestsTotal < 0 || c.RequestsTotal > 100000 {
+		return nil, fmt.Errorf("invalid SIP security limits")
+	}
+	networks := make([]netip.Prefix, 0, len(c.AllowedNetworks))
+	for _, value := range c.AllowedNetworks {
+		network, err := netip.ParsePrefix(value)
+		if err != nil || network.Addr().Is4In6() || network.Bits() == 0 {
+			return nil, fmt.Errorf("invalid SIP security network %q", value)
+		}
+		networks = append(networks, network.Masked())
+	}
+	return networks, nil
 }
 
 type SIPTLSConfig struct {
@@ -117,6 +141,9 @@ func (c SIPConfig) Validate() error {
 		if _, err := c.Provisioning.Networks(); err != nil {
 			return err
 		}
+	}
+	if _, err := c.Security.Networks(); err != nil {
+		return err
 	}
 	return c.validateRouting()
 }

@@ -44,7 +44,7 @@ func (s *Server) handleTenantSIPDiagnostics(w http.ResponseWriter, r *http.Reque
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		result, err = s.sip.ProbeTrunk(r.Context(), tenantID, name)
+		result, err = s.sip.ProbeDomainTrunk(r.Context(), tenantID, r.URL.Query().Get("domain_id"), name)
 	}
 	switch {
 	case err == nil:

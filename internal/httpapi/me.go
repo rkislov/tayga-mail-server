@@ -55,7 +55,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 			"service_class_id":    su.ServiceClassID,
 			"migration_enabled":   su.MigrationEnabled,
 			"features":            features,
-			"can_view_sip_queues": s.sip != nil && features["sip"] && s.canViewSIPQueueOverview(su, su.TenantID),
+			"can_view_sip_queues": s.sip != nil && s.canViewSIPQueueOverview(r.Context(), su, su.TenantID),
 			"sip_web_enabled":     s.sip != nil && s.cfgLive().SIP.WebRTC != nil && features["sip"] && su.AuthSource != "resource",
 		})
 	case http.MethodPatch:

@@ -65,7 +65,11 @@ func (s *Server) challenge(req *sip.Request, tx sip.ServerTransaction, stale boo
 	rand.Read(prefix[8:])
 	nonce := hex.EncodeToString(append(prefix[:], s.nonceMAC(req, prefix[:])...))
 	var headers []sip.Header
-	for _, algorithm := range []string{"SHA-256", "MD5"} {
+	algorithms := []string{"SHA-256"}
+	if !s.routing.bootstrap.Security.SHA256Only {
+		algorithms = append(algorithms, "MD5")
+	}
+	for _, algorithm := range algorithms {
 		chal := digest.Challenge{Realm: realm, Nonce: nonce, Algorithm: algorithm, QOP: []string{"auth"}, Stale: stale}
 		headers = append(headers, sip.NewHeader("WWW-Authenticate", chal.String()))
 	}
@@ -118,7 +122,9 @@ func (s *Server) authorize(req *sip.Request, tx sip.ServerTransaction) (*storage
 	case "SHA-256":
 		a1 = account.DigestSHA256
 	case "MD5", "":
-		a1 = account.DigestMD5
+		if !s.routing.bootstrap.Security.SHA256Only {
+			a1 = account.DigestMD5
+		}
 	}
 	if a1 == "" {
 		respond(req, tx, 403, "Forbidden")

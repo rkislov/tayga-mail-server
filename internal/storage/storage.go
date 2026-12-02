@@ -41,7 +41,10 @@ type Driver interface {
 	ListSIPMedia(context.Context, string, string, string) ([]SIPMedia, error)
 	ReadSIPMedia(context.Context, string, string, string, string) ([]byte, error)
 	ListSIPRouting(context.Context) ([]SIPRoutingRecord, error)
-	ChangeSIPRouting(context.Context, string, int64, func([]SIPRoutingRecord) (string, error)) ([]SIPRoutingRecord, error)
+	ChangeSIPRouting(context.Context, string, string, int64, func([]SIPRoutingRecord) (string, error)) ([]SIPRoutingRecord, error)
+	SaveSIPCallLog(context.Context, SIPCallLogRecord) error
+	ListSIPCallLog(context.Context, SIPCallLogFilter) ([]string, error)
+	PruneSIPCallLog(context.Context, int64) error
 	GetSIPExtension(context.Context, string) (*SIPExtension, error)
 	FindSIPExtension(context.Context, string, string) (*SIPExtension, error)
 	SaveSIPExtension(context.Context, *User, *SIPExtension) error
