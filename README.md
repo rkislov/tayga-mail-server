@@ -9,9 +9,9 @@ Tayga Mail Server — открытый сервер корпоративной �
 
 ![Tayga Mail — почта и чтение письма](docs/screenshots/v1.0.1/mail.png)
 
-## Релиз 1.3.12
+## Релиз 1.3.13
 
-Динамический кластер и оптимизации почты, EWS/ActiveSync, календаря и Mattermost. [Изменения](docs/release-1.3.12.md) · [Установка и обновление](docs/distribution-1.3.12.md) · [Кластер](docs/dynamic-cluster.md) · [Измерения](docs/performance-1.3.12.md).
+Встроенная SIP-телефония и отдельный сервер видеоконференций Tayga SFU. [Изменения](docs/release-1.3.13.md) · [Установка и обновление](docs/distribution-1.3.13.md).
 
 ## Почему Tayga
 

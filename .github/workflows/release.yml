@@ -39,9 +39,13 @@ jobs:
               ext=tar.gz
               case "$target" in windows_*) ext=zip;; esac
               test -s "tayga-mail_${version}_${target}.${ext}"
+              test -s "tayga-media_${version}_${target}.${ext}"
             done
             for arch in amd64 arm64; do
-              for format in deb rpm; do test -s "tayga-mail_${version}_${arch}.${format}"; done
+              for format in deb rpm; do
+                test -s "tayga-mail_${version}_${arch}.${format}"
+                test -s "tayga-media_${version}_${arch}.${format}"
+              done
             done
             sha256sum --check checksums.txt
           else

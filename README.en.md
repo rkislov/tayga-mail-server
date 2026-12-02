@@ -9,9 +9,9 @@ Tayga Mail Server is an open-source mail and collaboration server. It brings ema
 
 ![Tayga Mail — inbox and message reader](docs/screenshots/v1.0.1/mail.png)
 
-## Release 1.3.12
+## Release 1.3.13
 
-Dynamic clustering and mail, EWS/ActiveSync, calendar and Mattermost optimizations. [Release notes](docs/release-1.3.12.md) · [Installation and upgrade](docs/distribution-1.3.12.md) · [Cluster guide](docs/dynamic-cluster.md) · [Measurements](docs/performance-1.3.12.md).
+Built-in SIP telephony and a separate Tayga SFU for video meetings. [Release notes](docs/release-1.3.13.md) · [Installation and upgrade](docs/distribution-1.3.13.md).
 
 ## Why Tayga
 

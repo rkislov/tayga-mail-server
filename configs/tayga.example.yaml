@@ -127,3 +127,10 @@ log:
   level: info
   format: json
   file: ./data/tayga.log # required — always written (also mirrored to stdout)
+
+# Optional conferencing nodes. See docs/meetings.md.
+# meetings:
+#   media_token_env: TAYGA_MEDIA_TOKEN
+#   media_ca_file: /etc/tayga/media-ca.pem
+#   nodes:
+#     - {url: "https://media-1.internal:9444", capacity: 128}
