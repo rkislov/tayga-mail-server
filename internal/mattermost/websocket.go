@@ -72,7 +72,7 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 		return
 	}
 	policy, e := s.policy.Resolve(ctx, userScope(u))
-	if e != nil || !policy.Enabled {
+	if e != nil || !policy.Enabled || !storage.ServiceAllowed(ctx, s.store, u, "mattermost") {
 		return
 	}
 

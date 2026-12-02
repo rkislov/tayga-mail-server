@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -22,6 +24,9 @@ func (s *Server) handleAdminCerts(w http.ResponseWriter, r *http.Request) {
 	parts := splitPath(path)
 
 	switch {
+	case len(parts) == 1 && parts[0] == "sip":
+		s.handleAdminSIPCertificate(w, r)
+
 	case r.Method == http.MethodGet && len(parts) == 0:
 		list, err := s.tls.ListCerts()
 		if err != nil {
@@ -29,7 +34,16 @@ func (s *Server) handleAdminCerts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		active := s.tls.Status()
-		writeJSON(w, http.StatusOK, map[string]any{"certificates": list, "active": active})
+		result := map[string]any{"certificates": list, "active": active}
+		if cfg := s.cfgLive().SIP.TLS; cfg != nil {
+			entry, sipErr := s.tls.SIPCertificateInfo(cfg.Host)
+			if sipErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot read SIP certificate"})
+				return
+			}
+			result["sip"] = map[string]any{"host": cfg.Host, "certificate": entry}
+		}
+		writeJSON(w, http.StatusOK, result)
 
 	case r.Method == http.MethodPost && len(parts) == 1 && parts[0] == "self-signed":
 		var req struct {
@@ -166,4 +180,50 @@ func (s *Server) persistTLSActiveID(ctx context.Context, id string) {
 		"acme":          s.cfgLive().TLS.ACME,
 	})
 	_ = s.hub.PutSection(ctx, "tls", body)
+}
+
+func (s *Server) handleAdminSIPCertificate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	cfg := s.cfgLive().SIP.TLS
+	if cfg == nil || cfg.Host == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "configure sip.tls.host before issuing a SIP certificate"})
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+		var req struct {
+			Days int `json:"days"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Days < 1 || req.Days > 3650 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "specify a validity of 1–3650 days"})
+			return
+		}
+		if err := s.tls.IssueSIPCertificate(cfg.Host, req.Days); err != nil {
+			s.log.Error("issuing SIP certificate", "error", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot issue SIP certificate"})
+			return
+		}
+		entry, err := s.tls.SIPCertificateInfo(cfg.Host)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot read SIP certificate"})
+			return
+		}
+		writeJSON(w, http.StatusCreated, entry)
+	case http.MethodGet:
+		pem, err := s.tls.SIPCertificatePEM(cfg.Host)
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot read SIP certificate"})
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		w.Header().Set("Content-Disposition", `attachment; filename="tayga-sip.pem"`)
+		_, _ = w.Write(pem)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
 }

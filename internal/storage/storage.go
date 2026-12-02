@@ -21,6 +21,33 @@ var (
 
 // Driver is the storage abstraction shared by protocol handlers.
 type Driver interface {
+	SIPQueueMemberships(context.Context, string, string) (map[string]SIPQueueMembership, error)
+	SIPQueueMembership(context.Context, string, string, string, bool) (SIPQueueMembership, error)
+	SetSIPQueueMembership(context.Context, string, string, string, SIPQueueMembership) error
+	SIPQueueAgents(context.Context, string) (map[string]SIPQueueAgent, error)
+	SIPWrapupActive(context.Context, string, string, int64) (bool, error)
+	ActiveSIPWrapups(context.Context, string, int64) (map[string]bool, error)
+	ListSIPWrapups(context.Context, string, string) ([]SIPQueueWrapUp, error)
+	CompleteSIPWrapup(context.Context, string, string, string, string, string, int64) error
+	SaveSIPQueueCall(context.Context, SIPQueueCall, map[string]SIPQueueCallAgent) error
+	SIPQueueStats(context.Context, string, int64, int64) (SIPQueueStats, error)
+	SaveSIPQueueCallback(context.Context, SIPQueueCallback) error
+	BeginSIPQueueCallback(context.Context, string, string, int64) (bool, error)
+	EndSIPQueueCallback(context.Context, SIPQueueCall, map[string]SIPQueueCallAgent, string, string, string, int64) error
+	RestoreSIPQueueCallbacks(context.Context, int64) ([]SIPQueueCallback, error)
+	ListSIPQueueCallbacks(context.Context, string) ([]SIPQueueCallback, error)
+	ListSIPExtensions(context.Context, string) ([]SIPDirectoryEntry, error)
+	SaveSIPMedia(context.Context, SIPMedia, []byte) error
+	ListSIPMedia(context.Context, string, string, string) ([]SIPMedia, error)
+	ReadSIPMedia(context.Context, string, string, string, string) ([]byte, error)
+	ListSIPRouting(context.Context) ([]SIPRoutingRecord, error)
+	ChangeSIPRouting(context.Context, string, int64, func([]SIPRoutingRecord) (string, error)) ([]SIPRoutingRecord, error)
+	GetSIPExtension(context.Context, string) (*SIPExtension, error)
+	FindSIPExtension(context.Context, string, string) (*SIPExtension, error)
+	SaveSIPExtension(context.Context, *User, *SIPExtension) error
+	DeleteSIPExtension(context.Context, string) error
+	SaveSIPCall(context.Context, SIPCall) error
+	ListSIPCalls(context.Context, string, string) ([]SIPCall, error)
 	PendingCalendarDeliveriesForNode(context.Context, BackgroundOwner) ([]CalendarDelivery, error)
 	ClaimCalendarDeliveryByID(context.Context, string, *BackgroundOwner) (*CalendarDelivery, error)
 	CommitLocalCalendarDelivery(context.Context, *CalendarDelivery, func() (*Message, error)) error

@@ -1,5 +1,21 @@
 const I18N = {
   ru: {
+    sip_routing_admin:"Транки и диалплан",
+    sip_diagnostics:"Диагностика телефонии",
+    sip_directory:"Телефонный справочник", sip_directory_search:"Имя, почта или добавочный", sip_voicemail:"Голосовая почта", sip_dtmf:"Клавиша меню", sip_voicemail_empty:"Голосовых сообщений пока нет",
+    sip_queues:"Мои очереди", sip_queue_number:"Очередь", sip_queue_joined:"В очереди", sip_queue_left:"Вне очереди", sip_queue_join:"Войти", sip_queue_leave:"Выйти", sip_queue_error:"Не удалось обновить участие в очередях",
+    sip_queue_paused:"На паузе", sip_queue_pause:"Поставить на паузу", sip_queue_resume:"Снять паузу",
+    sip_supervisor:"Панель супервизора", sip_supervisor_role:"Супервизор SIP", sip_supervisor_waiting:"Вызовы в ожидании", sip_supervisor_agent:"Оператор", sip_supervisor_membership:"Участие", sip_supervisor_call:"Звонок", sip_supervisor_talking:"Разговаривает", sip_supervisor_ringing:"Дозвон", sip_supervisor_unavailable:"Добавочный недоступен", sip_supervisor_empty:"Очереди пока не настроены", sip_supervisor_error:"Не удалось обновить статусы очередей",
+    sip_wrap_title:"Постобработка", sip_wrap_results:"Результаты звонков", sip_wrap_empty:"Результатов пока нет", sip_wrap_pending:"Результат не указан", sip_wrap_error:"Не удалось обновить результаты звонков", sip_wrap_seconds:"До возврата в очередь, сек.", sip_wrap_outcome:"Результат звонка", sip_wrap_choose:"Выберите результат", sip_wrap_note:"Заметка", sip_wrap_resolved:"Решён", sip_wrap_follow_up:"Нужен повторный контакт", sip_wrap_transferred:"Передан", sip_wrap_other:"Другое", sip_book_download:"Скачать справочник",
+    sip_stats_title:"Статистика за период", sip_stats_from:"С даты", sip_stats_to:"По дату", sip_stats_show:"Показать", sip_stats_queues:"По очередям", sip_stats_agents:"По операторам", sip_stats_answered:"Принято", sip_stats_missed:"Пропущено", sip_stats_wait:"Среднее ожидание", sip_stats_talk:"Средний разговор",
+    sip_stats_note:"Даты включительно по часовому поясу браузера. Средние по принятым вызовам. Данные собираются после обновления Tayga.", sip_stats_loading:"Загрузка статистики…", sip_stats_empty:"За выбранный период данных нет", sip_stats_error:"Не удалось загрузить статистику", sip_stats_period_error:"Дата начала должна быть не позже даты окончания",
+    sip_phone:"Телефон", sip_enable:"Включить телефон", sip_disable:"Выключить телефон", sip_number:"Добавочный или городской номер", sip_dial:"Позвонить", sip_answer:"Ответить", sip_hangup:"Завершить", sip_ready:"Телефон готов", sip_offline:"Телефон выключен", sip_extension:"Добавочный", sip_incoming:"Входящий вызов", sip_outgoing:"Исходящий вызов", sip_connecting:"Соединение…", sip_active:"Разговор", sip_ended:"Вызов завершён", sip_error:"Не удалось выполнить операцию", sip_microphone:"Проверьте доступ к микрофону",
+    cos_feat_sip: "SIP",
+    cos_feat_sip_hint: "Телефон, очереди и справочник телефонии.",
+    cos_feat_mattermost: "Mattermost",
+    cos_feat_mattermost_hint: "Подключение через API совместимости Mattermost.",
+    ca_sip_issue: "Выпустить сертификат SIP", ca_sip_hint: "Самоподписанный сертификат начнёт использоваться при новых TLS-подключениях. Добавьте его в доверенные сертификаты телефонов.",
+    ca_sip_download: "Скачать SIP-сертификат", ca_sip_done: "Сертификат SIP выпущен", ca_sip_unconfigured: "Укажите sip.tls.host в конфигурации Tayga.",
     meetings_title:"Видеовстречи", meetings_name:"Название встречи", meetings_create:"Создать встречу", meetings_created:"Созданные встречи",
     meetings_invite:"Ссылка для коллег", meetings_copy:"Скопировать ссылку", meetings_copied:"Ссылка скопирована",
     meetings_webinar:"Вебинар до 1000 участников", meetings_speakers:"Почта докладчиков, до пяти через запятую", meetings_viewer:"Вы подключены как зритель",
@@ -557,6 +573,22 @@ contacts_search: "Поиск контактов…",
     save: "Сохранить",
   },
   en: {
+    sip_routing_admin:"SIP trunks and dial plan",
+    sip_diagnostics:"Telephony diagnostics",
+    sip_directory:"Phone directory", sip_directory_search:"Name, email or extension", sip_voicemail:"Voicemail", sip_dtmf:"Menu digit", sip_voicemail_empty:"No voicemail messages yet",
+    sip_queues:"My queues", sip_queue_number:"Queue", sip_queue_joined:"Joined", sip_queue_left:"Not joined", sip_queue_join:"Join", sip_queue_leave:"Leave", sip_queue_error:"Could not update queue participation",
+    sip_queue_paused:"Paused", sip_queue_pause:"Pause", sip_queue_resume:"Resume",
+    sip_supervisor:"Supervisor dashboard", sip_supervisor_role:"SIP supervisor", sip_supervisor_waiting:"Calls waiting", sip_supervisor_agent:"Agent", sip_supervisor_membership:"Participation", sip_supervisor_call:"Call", sip_supervisor_talking:"On a call", sip_supervisor_ringing:"Ringing", sip_supervisor_unavailable:"Extension unavailable", sip_supervisor_empty:"No queues configured", sip_supervisor_error:"Could not update queue status",
+    sip_wrap_title:"Wrap-up", sip_wrap_results:"Call outcomes", sip_wrap_empty:"No call outcomes yet", sip_wrap_pending:"Outcome pending", sip_wrap_error:"Could not update call outcomes", sip_wrap_seconds:"Seconds until available", sip_wrap_outcome:"Call outcome", sip_wrap_choose:"Choose an outcome", sip_wrap_note:"Note", sip_wrap_resolved:"Resolved", sip_wrap_follow_up:"Follow-up needed", sip_wrap_transferred:"Transferred", sip_wrap_other:"Other", sip_book_download:"Download phonebook",
+    sip_stats_title:"Period statistics", sip_stats_from:"From date", sip_stats_to:"To date", sip_stats_show:"Show", sip_stats_queues:"By queue", sip_stats_agents:"By agent", sip_stats_answered:"Answered", sip_stats_missed:"Missed", sip_stats_wait:"Average wait", sip_stats_talk:"Average talk time",
+    sip_stats_note:"Both dates are inclusive in your browser’s time zone. Averages use answered calls. History is collected after the Tayga update.", sip_stats_loading:"Loading statistics…", sip_stats_empty:"No data for this period", sip_stats_error:"Could not load statistics", sip_stats_period_error:"The start date must be on or before the end date",
+    sip_phone:"Phone", sip_enable:"Enable phone", sip_disable:"Disable phone", sip_number:"Extension or phone number", sip_dial:"Call", sip_answer:"Answer", sip_hangup:"End call", sip_ready:"Phone ready", sip_offline:"Phone disabled", sip_extension:"Extension", sip_incoming:"Incoming call", sip_outgoing:"Outgoing call", sip_connecting:"Connecting…", sip_active:"Call in progress", sip_ended:"Call ended", sip_error:"Phone operation failed", sip_microphone:"Check microphone access",
+    cos_feat_sip: "SIP",
+    cos_feat_sip_hint: "Phone, queues and phone directory.",
+    cos_feat_mattermost: "Mattermost",
+    cos_feat_mattermost_hint: "Access through the Mattermost compatibility API.",
+    ca_sip_issue: "Issue SIP certificate", ca_sip_hint: "New TLS connections will use this self-signed certificate. Add it to the phones’ trust stores.",
+    ca_sip_download: "Download SIP certificate", ca_sip_done: "SIP certificate issued", ca_sip_unconfigured: "Set sip.tls.host in the Tayga configuration.",
     meetings_title:"Video meetings", meetings_name:"Meeting title", meetings_create:"Create meeting", meetings_created:"Created meetings",
     meetings_invite:"Link for colleagues", meetings_copy:"Copy link", meetings_copied:"Link copied",
     meetings_webinar:"Webinar for up to 1,000 participants", meetings_speakers:"Presenter emails, up to five separated by commas", meetings_viewer:"You joined as an attendee",
@@ -1742,6 +1774,9 @@ function clearSession() {
   stopChatLive();
   chatState.peer='';chatState.roster=[];chatState.messages=[];
   $('chat-messages')?.replaceChildren();
+  window.TaygaPhone?.disconnect();
+  $("sip-supervisor-open")?.classList.add("hidden");
+  $("sip-supervisor-dialog")?.close();
   state.tokens = null;
  monitorRequest++;
   state.challenge = "";
@@ -1903,6 +1938,8 @@ async function loadMe() {
   try {
     const me = await api("/api/v1/me");
     state.me = me;
+    $("sip-supervisor-open")?.classList.toggle("hidden", !me.can_view_sip_queues);
+    window.TaygaPhone?.check();
     refreshBranding();
     refreshMailImagePreferences();
     state.email = me.email || state.email;
@@ -2436,6 +2473,14 @@ async function refreshTenantDomains() {
   const list = $("admin-domain-list");
   const meta = $("tenant-meta");
   if (meta) meta.textContent = tenantNav.tenantName;
+  const tenant = {id:tenantNav.tenantID, name:tenantNav.tenantName};
+  const showSIP = state.me?.is_global_admin || state.me?.admin_scope === "tenant";
+  for (const [id, open] of [["tenant-sip-button", openAdminSIP], ["tenant-sip-diagnostics", openSIPDiagnostics]]) {
+    const button = $(id);
+    if (!button) continue;
+    button.classList.toggle("hidden", !showSIP);
+    button.onclick = () => open(tenant);
+  }
   try {
     const data = await api("/api/v1/admin/domains?tenant_id=" + encodeURIComponent(tenantNav.tenantID));
     const items = data.domains || [];
@@ -2625,7 +2670,7 @@ async function refreshAdminUsers() {
             </select>
           </label>
 </td><td><div class="user-action-icons">
- ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
+ ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','chat',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
  </div></td></tr>`).join("");
     list.insertAdjacentHTML("beforeend",resources.map(resource=>`
       <tr data-account-id="resource-${escapeHtml(resource.id)}">
@@ -2650,6 +2695,9 @@ async function refreshAdminUsers() {
     list.querySelectorAll('[data-mailbox-aliases]').forEach(button=>button.onclick=()=>openAdminAliases('mailbox',users.find(u=>u.id===button.dataset.mailboxAliases)));
     list.querySelectorAll('[data-delete-user]').forEach(button=>button.onclick=async()=>{const user=users.find(u=>u.id===button.dataset.deleteUser);if(!await askConfirm(mailImageText('Удалить пользователя и его данные: ','Delete user and their data: ')+user.email+'?',{danger:true}))return;button.disabled=true;try{await api('/api/v1/admin/users/'+encodeURIComponent(user.id),{method:'DELETE'});await refreshAdminUsers()}catch(err){setMsg($('admin-msg'),err.message,'err');button.disabled=false}});
     list.querySelectorAll("[data-mail-access]").forEach(button=>button.onclick=()=>openMailboxAccess(button.dataset.mailAccess));list.querySelectorAll("[data-user-role]").forEach(button=>button.onclick=()=>openUserRole(users.find(u=>u.id===button.dataset.userRole)));
+    list.querySelectorAll("[data-user-sip]").forEach(button => {
+      button.onclick = () => openSIPExtension(users.find(user => user.id === button.dataset.userSip));
+    });
     list.querySelectorAll("[data-user-mig]").forEach((sel) => {
       sel.addEventListener("change", async () => {
         try {
@@ -2817,6 +2865,11 @@ async function refreshTLS() {
     const data = await api("/api/v1/admin/certs");
     renderTLSStatus(data.active);
     renderCertList(data.certificates || []);
+    $("ca-sip-host").textContent = data.sip?.host || t("ca_sip_unconfigured");
+    $("btn-ca-sip").disabled = !data.sip?.host;
+    const sip = data.sip?.certificate;
+    $("ca-sip-current").classList.toggle("hidden", !sip);
+    $("ca-sip-status").textContent = sip ? ["SIP", data.sip.host, formatCertificateDate(sip.not_after)].join(" · ") : "";
     const hosts = [].concat((data.active && data.active.dns_names) || []);
     if ($("ca-ss-hosts") && !$("ca-ss-hosts").value && hosts.length) {
       $("ca-ss-hosts").value = hosts.join(", ");
@@ -3246,6 +3299,8 @@ const DEFAULT_COS_CONFIG = {
     shares: true,
     delegates: true,
     migration: true,
+    sip: true,
+    mattermost: true,
   },
 };
 
@@ -3257,6 +3312,8 @@ const COS_FEATURES = [
   ["shares", "cos_feat_shares", "cos_feat_shares_hint"],
   ["delegates", "cos_feat_delegates", "cos_feat_delegates_hint"],
   ["migration", "cos_feat_migration", "cos_feat_migration_hint"],
+  ["sip", "cos_feat_sip", "cos_feat_sip_hint"],
+  ["mattermost", "cos_feat_mattermost", "cos_feat_mattermost_hint"],
 ];
 
 const editorSheet = {
@@ -3628,6 +3685,7 @@ function enterAccount(tokens, email) {
   showApp(/Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
   applyLang(lang);
   startNotifyLive();
+  window.TaygaPhone?.check();
 }
 
 const notifyState = { es: null, seen: new Set(), cursor: null };
@@ -7095,6 +7153,36 @@ function addChatInlinePreview(container,attachment,button) {
  }catch{preview.remove()}};
  const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();load()}},{rootMargin:'100px'});observer.observe(preview);
 }
+
+$("ca-sip-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = $("btn-ca-sip");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api("/api/v1/admin/certs/sip", {method:"POST", body:JSON.stringify({days:$("ca-sip-days").valueAsNumber})});
+    $("ca-dialog-sip").close();
+    setMsg($("tls-msg"), t("ca_sip_done"), "ok");
+    await refreshTLS();
+  } catch (error) {
+    setMsg($("ca-msg-sip"), error.message, "err");
+  } finally { button.disabled = false; }
+});
+$("ca-sip-download")?.addEventListener("click", async () => {
+  const button = $("ca-sip-download");
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/v1/admin/certs/sip", {headers:{Authorization:"Bearer " + state.tokens.access_token}});
+    if (!response.ok) throw new Error(t("sip_error"));
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "tayga-sip.pem";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { setMsg($("tls-msg"), error.message, "err"); }
+  finally { button.disabled = false; }
+});
 /* Typed configuration forms follow the schema exposed by the server. */
 const CONFIG_GROUPS = [
   { title: ["Почта и клиенты", "Mail and clients"], icon: "mail", sections: ["smtp", "imap", "pop3", "managesieve", "flowsync", "mattermost"] },
@@ -8847,6 +8935,1413 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   });
   window.TaygaMeetings = {open: preview, close: () => dialog.close()};
 })();
+async function openAdminSIP(tenant) {
+  if (!tenant.id) return;
+  const label = mailImageText;
+  const dialog = directoryDialog(`${t('sip_routing_admin')} · ${tenant.name}`, 'org-editor');
+  const endpoint = `/api/v1/admin/tenants/${encodeURIComponent(tenant.id)}/sip`;
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role', 'status');
+  const form = document.createElement('form');
+  form.className = 'migration-form';
+  const fields = document.createElement('div');
+  const toolbar = document.createElement('div');
+  toolbar.className = 'org-toolbar';
+  const save = directoryButton(t('save'), null, true);
+  save.type = 'submit';
+  const reload = directoryButton(label('Обновить', 'Reload'), () => load());
+  toolbar.append(save, reload, directoryButton(t('sip_supervisor'), () => openSIPQueueOverview(tenant)));
+  toolbar.append(directoryButton(t('sip_diagnostics'), () => openSIPDiagnostics(tenant)));
+  form.append(fields, toolbar);
+  dialog.append(status, form);
+  let plan;
+  let busy = false;
+
+  function lock(value) {
+    busy = value;
+    form.querySelectorAll('button, input, select').forEach(el => { el.disabled = value; });
+    save.disabled = value || !plan;
+  }
+
+  function group(title) {
+    const block = document.createElement('fieldset');
+    block.className = 'config-collection';
+    const heading = document.createElement('legend');
+    heading.className = 'heading';
+    heading.textContent = title;
+    block.append(heading);
+    return block;
+  }
+
+  function input(title, value, change, options = {}) {
+    const field = document.createElement('label');
+    field.className = options.type === 'checkbox' ? 'field-check' : 'field';
+    const control = document.createElement('input');
+    control.type = options.type || 'text';
+    control.className = options.type === 'checkbox' ? '' : 'field-input';
+    if (options.type === 'checkbox') control.checked = !!value;
+    else control.value = value ?? '';
+    if (options.placeholder) control.placeholder = options.placeholder;
+    if (options.required) control.required = true;
+    if (options.type === 'password') control.autocomplete = 'new-password';
+    if (options.type === 'number') { control.min = options.min ?? 0; control.max = options.max ?? 65535; }
+    control.addEventListener('input', () => change(options.type === 'checkbox' ? control.checked : options.type === 'number' ? Number(control.value) : control.value));
+    field.append(options.type === 'checkbox' ? control : document.createTextNode(title), options.type === 'checkbox' ? document.createTextNode(title) : control);
+    return field;
+  }
+
+  const split = value => String(value || '').split(/[\s,]+/).filter(Boolean);
+
+  function rowActions(...buttons) {
+    const row = document.createElement('div');
+    row.className = 'org-toolbar';
+    row.append(...buttons);
+    return row;
+  }
+
+  function renderTrunk(trunk) {
+    const item = document.createElement('details');
+    item.className = 'admin-create';
+    item.open = !!trunk.open;
+    item.addEventListener('toggle', () => { trunk.open = item.open; });
+    const title = document.createElement('summary');
+    title.textContent = `${trunk.name || label('Новый транк', 'New trunk')}${trunk.peer ? ` · ${trunk.peer}` : ''}`;
+    const grid = document.createElement('div');
+    grid.className = 'config-field-grid';
+    const basic = [
+      ['name', label('Имя транка', 'Trunk name'), true], ['peer', label('Адрес оператора IPv4 и порт', 'Operator IPv4 and port'), true],
+      ['domain', label('SIP-домен', 'SIP domain')], ['caller_id', label('Исходящий номер Caller ID', 'Outbound caller ID')],
+      ['advertise', label('Публичный адрес SIP и порт', 'Public SIP address and port')], ['media_advertise', label('Публичный IPv4 для RTP', 'Public RTP IPv4')],
+      ['username', label('Имя пользователя Digest', 'Digest username')],
+    ];
+    for (const [key, name, required] of basic) {
+      grid.append(input(name, trunk[key], value => {
+        const previous = trunk[key];
+        trunk[key] = value.trim();
+        if (key === 'name') {
+          plan.dialplan.filter(rule => rule.trunk === previous).forEach(rule => { rule.trunk = trunk.name; });
+          for (const queue of plan.voice.queues) {
+            if (previous && queue.callback?.trunk === previous) queue.callback.trunk = trunk.name;
+          }
+          syncTrunkOptions();
+        }
+        if (key === 'name' || key === 'peer') title.textContent = `${trunk.name || label('Новый транк', 'New trunk')}${trunk.peer ? ` · ${trunk.peer}` : ''}`;
+      }, { required, placeholder: key === 'peer' ? '203.0.113.20:5060' : key === 'caller_id' ? '+74951230000' : '' }));
+    }
+    grid.append(
+      input(label('Пароль Digest', 'Digest password'), trunk.password, value => { trunk.password = value; }, { type: 'password', placeholder: trunk.password_set ? label('Пароль сохранён', 'Password is saved') : '' }),
+      input(label('Регистрация у оператора', 'Register with operator'), trunk.register, value => { trunk.register = value; }, { type:'checkbox' }),
+      input(label('Первый порт RTP', 'First RTP port'), trunk.media_ports[0], value => { trunk.media_ports[0] = value; }, { type:'number', min:1024, required:true }),
+      input(label('Последний порт RTP', 'Last RTP port'), trunk.media_ports[1], value => { trunk.media_ports[1] = value; }, { type:'number', min:1027, required:true }),
+      input(label('Сети RTP оператора', 'Operator RTP networks'), (trunk.media_networks || []).join(', '), value => { trunk.media_networks = split(value); }, { placeholder:'203.0.113.0/25' }),
+    );
+    const incoming = group(label('Входящие маршруты', 'Inbound routes'));
+    for (const [index, route] of trunk.inboundRows.entries()) {
+      const row = document.createElement('div');
+      row.className = 'config-field-grid';
+      row.append(
+        input(label('Городской номер', 'Public number'), route.did, value => { route.did = value.trim(); }, {required:true}),
+        input(label('Добавочный', 'Extension'), route.extension, value => { route.extension = value.trim(); }, {required:true}),
+        directoryButton(t('delete'), () => { trunk.inboundRows.splice(index, 1); render(); }),
+      );
+      incoming.append(row);
+    }
+    incoming.append(directoryButton(label('Добавить входящий маршрут','Add inbound route'), () => {
+      trunk.inboundRows.push({did:'', extension:''}); render();
+    }));
+    item.append(title, grid, incoming, rowActions(directoryButton(label('Удалить транк', 'Remove trunk'), async () => {
+      if (!await askConfirm(label('Удалить транк и его исходящие правила?', 'Remove this trunk and its outbound rules?'), {danger:true})) return;
+      plan.trunks = plan.trunks.filter(owner => owner !== trunk);
+      plan.dialplan = plan.dialplan.filter(rule => rule.trunk !== trunk.name);
+      for (const queue of plan.voice.queues) {
+        if (queue.callback?.trunk === trunk.name) {
+          queue.callback.trunk = '';
+          queue.callback.prefixes = [];
+        }
+      }
+      render();
+    })));
+    return item;
+  }
+
+  const trunkSelects = new Map();
+  const callbackTrunkSelects = new Map();
+  function syncTrunkOptions() {
+    for (const [control, rule] of trunkSelects) {
+      control.replaceChildren(new Option(label('Выберите транк','Choose a trunk'), ''));
+      for (const trunk of plan.trunks) {
+        if (trunk.name) control.append(new Option(trunk.name, trunk.name));
+      }
+      control.value = rule.trunk || '';
+    }
+    for (const [control, callback] of callbackTrunkSelects) {
+      control.replaceChildren(new Option(label('Только внутренние номера', 'Internal numbers only'), ''));
+      for (const trunk of plan.trunks) {
+        if (trunk.name) control.append(new Option(trunk.name, trunk.name));
+      }
+      control.value = callback.trunk || '';
+    }
+  }
+
+  function render() {
+    if (!plan) { fields.replaceChildren(); return; }
+    trunkSelects.clear();
+    callbackTrunkSelects.clear();
+    const trunks = group(label('Транки', 'Trunks'));
+    for (const trunk of plan.trunks) trunks.append(renderTrunk(trunk));
+    trunks.append(directoryButton(label('Добавить транк','Add trunk'), () => {
+      plan.trunks.push({name:'', peer:'', media_ports:[18000,18199], inboundRows:[], open:true}); render();
+    }));
+    const outgoing = group(label('Исходящий диалплан', 'Outbound dial plan'));
+    for (const [index, rule] of plan.dialplan.entries()) {
+      const card = group(`${index + 1}. ${label('Правило', 'Rule')}`);
+      const grid = document.createElement('div');
+      grid.className = 'config-field-grid';
+      const field = document.createElement('label');
+      field.className = 'field';
+      field.textContent = label('Транк', 'Trunk');
+      const select = document.createElement('select');
+      select.className = 'field-input';
+      select.required = true;
+      select.onchange = () => { rule.trunk = select.value; };
+      trunkSelects.set(select, rule);
+      field.append(select);
+      grid.append(field,
+        input(label('Префикс набора','Dialed prefix'), rule.prefix, value => { rule.prefix = value.trim(); }, {required:true}),
+        input(label('Удалить начальных символов','Leading characters to strip'), rule.strip || 0, value => { rule.strip = value; }, {type:'number',max:24}),
+        input(label('Добавить перед номером','Prepend to number'), rule.prepend, value => { rule.prepend = value.trim(); }),
+        input(label('Разрешённые добавочные','Allowed extensions'), (rule.extensions || []).join(', '), value => { rule.extensions = split(value); }, {required:true}),
+      );
+      const move = offset => {
+        const next = index + offset;
+        if (next < 0 || next >= plan.dialplan.length) return;
+        [plan.dialplan[index], plan.dialplan[next]] = [plan.dialplan[next], plan.dialplan[index]];
+        render();
+      };
+      const up = directoryButton(label('Выше','Move up'), () => move(-1));
+      const down = directoryButton(label('Ниже','Move down'), () => move(1));
+      up.disabled = index === 0;
+      down.disabled = index === plan.dialplan.length - 1;
+      card.append(grid, rowActions(up, down, directoryButton(t('delete'), () => { plan.dialplan.splice(index,1); render(); })));
+      outgoing.append(card);
+    }
+    outgoing.append(directoryButton(label('Добавить исходящее правило','Add outbound rule'), () => {
+      plan.dialplan.push({trunk:plan.trunks[0]?.name || '',prefix:'',strip:0,prepend:'',extensions:[]}); render();
+    }));
+    fields.replaceChildren(trunks, outgoing, renderVoice());
+    syncTrunkOptions();
+  }
+
+  function renderVoice() {
+    const voice = plan.voice;
+    const block = group(label('Голосовые сервисы','Voice services'));
+    block.append(
+      input(label('Голосовая почта при занятости или отсутствии ответа','Voicemail on busy or no answer'), voice.voicemail, value => { voice.voicemail = value; }, {type:'checkbox'}),
+      input(label('Запись разговоров','Record conversations'), voice.recording, value => { voice.recording = value; }, {type:'checkbox'}),
+    );
+    const ivr = group(label('Голосовые меню IVR','IVR menus'));
+    for (const [index,menu] of voice.menus.entries()) {
+      const box = group(menu.extension || label('Новое меню','New menu'));
+      box.append(input(label('Добавочный меню','Menu extension'),menu.extension,value=>{menu.extension=value.trim();},{required:true}),
+        input(label('Добавочный при таймауте','Timeout extension'),menu.timeout_to,value=>{menu.timeout_to=value.trim();}));
+      box.append(promptInput(menu, label('Приветствие WAV, моно 8 кГц, PCM 16 бит','Greeting WAV, mono 8 kHz, 16-bit PCM')));
+      for (const [key,option] of menu.optionRows.entries()) {
+        const row = document.createElement('div'); row.className='config-field-grid';
+        row.append(input(label('Клавиша','Digit'),option.digit,value=>{option.digit=value.trim();},{required:true}),
+          input(label('Добавочный или очередь','Extension or queue'),option.extension,value=>{option.extension=value.trim();},{required:true}),
+          directoryButton(t('delete'),()=>{menu.optionRows.splice(key,1);render();}));
+        box.append(row);
+      }
+      box.append(rowActions(directoryButton(label('Добавить клавишу','Add menu digit'),()=>{menu.optionRows.push({digit:'',extension:''});render();}),
+        directoryButton(label('Удалить меню','Remove menu'),()=>{voice.menus.splice(index,1);render();})));
+      ivr.append(box);
+    }
+    ivr.append(directoryButton(label('Добавить меню','Add menu'),()=>{voice.menus.push({extension:'',optionRows:[]});render();}));
+    const queues=group(label('Очереди call-центра','Call center queues'));
+    for (const [index,queue] of voice.queues.entries()) {
+      const box=group(queue.extension||label('Новая очередь','New queue'));
+      const strategy = document.createElement('label');
+      strategy.className = 'field';
+      const selector = document.createElement('select');
+      selector.className = 'field-input';
+      selector.setAttribute('aria-label', label('Распределение вызовов','Call distribution'));
+      for (const [value,text] of [['ordered',label('По списку','In order')],['longest_idle',label('Дольше всех свободен','Longest idle')]]) {
+        selector.append(new Option(text,value));
+      }
+      selector.value = queue.strategy || 'ordered';
+      selector.onchange = () => { queue.strategy = selector.value; };
+      strategy.append(label('Распределение вызовов','Call distribution'),selector);
+      box.append(input(label('Добавочный очереди','Queue extension'),queue.extension,value=>{queue.extension=value.trim();},{required:true}),
+        input(label('Добавочные операторов по порядку','Agent extensions in order'),(queue.agents||[]).join(', '),value=>{queue.agents=split(value);},{required:true}),
+        input(label('Оператор должен войти в очередь','Agents must join the queue'),queue.require_join,value=>{queue.require_join=value;},{type:'checkbox'}),
+        input(label('Ожидание в секундах','Wait in seconds'),queue.wait_seconds,value=>{queue.wait_seconds=value;},{type:'number',min:5,max:300,required:true}),
+        input(label('Добавочный при таймауте','Timeout extension'),queue.timeout_to,value=>{queue.timeout_to=value.trim();}),
+        strategy,
+        input(label('Постобработка, секунды','Wrap-up, seconds'),queue.wrap_seconds ?? 0,value=>{queue.wrap_seconds=value;},{type:'number',min:0,max:3600,required:true}),
+        callbackFields(queue),
+        directoryButton(label('Удалить очередь','Remove queue'),()=>{voice.queues.splice(index,1);render();}));
+      queues.append(box);
+    }
+    queues.append(directoryButton(label('Добавить очередь','Add queue'),()=>{voice.queues.push({extension:'',agents:[],wait_seconds:30,require_join:true});render();}));
+    const recordings=document.createElement('details');
+    recordings.className='admin-create';
+    const summary=document.createElement('summary');summary.textContent=label('Записи разговоров','Call recordings');
+    const listing=document.createElement('div');
+    recordings.append(summary,listing);
+    recordings.ontoggle=()=>{if(recordings.open)loadSIPAudioList(`${endpoint}/media`,listing,label('Записей пока нет','No recordings yet'));};
+    block.append(ivr,queues,recordings);
+    return block;
+  }
+
+  function promptInput(owner, title) {
+    const file = document.createElement('label');
+    file.className = 'field';
+    file.textContent = title;
+    const upload = document.createElement('input');
+    upload.type = 'file';
+    upload.accept = '.wav,audio/wav';
+    upload.className = 'field-input';
+    const fileState = document.createElement('span');
+    fileState.className = 'meta';
+    const updateFileState = () => {
+      fileState.textContent = owner.prompt ? label('Аудиофайл загружен', 'Audio file uploaded') : label('Выберите аудиофайл', 'Choose an audio file');
+    };
+    updateFileState();
+    upload.onchange = () => {
+      const selected = upload.files[0];
+      if (!selected) return;
+      if (selected.size > 500000) {
+        setMsg(status, label('Аудиофайл слишком большой', 'Audio file is too large'), 'err');
+        return;
+      }
+      const reader = new FileReader();
+      lock(true);
+      reader.onload = () => { owner.prompt = String(reader.result).split(',')[1]; updateFileState(); lock(false); };
+      reader.onerror = () => { lock(false); setMsg(status, label('Не удалось прочитать файл', 'Could not read the file'), 'err'); };
+      reader.readAsDataURL(selected);
+    };
+    file.append(upload, fileState);
+    return file;
+  }
+
+  function callbackFields(queue) {
+    const block = group(label('Перезвон из очереди', 'Queue callback'));
+    block.append(input(label('Предлагать обратный звонок', 'Offer a callback'), !!queue.callback, enabled => {
+      if (enabled) queue.callback = {digit:'1', prefixes:[]};
+      else delete queue.callback;
+      render();
+    }, {type:'checkbox'}));
+    const callback = queue.callback;
+    if (!callback) return block;
+    const digit = input(label('Клавиша для перезвона', 'Callback digit'), callback.digit, value => { callback.digit = value.trim(); }, {required:true});
+    const digitInput = digit.querySelector('input');
+    digitInput.maxLength = 1;
+    digitInput.pattern = '[0-9*#]';
+    const trunk = document.createElement('label');
+    trunk.className = 'field';
+    const select = document.createElement('select');
+    select.className = 'field-input';
+    select.onchange = () => {
+      callback.trunk = select.value;
+      if (!callback.trunk) callback.prefixes = [];
+      render();
+    };
+    trunk.append(label('Транк для внешних перезвонов', 'Trunk for external callbacks'), select);
+    callbackTrunkSelects.set(select, callback);
+    block.append(digit, promptInput(callback, label('Объявление о перезвоне WAV, моно 8 кГц, PCM 16 бит',
+      'Callback announcement WAV, mono 8 kHz, 16-bit PCM')), trunk);
+    if (callback.trunk) {
+      block.append(input(label('Разрешённые префиксы E.164', 'Allowed E.164 prefixes'),
+        (callback.prefixes || []).join(', '), value => { callback.prefixes = split(value); }, {required:true, placeholder:'+7495, +7812'}));
+    }
+    return block;
+  }
+
+  function setPlan(data) {
+    const voice=data.voice||{};
+    plan = { ...data, voice:{...voice, queues:voice.queues||[], menus:(voice.menus||[]).map(menu=>({...menu,optionRows:Object.entries(menu.options||{}).map(([digit,extension])=>({digit,extension}))}))}, trunks: data.trunks.map(trunk => ({...trunk,
+      inboundRows:Object.entries(trunk.inbound || {}).map(([did,extension]) => ({ did, extension })),
+    })) };
+    render();
+  }
+
+  async function load() {
+    if (busy) return;
+    lock(true);
+    try { setPlan(await api(endpoint)); setMsg(status,'',''); }
+    catch (error) { setMsg(status,error.status === 503 ? label('SIP-сервис выключен','SIP service is disabled') : error.message,'err'); }
+    finally { lock(false); }
+  }
+
+  form.addEventListener('submit',async event => {
+    event.preventDefault();
+    if (busy || !plan) return;
+    try {
+      const trunks = plan.trunks.map(({inboundRows,open,password_set,password,...spec}) => {
+        const inbound = Object.fromEntries(inboundRows.map(({did,extension}) => [did,extension]));
+        if (Object.keys(inbound).length !== inboundRows.length) throw Error(label('Повторяющийся входящий номер','Duplicate inbound number'));
+        return {...spec, inbound, ...(password ? {password} : {})};
+      });
+      const voice={...plan.voice,menus:plan.voice.menus.map(({optionRows,...menu})=>{
+        const options=Object.fromEntries(optionRows.map(({digit,extension})=>[digit,extension]));
+        if(Object.keys(options).length!==optionRows.length)throw Error(label('Повторяющаяся клавиша меню','Duplicate menu digit'));
+        return {...menu,options};
+      })};
+      lock(true);
+      setPlan(await api(endpoint,{method:'PUT', body:JSON.stringify({revision:plan.revision,trunks,dialplan:plan.dialplan,voice})}));
+      setMsg(status,label('Настройки применены к новым звонкам','Settings applied to new calls'),'ok');
+    } catch (error) {
+      setMsg(status,error.status === 409 ? label('Правила уже изменены. Обновите их перед сохранением.','Routing changed. Reload it before saving.') : error.message,'err');
+    } finally { lock(false); }
+  });
+  await load();
+}
+
+function openSIPDiagnostics(tenant) {
+  if (!tenant.id || $('sip-diagnostics-dialog')?.open) return;
+  const label = mailImageText;
+  const dialog = directoryDialog(`${t('sip_diagnostics')} · ${tenant.name}`, 'sip-supervisor sip-diagnostics');
+  dialog.id = 'sip-diagnostics-dialog';
+  const endpoint = `/api/v1/admin/tenants/${encodeURIComponent(tenant.id)}/sip/diagnostics`;
+  const controller = new AbortController();
+  dialog.addEventListener('close', () => controller.abort(), {once:true});
+  const date = value => new Date(value).toLocaleString(lang === 'en' ? 'en-GB' : 'ru-RU');
+  const text = (tag, value, className = '') => {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    node.className = className;
+    return node;
+  };
+  const status = text('p', '', 'msg');
+  status.setAttribute('role', 'status');
+  const tls = text('p', '', 'meta');
+  tls.hidden = true;
+  const grid = document.createElement('div');
+  grid.className = 'sip-diagnostics-grid';
+  function section(title, parent) {
+    const block = document.createElement('section');
+    const items = document.createElement('div');
+    items.className = 'sip-diagnostics-items';
+    block.append(text('h3', title, 'heading'), items);
+    parent.append(block);
+    return {block, items};
+  }
+  const phones = section(label('Телефоны', 'Phones'), grid);
+  const trunks = section(label('Транки', 'Trunks'), grid);
+  dialog.append(status, tls, grid);
+  const calls = section(label('Звонки', 'Calls'), dialog);
+  const form = document.createElement('form');
+  form.className = 'sip-diagnostics-search';
+  const field = text('label', label('Номер или Call-ID', 'Number or Call-ID'), 'field');
+  const query = document.createElement('input');
+  query.type = 'search';
+  query.maxLength = 256;
+  query.className = 'field-input';
+  field.append(query);
+  const search = directoryButton(label('Найти', 'Search'), null, true);
+  search.type = 'submit';
+  const refresh = directoryButton(label('Обновить', 'Refresh'), () => load());
+  form.append(field, search, refresh);
+  calls.block.insertBefore(form, calls.items);
+  form.onsubmit = event => { event.preventDefault(); load(); };
+
+  function phoneCard(phone) {
+    const card = document.createElement('article');
+    card.append(text('strong', [phone.extension, phone.name].filter(Boolean).join(' · ')));
+    if (phone.registration) {
+      const {transport, source, updated_at, expires_at} = phone.registration;
+      card.append(
+        text('p', [label('Зарегистрирован', 'Registered'), transport, source].join(' · ')),
+        text('p', `${label('Последний REGISTER', 'Last REGISTER')} ${date(updated_at)} · ${label('до', 'until')} ${date(expires_at)}`, 'meta'),
+      );
+    }
+    if (phone.web_until) card.append(text('p', `WebRTC · ${label('сеанс до', 'session until')} ${date(phone.web_until)}`));
+    if (!phone.registration && !phone.web_until) card.append(text('p', label('Нет активной регистрации', 'No active registration'), 'meta'));
+    for (const profile of phone.profiles || []) {
+      card.append(text('p', `${label('Выдача профиля', 'Profile sent')} · ${profile.profile} · ${profile.mac} · ${date(profile.at)}`, 'meta'));
+    }
+    return card;
+  }
+
+  function checkSummary(check) {
+    if (!check) return label('Ещё нет результата', 'No result yet');
+    const result = check.sip_status ? `SIP ${check.sip_status}` : check.problem === 'unexpected_source'
+      ? label('Ответ с другого адреса', 'Unexpected response source') : label('Нет ответа', 'No response');
+    return `${result} · ${check.duration_ms} ${label('мс', 'ms')} · ${date(check.at)}`;
+  }
+
+  function trunkCard(trunk) {
+    const card = document.createElement('article');
+    card.append(text('strong', `${trunk.name} · ${trunk.peer}`));
+    if (trunk.registers) {
+      card.append(text('p', `REGISTER · ${checkSummary(trunk.registration)}`));
+      if (trunk.registered_until) {
+        const valid = new Date(trunk.registered_until).getTime() > Date.now();
+        card.append(text('p', `${valid ? label('Регистрация действует до', 'Registration valid until') :
+          label('Регистрация истекла', 'Registration expired')} · ${date(trunk.registered_until)}`, valid ? 'meta' : 'msg err'));
+      }
+    } else {
+      card.append(text('p', label('Статический транк', 'Static trunk'), 'meta'));
+    }
+    const result = text('p', `OPTIONS · ${checkSummary(trunk.probe)}`, 'meta');
+    result.setAttribute('role', 'status');
+    const check = directoryButton(label('Проверить транк', 'Check trunk'), async () => {
+      check.disabled = true;
+      result.textContent = label('Ожидаем ответ на SIP OPTIONS…', 'Waiting for SIP OPTIONS response…');
+      try {
+        const data = await api(`${endpoint}/${encodeURIComponent(trunk.name)}/check`, {method:'POST', signal:controller.signal});
+        result.textContent = `OPTIONS · ${checkSummary(data.probe)}`;
+      } catch (error) {
+        if (dialog.open) result.textContent = error.status === 429
+          ? label('Повторите проверку через несколько секунд.', 'Wait a few seconds before checking again.') : error.message;
+      } finally { check.disabled = false; }
+    });
+    card.append(result, check);
+    return card;
+  }
+
+  const routes = {
+    extension: label('Добавочный', 'Extension'), did: label('Входящий номер', 'Inbound number'),
+    unknown_did: label('Входящий номер отсутствует в диалплане', 'Inbound number has no route'),
+    dialplan: label('Правило диалплана', 'Dial plan rule'), trunk_prefix: label('Префикс транка', 'Trunk prefix'),
+    external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
+    ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'),
+  };
+  const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
+  const problems = {
+    registration_mismatch: label('Запрос не совпал с активной регистрацией', 'Request did not match the active registration'),
+    secure_audio_requires_tls: label('Для SRTP требуется SIP TLS', 'SRTP requires SIP TLS'),
+    invalid_offer: label('Телефония не приняла параметры звука в INVITE', 'Audio settings in the INVITE were rejected'),
+    invalid_answer: label('Назначение вернуло неподдерживаемые параметры звука', 'Destination returned unsupported audio settings'),
+    destination_unknown: label('Добавочный не найден', 'Extension was not found'),
+    destination_unregistered: label('У назначения нет активной регистрации', 'Destination has no active registration'),
+    line_busy: label('Линия занята', 'Line is busy'),
+    media_resources: label('Нет доступных портов для звука', 'No media ports available'),
+    destination_send_failure: label('Отправка INVITE не удалась', 'Could not send INVITE'),
+    destination_timeout: label('Истекло время ожидания назначения', 'Destination timed out'),
+  };
+  const sideLabel = side => side === 'caller' ? label('Абоненту', 'To caller') : label('От назначения', 'From destination');
+  function callCard(call, expanded) {
+    const card = document.createElement('details');
+    card.dataset.callKey = JSON.stringify([call.call_id, call.started_at]);
+    card.open = expanded.has(card.dataset.callKey);
+    const sip = call.responses.filter(response => response.side === 'caller').at(-1)?.code;
+    const summary = text('summary', [
+      `${call.caller || '—'} → ${call.dialed || '—'}`, date(call.started_at), sip && `SIP ${sip}`,
+      !call.ended_at && label('Идёт', 'In progress'),
+    ].filter(Boolean).join(' · '));
+    const work = [
+      directions[call.direction], call.transport, routes[call.route], call.trunk,
+      call.rule && `№ ${call.rule}`,
+      call.prefix && `${label('префикс', 'prefix')} ${call.prefix}`,
+      call.target && `${label('назначение', 'target')} ${call.target}`,
+    ].filter(Boolean);
+    card.append(summary, text('p', work.join(' · ')), text('p', `Call-ID ${call.call_id || '—'}`, 'meta'));
+    for (const id of call.peer_call_ids || []) {
+      card.append(text('p', `${label('Call-ID назначения', 'Destination Call-ID')} ${id}`, 'meta'));
+    }
+    if (problems[call.problem]) card.append(text('p', problems[call.problem], 'meta'));
+    if (call.responses.length) {
+      const responses = document.createElement('ol');
+      responses.className = 'sip-diagnostics-responses';
+      for (const response of call.responses) {
+        responses.append(text('li', `${date(response.at)} · ${sideLabel(response.side)} · SIP ${response.code}`));
+      }
+      card.append(responses);
+    }
+    for (const metric of call.media || []) {
+      const side = metric.side === 'caller' ? label('Со стороны абонента', 'Caller side') : label('Со стороны назначения', 'Destination side');
+      const quality = metric.rtcp ? [
+        `${label('потери по RTCP', 'RTCP loss')} ${Number(metric.rtcp.loss_percent.toFixed(2)).toLocaleString()}%`,
+        `${label('джиттер', 'jitter')} ${metric.rtcp.jitter_rtp_units} ${label('отсчётов RTP', 'RTP ticks')}`,
+      ] : [];
+      card.append(text('p', [side, `RTP ${fmtNum(metric.rtp_packets)}`, ...quality].join(' · '), 'meta'));
+    }
+    return card;
+  }
+
+  async function load() {
+    search.disabled = refresh.disabled = true;
+    setMsg(status, label('Загрузка…', 'Loading…'));
+    try {
+      const data = await api(`${endpoint}?q=${encodeURIComponent(query.value.trim())}`, {signal:controller.signal});
+      if (!dialog.open) return;
+      tls.hidden = !data.tls;
+      const remaining = data.tls_expires_at ? new Date(data.tls_expires_at).getTime() - Date.now() : 0;
+      const expired = remaining <= 0;
+      const soon = remaining > 0 && remaining < 30 * 86400000;
+      tls.className = expired ? 'msg err' : soon ? 'sip-diagnostics-expiry' : 'meta';
+      tls.textContent = data.tls_expires_at
+        ? `${expired ? label('Срок SIP-сертификата истёк', 'SIP certificate expired') :
+          soon ? label('Срок SIP-сертификата скоро истечёт', 'SIP certificate expires soon') :
+            label('SIP-сертификат действует до', 'SIP certificate valid until')} · ${date(data.tls_expires_at)}`
+        : label('Для слушателя SIP TLS требуется сертификат.', 'The SIP TLS listener needs a certificate.');
+      const replace = (area, rows, empty) => area.replaceChildren(...(rows.length ? rows : [text('p', empty, 'meta')]));
+      const expanded = new Set([...calls.items.querySelectorAll('details[open]')].map(card => card.dataset.callKey));
+      replace(phones.items, data.phones.map(phoneCard), label('Добавочных номеров пока нет', 'No extensions yet'));
+      replace(trunks.items, data.trunks.map(trunkCard), label('Транки не настроены', 'No trunks configured'));
+      replace(calls.items, data.calls.map(call => callCard(call, expanded)), label('Звонки не найдены', 'No calls found'));
+      setMsg(status, '');
+    } catch (error) {
+      if (dialog.open) setMsg(status, error.message, 'err');
+    } finally { search.disabled = refresh.disabled = false; }
+  }
+  load();
+}
+
+function openSIPQueueOverview(tenant) {
+  if ($('sip-supervisor-dialog')?.open) return;
+  const title = tenant ? `${t('sip_supervisor')} · ${tenant.name}` : t('sip_supervisor');
+  const dialog = directoryDialog(title, 'sip-supervisor');
+  dialog.id = 'sip-supervisor-dialog';
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  const overview = document.createElement('div');
+  overview.className = 'sip-queue-overview';
+  const endpoint = '/api/v1/sip/queues/overview' + (tenant ? `?tenant_id=${encodeURIComponent(tenant.id)}` : '');
+  const controller = new AbortController();
+  const statistics = sipQueueStatistics(tenant, controller.signal);
+  const wrapups = sipWrapupOverview(tenant, controller.signal);
+  const callbacks = sipCallbackOverview(tenant, controller.signal);
+  dialog.append(status, statistics, callbacks.panel, wrapups, overview);
+  let previous;
+  let timer;
+
+  function renderQueue(queue) {
+    const section = document.createElement('section');
+    const header = document.createElement('header');
+    const heading = document.createElement('h3');
+    heading.textContent = `${t('sip_queue_number')} ${queue.extension}`;
+    const waiting = document.createElement('span');
+    waiting.className = 'sip-queue-waiting';
+    const count = document.createElement('strong');
+    count.textContent = fmtNum(queue.waiting);
+    waiting.append(t('sip_supervisor_waiting'), count);
+    header.append(heading, waiting);
+    if (queue.callback_waiting) {
+      const callback = document.createElement('span');
+      callback.className = 'sip-queue-waiting';
+      callback.textContent = mailImageText('Ждут перезвона', 'Waiting for callback');
+      const total = document.createElement('strong');
+      total.textContent = fmtNum(queue.callback_waiting);
+      callback.append(total);
+      header.append(callback);
+    }
+    section.append(header);
+    const table = document.createElement('table');
+    table.className = 'admin-users-table';
+    table.setAttribute('aria-label', heading.textContent);
+    const headings = table.createTHead().insertRow();
+    for (const key of ['sip_supervisor_agent', 'sip_supervisor_membership', 'sip_supervisor_call']) {
+      const cell = document.createElement('th');
+      cell.scope = 'col';
+      cell.textContent = t(key);
+      headings.append(cell);
+    }
+    const rows = table.createTBody();
+    for (const agent of queue.agents) {
+      const row = rows.insertRow();
+      const name = row.insertCell();
+      name.textContent = agent.name || agent.extension;
+      if (agent.name) {
+        const extension = document.createElement('span');
+        extension.className = 'sip-queue-agent-extension';
+        extension.textContent = agent.extension;
+        name.append(extension);
+      }
+      const membership = row.insertCell();
+      const badge = document.createElement('span');
+      const participation = !agent.provisioned ? 'sip_supervisor_unavailable'
+        : agent.paused ? 'sip_queue_paused' : agent.joined ? 'sip_queue_joined' : 'sip_queue_left';
+      badge.className = agent.paused ? 'sip-queue-state paused' : agent.joined && agent.provisioned ? 'sip-queue-state joined' : 'sip-queue-state';
+      badge.textContent = t(participation);
+      membership.append(badge);
+      const call = row.insertCell();
+      call.textContent = agent.talking ? t('sip_supervisor_talking') : agent.ringing ? t('sip_supervisor_ringing') : agent.wrapping_up ? t('sip_wrap_title') : '—';
+    }
+    section.append(table);
+    return section;
+  }
+
+  async function poll() {
+    callbacks.refresh();
+    try {
+      const { queues } = await api(endpoint, { signal: controller.signal });
+      if (!dialog.open) return;
+      const revision = JSON.stringify([lang, queues]);
+      if (revision !== previous) {
+        overview.replaceChildren(...queues.map(renderQueue));
+        if (!queues.length) overview.textContent = t('sip_supervisor_empty');
+        previous = revision;
+      }
+      setMsg(status, '');
+    } catch (error) {
+      if (!dialog.open) return;
+      setMsg(status, t('sip_supervisor_error'), 'err');
+      if ([401, 403, 404, 503].includes(error.status)) {
+        overview.replaceChildren();
+        statistics.remove();
+        wrapups.remove();
+        callbacks.panel.remove();
+        controller.abort();
+        return;
+      }
+    }
+    timer = setTimeout(poll, 2000);
+  }
+
+  dialog.addEventListener('close', () => { clearTimeout(timer); controller.abort(); }, { once: true });
+  poll();
+}
+
+$('sip-supervisor-open')?.addEventListener('click', () => openSIPQueueOverview());
+
+function sipCallbackOverview(tenant, signal) {
+  const label = mailImageText;
+  const panel = document.createElement('details');
+  panel.className = 'sip-queue-stats';
+  const summary = document.createElement('summary');
+  summary.textContent = label('Обратные звонки', 'Callbacks');
+  const results = document.createElement('div');
+  panel.append(summary, results);
+  const statuses = {
+    waiting: label('Ожидает оператора', 'Waiting for an agent'),
+    dialing: label('Звонок абоненту', 'Calling customer'),
+    completed: label('Выполнен', 'Completed'),
+    failed: label('Не состоялся', 'Failed'),
+    expired: label('Время ожидания истекло', 'Expired'),
+  };
+  const reasons = {
+    queue_changed: label('Настройки очереди изменились', 'Queue settings changed'),
+    destination_unavailable: label('Номер недоступен для исходящего звонка', 'Number is unavailable for callback'),
+    no_answer: label('Абонент не ответил', 'Customer did not answer'),
+    destination_rejected: label('Номер или оператор отклонил вызов', 'Customer or carrier declined the call'),
+    media: label('Не удалось согласовать звук', 'Audio negotiation failed'),
+    agent_hangup: label('Оператор завершил вызов до соединения', 'Agent hung up before connection'),
+    interrupted: label('Вызов прерван при остановке телефонии', 'Call interrupted by SIP shutdown'),
+  };
+  const endpoint = '/api/v1/sip/queues/callbacks' + (tenant ? '?tenant_id=' + encodeURIComponent(tenant.id) : '');
+  let loading = false;
+  let previous;
+  async function refresh() {
+    if (loading || !panel.open || signal.aborted) return;
+    loading = true;
+    try {
+      const {callbacks} = await api(endpoint, {signal});
+      if (signal.aborted || !panel.open) return;
+      const revision = JSON.stringify(callbacks);
+      if (previous === revision) return;
+      const rows = callbacks.map(callback => {
+        const row = document.createElement('p');
+        row.className = 'sip-wrap-result';
+        const date = new Date(callback.finished_ms || callback.queued_ms).toLocaleString(lang === 'en' ? 'en-GB' : 'ru-RU');
+        row.textContent = [callback.number, t('sip_queue_number') + ' ' + callback.extension,
+          statuses[callback.status], reasons[callback.reason], date].filter(Boolean).join(' · ');
+        return row;
+      });
+      results.replaceChildren(...rows);
+      if (!rows.length) results.textContent = label('Обратных звонков пока нет', 'No callbacks yet');
+      previous = revision;
+    } catch {
+      if (!signal.aborted) results.textContent = label('Не удалось загрузить обратные звонки', 'Could not load callbacks');
+      previous = undefined;
+    } finally { loading = false; }
+  }
+  panel.addEventListener('toggle', refresh);
+  return {panel, refresh};
+}
+
+const sipWrapupOutcomes = ['resolved','follow_up','transferred','other'];
+
+function sipWrapupOverview(tenant, signal) {
+  const panel = document.createElement('details');
+  panel.className = 'sip-queue-stats';
+  const summary = document.createElement('summary');
+  summary.textContent = t('sip_wrap_results');
+  const results = document.createElement('div');
+  panel.append(summary,results);
+  panel.addEventListener('toggle', async () => {
+    if (!panel.open) return;
+    try {
+      const endpoint = '/api/v1/sip/queues/wrapups' + (tenant ? '?tenant_id=' + encodeURIComponent(tenant.id) : '');
+      const { calls } = await api(endpoint, { signal });
+      if (signal.aborted) return;
+      results.replaceChildren();
+      if (!calls.length) results.textContent = t('sip_wrap_empty');
+      for (const call of calls) {
+        const row = document.createElement('p');
+        row.className = 'sip-wrap-result';
+        const state = call.outcome ? t('sip_wrap_' + call.outcome) : t('sip_wrap_pending');
+        row.textContent = [call.agent, call.caller, t('sip_queue_number') + ' ' + call.queue, state, call.note].filter(Boolean).join(' · ');
+        results.append(row);
+      }
+    } catch {
+      if (!signal.aborted) results.textContent = t('sip_wrap_error');
+    }
+  });
+  return panel;
+}
+
+function sipQueueStatistics(tenant, signal) {
+  const panel = document.createElement('details');
+  panel.className = 'sip-queue-stats';
+  const summary = document.createElement('summary');
+  summary.textContent = t('sip_stats_title');
+  const period = document.createElement('form');
+  period.className = 'sip-stats-period';
+  const today = new Date();
+  const firstDay = new Date(today);
+  firstDay.setDate(today.getDate() - 6);
+  const [from, to] = [[t('sip_stats_from'), firstDay], [t('sip_stats_to'), today]].map(([label, date]) => {
+    const field = document.createElement('label');
+    field.className = 'field';
+    const input = document.createElement('input');
+    input.className = 'field-input';
+    input.type = 'date';
+    input.required = true;
+    input.value = calDayKey(date);
+    field.append(label, input);
+    period.append(field);
+    return input;
+  });
+  const submit = document.createElement('button');
+  submit.type = 'submit';
+  submit.className = 'btn-spray';
+  submit.textContent = t('sip_stats_show');
+  period.append(submit);
+  const note = document.createElement('p');
+  note.className = 'meta';
+  note.textContent = t('sip_stats_note');
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  const results = document.createElement('div');
+  results.className = 'sip-stats-results';
+  panel.append(summary, period, note, status, results);
+
+  function duration(milliseconds) {
+    if (milliseconds == null) return '—';
+    const seconds = Math.round(milliseconds / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const short = `${String(minutes % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    return minutes < 60 ? short : `${Math.floor(minutes / 60)}:${short}`;
+  }
+
+  function report(title, identity, entries) {
+    const section = document.createElement('section');
+    const heading = document.createElement('h3');
+    heading.textContent = t(title);
+    section.append(heading);
+    const scroll = document.createElement('div');
+    scroll.className = 'org-table-wrap';
+    scroll.tabIndex = 0;
+    scroll.setAttribute('role', 'region');
+    scroll.setAttribute('aria-label', heading.textContent);
+    const table = document.createElement('table');
+    table.className = 'admin-users-table';
+    table.setAttribute('role', 'table');
+    const header = table.createTHead();
+    header.setAttribute('role', 'rowgroup');
+    const fields = header.insertRow();
+    fields.setAttribute('role', 'row');
+    const metrics = ['sip_stats_answered', 'sip_stats_missed', 'sip_stats_wait', 'sip_stats_talk'];
+    for (const key of [identity, ...metrics]) {
+      const cell = document.createElement('th');
+      cell.scope = 'col';
+      cell.setAttribute('role', 'columnheader');
+      cell.textContent = t(key);
+      fields.append(cell);
+    }
+    const body = table.createTBody();
+    body.setAttribute('role', 'rowgroup');
+    for (const line of entries) {
+      const row = body.insertRow();
+      row.setAttribute('role', 'row');
+      const name = row.insertCell();
+      name.setAttribute('role', 'cell');
+      name.textContent = line.name || line.extension;
+      if (line.name) {
+        const extension = document.createElement('span');
+        extension.className = 'sip-queue-agent-extension';
+        extension.textContent = line.extension;
+        name.append(extension);
+      }
+      const values = [fmtNum(line.answered), fmtNum(line.missed), duration(line.average_wait_ms), duration(line.average_talk_ms)];
+      for (const [index, value] of values.entries()) {
+        const cell = row.insertCell();
+        cell.setAttribute('role', 'cell');
+        const label = document.createElement('span');
+        label.className = 'sip-stats-metric-label';
+        label.setAttribute('aria-hidden', 'true');
+        label.textContent = t(metrics[index]);
+        const measurement = document.createElement('span');
+        measurement.className = 'sip-stats-value';
+        measurement.textContent = value;
+        cell.append(label, measurement);
+      }
+    }
+    scroll.append(table);
+    section.append(scroll);
+    return section;
+  }
+
+  let loaded = false;
+  let pending = false;
+  async function load() {
+    if (pending || signal.aborted) return;
+    results.replaceChildren();
+    const start = new Date(`${from.value}T00:00:00`);
+    const end = new Date(`${to.value}T00:00:00`);
+    end.setDate(end.getDate() + 1);
+    if (!(start < end)) {
+      setMsg(status, t('sip_stats_period_error'), 'err');
+      return;
+    }
+    pending = true;
+    from.disabled = to.disabled = submit.disabled = true;
+    setMsg(status, t('sip_stats_loading'));
+    const query = new URLSearchParams({ from: start.toISOString(), to: end.toISOString() });
+    if (tenant) query.set('tenant_id', tenant.id);
+    try {
+      const { queues, agents } = await api(`/api/v1/sip/queues/stats?${query}`, { signal });
+      if (signal.aborted) return;
+      if (queues.length) results.append(report('sip_stats_queues', 'sip_queue_number', queues));
+      if (agents.length) results.append(report('sip_stats_agents', 'sip_supervisor_agent', agents));
+      setMsg(status, queues.length || agents.length ? '' : t('sip_stats_empty'));
+      loaded = true;
+    } catch {
+      if (!signal.aborted) setMsg(status, t('sip_stats_error'), 'err');
+    } finally {
+      pending = false;
+      from.disabled = to.disabled = submit.disabled = false;
+    }
+  }
+  panel.addEventListener('toggle', () => {
+    if (panel.open && !loaded) load();
+  });
+  period.addEventListener('submit', event => {
+    event.preventDefault();
+    load();
+  });
+  return panel;
+}
+
+async function loadSIPAudioList(endpoint, host, empty) {
+  try {
+    const {items}=await api(endpoint);
+    host.replaceChildren();
+    if (!items.length) {host.textContent=empty;return;}
+    for(const entry of items){
+      const row=document.createElement('div');row.className='alias-row';
+      const text=document.createElement('span');text.textContent=`${entry.caller} → ${entry.recipient} · ${new Date(entry.created_at*1000).toLocaleString()} · ${entry.seconds} ${mailImageText('с','s')}`;
+      const play=directoryButton(mailImageText('Прослушать','Play'),async()=>{
+        play.disabled=true;
+        try {
+          const res=await fetch(`${endpoint}/${encodeURIComponent(entry.id)}`,{headers:{Authorization:`Bearer ${state.tokens.access_token}`}});
+          if(!res.ok)throw Error(mailImageText('Запись недоступна','Audio unavailable'));
+          const url=URL.createObjectURL(await res.blob());
+          const audio=document.createElement('audio');audio.controls=true;audio.src=url;
+          audio.addEventListener('loadeddata',()=>URL.revokeObjectURL(url),{once:true});
+          play.replaceWith(audio);audio.play().catch(()=>{});
+        } catch(error) {play.textContent=error.message;play.disabled=false;}
+      });
+      row.append(text,play);host.append(row);
+    }
+  } catch(error) {host.textContent=error.message;}
+}
+
+async function openSIPExtension(user) {
+  if (!user) return;
+  const dialog = directoryDialog(`${t('sip_phone')} · ${user.email}`, 'org-editor');
+  const endpoint = '/api/v1/admin/users/' + encodeURIComponent(user.id) + '/sip';
+  const form = document.createElement('form');
+  form.className = 'migration-form';
+  const label = document.createElement('label');
+  label.className = 'field-label';
+  label.textContent = t('sip_number');
+  const number = document.createElement('input');
+  number.className = 'field-input';
+  number.inputMode = 'numeric';
+  number.pattern = '[0-9]{2,8}';
+  number.required = true;
+  label.append(number);
+  const credentials = document.createElement('pre');
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  const save = directoryButton(t('save'), null, true);
+  save.type = 'submit';
+  form.append(label,save,credentials,status);
+  dialog.append(form);
+  dialog.showModal();
+  save.disabled = true;
+  try {
+    const current = await api(endpoint);
+    number.value = current.extension;
+  } catch (error) {
+    if (error.status !== 404) {
+      setMsg(status,error.message,'err');
+      return;
+    }
+  }
+  save.disabled = false;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (number.defaultValue && !await askConfirm(mailImageText('Текущий SIP-пароль будет заменён. Продолжить?', 'Replace the existing SIP password?'),{danger:true})) return;
+    save.disabled = true;
+    credentials.textContent = '';
+    setMsg(status,'');
+    try {
+      const account = await api(endpoint,{method:'PUT',body:JSON.stringify({extension:number.value})});
+      number.defaultValue = account.extension;
+      credentials.textContent = `${account.auth_username}\n${account.password}`;
+      setMsg(status,mailImageText('Сохраните SIP-пароль. Он показан один раз.', 'Save the SIP password. It is shown once.'),'ok');
+    } catch (error) {
+      setMsg(status,error.message,'err');
+    } finally { save.disabled = false; }
+  };
+  number.defaultValue = number.value;
+}
+(() => {
+  const uri = "/api/v1/sip/web";
+  const queueURI = "/api/v1/sip/queues";
+  const dialog = $("sip-phone-dialog");
+  if (!dialog) return;
+
+  let webAvailable = false;
+  let queues = [];
+  let queueRevision = 0;
+  let queuePending = false;
+  let session = "";
+  let extension = "";
+  let call = null;
+  let error = "";
+  let pending = false;
+  let generation = 0;
+  let actionRevision = 0;
+  let timer;
+  let pc;
+  let microphone;
+
+  function closeMedia() {
+    pc?.close();
+    microphone?.getTracks().forEach(track => track.stop());
+    pc = microphone = null;
+    const audio = $("sip-phone-audio");
+    audio.srcObject = null;
+    audio.classList.add("hidden");
+  }
+
+  function render() {
+    const live = call && call.state !== "ended";
+    const ringing = live && call.direction === "inbound" && call.state === "ringing";
+    $("sip-phone-extension").textContent = extension ? `${t("sip_extension")} ${extension}` : "";
+    let status = t(session ? "sip_ready" : "sip_offline");
+    if (call) {
+      const label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
+        : call.state === "connecting" ? "sip_connecting" : call.direction === "inbound" ? "sip_incoming" : "sip_outgoing";
+      status = [t(label), call.name, call.number].filter(Boolean).join(" · ");
+      if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` (${call.sip_status})`;
+    }
+    $("sip-phone-status").textContent = error || status;
+    $("sip-phone-status").classList.toggle("hidden", !webAvailable);
+    $("sip-phone-open").classList.toggle("hidden", !webAvailable && !queues.length);
+    $("sip-phone-queues").classList.toggle("hidden", !queues.length);
+    $("sip-phone-enable").classList.toggle("hidden", !webAvailable || !!session);
+    $("sip-phone-disable").classList.toggle("hidden", !session);
+    $("sip-phone-dial").classList.toggle("hidden", !session || !!live);
+    $("sip-phone-answer").classList.toggle("hidden", !ringing);
+    $("sip-phone-hangup").classList.toggle("hidden", !live);
+    $("sip-phone-dtmf-wrap")?.classList.toggle("hidden", call?.state !== "active" || call?.direction !== "outbound");
+    dialog.querySelectorAll("button:not(#sip-phone-close), input").forEach(control => {
+      if (!control.closest("#sip-phone-queues, #sip-phone-wrapups")) control.disabled = pending;
+    });
+  }
+
+  function apply(result) {
+    if (!result?.available) {
+      disconnect();
+      refreshQueues();
+      return;
+    }
+    const incoming = result.call?.direction === "inbound" && result.call.state === "ringing" && call?.id !== result.call.id;
+    session = result.session || session;
+    extension = result.extension || extension;
+    call = result.call || null;
+    if (call?.state === "ended") closeMedia();
+    if (incoming && !dialog.open) dialog.showModal();
+    render();
+  }
+
+  function command(action, fields = {}) {
+    return api(uri, { method: "POST", body: JSON.stringify({ action, session, ...fields }) });
+  }
+
+  function disconnect() {
+    if (session && state.tokens?.access_token) {
+      fetch(uri, {
+        method: "POST", keepalive: true,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.tokens.access_token}` },
+        body: JSON.stringify({ action: "stop", session }),
+      }).catch(() => {});
+    }
+    generation++;
+    clearTimeout(timer);
+    webAvailable = false;
+    queues = [];
+    queuePending = false;
+    $("sip-phone-queues").open = false;
+    clearWrapups();
+    $("sip-phone-queues-list").replaceChildren();
+    $("sip-phone-queues-status").textContent = "";
+    session = "";
+    extension = "";
+    call = null;
+    error = "";
+    pending = false;
+    closeMedia();
+    if (dialog.open) dialog.close();
+    render();
+  }
+
+  async function check() {
+    const ticket = generation;
+    refreshQueues();
+    if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const status = await api(uri);
+      if (ticket !== generation) return;
+      webAvailable = status.available;
+      extension = status.extension || "";
+      render();
+      const link = new URL(location.href);
+      const target = link.searchParams.get("sip_call");
+      if (webAvailable && /^[0-9]{2,8}$/.test(target || "")) {
+        $("sip-phone-number").value = target;
+        if (!dialog.open) dialog.showModal();
+        link.searchParams.delete("sip_call");
+        history.replaceState(history.state, "", link);
+      }
+    } catch { /* Phone availability never interrupts opening mail. */ }
+  }
+
+  async function poll(ticket) {
+    if (!session || ticket !== generation) return;
+    const revision = actionRevision;
+    try {
+      const status = await api(uri, { headers: { "X-Tayga-SIP-Session": session } });
+      if (ticket === generation && revision === actionRevision && !pending) apply(status);
+    } catch (failure) {
+      if (ticket !== generation) return;
+      if (failure.status === 404) {
+        disconnect();
+        check();
+        return;
+      }
+      error = t("sip_error");
+      render();
+    }
+    if (session && ticket === generation) timer = setTimeout(() => poll(ticket), 1000);
+  }
+
+  async function offer(ticket) {
+    closeMedia();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (ticket !== generation) {
+      stream.getTracks().forEach(track => track.stop());
+      throw new Error(t("sip_error"));
+    }
+    microphone = stream;
+    const peer = new RTCPeerConnection();
+    pc = peer;
+    peer.ontrack = event => {
+      if (peer !== pc) return;
+      const audio = $("sip-phone-audio");
+      audio.srcObject = event.streams[0] || new MediaStream([event.track]);
+      audio.classList.remove("hidden");
+      audio.play().catch(() => {});
+    };
+    stream.getAudioTracks().forEach(track => peer.addTrack(track, stream));
+    await peer.setLocalDescription(await peer.createOffer());
+    if (peer.iceGatheringState !== "complete") {
+      await new Promise(resolve => {
+        const done = () => {
+          clearTimeout(limit);
+          peer.removeEventListener("icegatheringstatechange", change);
+          resolve();
+        };
+        const change = () => { if (peer.iceGatheringState === "complete") done(); };
+        const limit = setTimeout(done, 4000);
+        peer.addEventListener("icegatheringstatechange", change);
+        change();
+      });
+    }
+    if (ticket !== generation || pc !== peer) throw new Error(t("sip_error"));
+    return peer.localDescription.sdp;
+  }
+
+  async function run(work) {
+    if (pending) return;
+    const ticket = generation;
+    actionRevision++;
+    pending = true;
+    error = "";
+    render();
+    try {
+      await work(ticket);
+    } catch (failure) {
+      if (ticket !== generation) return;
+      closeMedia();
+      error = failure.name === "NotAllowedError" || failure.name === "NotFoundError"
+        ? t("sip_microphone") : failure.message || t("sip_error");
+    } finally {
+      if (ticket === generation) {
+        actionRevision++;
+        pending = false;
+        render();
+      }
+    }
+  }
+
+  async function connect(ticket, action, fields) {
+    const sdp = await offer(ticket);
+    const peer = pc;
+    const result = await command(action, { ...fields, offer: sdp });
+    if (ticket !== generation || peer !== pc) return;
+    try {
+      await peer.setRemoteDescription({ type: "answer", sdp: result.answer });
+    } catch (failure) {
+      if (result.call?.id) command("hangup", { call_id: result.call.id }).catch(() => {});
+      throw failure;
+    }
+    apply(result);
+  }
+
+  $("sip-phone-open").addEventListener("click", () => { if (!dialog.open) dialog.showModal(); });
+  $("sip-phone-close").addEventListener("click", () => dialog.close());
+  $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
+  $("sip-phone-enable").addEventListener("click", () => run(async ticket => {
+    const result = await command("start");
+    if (ticket !== generation) return;
+    apply(result);
+    if (session) poll(ticket);
+  }));
+  $("sip-phone-dial").addEventListener("submit", event => {
+    event.preventDefault();
+    const number = $("sip-phone-number").value.replace(/[\s()-]/g, "");
+    run(ticket => connect(ticket, "dial", { number }));
+  });
+  $("sip-phone-answer").addEventListener("click", () => run(ticket => connect(ticket, "answer", { call_id: call?.id })));
+  $("sip-phone-hangup").addEventListener("click", () => run(async ticket => {
+    const result = await command("hangup", { call_id: call?.id });
+    if (ticket === generation) { closeMedia(); apply(result); }
+  }));
+  $("sip-phone-dtmf").onchange = async event => {
+    const digit=event.target.value;
+    event.target.value='';
+    if(digit && call?.id) {try{await command('dtmf',{call_id:call.id,digit});}catch(failure){error=failure.message;render();}}
+  };
+  let directory = [];
+  const search = $("sip-phone-search");
+  function renderDirectory() {
+    const query=search.value.toLocaleLowerCase().trim();
+    const list=$("sip-phone-directory-list");list.replaceChildren();
+    for(const entry of directory.filter(entry=>`${entry.name} ${entry.email} ${entry.extension}`.toLocaleLowerCase().includes(query))){
+      const row=directoryButton(`${entry.extension} · ${entry.name||entry.email}`,()=>{
+        $("sip-phone-number").value=entry.extension;
+        if(session && (!call || call.state==='ended')) $("sip-phone-number").focus();
+      });
+      list.append(row);
+    }
+  }
+  search.oninput=renderDirectory;
+  $("sip-phone-directory").ontoggle=async event=>{
+    if(!event.target.open)return;
+    try {directory=(await api('/api/v1/sip/directory')).entries;renderDirectory();}
+    catch(failure){$("sip-phone-directory-list").textContent=failure.message;}
+  };
+  $("sip-phone-voicemail").ontoggle=event=>{
+    if(event.target.open)loadSIPAudioList('/api/v1/sip/voicemail',$("sip-phone-voicemail-list"),t('sip_voicemail_empty'));
+  };
+
+  function queueStatus(queue) {
+    const key = queue.paused ? "sip_queue_paused" : queue.joined ? "sip_queue_joined" : "sip_queue_left";
+    return `${t("sip_queue_number")} ${queue.extension} · ${t(key)}`;
+  }
+
+  function renderQueues(focusExtension, focusAction) {
+    const list = $("sip-phone-queues-list");
+    list.replaceChildren();
+    for (const queue of queues) {
+      const row = document.createElement("div");
+      row.className = "org-toolbar";
+      const status = document.createElement("span");
+      status.textContent = queueStatus(queue);
+      row.append(status);
+      const actions = [["joined", queue.joined ? "sip_queue_leave" : "sip_queue_join"]];
+      if (queue.joined) actions.push(["paused", queue.paused ? "sip_queue_resume" : "sip_queue_pause"]);
+      list.append(row);
+      for (const [action, label] of actions) {
+        const button = directoryButton(t(label), () => changeQueue(queue, action));
+        button.setAttribute("aria-label", `${button.textContent} · ${t("sip_queue_number")} ${queue.extension}`);
+        row.append(button);
+        if (queue.extension === focusExtension && action === focusAction) button.focus({ preventScroll: true });
+      }
+    }
+    render();
+  }
+
+  async function refreshQueues() {
+    if (queuePending) return;
+    const ticket = generation;
+    const revision = ++queueRevision;
+    const status = $("sip-phone-queues-status");
+    status.textContent = "";
+    status.classList.remove("sr-only");
+    try {
+      const result = await api(queueURI);
+      if (ticket !== generation || revision !== queueRevision) return;
+      queues = result.queues;
+      renderQueues();
+    } catch {
+      if (ticket === generation && revision === queueRevision) status.textContent = t("sip_queue_error");
+    }
+  }
+
+  async function changeQueue(queue, action) {
+    if (queuePending) return;
+    const ticket = generation;
+    queueRevision++;
+    queuePending = true;
+    const status = $("sip-phone-queues-status");
+    status.textContent = "";
+    status.classList.remove("sr-only");
+    $("sip-phone-queues-list").querySelectorAll("button").forEach(button => { button.disabled = true; });
+    try {
+      const updated = await api(queueURI, {
+        method: "PUT", body: JSON.stringify({ extension: queue.extension, [action]: !queue[action] }),
+      });
+      if (ticket === generation) {
+        Object.assign(queue, updated);
+        status.classList.add("sr-only");
+        status.textContent = queueStatus(queue);
+      }
+    } catch {
+      if (ticket === generation) status.textContent = t("sip_queue_error");
+    } finally {
+      if (ticket === generation) {
+        queuePending = false;
+        renderQueues(queue.extension, action);
+      }
+    }
+  }
+
+  $("sip-phone-download-book").onclick = async () => {
+    const button = $("sip-phone-download-book");
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/v1/sip/phonebook', {
+        headers: { Authorization: 'Bearer ' + state.tokens.access_token },
+      });
+      if (!response.ok) throw Error(t('sip_error'));
+      const url = URL.createObjectURL(await response.blob());
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = 'tayga-phonebook.vcf';
+      download.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      error = t('sip_error');
+      render();
+    } finally { button.disabled = false; }
+  };
+
+  let wrapCallID = '';
+  let wrapPending = false;
+  function clearWrapups() {
+    wrapCallID = '';
+    wrapPending = false;
+    $("sip-phone-wrapups").open = false;
+    $("sip-phone-wrapups").classList.add("hidden");
+    $("sip-phone-wrapups-form").replaceChildren();
+    setMsg($("sip-phone-wrapups-status"), '');
+  }
+
+  async function loadWrapups() {
+    if (!dialog.open || wrapPending || !state.tokens?.access_token) return;
+    const ticket = generation;
+    try {
+      const { calls } = await api('/api/v1/sip/wrapups');
+      if (ticket !== generation || wrapPending || !dialog.open) return;
+      const pendingCalls = calls.filter(item => !item.completed_ms);
+      const call = pendingCalls.find(item => item.call_id === wrapCallID) || pendingCalls[0];
+      if (!call) {
+        clearWrapups();
+        return;
+      }
+      const host = $("sip-phone-wrapups");
+      const status = $("sip-phone-wrapups-status");
+      const seconds = Math.max(0, Math.ceil((call.until_ms - Date.now()) / 1000));
+      setMsg(status, seconds ? t('sip_wrap_seconds') + ' ' + seconds : t('sip_wrap_pending'));
+      if (call.call_id === wrapCallID) return;
+      wrapCallID = call.call_id;
+      host.classList.remove("hidden");
+      if (seconds) host.open = true;
+      const form = document.createElement('form');
+      form.className = 'migration-form';
+      const label = document.createElement('p');
+      label.textContent = [call.caller, t('sip_queue_number') + ' ' + call.queue].filter(Boolean).join(' · ');
+      const outcomeLabel = document.createElement('label');
+      outcomeLabel.className = 'field';
+      const outcome = document.createElement('select');
+      outcome.className = 'field-input';
+      outcome.setAttribute('aria-label',t('sip_wrap_outcome'));
+      outcome.required = true;
+      outcome.append(new Option(t('sip_wrap_choose'), ''));
+      for (const value of sipWrapupOutcomes) outcome.append(new Option(t('sip_wrap_' + value), value));
+      outcomeLabel.append(t('sip_wrap_outcome'),outcome);
+      const noteLabel = document.createElement('label');
+      noteLabel.className = 'field';
+      const note = document.createElement('textarea');
+      note.className = 'field-input';
+      note.maxLength = 1000;
+      note.rows = 2;
+      noteLabel.append(t('sip_wrap_note'),note);
+      const save = document.createElement('button');
+      save.type = 'submit';
+      save.className = 'btn-spray';
+      save.textContent = t('save');
+      form.append(label,outcomeLabel,noteLabel,save);
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (wrapPending) return;
+        wrapPending = save.disabled = true;
+        try {
+          await api('/api/v1/sip/wrapups', {
+            method:'PUT',body:JSON.stringify({call_id:call.call_id,outcome:outcome.value,note:note.value}),
+          });
+          if (ticket === generation) {
+            clearWrapups();
+            loadWrapups();
+          }
+        } catch {
+          if (ticket === generation) setMsg(status,t('sip_wrap_error'),'err');
+        } finally { wrapPending = save.disabled = false; }
+      };
+      $("sip-phone-wrapups-form").replaceChildren(form);
+    } catch { /* The phone can still place calls if its results fail to load. */ }
+  }
+
+  const wrapTimer = setInterval(loadWrapups, 2000);
+  window.addEventListener("pagehide", event => { if (!event.persisted) clearInterval(wrapTimer); });
+
+  $("sip-phone-queues").ontoggle = event => {
+    if (event.target.open) refreshQueues();
+  };
+  dialog.addEventListener("close", () => { $("sip-phone-queues").open = false; });
+  window.addEventListener("pagehide", disconnect);
+  window.TaygaPhone = { check, disconnect };
+  if (state.tokens?.access_token && !$("view-account").classList.contains("hidden")) check();
+})();
 // Account preferences are cached by access token, never shared between logins.
 let mailImagePreferences = {mode: "block", senders: []};
 let mailImagePreferenceToken = "";
@@ -10131,9 +11626,16 @@ const sharedFilesButton=document.createElement('button');sharedFilesButton.type=
 async function openUserRole(user){
  if(!user||!state.me?.is_global_admin)return;const dialog=document.createElement('dialog');dialog.className='document-preview user-role-dialog';const head=document.createElement('header'),title=document.createElement('strong'),close=document.createElement('button');title.textContent=mailImageText('Роль пользователя: ','User role: ')+user.email;close.type='button';close.className='btn-secondary action-icon';close.innerHTML=designIcon('close');close.setAttribute('aria-label',mailImageText('Закрыть','Close'));close.onclick=()=>dialog.close();head.append(title,close);
  const body=document.createElement('div');body.className='document-preview-content';const form=document.createElement('form'),select=document.createElement('select');select.className='field-input';select.setAttribute('aria-label',mailImageText('Роль','Role'));for(const [id,label] of [['',mailImageText('Пользователь','User')],['domain_admin',mailImageText('Администратор доменов','Domain administrator')],['tenant_admin',mailImageText('Администратор организации / тенанта пользователя','User organization / tenant administrator')],['global_admin',mailImageText('Глобальный администратор','Global administrator')]]){const option=document.createElement('option');option.value=id;option.textContent=label;select.append(option)}select.value=user.roles?.includes('global_admin')?'global_admin':user.roles?.includes('domain_admin')?'domain_admin':user.roles?.includes('tenant_admin')?'tenant_admin':'';form.append(select);
+ const supervisorLabel = document.createElement('label');
+ supervisorLabel.className = 'field-check';
+ const supervisor = document.createElement('input');
+ supervisor.type = 'checkbox';
+ supervisor.checked = !!user.roles?.includes('sip_supervisor');
+ supervisorLabel.append(supervisor, document.createTextNode(t('sip_supervisor_role')));
+ form.append(supervisorLabel);
  const domains=document.createElement('fieldset');const legend=document.createElement('legend');legend.textContent=mailImageText('Домены, которыми можно управлять','Domains this administrator can manage');domains.append(legend);const hint=document.createElement('p');hint.className='meta';hint.textContent=mailImageText('Назначать роли может только глобальный администратор. Администратор домена управляет пользователями только отмеченных доменов.','Only a global administrator can assign roles. A domain administrator can manage users in the selected domains only.');const save=document.createElement('button');save.className='btn-spray';save.textContent=t('save');const status=document.createElement('p');status.setAttribute('role','status');form.append(domains,hint,save,status);body.append(form);dialog.append(head,body);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();const update=()=>domains.hidden=select.value!=='domain_admin';select.onchange=update;
  try{const tenants=await api('/api/v1/admin/tenants');for(const tenant of tenants.tenants||[]){const result=await api('/api/v1/admin/domains?tenant_id='+encodeURIComponent(tenant.id));for(const domain of result.domains||[]){const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.value=domain.id;input.checked=user.domain_ids?.length?user.domain_ids.includes(domain.id):domain.id===user.domain_id;label.append(input,document.createTextNode(' '+domain.name));domains.append(label)}}update()}catch(error){status.textContent=error.message;save.disabled=true}
- form.onsubmit=async event=>{event.preventDefault();const ids=[...domains.querySelectorAll('input:checked')].map(input=>input.value);if(select.value==='domain_admin'&&!ids.length){status.textContent=mailImageText('Выберите хотя бы один домен','Select at least one domain');return}save.disabled=true;try{await api('/api/v1/admin/users/'+encodeURIComponent(user.id),{method:'PATCH',body:JSON.stringify({roles:select.value?[select.value]:[],domain_ids:select.value==='domain_admin'?ids:[]})});dialog.close();await loadMe();await refreshAdminUsers()}catch(error){status.textContent=error.message;save.disabled=false}};
+ form.onsubmit=async event=>{event.preventDefault();const ids=[...domains.querySelectorAll('input:checked')].map(input=>input.value);if(select.value==='domain_admin'&&!ids.length){status.textContent=mailImageText('Выберите хотя бы один домен','Select at least one domain');return}save.disabled=true;try{await api('/api/v1/admin/users/'+encodeURIComponent(user.id),{method:'PATCH',body:JSON.stringify({roles:[select.value||'user',...(supervisor.checked?['sip_supervisor']:[])],domain_ids:select.value==='domain_admin'?ids:[]})});dialog.close();await loadMe();await refreshAdminUsers()}catch(error){status.textContent=error.message;save.disabled=false}};
 }
 
 function mountContactSettings(){

@@ -28,6 +28,7 @@ import (
 	"github.com/tayga/tms/internal/notify"
 	"github.com/tayga/tms/internal/settings"
 	"github.com/tayga/tms/internal/siem"
+	"github.com/tayga/tms/internal/sipserver"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/tlsutil"
 	"github.com/tayga/tms/internal/topology"
@@ -81,6 +82,7 @@ type Server struct {
 	notificationJournal     *notify.Journal
 	webpush                 *webpush.Service
 	siem                    *siem.Exporter
+	sip                     *sipserver.Server
 	meetings                *meetings.Service
 	servers                 []*http.Server
 }
@@ -146,6 +148,22 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/metrics", metrics.Handler(s.store, s.deployment))
 
 	s.mountAuthenticationRoutes(mux)
+	mux.HandleFunc("/api/v1/sip/calls", s.handleSIPCalls)
+	mux.HandleFunc("/api/v1/sip/web", s.handleSIPWeb)
+	mux.HandleFunc("/api/v1/sip/directory", s.handleSIPDirectory)
+	mux.HandleFunc("/api/v1/sip/phonebook", s.handleSIPPhonebook)
+	mux.HandleFunc("/api/v1/sip/queues", s.handleSIPQueues)
+	mux.HandleFunc("/api/v1/sip/queues/overview", s.handleSIPQueueOverview)
+	mux.HandleFunc("/api/v1/sip/queues/stats", s.handleSIPQueueStats)
+	mux.HandleFunc("/api/v1/sip/queues/wrapups", s.handleSIPWrapupOverview)
+	mux.HandleFunc("/api/v1/sip/queues/callbacks", s.handleSIPQueueCallbacks)
+	mux.HandleFunc("/api/v1/sip/wrapups", s.handleSIPWrapups)
+	mux.HandleFunc("/api/v1/sip/voicemail", s.handleSIPVoicemail)
+	mux.HandleFunc("/api/v1/sip/voicemail/", s.handleSIPVoicemail)
+	if s.sip != nil {
+		mux.HandleFunc("/provisioningService", s.sip.ServeOpenStageProvisioning)
+		mux.HandleFunc("/DeploymentService/LoginService", s.sip.ServeOpenStageProvisioning)
+	}
 	mux.HandleFunc("/api/v1/me", s.handleMe)
 	mux.HandleFunc("/api/v1/me/avatar", s.handleAvatar)
 	mux.HandleFunc("/api/v1/me/branding", s.handleBranding)
@@ -421,6 +439,7 @@ func (s *Server) mattermostHandler() *mattermost.API {
 			}
 		}
 
+		s.mattermostAPI.EnableSIPCalls(func() bool { return s.sip != nil && s.cfgLive().SIP.WebRTC != nil })
 		s.mattermostAPI.SetChannelCallStarter(s.startMattermostChannelCall, s.mattermostChannelCallsAllowed)
 
 		if cfg.Cluster.Role == "" {

@@ -46,6 +46,7 @@ type VKSConfig struct {
 
 // Config is the top-level server configuration loaded from YAML.
 type Config struct {
+	SIP         SIPConfig         `yaml:"sip"`
 	VKS         VKSConfig         `yaml:"vks"`
 	Meetings    MeetingsConfig    `yaml:"meetings"`
 	Mattermost  MattermostConfig  `yaml:"mattermost"`
@@ -734,6 +735,9 @@ func Default() *Config {
 
 // Validate checks required fields.
 func (c *Config) Validate() error {
+	if err := c.SIP.Validate(); err != nil {
+		return err
+	}
 	if err := c.Meetings.Validate(); err != nil {
 		return err
 	}

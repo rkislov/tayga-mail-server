@@ -6357,3 +6357,65 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
 }
 .meeting-controls button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent, #5358ca); }
 .meeting-leave { margin-inline-start: auto; }
+
+.sip-diagnostics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.sip-diagnostics section { min-width: 0; margin-block: 12px; }
+.sip-diagnostics-items { display: grid; gap: 8px; margin-block-start: 8px; }
+.sip-diagnostics-items article, .sip-diagnostics-items details {
+  padding: 10px 12px;
+  border: 1px solid var(--ui-text-15, #dfe3ee);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.sip-diagnostics-items p { margin-block: 4px; }
+.sip-diagnostics-items summary { cursor: pointer; }
+.sip-diagnostics-search { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.sip-diagnostics-search label { display: grid; flex: 1 1 250px; gap: 4px; min-width: 0; }
+.sip-diagnostics-responses { margin-block: 8px; padding-inline-start: 20px; }
+.sip-diagnostics-expiry { font-weight: 600; }
+@media (max-width: 580px) {
+  .sip-diagnostics-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+.sip-queue-overview { display: grid; gap: 16px; }
+.sip-queue-overview section { border: 1px solid var(--work-line); border-radius: 12px; overflow: hidden; }
+.sip-queue-overview section > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 12px 16px; }
+.sip-queue-overview h3 { margin: 0; font-size: 1rem; font-weight: 650; }
+.sip-queue-waiting { display: flex; align-items: baseline; gap: 8px; color: var(--work-muted); font-size: .85rem; }
+.sip-queue-waiting strong { color: var(--work-text); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.sip-queue-overview .admin-users-table { table-layout: fixed; }
+.sip-queue-overview .admin-users-table th:first-child { width: 40%; }
+.sip-queue-overview .admin-users-table th:nth-child(2) { width: 24%; }
+.sip-queue-overview .admin-users-table th, .sip-queue-overview .admin-users-table td { padding: .65rem clamp(.35rem, 2vw, 1rem); overflow-wrap: anywhere; white-space: normal; }
+.sip-queue-overview tr:last-child td { border-bottom: 0; }
+.sip-queue-agent-extension { display: block; color: var(--work-muted); font-size: .85em; }
+.sip-queue-state { color: var(--work-muted); }
+.sip-queue-state.joined { color: var(--work-text); }
+.sip-queue-state.paused { color: var(--work-text); font-weight: 650; }
+.sip-queue-stats { border: 1px solid var(--work-line); border-radius: 12px; margin-bottom: 16px; }
+.sip-queue-stats > summary { cursor: pointer; padding: 12px 16px; font-weight: 650; }
+.sip-queue-stats[open] { padding: 0 16px 16px; }
+.sip-queue-stats[open] > summary { padding-inline: 0; }
+.sip-stats-period { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.sip-stats-period .field { display: grid; flex: 0 1 11rem; gap: 4px; min-width: 0; margin: 0; }
+.sip-stats-period input { min-width: 0; width: 100%; }
+.sip-stats-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.sip-stats-results h3 { margin: 0 0 6px; font-size: 1rem; font-weight: 650; }
+.sip-stats-results .admin-users-table { min-width: 32rem; }
+.sip-stats-results .admin-users-table th, .sip-stats-results .admin-users-table td { padding: .5rem .65rem; }
+.sip-stats-results .admin-users-table td:not(:first-child) { font-variant-numeric: tabular-nums; }
+.sip-stats-results .admin-users-table td:first-child { overflow-wrap: anywhere; }
+.sip-stats-metric-label { display: none; }
+@media (max-width: 580px) {
+  .sip-stats-results .admin-users-table, .sip-stats-results tbody { display: block; min-width: 0; }
+  .sip-stats-results thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .sip-stats-results tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .8rem; padding: .6rem .75rem; border: 1px solid var(--work-line); border-radius: 8px; }
+  .sip-stats-results tbody tr + tr { margin-top: .5rem; }
+  .sip-stats-results .admin-users-table td { display: block; padding: 0; border: 0; }
+  .sip-stats-results .admin-users-table td:first-child { grid-column: 1 / -1; font-weight: 650; }
+  .sip-stats-metric-label { display: block; color: var(--work-muted); font-size: .75rem; }
+}
+@media (max-width: 450px) {
+  .sip-supervisor { width: calc(100vw - 24px); padding: 16px; }
+  .sip-queue-overview .admin-users-table { font-size: .8125rem; }
+  .sip-stats-period .field { flex: 1 1 8rem; }
+}

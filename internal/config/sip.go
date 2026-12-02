@@ -1,0 +1,281 @@
+package config
+
+import (
+	"fmt"
+	"net/netip"
+	"regexp"
+	"strings"
+)
+
+// SIPConfig enables office SIP over UDP on a specific interface.
+type SIPConfig struct {
+	Enabled      bool                   `yaml:"enabled"`
+	Listen       string                 `yaml:"listen"`
+	Trunk        *SIPTrunkConfig        `yaml:"trunk,omitempty"`
+	Trunks       []SIPTrunkConfig       `yaml:"trunks,omitempty"`
+	Dialplan     []SIPDialRule          `yaml:"dialplan,omitempty"`
+	WebRTC       *SIPWebRTCConfig       `yaml:"webrtc,omitempty"`
+	TLS          *SIPTLSConfig          `yaml:"tls,omitempty"`
+	Provisioning *SIPProvisioningConfig `yaml:"provisioning,omitempty"`
+}
+
+type SIPTLSConfig struct {
+	Listen        string `yaml:"listen"`
+	Host          string `yaml:"host"`
+	CertFile      string `yaml:"cert_file"`
+	KeyFile       string `yaml:"key_file"`
+	RequirePhones bool   `yaml:"require_phones"`
+}
+
+type SIPProvisioningConfig struct {
+	Listen          string                  `yaml:"listen"`
+	AllowedNetworks []string                `yaml:"allowed_networks"`
+	Registrar       string                  `yaml:"registrar"`
+	Devices         []SIPProvisioningDevice `yaml:"devices"`
+}
+
+type SIPProvisioningDevice struct {
+	MAC          string `yaml:"mac"`
+	IP           string `yaml:"ip"`
+	User         string `yaml:"user"`
+	PasswordEnv  string `yaml:"password_env"`
+	Profile      string `yaml:"profile"`
+	Secure       bool   `yaml:"secure"`
+	Filename     string `yaml:"filename,omitempty"`
+	TemplateFile string `yaml:"template_file,omitempty"`
+}
+
+type SIPTrunkConfig struct {
+	HasPassword        bool              `yaml:"-" json:"-"`
+	Name               string            `yaml:"name,omitempty" json:"name,omitempty"`
+	Tenant             string            `yaml:"tenant" json:"tenant,omitempty"`
+	Peer               string            `yaml:"peer" json:"peer,omitempty"`
+	Domain             string            `yaml:"domain" json:"domain,omitempty"`
+	Advertise          string            `yaml:"advertise" json:"advertise,omitempty"`
+	MediaAdvertise     string            `yaml:"media_advertise" json:"media_advertise,omitempty"`
+	MediaPorts         [2]uint16         `yaml:"media_ports" json:"media_ports,omitempty"`
+	MediaNetworks      []string          `yaml:"media_networks" json:"media_networks,omitempty"`
+	Username           string            `yaml:"username" json:"username,omitempty"`
+	PasswordEnv        string            `yaml:"password_env" json:"password_env,omitempty"`
+	Register           bool              `yaml:"register" json:"register,omitempty"`
+	CallerID           string            `yaml:"caller_id" json:"caller_id,omitempty"`
+	Inbound            map[string]string `yaml:"inbound" json:"inbound,omitempty"`
+	OutboundPrefixes   []string          `yaml:"outbound_prefixes" json:"outbound_prefixes,omitempty"`
+	OutboundExtensions []string          `yaml:"outbound_extensions" json:"outbound_extensions,omitempty"`
+}
+
+type SIPDialRule struct {
+	Tenant     string   `yaml:"tenant" json:"tenant,omitempty"`
+	Trunk      string   `yaml:"trunk" json:"trunk,omitempty"`
+	Prefix     string   `yaml:"prefix" json:"prefix,omitempty"`
+	Strip      int      `yaml:"strip" json:"strip,omitempty"`
+	Prepend    string   `yaml:"prepend" json:"prepend,omitempty"`
+	Extensions []string `yaml:"extensions" json:"extensions,omitempty"`
+}
+
+type SIPWebRTCConfig struct {
+	Listen   string `yaml:"listen"`
+	PublicIP string `yaml:"public_ip"`
+}
+
+var (
+	sipNumber       = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
+	sipNumberPrefix = regexp.MustCompile(`^\+[1-9][0-9]{0,14}$`)
+	sipExtension    = regexp.MustCompile(`^[0-9]{2,8}$`)
+	sipTrunkDomain  = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$`)
+	sipTrunkUser    = regexp.MustCompile(`^[a-zA-Z0-9+_.-]{1,128}$`)
+	sipEnvName      = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	sipDialDigits   = regexp.MustCompile(`^\+?[0-9]{1,24}$`)
+)
+
+// IsSIPTrunkNumber validates the international number format used in the dial plan.
+func IsSIPTrunkNumber(number string) bool { return sipNumber.MatchString(number) }
+
+func (c SIPConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	addr, err := netip.ParseAddrPort(c.Listen)
+	if err != nil || !(addr.Addr().IsGlobalUnicast() || addr.Addr().IsLoopback()) || addr.Addr().Zone() != "" || addr.Port() == 0 {
+		return fmt.Errorf("sip.listen must be a unicast IP address and a UDP port (for example 192.168.10.5:5060)")
+	}
+	if (c.Trunk != nil || len(c.Trunks) > 0 || c.WebRTC != nil) && !addr.Addr().Is4() {
+		return fmt.Errorf("sip.listen must use IPv4 with SIP trunks or WebRTC")
+	}
+	if c.TLS != nil {
+		listener, err := netip.ParseAddrPort(c.TLS.Listen)
+		if err != nil || !sipUnicastIPv4(listener.Addr()) || !addr.Addr().Is4() || listener.Port() == 0 ||
+			!sipTrunkDomain.MatchString(c.TLS.Host) || (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
+			return fmt.Errorf("sip.tls requires an IPv4 listener and host, with both or neither PEM paths")
+		}
+	}
+	if c.Provisioning != nil {
+		listener, err := netip.ParseAddrPort(c.Provisioning.Listen)
+		if err != nil || !listener.Addr().Is4() || (!listener.Addr().IsPrivate() && !listener.Addr().IsLoopback()) || listener.Port() == 0 {
+			return fmt.Errorf("sip.provisioning.listen requires a private IPv4 address and UDP port")
+		}
+		if _, err := c.Provisioning.Networks(); err != nil {
+			return err
+		}
+	}
+	return c.validateRouting()
+}
+
+func (c SIPProvisioningConfig) Networks() ([]netip.Prefix, error) {
+	if len(c.AllowedNetworks) == 0 {
+		return nil, fmt.Errorf("sip.provisioning.allowed_networks requires at least one IPv4 CIDR")
+	}
+	networks := make([]netip.Prefix, 0, len(c.AllowedNetworks))
+	for _, value := range c.AllowedNetworks {
+		network, err := netip.ParsePrefix(strings.TrimSpace(value))
+		if err != nil || !network.Addr().Is4() || network.Bits() == 0 {
+			return nil, fmt.Errorf("invalid provisioning IPv4 CIDR %q", value)
+		}
+		networks = append(networks, network.Masked())
+	}
+	return networks, nil
+}
+
+func (c SIPConfig) TrunkList() []SIPTrunkConfig {
+	if c.Trunk == nil {
+		return c.Trunks
+	}
+	legacy := *c.Trunk
+	if legacy.Name == "" {
+		legacy.Name = "legacy"
+	}
+	return append([]SIPTrunkConfig{legacy}, c.Trunks...)
+}
+
+func (c SIPConfig) validateRouting() error {
+	type routeKey struct{ group, value string }
+	trunks := make(map[routeKey]SIPTrunkConfig)
+	inbound := make(map[routeKey]routeKey)
+	registrations := make(map[routeKey]bool)
+	registeredDIDs := make(map[routeKey]routeKey)
+	for _, t := range c.TrunkList() {
+		key := routeKey{t.Tenant, t.Name}
+		if !sipTrunkUser.MatchString(t.Name) || trunks[key].Name != "" {
+			return fmt.Errorf("each SIP trunk needs a unique name within its organization")
+		}
+		if err := t.validate(); err != nil {
+			return fmt.Errorf("SIP trunk %s/%s: %w", t.Tenant, t.Name, err)
+		}
+		trunks[key] = t
+		for did := range t.Inbound {
+			k := routeKey{t.Peer, did}
+			if _, found := inbound[k]; found {
+				return fmt.Errorf("ambiguous DID %s for SIP peer %s", did, t.Peer)
+			}
+			inbound[k] = key
+		}
+		if t.Register {
+			k := routeKey{t.Peer, t.Username}
+			if registrations[k] {
+				return fmt.Errorf("duplicate registration identity for SIP peer %s", t.Peer)
+			}
+			registrations[k] = true
+			if did := "+" + strings.TrimPrefix(t.Username, "+"); IsSIPTrunkNumber(did) {
+				k := routeKey{t.Peer, did}
+				if previous, found := registeredDIDs[k]; found && previous != key {
+					return fmt.Errorf("ambiguous numeric registration identity %s for SIP peer %s", did, t.Peer)
+				}
+				registeredDIDs[k] = key
+			}
+		}
+	}
+	for destination, owner := range registeredDIDs {
+		if mapped, found := inbound[destination]; found && mapped != owner {
+			return fmt.Errorf("SIP peer %s uses %s as the registration identity and a DID for different trunks", destination.group, destination.value)
+		}
+	}
+	for i, rule := range c.Dialplan {
+		t, found := trunks[routeKey{rule.Tenant, rule.Trunk}]
+		if !found || t.CallerID == "" || !sipDialDigits.MatchString(rule.Prefix) ||
+			rule.Strip < 0 || rule.Strip > len(rule.Prefix) || (rule.Prepend != "" && rule.Prepend != "+" && !sipDialDigits.MatchString(rule.Prepend)) || len(rule.Extensions) == 0 {
+			return fmt.Errorf("invalid sip.dialplan rule %d: specify an outgoing trunk, prefix, rewrite and extensions", i+1)
+		}
+		for _, ext := range rule.Extensions {
+			if !sipExtension.MatchString(ext) {
+				return fmt.Errorf("invalid extension in sip.dialplan rule %d", i+1)
+			}
+		}
+	}
+	if c.WebRTC != nil {
+		ice, err := netip.ParseAddrPort(c.WebRTC.Listen)
+		if err != nil || !sipUnicastIPv4(ice.Addr()) || ice.Port() == 0 || c.WebRTC.Listen == c.Listen {
+			return fmt.Errorf("sip.webrtc.listen requires a separate IPv4:UDP port")
+		}
+		if c.WebRTC.PublicIP != "" {
+			ip, err := netip.ParseAddr(c.WebRTC.PublicIP)
+			if err != nil || !sipUnicastIPv4(ip) {
+				return fmt.Errorf("sip.webrtc.public_ip must be a unicast IPv4 address")
+			}
+		}
+	}
+	return nil
+}
+
+func (r SIPDialRule) Destination(extension, dialed string) (string, bool) {
+	if !sipDialDigits.MatchString(dialed) || !strings.HasPrefix(dialed, r.Prefix) || r.Strip < 0 || r.Strip > len(dialed) {
+		return "", false
+	}
+	for _, allowed := range r.Extensions {
+		if allowed == extension {
+			return r.Prepend + dialed[r.Strip:], true
+		}
+	}
+	return "", false
+}
+
+func sipUnicastIPv4(ip netip.Addr) bool { return ip.Is4() && (ip.IsGlobalUnicast() || ip.IsLoopback()) }
+
+func (c SIPTrunkConfig) validate() error {
+	validAddrPort := func(value string) bool {
+		addr, err := netip.ParseAddrPort(value)
+		return err == nil && sipUnicastIPv4(addr.Addr()) && addr.Port() != 0
+	}
+	if c.Tenant == "" || !validAddrPort(c.Peer) || c.Domain != "" && !sipTrunkDomain.MatchString(c.Domain) {
+		return fmt.Errorf("sip.trunk requires tenant, a peer IPv4:port, and an optional SIP domain")
+	}
+	if c.Advertise != "" && !validAddrPort(c.Advertise) {
+		return fmt.Errorf("sip.trunk.advertise must be an IPv4:port")
+	}
+	if c.MediaAdvertise != "" {
+		addr, err := netip.ParseAddr(c.MediaAdvertise)
+		if err != nil || !sipUnicastIPv4(addr) {
+			return fmt.Errorf("sip.trunk.media_advertise must be an IPv4 address")
+		}
+	}
+	if lo, hi := int(c.MediaPorts[0]), int(c.MediaPorts[1]); lo < 1024 || lo%2 != 0 || hi%2 != 1 || hi-lo < 3 {
+		return fmt.Errorf("sip.trunk.media_ports must contain at least four UDP ports starting even and ending odd")
+	}
+	for _, value := range c.MediaNetworks {
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+			return fmt.Errorf("sip.trunk.media_networks must contain non-default IPv4 CIDRs")
+		}
+	}
+	if (c.Username != "" || c.PasswordEnv != "" || c.Register) && (!sipTrunkUser.MatchString(c.Username) || (!c.HasPassword && !sipEnvName.MatchString(c.PasswordEnv))) {
+		return fmt.Errorf("sip.trunk authentication requires a SIP username and password_env")
+	}
+	for number, extension := range c.Inbound {
+		if !IsSIPTrunkNumber(number) || !sipExtension.MatchString(extension) {
+			return fmt.Errorf("sip.trunk.inbound must map E.164 numbers to extensions")
+		}
+	}
+	if c.CallerID != "" && !IsSIPTrunkNumber(c.CallerID) || len(c.OutboundPrefixes) > 0 && (c.CallerID == "" || len(c.OutboundExtensions) == 0) {
+		return fmt.Errorf("sip.trunk outbound calls require a caller_id in E.164 and allowed outbound_extensions")
+	}
+	for _, prefix := range c.OutboundPrefixes {
+		if !sipNumberPrefix.MatchString(prefix) {
+			return fmt.Errorf("invalid sip.trunk.outbound_prefixes entry")
+		}
+	}
+	for _, extension := range c.OutboundExtensions {
+		if !sipExtension.MatchString(extension) {
+			return fmt.Errorf("invalid sip.trunk.outbound_extensions entry")
+		}
+	}
+	return nil
+}

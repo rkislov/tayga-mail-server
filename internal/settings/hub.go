@@ -136,12 +136,17 @@ func (h *Hub) ListAll() (map[string]any, error) {
 		return nil, err
 	}
 	sections["cluster"] = clusterBootstrap
+	sipBootstrap, err := toJSONMap(&cfg.SIP)
+	if err != nil {
+		return nil, err
+	}
+	sections["sip"] = sipBootstrap
 	return map[string]any{
 		"schema":           ConfigSchema(),
 		"sections":         EditableSections,
 		"settings":         sections,
 		"restart_required": h.RestartRequired(),
-		"locked":           []string{"storage", "cluster", "mailstore.root"},
+		"locked":           []string{"storage", "cluster", "sip", "mailstore.root"},
 	}, nil
 }
 

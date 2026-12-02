@@ -591,6 +591,9 @@ function clearSession() {
   stopChatLive();
   chatState.peer='';chatState.roster=[];chatState.messages=[];
   $('chat-messages')?.replaceChildren();
+  window.TaygaPhone?.disconnect();
+  $("sip-supervisor-open")?.classList.add("hidden");
+  $("sip-supervisor-dialog")?.close();
   state.tokens = null;
  monitorRequest++;
   state.challenge = "";
@@ -752,6 +755,8 @@ async function loadMe() {
   try {
     const me = await api("/api/v1/me");
     state.me = me;
+    $("sip-supervisor-open")?.classList.toggle("hidden", !me.can_view_sip_queues);
+    window.TaygaPhone?.check();
     refreshBranding();
     refreshMailImagePreferences();
     state.email = me.email || state.email;
@@ -1285,6 +1290,14 @@ async function refreshTenantDomains() {
   const list = $("admin-domain-list");
   const meta = $("tenant-meta");
   if (meta) meta.textContent = tenantNav.tenantName;
+  const tenant = {id:tenantNav.tenantID, name:tenantNav.tenantName};
+  const showSIP = state.me?.is_global_admin || state.me?.admin_scope === "tenant";
+  for (const [id, open] of [["tenant-sip-button", openAdminSIP], ["tenant-sip-diagnostics", openSIPDiagnostics]]) {
+    const button = $(id);
+    if (!button) continue;
+    button.classList.toggle("hidden", !showSIP);
+    button.onclick = () => open(tenant);
+  }
   try {
     const data = await api("/api/v1/admin/domains?tenant_id=" + encodeURIComponent(tenantNav.tenantID));
     const items = data.domains || [];
@@ -1474,7 +1487,7 @@ async function refreshAdminUsers() {
             </select>
           </label>
 </td><td><div class="user-action-icons">
- ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
+ ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','chat',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
  </div></td></tr>`).join("");
     list.insertAdjacentHTML("beforeend",resources.map(resource=>`
       <tr data-account-id="resource-${escapeHtml(resource.id)}">
@@ -1499,6 +1512,9 @@ async function refreshAdminUsers() {
     list.querySelectorAll('[data-mailbox-aliases]').forEach(button=>button.onclick=()=>openAdminAliases('mailbox',users.find(u=>u.id===button.dataset.mailboxAliases)));
     list.querySelectorAll('[data-delete-user]').forEach(button=>button.onclick=async()=>{const user=users.find(u=>u.id===button.dataset.deleteUser);if(!await askConfirm(mailImageText('Удалить пользователя и его данные: ','Delete user and their data: ')+user.email+'?',{danger:true}))return;button.disabled=true;try{await api('/api/v1/admin/users/'+encodeURIComponent(user.id),{method:'DELETE'});await refreshAdminUsers()}catch(err){setMsg($('admin-msg'),err.message,'err');button.disabled=false}});
     list.querySelectorAll("[data-mail-access]").forEach(button=>button.onclick=()=>openMailboxAccess(button.dataset.mailAccess));list.querySelectorAll("[data-user-role]").forEach(button=>button.onclick=()=>openUserRole(users.find(u=>u.id===button.dataset.userRole)));
+    list.querySelectorAll("[data-user-sip]").forEach(button => {
+      button.onclick = () => openSIPExtension(users.find(user => user.id === button.dataset.userSip));
+    });
     list.querySelectorAll("[data-user-mig]").forEach((sel) => {
       sel.addEventListener("change", async () => {
         try {
@@ -1666,6 +1682,11 @@ async function refreshTLS() {
     const data = await api("/api/v1/admin/certs");
     renderTLSStatus(data.active);
     renderCertList(data.certificates || []);
+    $("ca-sip-host").textContent = data.sip?.host || t("ca_sip_unconfigured");
+    $("btn-ca-sip").disabled = !data.sip?.host;
+    const sip = data.sip?.certificate;
+    $("ca-sip-current").classList.toggle("hidden", !sip);
+    $("ca-sip-status").textContent = sip ? ["SIP", data.sip.host, formatCertificateDate(sip.not_after)].join(" · ") : "";
     const hosts = [].concat((data.active && data.active.dns_names) || []);
     if ($("ca-ss-hosts") && !$("ca-ss-hosts").value && hosts.length) {
       $("ca-ss-hosts").value = hosts.join(", ");
@@ -2095,6 +2116,8 @@ const DEFAULT_COS_CONFIG = {
     shares: true,
     delegates: true,
     migration: true,
+    sip: true,
+    mattermost: true,
   },
 };
 
@@ -2106,6 +2129,8 @@ const COS_FEATURES = [
   ["shares", "cos_feat_shares", "cos_feat_shares_hint"],
   ["delegates", "cos_feat_delegates", "cos_feat_delegates_hint"],
   ["migration", "cos_feat_migration", "cos_feat_migration_hint"],
+  ["sip", "cos_feat_sip", "cos_feat_sip_hint"],
+  ["mattermost", "cos_feat_mattermost", "cos_feat_mattermost_hint"],
 ];
 
 const editorSheet = {
@@ -2477,6 +2502,7 @@ function enterAccount(tokens, email) {
   showApp(/Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
   applyLang(lang);
   startNotifyLive();
+  window.TaygaPhone?.check();
 }
 
 const notifyState = { es: null, seen: new Set(), cursor: null };
@@ -5944,3 +5970,33 @@ function addChatInlinePreview(container,attachment,button) {
  }catch{preview.remove()}};
  const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();load()}},{rootMargin:'100px'});observer.observe(preview);
 }
+
+$("ca-sip-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = $("btn-ca-sip");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api("/api/v1/admin/certs/sip", {method:"POST", body:JSON.stringify({days:$("ca-sip-days").valueAsNumber})});
+    $("ca-dialog-sip").close();
+    setMsg($("tls-msg"), t("ca_sip_done"), "ok");
+    await refreshTLS();
+  } catch (error) {
+    setMsg($("ca-msg-sip"), error.message, "err");
+  } finally { button.disabled = false; }
+});
+$("ca-sip-download")?.addEventListener("click", async () => {
+  const button = $("ca-sip-download");
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/v1/admin/certs/sip", {headers:{Authorization:"Bearer " + state.tokens.access_token}});
+    if (!response.ok) throw new Error(t("sip_error"));
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "tayga-sip.pem";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { setMsg($("tls-msg"), error.message, "err"); }
+  finally { button.disabled = false; }
+});

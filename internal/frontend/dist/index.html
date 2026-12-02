@@ -169,7 +169,35 @@
             <option value="en">English</option>
           </select></div></details>
       <button type="button" class="btn-secondary btn-sm btn-ico topbar-notify" id="btn-notify-perm" data-i18n-title="notify_enable" title="Уведомления" aria-label="Уведомления"><span class="ico" data-ico="chat" aria-hidden="true"></span></button>
+      <button type="button" class="btn-secondary btn-sm hidden" id="sip-phone-open" data-i18n="sip_phone">Телефон</button>
+      <button type="button" class="btn-secondary btn-sm hidden" id="sip-supervisor-open" data-i18n="sip_supervisor">Панель супервизора</button>
     </header>
+
+    <dialog class="migration-dialog" id="sip-phone-dialog" aria-labelledby="sip-phone-title">
+      <div class="pane-head">
+        <h3 class="heading" id="sip-phone-title" data-i18n="sip_phone">Телефон</h3>
+        <button type="button" class="btn-secondary" id="sip-phone-close" data-i18n="close">Закрыть</button>
+      </div>
+      <p class="meta" id="sip-phone-extension"></p>
+      <p class="msg" id="sip-phone-status" role="status" aria-live="polite"></p>
+      <button type="button" class="btn-primary" id="sip-phone-enable" data-i18n="sip_enable">Включить телефон</button>
+      <form class="migration-form hidden" id="sip-phone-dial">
+        <label class="field-label" for="sip-phone-number" data-i18n="sip_number">Добавочный или городской номер</label>
+        <input class="field-input" type="tel" id="sip-phone-number" maxlength="25" autocomplete="off" required />
+        <button type="submit" class="btn-primary" data-i18n="sip_dial">Позвонить</button>
+      </form>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn-primary hidden" id="sip-phone-answer" data-i18n="sip_answer">Ответить</button>
+        <button type="button" class="btn-secondary hidden" id="sip-phone-hangup" data-i18n="sip_hangup">Завершить</button>
+        <button type="button" class="btn-secondary hidden" id="sip-phone-disable" data-i18n="sip_disable">Выключить телефон</button>
+      </div>
+      <audio id="sip-phone-audio" class="hidden" autoplay controls></audio>
+      <label id="sip-phone-dtmf-wrap" class="field hidden"><span data-i18n="sip_dtmf">Клавиша меню</span><select id="sip-phone-dtmf" class="field-input"><option value="">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>0</option><option>*</option><option>#</option></select></label>
+      <details class="admin-create" id="sip-phone-directory"><summary data-i18n="sip_directory">Телефонный справочник</summary><input class="field-input" id="sip-phone-search" type="search" data-i18n-placeholder="sip_directory_search" aria-label="Поиск"/><div id="sip-phone-directory-list"></div><button type="button" class="btn-secondary" id="sip-phone-download-book" data-i18n="sip_book_download">Скачать справочник</button></details>
+      <details class="admin-create" id="sip-phone-voicemail"><summary data-i18n="sip_voicemail">Голосовая почта</summary><div id="sip-phone-voicemail-list"></div></details>
+      <details class="admin-create hidden" id="sip-phone-queues"><summary data-i18n="sip_queues">Мои очереди</summary><div id="sip-phone-queues-list"></div><p id="sip-phone-queues-status" class="meta" role="status"></p></details>
+      <details class="admin-create hidden" id="sip-phone-wrapups"><summary data-i18n="sip_wrap_title">Постобработка</summary><div id="sip-phone-wrapups-form"></div><p class="meta" role="status" id="sip-phone-wrapups-status"></p></details>
+    </dialog>
 
     <div class="nav-backdrop" id="nav-backdrop" hidden></div>
     <aside class="app-nav" id="app-nav" aria-hidden="true">
@@ -959,6 +987,8 @@ keep;</textarea>
         <div class="card" id="card-admin">
           <div class="admin-directory-nav" role="navigation"><button type="button" data-directory="tenants" data-i18n="tenants_title"></button><button type="button" data-directory="domains" data-i18n="domains_title"></button><button type="button" data-directory="users" data-i18n="users_title"></button><button type="button" data-directory="cos" data-i18n="nav_cos"></button></div><nav class="tenant-crumb" id="tenant-crumb" aria-label="Breadcrumb"></nav>
           <h3 class="heading" id="tenant-heading" data-i18n="tenants_title">Тенанты</h3>
+ <button type="button" class="btn-secondary hidden" id="tenant-sip-button" data-i18n="sip_routing_admin">Транки и диалплан</button>
+ <button type="button" class="btn-secondary hidden" id="tenant-sip-diagnostics" data-i18n="sip_diagnostics">Диагностика телефонии</button>
           <p class="meta" id="tenant-meta"></p>
 
           <div id="tenant-level-tenants">
@@ -1035,9 +1065,23 @@ keep;</textarea>
           <p id="tls-msg" class="msg"></p>
 
           <h4 class="heading" style="font-size:1rem;margin-top:1rem" data-i18n="ca_list">Сертификаты</h4>
+          <div class="actions hidden" id="ca-sip-current">
+            <span class="meta" id="ca-sip-status"></span>
+            <button type="button" class="btn-secondary btn-sm" id="ca-sip-download" data-i18n="ca_sip_download">Скачать SIP-сертификат</button>
+          </div>
           <ul class="creds" id="ca-cert-list"></ul>
 
-<div class="migration-options"><button type="button" class="migration-option" data-ca-open="ss"><strong data-i18n="ca_self_signed"></strong><span class="field-hint" data-i18n="ca_self_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="upload"><strong data-i18n="ca_upload"></strong><span class="field-hint" data-i18n="ca_pem_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="acme"><strong data-i18n="ca_acme"></strong><span class="field-hint" data-i18n="ca_acme_hint"></span><span data-i18n="ca_configure"></span></button></div><dialog class="migration-dialog ca-dialog" id="ca-dialog-ss" aria-labelledby="ca-title-ss"><div class="pane-head"><h3 class="heading" id="ca-title-ss" data-i18n="ca_self_signed"></h3><button type="button" class="btn-secondary" data-ca-close data-i18n-title="close">×</button></div><p class="field-hint" data-i18n="ca_self_hint"></p>
+<div class="migration-options"><button type="button" class="migration-option" data-ca-open="ss"><strong data-i18n="ca_self_signed"></strong><span class="field-hint" data-i18n="ca_self_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="upload"><strong data-i18n="ca_upload"></strong><span class="field-hint" data-i18n="ca_pem_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="acme"><strong data-i18n="ca_acme"></strong><span class="field-hint" data-i18n="ca_acme_hint"></span><span data-i18n="ca_configure"></span></button></div><button type="button" class="migration-option" data-ca-open="sip"><strong data-i18n="ca_sip_issue">Выпустить сертификат SIP</strong></button><dialog class="migration-dialog ca-dialog" id="ca-dialog-sip" aria-labelledby="ca-title-sip">
+  <div class="pane-head"><h3 class="heading" id="ca-title-sip" data-i18n="ca_sip_issue">Выпустить сертификат SIP</h3><button type="button" class="btn-secondary" data-ca-close data-i18n-title="close">×</button></div>
+  <p class="meta" id="ca-sip-host"></p>
+  <p class="field-hint" data-i18n="ca_sip_hint"></p>
+  <form id="ca-sip-form" class="migration-form">
+    <label class="field-label" for="ca-sip-days" data-i18n="ca_days">Срок (дней)</label>
+    <input class="field-input" id="ca-sip-days" type="number" value="365" min="1" max="3650" required />
+    <div class="actions"><button type="button" class="btn-secondary" data-ca-close data-i18n="cancel"></button><button type="submit" class="btn-spray" id="btn-ca-sip" data-i18n="ca_issue" disabled>Выпустить</button></div>
+  </form>
+  <p class="msg" id="ca-msg-sip" role="status"></p>
+</dialog><dialog class="migration-dialog ca-dialog" id="ca-dialog-ss" aria-labelledby="ca-title-ss"><div class="pane-head"><h3 class="heading" id="ca-title-ss" data-i18n="ca_self_signed"></h3><button type="button" class="btn-secondary" data-ca-close data-i18n-title="close">×</button></div><p class="field-hint" data-i18n="ca_self_hint"></p>
 
               <label class="field-label" for="ca-ss-name" data-i18n="ca_name">Имя</label>
               <input class="field-input" id="ca-ss-name" type="text" />
@@ -1261,6 +1305,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.12-sfu.1"></script>
+  <script src="/assets/app.js?v=1.3.12-sfu-sip.1"></script>
 </body>
 </html>

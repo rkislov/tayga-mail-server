@@ -34,6 +34,7 @@ type API struct {
 	agentsRequests      chan struct{}
 	federation          *mmfederation.Service
 	botMu               sync.Mutex
+	sipAvailable        func() bool
 	startChannelCall    ChannelCallStarter
 	canStartChannelCall func(context.Context, *storage.User) (bool, error)
 	fileRequests        chan struct{}
@@ -250,7 +251,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.failure(w, e)
 		return
 	}
-	if !resolved.Enabled {
+	if !resolved.Enabled || !storage.ServiceAllowed(r.Context(), s.store, u, "mattermost") {
 		fail(w, 403, "tms.mattermost.scope_disabled", "Mattermost is disabled for this tenant or domain")
 		return
 	}
@@ -402,7 +403,7 @@ func (s *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolved, e := s.policy.Resolve(r.Context(), userScope(u))
-	if e != nil || !resolved.Enabled {
+	if e != nil || !resolved.Enabled || !storage.ServiceAllowed(r.Context(), s.store, u, "mattermost") {
 		_ = s.auth.Tokens.RevokeAccess(r.Context(), pair.AccessToken)
 		if e != nil {
 			s.failure(w, e)

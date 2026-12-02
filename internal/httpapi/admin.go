@@ -40,6 +40,10 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/admin/users")
 	path = strings.Trim(path, "/")
+	if id, suffix, found := strings.Cut(path, "/"); found && id != "" && suffix == "sip" {
+		s.handleAdminSIPExtension(w, r, admin, id)
+		return
+	}
 
 	parts := strings.Split(path, "/")
 	if len(parts) >= 2 && parts[1] == "aliases" {
@@ -245,7 +249,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Roles != nil {
 			for _, role := range storage.ParseRoles(storage.JoinRoles(req.Roles)) {
-				if role != storage.RoleUser && role != storage.RoleDomainAdmin && role != storage.RoleTenantAdmin && role != storage.RoleGlobalAdmin {
+				if role != storage.RoleUser && role != storage.RoleDomainAdmin && role != storage.RoleTenantAdmin && role != storage.RoleGlobalAdmin && role != storage.RoleSIPSupervisor {
 					writeJSON(w, 400, map[string]string{"error": "unsupported role"})
 					return
 				}

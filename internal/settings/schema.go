@@ -50,7 +50,7 @@ func ConfigSchema() map[string]FieldSchema {
 	v := reflect.ValueOf(config.Default()).Elem()
 	for i := 0; i < v.NumField(); i++ {
 		key := v.Type().Field(i).Tag.Get("yaml")
-		out[key] = schemaField(key, key, v.Field(i), key == "storage" || key == "cluster")
+		out[key] = schemaField(key, key, v.Field(i), key == "storage" || key == "cluster" || key == "sip")
 	}
 	return out
 }

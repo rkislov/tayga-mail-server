@@ -4,11 +4,12 @@ import "strings"
 
 // Legacy and current admin role names.
 const (
-	RoleAdmin       = "admin" // legacy; treated as global_admin
-	RoleGlobalAdmin = "global_admin"
-	RoleDomainAdmin = "domain_admin"
-	RoleTenantAdmin = "tenant_admin"
-	RoleUser        = "user"
+	RoleAdmin         = "admin" // legacy; treated as global_admin
+	RoleGlobalAdmin   = "global_admin"
+	RoleDomainAdmin   = "domain_admin"
+	RoleTenantAdmin   = "tenant_admin"
+	RoleSIPSupervisor = "sip_supervisor"
+	RoleUser          = "user"
 )
 
 // ParseRoles splits a stored roles string into normalized unique role names.

@@ -213,6 +213,16 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"100_calendar_ping.sqlite.sql",
 			"101_sync_state_version.sqlite.sql",
 			"102_chat_reply_count.sqlite.sql",
+			"103_sip.sqlite.sql",
+			"104_sip_trunk.sqlite.sql",
+			"105_sip_named_trunk.sqlite.sql",
+			"106_sip_routing.sqlite.sql",
+			"107_sip_media.sqlite.sql",
+			"108_sip_queue_agents.sqlite.sql",
+			"109_sip_queue_pause.sqlite.sql",
+			"110_sip_queue_stats.sqlite.sql",
+			"111_sip_queue_wrapups.sqlite.sql",
+			"112_sip_queue_callbacks.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -318,6 +328,16 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"100_calendar_ping.postgres.sql",
 			"101_sync_state_version.postgres.sql",
 			"102_chat_reply_count.postgres.sql",
+			"103_sip.postgres.sql",
+			"104_sip_trunk.postgres.sql",
+			"105_sip_named_trunk.postgres.sql",
+			"106_sip_routing.postgres.sql",
+			"107_sip_media.postgres.sql",
+			"108_sip_queue_agents.postgres.sql",
+			"109_sip_queue_pause.postgres.sql",
+			"110_sip_queue_stats.postgres.sql",
+			"111_sip_queue_wrapups.postgres.sql",
+			"112_sip_queue_callbacks.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

@@ -30,6 +30,7 @@ import (
 	"github.com/tayga/tms/internal/seed"
 	"github.com/tayga/tms/internal/settings"
 	"github.com/tayga/tms/internal/sieve"
+	"github.com/tayga/tms/internal/sipserver"
 	"github.com/tayga/tms/internal/smtp"
 	"github.com/tayga/tms/internal/spam"
 	"github.com/tayga/tms/internal/storage"
@@ -629,6 +630,18 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 			collector.Start(ctx)
 		}
 	}
+	var sipSrv *sipserver.Server
+	if cfg.SIP.Enabled {
+		sipKey, keyErr := migrate.ResolveKey(cfg.Server.SecretsKey, filepath.Dir(cfg.Mailstore.Root))
+		if keyErr != nil {
+			return fmt.Errorf("sip secrets: %w", keyErr)
+		}
+		sipSrv, err = sipserver.StartWithCertificates(ctx, cfg.SIP, cfg.Server.Hostname, store, log, tlsMgr, sipKey)
+		if err != nil {
+			return fmt.Errorf("sip: %w", err)
+		}
+		defer sipSrv.Close()
+	}
 	httpSrv := httpapi.New(cfg, log, store, authn, ms, tlsMgr, hub)
 	if len(cfg.Meetings.Nodes) > 0 {
 		service, err := meetings.Start(ctx, cfg.Meetings)
@@ -638,6 +651,7 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 		defer service.Close()
 		httpSrv.SetMeetings(service)
 	}
+	httpSrv.SetSIP(sipSrv)
 	httpSrv.SetDeploymentProvider(deployment)
 	httpSrv.SetMailCollector(collector)
 	httpSrv.SetFlowSyncSubmit(smtpSrv.SubmitAuthenticated)
