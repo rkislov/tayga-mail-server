@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 	_ "time/tzdata"
@@ -128,51 +127,6 @@ func loadClockClips() (map[string]clockClips, error) {
 }
 
 var clockPacks = sync.OnceValues(loadClockClips)
-
-func clockNumber(words []string, number int, feminine bool) []string {
-	if number > 20 {
-		words = append(words, strconv.Itoa(number/10*10))
-		number %= 10
-		if number == 0 {
-			return words
-		}
-	}
-	switch {
-	case feminine && number == 1:
-		return append(words, "one_f")
-	case feminine && number == 2:
-		return append(words, "two_f")
-	default:
-		return append(words, strconv.Itoa(number))
-	}
-}
-
-func clockUnit(unit string, number int, russian bool) string {
-	switch {
-	case !russian && number == 1:
-		return unit + "_one"
-	case russian && (number < 11 || number > 14):
-		switch number % 10 {
-		case 1:
-			return unit + "_one"
-		case 2, 3, 4:
-			return unit + "_few"
-		}
-	}
-	return unit + "_many"
-}
-
-func clockWords(language string, now time.Time) []string {
-	hour, minute := now.Hour(), now.Minute()
-	russian := language == "ru"
-	words := clockNumber([]string{"intro"}, hour, false)
-	words = append(words, clockUnit("hour", hour, russian))
-	if !russian {
-		words = append(words, "and")
-	}
-	words = clockNumber(words, minute, russian)
-	return append(words, clockUnit("minute", minute, russian))
-}
 
 func clockAnnouncement(language, voice string, now time.Time) ([]byte, error) {
 	packs, err := clockPacks()

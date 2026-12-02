@@ -1080,7 +1080,7 @@ async function openSIPServiceCodes(tenant) {
     const enabled = document.createElement('input');
     enabled.type = 'checkbox';
     const activation = document.createElement('label');
-    activation.append(enabled, ' ' + mailImageText('Объявлять время по телефону', 'Announce the time by phone'));
+    activation.append(enabled, ' ' + mailImageText('Озвучивать дату, день недели и время с секундами', 'Announce the date, weekday and time with seconds'));
     const number = document.createElement('input');
     number.type = 'tel';
     number.maxLength = 9;
