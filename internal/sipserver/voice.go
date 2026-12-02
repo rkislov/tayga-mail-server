@@ -35,6 +35,7 @@ type voiceSession struct {
 	seq        uint16
 	timestamp  uint32
 	dtmf       receivedDigit
+	language   string
 	callbackID string
 }
 
@@ -260,7 +261,11 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 	if provider != nil {
 		record.Direction, record.Trunk, record.DID = "inbound", provider.name, did
 	}
+	v.language = voice.defaultLanguage
 	if found {
+		if provider != nil && (menu.LanguageSelection == nil || *menu.LanguageSelection) {
+			v.chooseLanguage(voice.languageMenu)
+		}
 		target := v.choose(menu)
 		if target == "" {
 			return true
@@ -280,7 +285,7 @@ func (v *voiceSession) listenForRTPDigits() func() {
 	stream := &v.relay.ends[0].streams[0]
 	stream.tap.Store(&rtpObserver{receive: func(data []byte) {
 		var pkt rtp.Packet
-		if pkt.Unmarshal(data) != nil || int(pkt.PayloadType) != v.event || len(pkt.Payload) < 4 || pkt.Payload[1]&0x80 == 0 || pkt.Payload[0] >= 12 {
+		if pkt.Unmarshal(data) != nil || int(pkt.PayloadType) != v.event || len(pkt.Payload) < 4 || pkt.Payload[1]&0x80 == 0 || int(pkt.Payload[0]) >= len(telephoneDigits) {
 			return
 		}
 		event := receivedDigit{pkt.SSRC, pkt.Timestamp, pkt.Payload[0], true}
@@ -289,30 +294,53 @@ func (v *voiceSession) listenForRTPDigits() func() {
 		}
 		v.dtmf = event
 		select {
-		case v.digits <- "0123456789*#"[pkt.Payload[0]]:
+		case v.digits <- telephoneDigits[pkt.Payload[0]]:
 		default:
 		}
 	}})
 	return func() { stream.tap.Store(nil) }
 }
 
+func (v *voiceSession) chooseLanguage(prompt []byte) {
+	switch v.selectDigit(prompt, func(digit byte) bool { return digit == '1' || digit == '2' }) {
+	case '1':
+		v.language = "ru"
+	case '2':
+		v.language = "en"
+	}
+}
+
 func (v *voiceSession) choose(menu voiceMenu) string {
+	digit := v.selectDigit(menu.pcm[v.language], func(digit byte) bool { return menu.Options[string(digit)] != "" })
+	if v.ctx.Err() != nil {
+		return ""
+	}
+	if digit == 0 {
+		return menu.TimeoutTo
+	}
+	return menu.Options[string(digit)]
+}
+
+func (v *voiceSession) selectDigit(prompt []byte, accepts func(byte) bool) byte {
+	if v.ctx.Err() != nil {
+		return 0
+	}
 	defer v.listenForRTPDigits()()
 	ctx, cancel := context.WithCancel(v.ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); v.play(ctx, menu.pcm) }()
+	go func() { defer close(done); v.play(ctx, prompt) }()
 	defer func() { cancel(); <-done }()
-	timer := time.NewTimer(time.Duration(len(menu.pcm))*time.Second/16000 + 8*time.Second)
+	timer := time.NewTimer(time.Duration(len(prompt))*time.Second/16000 + 8*time.Second)
 	defer timer.Stop()
 	for {
 		select {
 		case <-v.ctx.Done():
-			return ""
+			return 0
 		case <-timer.C:
-			return menu.TimeoutTo
+			return 0
 		case digit := <-v.digits:
-			if target := menu.Options[string(digit)]; target != "" {
-				return target
+			if accepts(digit) {
+				return digit
 			}
 		}
 	}
@@ -334,7 +362,7 @@ func (v *voiceSession) enterQueue(record *storage.SIPCall, voice *tenantVoice, q
 		v.s.saveQueueVisit(visit)
 	}
 	if !answered && v.ctx.Err() == nil {
-		v.play(v.ctx, voice.prompts[promptQueueTimeout])
+		v.play(v.ctx, voice.announcement(v.language, promptQueueTimeout))
 		if queue.TimeoutTo != "" && v.ctx.Err() == nil {
 			v.routeVoiceTarget(record, voice, queue.TimeoutTo)
 		}
@@ -376,9 +404,9 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 	for ctx.Err() == nil {
 		offerCtx, cancel := context.WithCancelCause(ctx)
 		watcher := make(chan struct{})
-		prompt := voice.prompts[promptQueueWait]
+		prompt := voice.announcement(v.language, promptQueueWait)
 		if choice != nil {
-			prompt = queue.callbackPCM
+			prompt = queue.callbackPCM[v.language]
 			go func(options *callbackChoice) {
 				defer close(watcher)
 				options.watchDigit(offerCtx, queue.Callback.Digit[0], v.digits, cancel)
@@ -405,12 +433,12 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 		}
 		if err := v.s.enqueueCallback(record, visit); err == nil {
 			v.callbackID = record.ID
-			v.play(v.ctx, voice.prompts[promptCallbackSuccess])
+			v.play(v.ctx, voice.announcement(v.language, promptCallbackSuccess))
 			return false, true
 		}
 		// Keep the original place and remaining wait if the request could not be saved.
 		choice = nil
-		v.play(ctx, voice.prompts[promptCallbackFailure])
+		v.play(ctx, voice.announcement(v.language, promptCallbackFailure))
 	}
 	return false, false
 }
@@ -631,7 +659,7 @@ func (s *Server) saveVoiceCall(record *storage.SIPCall) {
 
 func (v *voiceSession) captureVoicemail(record *storage.SIPCall, voice *tenantVoice) {
 	if voice != nil {
-		v.play(v.ctx, voice.prompts[promptVoicemail])
+		v.play(v.ctx, voice.announcement(v.language, promptVoicemail))
 	}
 	v.play(v.ctx, tone(950, 300))
 	capture := &audioCapture{limit: voicemailSeconds * 16000}

@@ -17,10 +17,16 @@ const (
 	promptCallbackSuccess = "callback_success"
 	promptCallbackFailure = "callback_failure"
 	promptIVR             = "ivr_welcome"
+	promptLanguageMenu    = "language_menu"
+	promptCallbackOffer   = "callback_offer"
+	promptCallbackKeys    = "callback_keys"
+	telephoneDigits       = "0123456789*#"
+	callbackKeyBytes      = 22400
 	MaxVoicePromptBytes   = 500000
 )
 
-var promptKinds = []string{promptVoicemail, promptQueueWait, promptQueueTimeout, promptCallbackSuccess, promptCallbackFailure, promptIVR}
+var promptKinds = []string{promptVoicemail, promptQueueWait, promptQueueTimeout, promptCallbackSuccess, promptCallbackFailure, promptIVR, promptLanguageMenu}
+var notificationLanguages = []string{"ru", "en"}
 
 type voiceNotifications struct {
 	Language string                       `json:"language"`
@@ -45,9 +51,10 @@ var stockVoicePrompts = sync.OnceValues(loadStockVoicePrompts)
 
 func loadStockVoicePrompts() (map[string]stockPrompt, error) {
 	out := make(map[string]stockPrompt)
-	for _, language := range []string{"ru", "en"} {
+	kinds := append(slices.Clone(promptKinds), promptCallbackOffer, promptCallbackKeys)
+	for _, language := range notificationLanguages {
 		for _, voice := range []string{"female", "male"} {
-			for _, kind := range promptKinds {
+			for _, kind := range kinds {
 				key := language + "/" + voice + "/" + kind
 				wav, err := stockVoiceFS.ReadFile("voice_prompts/" + key + ".wav")
 				if err != nil {
@@ -56,6 +63,9 @@ func loadStockVoicePrompts() (map[string]stockPrompt, error) {
 				pcm, err := promptPCM(wav)
 				if err != nil {
 					return nil, fmt.Errorf("stock voice prompt %s: %w", key, err)
+				}
+				if kind == promptCallbackKeys && len(pcm) != len(telephoneDigits)*callbackKeyBytes {
+					return nil, fmt.Errorf("invalid callback digit recording %s", key)
 				}
 				out[key] = stockPrompt{wav: wav, pcm: pcm}
 			}
@@ -89,8 +99,7 @@ func (cfg *voiceNotifications) effective() voiceNotifications {
 func notificationLanguageValid(language string) bool { return language == "ru" || language == "en" }
 func notificationVoiceValid(voice string) bool       { return voice == "female" || voice == "male" }
 
-func compileNotifications(cfg voiceNotifications) (map[string][]byte, error) {
-	selected := make(map[string][]byte, len(promptKinds))
+func compileNotifications(cfg voiceNotifications) (map[string]map[string][]byte, error) {
 	if !notificationLanguageValid(cfg.Language) || !notificationVoiceValid(cfg.Voice) {
 		return nil, fmt.Errorf("invalid language or voice")
 	}
@@ -104,22 +113,39 @@ func compileNotifications(cfg voiceNotifications) (map[string][]byte, error) {
 			}
 		}
 	}
-	for _, kind := range promptKinds {
-		if wav := cfg.Custom[cfg.Language][kind]; wav != nil {
-			pcm, err := promptPCM(wav)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", kind, err)
+	selected := make(map[string]map[string][]byte, len(notificationLanguages))
+	for _, language := range notificationLanguages {
+		selected[language] = make(map[string][]byte, len(promptKinds))
+		for _, kind := range promptKinds {
+			if wav := cfg.Custom[language][kind]; wav != nil {
+				pcm, err := promptPCM(wav)
+				if err != nil {
+					return nil, fmt.Errorf("%s %s: %w", language, kind, err)
+				}
+				selected[language][kind] = pcm
+			} else {
+				stock, err := stockVoicePrompt(language, cfg.Voice, kind)
+				if err != nil {
+					return nil, err
+				}
+				selected[language][kind] = stock.pcm
 			}
-			selected[kind] = pcm
-		} else {
-			stock, err := stockVoicePrompt(cfg.Language, cfg.Voice, kind)
-			if err != nil {
-				return nil, err
-			}
-			selected[kind] = stock.pcm
 		}
 	}
 	return selected, nil
+}
+
+func builtinCallbackPrompt(language, voice string, index int) ([]byte, error) {
+	offer, err := stockVoicePrompt(language, voice, promptCallbackOffer)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := stockVoicePrompt(language, voice, promptCallbackKeys)
+	if err != nil {
+		return nil, err
+	}
+	offset := index * callbackKeyBytes
+	return slices.Concat(offer.pcm, keys.pcm[offset:offset+callbackKeyBytes]), nil
 }
 
 func notificationView(revision int64, cfg voiceNotifications) VoiceNotificationView {
@@ -161,7 +187,21 @@ func (s *Server) changeVoiceNotifications(ctx context.Context, tenantID string, 
 			return doc, err
 		}
 		settings := doc.Notifications.effective()
+		previousLanguage := settings.Language
 		mutate(&settings)
+		if previousLanguage != settings.Language {
+			for i := range doc.Voice.Menus {
+				menu := &doc.Voice.Menus[i]
+				if len(menu.Prompt) != 0 && menu.PromptLanguage == "" {
+					menu.PromptLanguage = previousLanguage
+				}
+			}
+			for i := range doc.Voice.Queues {
+				if cb := doc.Voice.Queues[i].Callback; cb != nil && len(cb.Prompt) != 0 && cb.PromptLanguage == "" {
+					cb.PromptLanguage = previousLanguage
+				}
+			}
+		}
 		doc.Notifications = &settings
 		return doc, nil
 	})

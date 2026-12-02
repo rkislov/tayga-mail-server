@@ -95,6 +95,7 @@ function openSIPVoiceNotifications(tenant) {
     callback_success: label('Обратный звонок принят','Callback confirmed'),
     callback_failure: label('Ошибка обратного звонка','Callback request failed'),
     ivr_welcome: label('Стандартное приветствие IVR','Default IVR greeting'),
+    language_menu: label('Выбор языка во входящем IVR','Inbound IVR language selection'),
   };
 
   function guard() {

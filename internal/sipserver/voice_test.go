@@ -189,7 +189,7 @@ func testSIPVoiceServices(t *testing.T, st storage.Driver) {
 
 	waitSIPIdle(t, s, callerUser.ID)
 	msg, mailRes := dial("103")
-	greeting := s.routing.active.Load().voice[tenant.ID].prompts[promptVoicemail]
+	greeting := s.routing.active.Load().voice[tenant.ID].announcement("", promptVoicemail)
 	time.Sleep(time.Duration(len(greeting))*time.Second/16000 + 420*time.Millisecond)
 	sendVoiceRTP(t, caller.rtp, advertisedAudio(t, mailRes.Body()))
 	time.Sleep(40 * time.Millisecond)

@@ -9657,7 +9657,11 @@ async function openAdminSIP(tenant, domain) {
       const box = group(menu.extension || label('Новое меню','New menu'));
       box.append(input(label('Добавочный меню','Menu extension'),menu.extension,value=>{menu.extension=value.trim();},{required:true}),
         input(label('Добавочный при таймауте','Timeout extension'),menu.timeout_to,value=>{menu.timeout_to=value.trim();}));
-      box.append(promptInput(menu, label('Своё приветствие WAV (необязательно)','Custom WAV greeting (optional)')));
+      box.append(
+        input(label('Предлагать выбор языка при входящем звонке','Offer a language choice on inbound calls'),
+          menu.language_selection !== false, value=>{ menu.language_selection = value; }, {type:'checkbox'}),
+        localizedPromptFields(menu, label('Приветствие IVR','IVR greeting')),
+      );
       for (const [key,option] of menu.optionRows.entries()) {
         const row = document.createElement('div'); row.className='config-field-grid';
         row.append(input(label('Клавиша','Digit'),option.digit,value=>{option.digit=value.trim();},{required:true}),
@@ -9706,35 +9710,58 @@ async function openAdminSIP(tenant, domain) {
     return block;
   }
 
-  function promptInput(owner, title) {
-    const file = document.createElement('label');
-    file.className = 'field';
-    file.textContent = title;
-    const upload = document.createElement('input');
-    upload.type = 'file';
-    upload.accept = '.wav,audio/wav';
-    upload.className = 'field-input';
-    const fileState = document.createElement('span');
-    fileState.className = 'meta';
-    const updateFileState = () => {
-      fileState.textContent = owner.prompt ? label('Аудиофайл загружен', 'Audio file uploaded') : label('Выберите аудиофайл', 'Choose an audio file');
-    };
-    updateFileState();
-    upload.onchange = () => {
-      const selected = upload.files[0];
-      if (!selected) return;
-      if (selected.size > 500000) {
-        setMsg(status, label('Аудиофайл слишком большой', 'Audio file is too large'), 'err');
-        return;
-      }
-      const reader = new FileReader();
-      lock(true);
-      reader.onload = () => { owner.prompt = String(reader.result).split(',')[1]; updateFileState(); lock(false); };
-      reader.onerror = () => { lock(false); setMsg(status, label('Не удалось прочитать файл', 'Could not read the file'), 'err'); };
-      reader.readAsDataURL(selected);
-    };
-    file.append(upload, fileState);
-    return file;
+  function localizedPromptFields(owner, title) {
+    const block = group(title);
+    const grid = document.createElement('div');
+    grid.className = 'config-field-grid';
+    for (const [language, name] of [['ru','Русский'],['en','English']]) {
+      const field = document.createElement('label');
+      field.className = 'field';
+      const upload = document.createElement('input');
+      upload.type = 'file';
+      upload.className = 'field-input';
+      upload.accept = 'audio/*,.wav,.mp3,.ogg,.m4a,.flac';
+      const source = document.createElement('small');
+      source.className = 'meta';
+      source.textContent = owner.prompts?.[language] ? label('Своя запись','Custom recording') : label('Стандартная запись','Built-in recording');
+      upload.onchange = async () => {
+        const picked = upload.files[0];
+        if (!picked) return;
+        lock(true);
+        try {
+          const wav = await wavForSIPVoiceNotification(picked);
+          if (!dialog.open) return;
+          const buffer = new Uint8Array(wav);
+          let binary = '';
+          for (let i=0; i<buffer.length; i+=8192) binary += String.fromCharCode(...buffer.subarray(i,i+8192));
+          (owner.prompts ||= {})[language] = btoa(binary);
+          render();
+        } catch (error) {
+          if (dialog.open) setMsg(status,error.message,'err');
+        } finally { lock(false); }
+      };
+      field.append(name,upload,source);
+      const item = document.createElement('div');
+      item.append(field);
+      if (owner.prompts?.[language]) item.append(directoryButton(label('Убрать запись','Remove recording'),()=>{
+        delete owner.prompts[language];
+        render();
+      }));
+      grid.append(item);
+    }
+    block.append(grid);
+    if (owner.prompt) {
+      const original = document.createElement('p');
+      original.className = 'meta';
+      const name = owner.prompt_language === 'ru' ? 'Русский' : owner.prompt_language === 'en' ? 'English' : label('язык организации','organization language');
+      original.textContent = label('Ранее загруженная запись','Previously uploaded recording') + ' · ' + name;
+      block.append(original,directoryButton(label('Убрать прежнюю запись','Remove previous recording'),()=>{
+        delete owner.prompt;
+        delete owner.prompt_language;
+        render();
+      }));
+    }
+    return block;
   }
 
   function callbackFields(queue) {
@@ -9761,8 +9788,7 @@ async function openAdminSIP(tenant, domain) {
     };
     trunk.append(label('Транк для внешних перезвонов', 'Trunk for external callbacks'), select);
     callbackTrunkSelects.set(select, callback);
-    block.append(digit, promptInput(callback, label('Объявление о перезвоне WAV, моно 8 кГц, PCM 16 бит',
-      'Callback announcement WAV, mono 8 kHz, 16-bit PCM')), trunk);
+    block.append(digit, localizedPromptFields(callback, label('Объявление о перезвоне','Callback announcement')), trunk);
     if (callback.trunk) {
       block.append(input(label('Разрешённые префиксы E.164', 'Allowed E.164 prefixes'),
         (callback.prefixes || []).join(', '), value => { callback.prefixes = split(value); }, {required:true, placeholder:'+7495, +7812'}));
@@ -10787,6 +10813,7 @@ function openSIPVoiceNotifications(tenant) {
     callback_success: label('Обратный звонок принят','Callback confirmed'),
     callback_failure: label('Ошибка обратного звонка','Callback request failed'),
     ivr_welcome: label('Стандартное приветствие IVR','Default IVR greeting'),
+    language_menu: label('Выбор языка во входящем IVR','Inbound IVR language selection'),
   };
 
   function guard() {

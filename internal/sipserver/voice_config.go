@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -15,10 +16,13 @@ type VoiceConfig struct {
 }
 
 type VoiceMenu struct {
-	Extension string            `json:"extension"`
-	Prompt    []byte            `json:"prompt"`
-	Options   map[string]string `json:"options"`
-	TimeoutTo string            `json:"timeout_to"`
+	Extension         string            `json:"extension"`
+	Prompt            []byte            `json:"prompt"`
+	PromptLanguage    string            `json:"prompt_language,omitempty"`
+	Prompts           map[string][]byte `json:"prompts,omitempty"`
+	LanguageSelection *bool             `json:"language_selection,omitempty"`
+	Options           map[string]string `json:"options"`
+	TimeoutTo         string            `json:"timeout_to"`
 }
 
 type VoiceQueue struct {
@@ -30,39 +34,45 @@ type VoiceQueue struct {
 	Strategy    string               `json:"strategy,omitempty"`
 	WrapSeconds int                  `json:"wrap_seconds,omitempty"`
 	Callback    *QueueCallbackConfig `json:"callback,omitempty"`
-	callbackPCM []byte
+	callbackPCM map[string][]byte
 }
 
 type QueueCallbackConfig struct {
-	Digit    string   `json:"digit"`
-	Prompt   []byte   `json:"prompt"`
-	Trunk    string   `json:"trunk,omitempty"`
-	Prefixes []string `json:"prefixes,omitempty"`
+	Digit          string            `json:"digit"`
+	Prompt         []byte            `json:"prompt"`
+	PromptLanguage string            `json:"prompt_language,omitempty"`
+	Prompts        map[string][]byte `json:"prompts,omitempty"`
+	Trunk          string            `json:"trunk,omitempty"`
+	Prefixes       []string          `json:"prefixes,omitempty"`
 }
 
 var callbackPrefix = regexp.MustCompile(`^\+[1-9][0-9]{0,14}$`)
 
 type voiceMenu struct {
 	VoiceMenu
-	pcm []byte
+	pcm map[string][]byte
 }
 
 type tenantVoice struct {
 	config               VoiceConfig
 	notificationConfig   *voiceNotifications
-	prompts              map[string][]byte
+	prompts              map[string]map[string][]byte
+	defaultLanguage      string
+	languageMenu         []byte
 	voicemail, recording bool
 	menus                map[string]voiceMenu
 	queues               map[string]*VoiceQueue
 }
 
 func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*tenantVoice, error) {
-	prompts, err := compileNotifications(notificationConfig.effective())
+	pack := notificationConfig.effective()
+	prompts, err := compileNotifications(pack)
 	if err != nil {
 		return nil, err
 	}
-	v := &tenantVoice{config: cfg, notificationConfig: notificationConfig, prompts: prompts,
-		voicemail: cfg.Voicemail, recording: cfg.Recording, menus: make(map[string]voiceMenu), queues: make(map[string]*VoiceQueue)}
+	v := &tenantVoice{config: cfg, notificationConfig: notificationConfig, prompts: prompts, defaultLanguage: pack.Language,
+		languageMenu: slices.Concat(prompts["ru"][promptLanguageMenu], prompts["en"][promptLanguageMenu]),
+		voicemail:    cfg.Voicemail, recording: cfg.Recording, menus: make(map[string]voiceMenu), queues: make(map[string]*VoiceQueue)}
 	for _, q := range cfg.Queues {
 		if !validExtension(q.Extension) || v.queues[q.Extension] != nil || len(q.Agents) == 0 || q.WaitSeconds < 5 || q.WaitSeconds > 300 || q.TimeoutTo != "" && !validExtension(q.TimeoutTo) {
 			return nil, fmt.Errorf("invalid SIP queue %q", q.Extension)
@@ -71,7 +81,8 @@ func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*ten
 			return nil, fmt.Errorf("invalid distribution or wrap-up time for SIP queue %q", q.Extension)
 		}
 		if c := q.Callback; c != nil {
-			if len(c.Digit) != 1 || !strings.Contains("0123456789*#", c.Digit) ||
+			digit := strings.Index(telephoneDigits, c.Digit)
+			if len(c.Digit) != 1 || digit < 0 ||
 				(c.Trunk == "") != (len(c.Prefixes) == 0) || len(c.Prefixes) > 32 {
 				return nil, fmt.Errorf("invalid callback digit, trunk or prefixes for SIP queue %q", q.Extension)
 			}
@@ -80,7 +91,9 @@ func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*ten
 					return nil, fmt.Errorf("invalid callback prefix %q for SIP queue %q", prefix, q.Extension)
 				}
 			}
-			pcm, err := promptPCM(c.Prompt)
+			pcm, err := compileLocalizedPrompt(c.Prompt, c.PromptLanguage, c.Prompts, pack.Language, func(lang string) ([]byte, error) {
+				return builtinCallbackPrompt(lang, pack.Voice, digit)
+			})
 			if err != nil {
 				return nil, fmt.Errorf("SIP queue %s callback: %w", q.Extension, err)
 			}
@@ -99,21 +112,64 @@ func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*ten
 		if !validExtension(m.Extension) || v.queues[m.Extension] != nil || v.menus[m.Extension].Extension != "" || len(m.Options) == 0 || m.TimeoutTo != "" && !validExtension(m.TimeoutTo) {
 			return nil, fmt.Errorf("invalid SIP menu %q", m.Extension)
 		}
-		pcm := prompts[promptIVR]
-		if len(m.Prompt) != 0 {
-			pcm, err = promptPCM(m.Prompt)
-			if err != nil {
-				return nil, fmt.Errorf("SIP menu %s: %w", m.Extension, err)
-			}
+		pcm, err := compileLocalizedPrompt(m.Prompt, m.PromptLanguage, m.Prompts, pack.Language, func(lang string) ([]byte, error) {
+			return prompts[lang][promptIVR], nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("SIP menu %s: %w", m.Extension, err)
 		}
 		for digit, to := range m.Options {
-			if len(digit) != 1 || !(digit[0] >= '0' && digit[0] <= '9' || digit[0] == '*' || digit[0] == '#') || !validExtension(to) || to == m.Extension {
+			if len(digit) != 1 || !strings.Contains(telephoneDigits, digit) || !validExtension(to) || to == m.Extension {
 				return nil, fmt.Errorf("invalid SIP menu option %q", digit)
 			}
 		}
 		v.menus[m.Extension] = voiceMenu{VoiceMenu: m, pcm: pcm}
 	}
 	return v, nil
+}
+
+func (v *tenantVoice) announcement(language, kind string) []byte {
+	if language == "" {
+		language = v.defaultLanguage
+	}
+	return v.prompts[language][kind]
+}
+
+func compileLocalizedPrompt(legacy []byte, legacyLanguage string, overrides map[string][]byte, defaultLanguage string, fallback func(string) ([]byte, error)) (map[string][]byte, error) {
+	if legacyLanguage == "" {
+		legacyLanguage = defaultLanguage
+	} else if !notificationLanguageValid(legacyLanguage) {
+		return nil, fmt.Errorf("invalid language for the original recording")
+	}
+	for lang := range overrides {
+		if !notificationLanguageValid(lang) {
+			return nil, fmt.Errorf("invalid prompt language %q", lang)
+		}
+	}
+	var legacyPCM []byte
+	if len(legacy) != 0 {
+		var err error
+		legacyPCM, err = promptPCM(legacy)
+		if err != nil {
+			return nil, fmt.Errorf("default language: %w", err)
+		}
+	}
+	out := make(map[string][]byte, len(notificationLanguages))
+	for _, lang := range notificationLanguages {
+		var err error
+		switch audio := overrides[lang]; {
+		case len(audio) != 0:
+			out[lang], err = promptPCM(audio)
+		case lang == legacyLanguage && legacyPCM != nil:
+			out[lang] = legacyPCM
+		default:
+			out[lang], err = fallback(lang)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", lang, err)
+		}
+	}
+	return out, nil
 }
 
 // promptPCM accepts normal mono PCM WAV and ignores ancillary RIFF chunks.

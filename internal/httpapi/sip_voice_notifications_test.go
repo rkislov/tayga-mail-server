@@ -49,7 +49,7 @@ func TestSIPVoiceNotificationsAreScopedAndPreservedWithRouting(t *testing.T) {
 		return result
 	}
 	initial := view(f.call(0, http.MethodGet, endpoint, "", http.StatusOK).Body.Bytes())
-	if initial.Language != "ru" || initial.Voice != "female" || len(initial.Prompts) != 6 {
+	if initial.Language != "ru" || initial.Voice != "female" || len(initial.Prompts) != 7 {
 		t.Fatalf("unexpected built-in voice profile: %+v", initial)
 	}
 	voices := map[string][]byte{}

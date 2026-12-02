@@ -7,3 +7,5 @@ Tayga wrote the scripts and generated 8 kHz mono PCM WAV clips from open speech 
 - English male: [Piper en_US-joe-medium](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/joe/medium/MODEL_CARD), based on CC0 recordings.
 
 The recordings were synthesized offline, band-limited for telephone speech and normalized before conversion to WAV.
+
+The IVR announces the two languages in order. Separate callback digit clips cover `0–9`, `*` and `#` in each language and voice.
