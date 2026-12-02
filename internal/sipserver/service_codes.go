@@ -128,14 +128,14 @@ func loadClockClips() (map[string]clockClips, error) {
 
 var clockPacks = sync.OnceValues(loadClockClips)
 
-func clockAnnouncement(language, voice string, now time.Time) ([]byte, error) {
+func clockAnnouncement(language, voice string, words []string) ([]byte, error) {
 	packs, err := clockPacks()
 	if err != nil {
 		return nil, err
 	}
 	clips := packs[language+"/"+voice]
 	var audio []byte
-	for _, word := range clockWords(language, now) {
+	for _, word := range words {
 		clip := clips[word]
 		if len(clip) == 0 {
 			return nil, fmt.Errorf("missing time service recording %s/%s/%s", language, voice, word)
@@ -156,11 +156,11 @@ func (s *Server) serveTimeService(req *sip.Request, tx sip.ServerTransaction, vo
 		return true
 	}
 	defer s.releaseUser(caller.UserID)
-	now := time.Now()
 	pack := voice.notificationConfig.effective()
-	audio, err := clockAnnouncement(pack.Language, pack.Voice, now.In(voice.timeService.location))
+	location := voice.timeService.location
+	date, err := clockAnnouncement(pack.Language, pack.Voice, clockDateWords(pack.Language, time.Now().In(location)))
 	if err != nil {
-		s.log.Error("cannot prepare SIP time announcement", "error", err)
+		s.log.Error("cannot prepare SIP date announcement", "error", err)
 		respond(req, tx, 503, "Voice Service Unavailable")
 		return true
 	}
@@ -171,6 +171,17 @@ func (s *Server) serveTimeService(req *sip.Request, tx sip.ServerTransaction, vo
 	}
 	defer session.relay.close()
 	defer session.finish()
-	session.play(session.ctx, audio)
+	session.play(session.ctx, date)
+	if session.ctx.Err() != nil {
+		return true
+	}
+
+	// Read the clock after the date finishes so it reflects the start of the time announcement.
+	clock, err := clockAnnouncement(pack.Language, pack.Voice, clockTimeWords(pack.Language, time.Now().In(location)))
+	if err != nil {
+		s.log.Error("cannot prepare SIP time announcement", "error", err)
+		return true
+	}
+	session.play(session.ctx, clock)
 	return true
 }

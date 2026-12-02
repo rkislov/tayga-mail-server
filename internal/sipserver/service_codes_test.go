@@ -105,7 +105,7 @@ func TestClockRecordingsCoverCalendarAndTime(t *testing.T) {
 	}
 }
 
-func TestTimeServiceCallUsesUpdatedCodeAndVoice(t *testing.T) {
+func TestTimeServiceCallReadsTimeAfterPlayingDate(t *testing.T) {
 	store := newVoiceTestStore(t)
 	server, tenant, domain := callbackTestServer(t, store)
 	caller, _ := callbackTestPhone(t, server, store, tenant, domain, "101")
@@ -131,31 +131,15 @@ func TestTimeServiceCallUsesUpdatedCodeAndVoice(t *testing.T) {
 	rejected := caller.response(404)
 	caller.send(caller.dialogRequest(sip.ACK, stale, rejected, false))
 
-	local := time.FixedZone("Yekaterinburg", 5*60*60)
-	before := time.Now().In(local).Truncate(time.Second)
 	call := dial(settings.Code)
 	answer := caller.response(200)
-	after := time.Now().In(local).Truncate(time.Second)
 	caller.send(caller.dialogRequest(sip.ACK, call, answer, true))
 
-	var expected [][]byte
-	var longest int
-	for now := before; !now.After(after); now = now.Add(time.Second) {
-		audio, err := clockAnnouncement("en", "male", now)
-		if err != nil {
+	packets := func() []byte {
+		t.Helper()
+		if err := caller.rtp.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		expected = append(expected, g711.EncodeUlaw(audio))
-		longest = max(longest, len(audio)/2)
-	}
-	var played []byte
-	if err := caller.rtp.SetReadDeadline(time.Now().Add(time.Duration(longest)*time.Second/8000 + 4*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	matches := func() bool {
-		return slices.ContainsFunc(expected, func(want []byte) bool { return bytes.Equal(played, want) })
-	}
-	for len(played) < longest {
 		var buffer [2048]byte
 		n, _, err := caller.rtp.ReadFromUDP(buffer[:])
 		if err != nil {
@@ -165,14 +149,44 @@ func TestTimeServiceCallUsesUpdatedCodeAndVoice(t *testing.T) {
 		if err := packet.Unmarshal(buffer[:n]); err != nil {
 			t.Fatal(err)
 		}
-		played = append(played, packet.Payload...)
-		if matches() {
-			break
+		return packet.Payload
+	}
+
+	local := time.FixedZone("Yekaterinburg", 5*60*60)
+	var pending []byte
+	checkPhrase := func(phrase string, words func(string, time.Time) []string) {
+		t.Helper()
+		if len(pending) == 0 {
+			pending = packets()
+		}
+		observed := time.Now().In(local).Truncate(time.Second)
+		var expected [][]byte
+		for _, now := range []time.Time{observed, observed.Add(-time.Second)} {
+			audio, err := clockAnnouncement("en", "male", words("en", now))
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected = append(expected, g711.EncodeUlaw(audio))
+		}
+		for {
+			for _, want := range expected {
+				if bytes.HasPrefix(pending, want) {
+					pending = pending[len(want):]
+					return
+				}
+			}
+			expected = slices.DeleteFunc(expected, func(want []byte) bool {
+				return !bytes.HasPrefix(want, pending)
+			})
+			if len(expected) == 0 {
+				t.Fatalf("the %s must match the local time at the beginning of that phrase (%s)", phrase, observed.Format(time.RFC3339))
+			}
+			pending = append(pending, packets()...)
 		}
 	}
-	if !matches() {
-		t.Fatal("RTP did not contain the local date, weekday, and time to the second in the selected voice")
-	}
+	checkPhrase("date announcement", clockDateWords)
+	checkPhrase("time announcement", clockTimeWords)
+
 	bye := caller.request(sip.BYE)
 	caller.send(sip.NewResponseFromRequest(bye, 200, "OK", nil))
 }

@@ -38,11 +38,6 @@ func clockUnit(unit string, number int, russian bool) string {
 	return unit + "_many"
 }
 
-func clockWords(language string, now time.Time) []string {
-	words := clockDateWords(language, now)
-	return append(words, clockTimeWords(language, now)...)
-}
-
 func clockDateWords(language string, now time.Time) []string {
 	year, month, day := now.Date()
 	words := []string{"weekday_" + strconv.Itoa(int(now.Weekday()))}
