@@ -22,12 +22,32 @@ async function refreshVKS() {
   }
   setMsg($('vks-msg'),out.meetings?.length?'':'Создайте встречу и пригласите пользователей своего домена.');
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
- const admin=document.querySelector('#nav-admin');$('vks-admin').classList.toggle('hidden',!!admin?.classList.contains('hidden'));
- if(!admin?.classList.contains('hidden')) {
-  try {const out=await api('/api/v1/admin/mattermost/scopes',{_guard:guard});vksScopes=out.scopes||[];$('vks-scope').innerHTML=vksScopes.map((s,i)=>`<option value="${i}">${escapeHtml(s.label)}</option>`).join('');await loadVKSScope();}catch(e){if(epoch===vksEpoch)setMsg($('vks-policy-msg'),e.message,'err');}
- }
  const room=new URL(location.href).searchParams.get('room');if(room&&epoch===vksEpoch) await joinVKS(room);
 }
+let vksAdminRequest = 0;
+async function refreshVKSAdmin() {
+ const request = ++vksAdminRequest;
+ const account = state.me;
+ $('sfu-admin-bootstrap').hidden = !account?.is_global_admin;
+ $('vks-scope').disabled = true;
+ $('vks-policy-form').inert = true;
+ if (!account?.is_admin) return;
+ try {
+  const {scopes} = await api('/api/v1/admin/mattermost/scopes');
+  if (request !== vksAdminRequest || state.me?.id !== account.id) return;
+  const select = $('vks-scope');
+  const previous = select.value;
+  vksScopes = scopes || [];
+  select.replaceChildren(...vksScopes.map((scope, index) => new Option(scope.label, index)));
+  if (previous !== '' && vksScopes[Number(previous)]) select.value = previous;
+  select.disabled = vksScopes.length < 2;
+  await loadVKSScope();
+ } catch (error) {
+  if (request === vksAdminRequest && state.me?.id === account.id) setMsg($('vks-policy-msg'), error.message, 'err');
+ }
+}
+$('sfu-admin-bootstrap').addEventListener('click', () => openCommunicationBootstrap('meetings', $('vks-policy-msg')));
+
 async function loadVKSScope(){
  const item=vksScopes[Number($('vks-scope').value)];if(!item)return;const epoch=++vksScopeEpoch,account=state.me?.id;
  const guard=()=>{if(epoch!==vksScopeEpoch||account!==state.me?.id)throw new Error('Область изменилась');};

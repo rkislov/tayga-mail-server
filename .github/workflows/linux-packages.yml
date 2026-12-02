@@ -172,7 +172,7 @@ jobs:
           FAMILY: ${{ matrix.family }}
           FORMAT: ${{ matrix.format }}
         run: |
-          package=$(find packages -name "*_arm64.$FORMAT" -print -quit)
+          package=$(find packages -name "tayga-mail_*_arm64.$FORMAT" -print -quit)
           test -n "$package"
           docker run --rm --network host -e TAYGA_PACKAGE_DATABASE_DSN -v "$PWD/packages:/packages:ro" -v "$PWD/scripts:/scripts:ro" \
             "$IMAGE" sh /scripts/check-linux-package.sh "/packages/$(basename "$package")" "$FAMILY"

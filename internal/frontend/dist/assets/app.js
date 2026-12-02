@@ -1,5 +1,10 @@
 const I18N = {
   ru: {
+    nav_telephony: "Телефония",
+    nav_sfu: "Tayga SFU",
+    sip_admin_tenant: "Организация",
+    sip_admin_bootstrap: "Параметры SIP-сервера",
+    sfu_admin_bootstrap: "Медиаузлы",
     sip_routing_admin:"Транки и диалплан",
     sip_diagnostics:"Диагностика телефонии",
     sip_directory:"Телефонный справочник", sip_directory_search:"Имя, почта или добавочный", sip_voicemail:"Голосовая почта", sip_dtmf:"Клавиша меню", sip_voicemail_empty:"Голосовых сообщений пока нет",
@@ -258,6 +263,12 @@ const I18N = {
     users_quota: "Квота (байты)",
     users_create: "Создать",
     users_empty: "Пользователей пока нет",
+    users_pagination: "Страницы пользователей",
+    users_page_size: "На странице",
+    users_page_prev: "Назад",
+    users_page_next: "Далее",
+    users_page_status: "Страница {page} из {pages}",
+    users_search_total: "Найдено: {count}",
     users_disable: "Отключить",
     users_enable: "Включить",
     users_reset_pw: "Сброс пароля",
@@ -573,6 +584,11 @@ contacts_search: "Поиск контактов…",
     save: "Сохранить",
   },
   en: {
+    nav_telephony: "Telephony",
+    nav_sfu: "Tayga SFU",
+    sip_admin_tenant: "Organization",
+    sip_admin_bootstrap: "SIP server settings",
+    sfu_admin_bootstrap: "Media nodes",
     sip_routing_admin:"SIP trunks and dial plan",
     sip_diagnostics:"Telephony diagnostics",
     sip_directory:"Phone directory", sip_directory_search:"Name, email or extension", sip_voicemail:"Voicemail", sip_dtmf:"Menu digit", sip_voicemail_empty:"No voicemail messages yet",
@@ -831,6 +847,12 @@ contacts_search: "Поиск контактов…",
     users_quota: "Quota (bytes)",
     users_create: "Create",
     users_empty: "No users yet",
+    users_pagination: "User pages",
+    users_page_size: "Per page",
+    users_page_prev: "Previous",
+    users_page_next: "Next",
+    users_page_status: "Page {page} of {pages}",
+    users_search_total: "Results: {count}",
     users_disable: "Disable",
     users_enable: "Enable",
     users_reset_pw: "Reset pw",
@@ -1593,7 +1615,7 @@ $("color-mode-select")?.addEventListener("change",event=>applyColorMode(event.ta
 const APPS = [
   "mail", "calendar", "contacts", "notes", "tasks", "files", "chat",
   "profile", "security", "appearance", "filters", "language", "migration",
-  "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "xmpp", "mattermost", "vks", "server", "cos",
+  "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "xmpp", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
 
 const mailState = { mailboxID: "", messageID: "", mailboxes: [], order: [], searchQ: "", offset: 0, pageSize: 25, request: 0, sort: "date", sortOrder: "desc", filter: "all" };
@@ -1661,6 +1683,7 @@ const APP_I18N = {
   tls: "nav_tls",
   xmpp: "nav_xmpp",
  mattermost:"nav_mattermost", vks:"nav_vks",
+  telephony: "nav_telephony", sfu: "nav_sfu",
   server: "nav_server",
   cos: "nav_cos",
 };
@@ -1725,6 +1748,8 @@ function showApp(name) {
   if (app === "tls") refreshTLS();
   if(app==="mattermost")refreshMattermostAdmin();
   if(app==="vks")refreshVKS();
+  if (app === "telephony") refreshTelephony();
+  if (app === "sfu") refreshVKSAdmin();
   if (app === "migration") refreshMigration();
   if (app === "server") refreshSettings();
   if (app === "cos") refreshCoS();
@@ -1954,6 +1979,10 @@ async function loadMe() {
     $("profile-info").innerHTML=`<dt>${t("users_status")}</dt><dd>${t(me.enabled?"users_active":"users_disabled")}</dd><dt>${t("profile_auth")}</dt><dd>${escapeHtml(me.auth_source||"local")}</dd><dt>${t("email")}</dt><dd>${escapeHtml(me.email)}</dd>`;
     refreshSignature();
     $("nav-admin")?.classList.toggle("hidden", !me.is_admin);
+    if ($("workspace-admin-entry")) $("workspace-admin-entry").hidden = !me.is_admin;
+    document.querySelectorAll('[data-app="telephony"]').forEach(button => {
+      button.hidden = !canManageTelephony(me);
+    });
     // Migration is always listed; forms unlock when features.migration is true.
     $("nav-migration")?.classList.toggle("hidden", !state.me?.is_admin);
     updateNavUser(me.email, !!me.is_admin);
@@ -2154,7 +2183,7 @@ function renderDeployment(deployment) {
   root.hidden=!deployment;if(!deployment){root.innerHTML="";return;}
   const text=(ru,en)=>mailImageText(ru,en);
   const states={running:text("Работает","Running"),ready:text("Готов","Ready"),active:text("Активна","Active"),listening:text("Порт открыт","Listening"),enabled:text("Включена","Enabled"),reachable:text("Доступна","Reachable"),standby:text("Резерв","Standby"),starting:text("Запускается","Starting"),draining:text("Выводится","Draining"),fenced:text("Изолирован","Fenced"),unreachable:text("Нет связи","Unreachable"),unknown:text("Нет свежих данных","Unknown"),stopped:text("Остановлен","Stopped"),disabled:text("Отключена","Disabled"),error:text("Ошибка проверки","Check failed")};
-  const names={smtp:"SMTP",submission:"Submission",smtps:"SMTPS",imap:"IMAP",imaps:"IMAPS",pop3:"POP3",pop3s:"POP3S",managesieve:"ManageSieve",http:"HTTP",https:"HTTPS",cluster_transport:text("Межузловой транспорт","Cluster transport"),database:text("База данных","Database"),mattermost:"Mattermost",files:text("Файловая служба","Files"),workspace:"Workspace"};
+  const names={smtp:"SMTP",submission:"Submission",smtps:"SMTPS",imap:"IMAP",imaps:"IMAPS",pop3:"POP3",pop3s:"POP3S",managesieve:"ManageSieve",http:"HTTP",https:"HTTPS",cluster_transport:text("Межузловой транспорт","Cluster transport"),database:text("База данных","Database"),sip:"SIP",mattermost:"Mattermost",files:text("Файловая служба","Files"),workspace:"Workspace"};
   const mode=deployment.mode==="cluster"?text("Кластер","Cluster"):"Standalone";
   let content=`<h4>${text("Серверы и службы","Servers and services")}</h4><p><strong>${mode}</strong>`;
   if(!deployment.available){root.innerHTML=content+` · ${text("Топология временно недоступна","Topology temporarily unavailable")}</p>`;return;}
@@ -2197,6 +2226,7 @@ async function refreshMonitor() {
     renderDeployment(d.deployment);
     renderMonitorHistory(history);
     setMsg($("monitor-msg"), "", "");
+    return d;
   } catch (err) {
     setMsg($("monitor-msg"), err.message, "err");
   }
@@ -2473,14 +2503,6 @@ async function refreshTenantDomains() {
   const list = $("admin-domain-list");
   const meta = $("tenant-meta");
   if (meta) meta.textContent = tenantNav.tenantName;
-  const tenant = {id:tenantNav.tenantID, name:tenantNav.tenantName};
-  const showSIP = state.me?.is_global_admin || state.me?.admin_scope === "tenant";
-  for (const [id, open] of [["tenant-sip-button", openAdminSIP], ["tenant-sip-diagnostics", openSIPDiagnostics]]) {
-    const button = $(id);
-    if (!button) continue;
-    button.classList.toggle("hidden", !showSIP);
-    button.onclick = () => open(tenant);
-  }
   try {
     const data = await api("/api/v1/admin/domains?tenant_id=" + encodeURIComponent(tenantNav.tenantID));
     const items = data.domains || [];
@@ -2615,11 +2637,43 @@ $("form-create-resource")?.addEventListener("submit", async (e) => {
   }
 });
 
-let adminUserRequest=0;
+let adminUserRequest = 0;
 let adminSearchTimer;
-$("admin-user-search")?.addEventListener("input",()=>{clearTimeout(adminSearchTimer);adminSearchTimer=setTimeout(refreshAdminUsers,200)});
+let adminUserPage = 1;
+let adminUserScope = "";
+const adminUserPageSize = $("admin-user-page-size");
+const adminUserPrev = $("admin-user-page-prev");
+const adminUserNext = $("admin-user-page-next");
+const storedAdminUserSize = localStorage.getItem("tayga.admin-user-page-size");
+if ([...adminUserPageSize.options].some(option => option.value === storedAdminUserSize)) {
+  adminUserPageSize.value = storedAdminUserSize;
+}
+
+function refreshAdminUserPage(page) {
+  clearTimeout(adminSearchTimer);
+  adminUserPage = page;
+  refreshAdminUsers();
+}
+
+adminUserPrev.addEventListener("click", () => refreshAdminUserPage(adminUserPage - 1));
+adminUserNext.addEventListener("click", () => refreshAdminUserPage(adminUserPage + 1));
+adminUserPageSize.addEventListener("change", () => {
+  localStorage.setItem("tayga.admin-user-page-size", adminUserPageSize.value);
+  refreshAdminUserPage(1);
+});
+$("admin-user-search").addEventListener("input", () => {
+  clearTimeout(adminSearchTimer);
+  ++adminUserRequest;
+  adminUserPrev.disabled = adminUserNext.disabled = true;
+  adminUserPage = 1;
+  adminSearchTimer = setTimeout(() => {
+    if (tenantNav.level === "users" && !$("app-tenants").classList.contains("hidden")) refreshAdminUsers();
+  }, 200);
+});
+
 async function refreshAdminUsers() {
- const request=++adminUserRequest;
+  const request = ++adminUserRequest;
+  adminUserPrev.disabled = adminUserNext.disabled = true;
   setTenantLevel("users");
   const list = $("admin-user-list");
   const meta = $("tenant-meta");
@@ -2631,23 +2685,33 @@ async function refreshAdminUsers() {
   try {
     const search = $("admin-user-search")?.value.trim() || "";
     const scope = tenantNav.domainID
-      ? "?domain_id=" + encodeURIComponent(tenantNav.domainID)
-      : "?tenant_id=" + encodeURIComponent(tenantNav.tenantID);
-    const [data, cosData, resourceData] = await Promise.all([
-      api("/api/v1/admin/users" + scope + "&q=" + encodeURIComponent(search)),
-      api("/api/v1/admin/service-classes").catch(() => ({ service_classes: [] })),
-      api("/api/v1/admin/resources" + scope),
+      ? {domain_id: tenantNav.domainID}
+      : {tenant_id: tenantNav.tenantID};
+    const scopeKey = JSON.stringify(scope);
+    if (scopeKey !== adminUserScope) {
+      adminUserScope = scopeKey;
+      adminUserPage = 1;
+    }
+    const query = new URLSearchParams({
+      ...scope, q: search, page: adminUserPage, page_size: adminUserPageSize.value, locale: lang,
+    });
+    const [data, cosData] = await Promise.all([
+      api("/api/v1/admin/users?" + query),
+      api("/api/v1/admin/service-classes").catch(() => ({service_classes: []})),
     ]);
-    if (!list || request!==adminUserRequest) return;
-    const users = data.users || [];
-    const term = search.toLocaleLowerCase();
-    const resources = (resourceData.resources || []).filter(resource =>
-      (resource.display_name+" "+resource.email).toLocaleLowerCase().includes(term));
+    if (!list || request !== adminUserRequest || tenantNav.level !== "users") return;
+    const users = data.users;
+    const resources = data.resources;
+    adminUserPage = data.page;
+    adminUserPrev.disabled = data.page <= 1;
+    adminUserNext.disabled = data.page >= data.pages;
+    $("admin-user-page-status").textContent = t("users_page_status")
+      .replace("{page}", data.page).replace("{pages}", data.pages);
+    $("admin-user-search-status").textContent = t("users_search_total").replace("{count}", data.total);
     function accountIcon(icon, label) {
       const safeLabel=escapeHtml(label);
       return `<span class="ico" role="img" aria-label="${safeLabel}" title="${safeLabel}">${designIcon(icon)}</span>`;
     }
- if($("admin-user-search-status"))$("admin-user-search-status").textContent="Найдено: "+(users.length+resources.length);
     const classes = cosData.service_classes || [];
     const cosOptions = (selected) => [
       `<option value="">${escapeHtml(t("cos_none"))}</option>`,
@@ -2670,7 +2734,7 @@ async function refreshAdminUsers() {
             </select>
           </label>
 </td><td><div class="user-action-icons">
- ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','chat',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
+ ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','phone',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
  </div></td></tr>`).join("");
     list.insertAdjacentHTML("beforeend",resources.map(resource=>`
       <tr data-account-id="resource-${escapeHtml(resource.id)}">
@@ -2680,9 +2744,8 @@ async function refreshAdminUsers() {
         <td><div class="user-action-icons"><button type="button" class="btn-secondary" data-res-del="${escapeHtml(resource.id)}" aria-label="${escapeHtml(t("resources_delete"))}">${designIcon("delete")}</button></div></td>
       </tr>`).join(""));
     if (!list.children.length) list.innerHTML = `<tr><td colspan="7" class="meta">${t("users_empty")}</td></tr>`;
-    const sorted = Array.from(list.rows).filter(row=>row.dataset.accountId);
-    sorted.sort((a,b)=>a.cells[0].textContent.localeCompare(b.cells[0].textContent,lang));
-    list.append(...sorted);
+    const rowsByID = new Map(Array.from(list.rows).map(row => [row.dataset.accountId, row]));
+    for (const id of data.order) list.append(rowsByID.get(id));
     list.querySelectorAll("[data-res-del]").forEach(button => {
       button.onclick = async () => {
         if (!await askConfirm(t("resources_delete")+"?", {danger:true})) return;
@@ -2781,7 +2844,10 @@ async function refreshAdminUsers() {
       });
     });
   } catch (err) {
+    if (request !== adminUserRequest || tenantNav.level !== "users") return;
     setMsg($("admin-msg"), err.message, "err");
+    $("admin-user-page-status").textContent = "";
+    $("admin-user-search-status").textContent = "";
     if (list) list.innerHTML = "";
   }
 }
@@ -7185,7 +7251,7 @@ $("ca-sip-download")?.addEventListener("click", async () => {
 });
 /* Typed configuration forms follow the schema exposed by the server. */
 const CONFIG_GROUPS = [
-  { title: ["Почта и клиенты", "Mail and clients"], icon: "mail", sections: ["smtp", "imap", "pop3", "managesieve", "flowsync", "mattermost"] },
+  { title: ["Почта и клиенты", "Mail and clients"], icon: "mail", sections: ["smtp", "imap", "pop3", "managesieve", "flowsync", "mattermost", "sip", "meetings"] },
   { title: ["Защита почты", "Mail protection"], icon: "lock", sections: ["spam", "scan", "dkim_verify", "spf", "iprev", "helo", "greylist", "dmarc", "arc"] },
   { title: ["Вход и пользователи", "Identity and users"], icon: "user", sections: ["ldap", "oidc", "mfa", "seed"] },
   { title: ["Хранение и доступность", "Storage and availability"], icon: "files", sections: ["storage", "mailstore", "files", "ha"] },
@@ -7199,6 +7265,8 @@ const CONFIG_SECTIONS = {
   managesieve: ["ManageSieve", "Подключение клиентов для управления почтовыми фильтрами."],
   flowsync: ["FlowSync", "Синхронизация клиентов ActiveSync и EWS."],
   mattermost:["Mattermost","Сервер, тенанты, домены и плагины."],
+  sip: ["SIP", "Слушатели, TLS, WebRTC и автопровижининг."],
+  meetings: ["Медиаузлы Tayga SFU", "Узлы, TLS и переменные окружения для подключения."],
   spam: ["Антиспам", "Rspamd, пороги оценки и обработка подозрительных писем."],
   scan: ["Антивирус", "ClamAV, ICAP или внешняя команда проверки."],
   dkim_verify: ["Проверка DKIM", "Проверка подписей входящей почты."],
@@ -8463,12 +8531,32 @@ async function refreshVKS() {
   }
   setMsg($('vks-msg'),out.meetings?.length?'':'Создайте встречу и пригласите пользователей своего домена.');
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
- const admin=document.querySelector('#nav-admin');$('vks-admin').classList.toggle('hidden',!!admin?.classList.contains('hidden'));
- if(!admin?.classList.contains('hidden')) {
-  try {const out=await api('/api/v1/admin/mattermost/scopes',{_guard:guard});vksScopes=out.scopes||[];$('vks-scope').innerHTML=vksScopes.map((s,i)=>`<option value="${i}">${escapeHtml(s.label)}</option>`).join('');await loadVKSScope();}catch(e){if(epoch===vksEpoch)setMsg($('vks-policy-msg'),e.message,'err');}
- }
  const room=new URL(location.href).searchParams.get('room');if(room&&epoch===vksEpoch) await joinVKS(room);
 }
+let vksAdminRequest = 0;
+async function refreshVKSAdmin() {
+ const request = ++vksAdminRequest;
+ const account = state.me;
+ $('sfu-admin-bootstrap').hidden = !account?.is_global_admin;
+ $('vks-scope').disabled = true;
+ $('vks-policy-form').inert = true;
+ if (!account?.is_admin) return;
+ try {
+  const {scopes} = await api('/api/v1/admin/mattermost/scopes');
+  if (request !== vksAdminRequest || state.me?.id !== account.id) return;
+  const select = $('vks-scope');
+  const previous = select.value;
+  vksScopes = scopes || [];
+  select.replaceChildren(...vksScopes.map((scope, index) => new Option(scope.label, index)));
+  if (previous !== '' && vksScopes[Number(previous)]) select.value = previous;
+  select.disabled = vksScopes.length < 2;
+  await loadVKSScope();
+ } catch (error) {
+  if (request === vksAdminRequest && state.me?.id === account.id) setMsg($('vks-policy-msg'), error.message, 'err');
+ }
+}
+$('sfu-admin-bootstrap').addEventListener('click', () => openCommunicationBootstrap('meetings', $('vks-policy-msg')));
+
 async function loadVKSScope(){
  const item=vksScopes[Number($('vks-scope').value)];if(!item)return;const epoch=++vksScopeEpoch,account=state.me?.id;
  const guard=()=>{if(epoch!==vksScopeEpoch||account!==state.me?.id)throw new Error('Область изменилась');};
@@ -9901,6 +9989,64 @@ async function openSIPExtension(user) {
   };
   number.defaultValue = number.value;
 }
+
+let sipAdminTenants = [];
+let sipAdminRequest = 0;
+const sipAdminTenant = $('sip-admin-tenant');
+const sipAdminActions = [
+  [$('sip-admin-routing'), openAdminSIP],
+  [$('sip-admin-diagnostics'), openSIPDiagnostics],
+  [$('sip-admin-supervisor'), openSIPQueueOverview],
+];
+
+function canManageTelephony(account) {
+  return account?.is_global_admin || account?.admin_scope === 'tenant';
+}
+
+async function refreshTelephony() {
+  const request = ++sipAdminRequest;
+  const account = state.me;
+  const preferred = sipAdminTenant.value || tenantNav.tenantID || account?.tenant_id;
+  sipAdminTenant.disabled = true;
+  sipAdminActions.forEach(([button]) => {button.disabled = true;});
+  $('sip-admin-bootstrap').hidden = !account?.is_global_admin;
+  if (!canManageTelephony(account)) {
+    sipAdminTenant.replaceChildren();
+    setMsg($('sip-admin-msg'), mailImageText('Доступно администраторам организации.', 'Available to organization administrators.'));
+    return;
+  }
+  try {
+    const {tenants} = await api('/api/v1/admin/tenants');
+    if (request !== sipAdminRequest || state.me?.id !== account.id) return;
+    sipAdminTenants = tenants || [];
+    sipAdminTenant.replaceChildren(...sipAdminTenants.map(tenant => new Option(tenant.name, tenant.id)));
+    if (sipAdminTenants.some(tenant => tenant.id === preferred)) sipAdminTenant.value = preferred;
+    sipAdminTenant.disabled = sipAdminTenants.length < 2;
+    sipAdminActions.forEach(([button]) => {button.disabled = sipAdminTenants.length === 0;});
+    setMsg($('sip-admin-msg'), sipAdminTenants.length ? '' : mailImageText('Нет доступных организаций.', 'No organizations available.'));
+  } catch (error) {
+    if (request === sipAdminRequest && state.me?.id === account.id) setMsg($('sip-admin-msg'), error.message, 'err');
+  }
+}
+
+for (const [button, open] of sipAdminActions) {
+  button.addEventListener('click', () => {
+    const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
+    if (tenant) open(tenant);
+  });
+}
+
+async function openCommunicationBootstrap(section, status) {
+  if (!state.me?.is_global_admin) return;
+  try {
+    await refreshSettings();
+    if (!settingsState.all?.schema?.[section]) throw new Error(t('config_no_results'));
+    await openAdminConfig(section);
+  } catch (error) {
+    setMsg(status, error.message, 'err');
+  }
+}
+$('sip-admin-bootstrap').addEventListener('click', () => openCommunicationBootstrap('sip', $('sip-admin-msg')));
 (() => {
   const uri = "/api/v1/sip/web";
   const queueURI = "/api/v1/sip/queues";
@@ -11228,7 +11374,7 @@ async function boundedPreviewBlob(response,limit) {
 }
 // Shared stroke language for reader actions and document previews.
 function designIcon(name) {
-  const paths={lock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',unlock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0',restore:'M4 4v6h6M4 10a8 8 0 1 1 1 9',wipe:'M7 2h10v20H7zM10 6l4 4m0-4-4 4M11 18h2',undo:'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12',bot:'M12 3v3M7 6h10a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4zM8 12h.01m8 0h.01M9 16h6',calendar:'M4 6h16v14H4zM8 3v6m8-6v6M4 11h16',files:'M4 7h16v13H4zM7 7l2-3h6l2 3M4 12h16',check:'m5 12 4 4L19 6',question:'M9 8a3 3 0 0 1 6 0c0 3-3 2-3 5m0 4h.01',read:'M3 9l9-6 9 6v12H3zM3 9l9 7 9-7',unread:'M3 5h18v14H3zM3 6l9 7 9-7',settings:'M9 3h6l1 4 4 1v6l-4 1-1 4H9l-1-4-4-1V8l4-1zM9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0',key:'M15 7a5 5 0 1 0-7 7l-5 5v3h3v-3h3l3-3M15 7h.01',shield:'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM9 12l2 2 4-4',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',disconnect:'M9 5H4v14h5M12 12h9m-4-4 4 4-4 4',forward:'m15 5 6 6-6 6M21 11h-9a8 8 0 0 0-8 8',reply:'M9 5 3 11l6 6M3 11h9a8 8 0 0 1 8 8','reply-all':'m8 4-6 6 6 6m5-12-6 6 6 6M7 10h6a8 8 0 0 1 8 8',trip:'M8 2h8v4H8zM5 6h14v15H5zM9 10v6m6-6v6',spam:'m7 3-4 4v10l4 4h10l4-4V7l-4-4zM12 7v6m0 4h.01',archive:'M3 3h18v5H3zM5 8v13h14V8M9 12h6',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',download:'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',close:'m6 6 12 12M18 6 6 18'};
+  const paths={phone:'M5 4h4l2 5-2.5 2a15 15 0 0 0 4.5 4.5l2-2.5 5 2v4a1 1 0 0 1-1 1A17 17 0 0 1 4 5a1 1 0 0 1 1-1Z',lock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',unlock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0',restore:'M4 4v6h6M4 10a8 8 0 1 1 1 9',wipe:'M7 2h10v20H7zM10 6l4 4m0-4-4 4M11 18h2',undo:'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12',bot:'M12 3v3M7 6h10a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4zM8 12h.01m8 0h.01M9 16h6',calendar:'M4 6h16v14H4zM8 3v6m8-6v6M4 11h16',files:'M4 7h16v13H4zM7 7l2-3h6l2 3M4 12h16',check:'m5 12 4 4L19 6',question:'M9 8a3 3 0 0 1 6 0c0 3-3 2-3 5m0 4h.01',read:'M3 9l9-6 9 6v12H3zM3 9l9 7 9-7',unread:'M3 5h18v14H3zM3 6l9 7 9-7',settings:'M9 3h6l1 4 4 1v6l-4 1-1 4H9l-1-4-4-1V8l4-1zM9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0',key:'M15 7a5 5 0 1 0-7 7l-5 5v3h3v-3h3l3-3M15 7h.01',shield:'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM9 12l2 2 4-4',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',disconnect:'M9 5H4v14h5M12 12h9m-4-4 4 4-4 4',forward:'m15 5 6 6-6 6M21 11h-9a8 8 0 0 0-8 8',reply:'M9 5 3 11l6 6M3 11h9a8 8 0 0 1 8 8','reply-all':'m8 4-6 6 6 6m5-12-6 6 6 6M7 10h6a8 8 0 0 1 8 8',trip:'M8 2h8v4H8zM5 6h14v15H5zM9 10v6m6-6v6',spam:'m7 3-4 4v10l4 4h10l4-4V7l-4-4zM12 7v6m0 4h.01',archive:'M3 3h18v5H3zM5 8v13h14V8M9 12h6',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',download:'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',close:'m6 6 12 12M18 6 6 18'};
   return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[name]||paths.download)+'"/></svg>';
 }
 function documentPreviewType(name) {
@@ -13921,6 +14067,7 @@ function workspaceWords(ru,en){const pair={ru,en};workspaceLexicon.set(ru,pair);
 /* The personal-space shell is constructed from the approved navigation model.
    Application controllers continue to own their data and actions. */
 function workspaceIcon(name){
+ if(name==='phone')return designIcon('phone');
  if(name==='tree')return '<svg viewBox="0 0 32 40" fill="none" aria-hidden="true"><use href="/assets/tayga-tree.svg?v=1.0.0#tayga-tree"/></svg>';
  const paths={plus:'M12 4v16M4 12h16',save:'M4 3h13l3 3v15H4zM8 3v7h8V3M8 21v-7h8v7',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',upload:'M12 20V4m-6 6 6-6 6 6M3 17v5h18v-5',download:'M12 3v14m-6-6 6 6 6-6M3 17v5h18v-5',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',send:'m3 3 19 9-19 9 4-9zM7 12h15',reply:'m9 5-7 7 7 7M2 12h12a7 7 0 0 1 7 7',tree:'m12 1-6 7h4L3 16h6l-7 7h20l-7-7h6l-7-8h4zM12 23v3',mail:'M3 5h18v14H3zM3 6l9 7 9-7',calendar:'M4 5h16v16H4zM8 2v6m8-6v6M4 10h16',contacts:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-2a8 8 0 0 1 16 0v2',tasks:'M4 3h16v18H4zM8 12l3 3 5-6',notes:'M5 3h14v18H5zM8 7h8M8 11h8M8 15h5',files:'M3 5h6l2 3h10v13H3z',chat:'M3 4h18v14H9l-6 4z',settings:'m9 3 6 0 1 4 4 1v6l-4 1-1 4H9l-1-4-4-1V8l4-1zM9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0',admin:'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6zM9 12l2 2 4-5',compose:'m16 3 5 5-12 12H4v-5zM14 5l5 5',collapse:'m12 7-5 5 5 5m6-10-5 5 5 5',back:'m9 5-7 7 7 7M2 12h20',search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',more:'M12 4v.01M12 12v.01M12 20v.01',monitor:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',queue:'M4 3h16v18H4zM7 7h10M7 12h10M7 17h6',migration:'M3 7h16l-4-4m6 14H5l4 4',certificate:'M12 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14M7 14l-2 8 7-4 7 4-2-8',server:'M3 3h18v7H3zM3 14h18v7H3zM7 6h1m-1 11h1',cos:'m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',language:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',signature:'m15 3 6 6-12 12H3v-6zM3 21h18',security:'M6 10V7a6 6 0 0 1 12 0v3M4 10h16v12H4zM12 14v4',appearance:'M3 4h18v14H3zM8 22h8M12 18v4',filter:'M3 4h18l-7 8v8l-4-2v-6z',inbox:'M3 5h18v14H3zM3 12h5l2 3h4l2-3h5',sent:'m3 3 19 9-19 9 4-9zM7 12h15',drafts:'M6 3h8l4 4v14H6zM14 3v5h4',archive:'M3 3h18v5H3zM5 8v13h14V8M9 12h6',trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',junk:'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM12 8v5m0 3h.01'};
  return '<svg viewBox="0 0 24 '+(name==='tree'?'27':'24')+'" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[name]||paths.settings)+'"/></svg>';
@@ -13942,7 +14089,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  button(apps,'mail','Почта','Mail','mail');if(folders){folders.className='workspace-mail-folders';apps.append(folders)}
  for(const row of [['calendar','Календарь','Calendar','calendar'],['contacts','Контакты','Contacts','contacts'],['tasks','Задачи','Tasks','tasks'],['notes','Заметки','Notes','notes'],['files','Файлы','Files','files'],['chat','Чат','Chat','chat']])button(apps,...row);
  const appFooter=document.createElement('div');appFooter.className='workspace-nav-footer';apps.append(appFooter);const settings=button(appFooter,'profile','Настройки','Settings','settings');settings.id='workspace-settings-entry';const adminEntry=button(appFooter,'monitor','Администрирование','Administration','admin');adminEntry.id='workspace-admin-entry';
- for(const row of [['monitor','Обзор','Overview','monitor'],['backups','Резервные копии','Backups','download'],['sessions','Сессии','Sessions','key'],['devices','Устройства','Devices','contacts'],['tenants','Домены и пользователи','Domains & users','contacts'],['outbound','Очередь','Mail queue','queue'],['antispam','Антиспам','Antispam','admin'],['maillog','Лог писем','Mail log','notes'],['migration','Миграция','Migration','migration'],['tls','Сертификаты','Certificates','certificate'],['mattermost','Mattermost','Mattermost','chat'],['server','Сервер','Server','server'],['cos','CoS','CoS','cos']])button(admins,...row);
+ for(const row of [['monitor','Обзор','Overview','monitor'],['backups','Резервные копии','Backups','download'],['sessions','Сессии','Sessions','key'],['devices','Устройства','Devices','contacts'],['tenants','Домены и пользователи','Domains & users','contacts'],['telephony','Телефония','Telephony','phone'],['sfu','Tayga SFU','Tayga SFU','server'],['outbound','Очередь','Mail queue','queue'],['antispam','Антиспам','Antispam','admin'],['maillog','Лог писем','Mail log','notes'],['migration','Миграция','Migration','migration'],['tls','Сертификаты','Certificates','certificate'],['mattermost','Mattermost','Mattermost','chat'],['server','Сервер','Server','server'],['cos','CoS','CoS','cos']])button(admins,...row);
  if(extras.length){const more=document.createElement('details');more.className='workspace-admin-more';const title=document.createElement('summary');title.textContent=words('Дополнительно','More');more.append(title,...extras);admins.append(more)}
  const adminFooter=document.createElement('div');adminFooter.className='workspace-nav-footer';admins.append(adminFooter);const back=button(adminFooter,'mail','К приложениям','Back to apps','back');back.id='workspace-apps-entry';
  const collapse=button(nav,null,'Свернуть','Collapse','collapse');collapse.id='sidebar-collapse';
@@ -13951,13 +14098,17 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const theme=oldHeader.querySelector('.color-mode-switch'),language=$('topbar-language');
  if(theme)headerActions.append(theme);
  if(language)headerActions.append(language);
+ for(const id of ['sip-phone-open','sip-supervisor-open']) {
+  const control=oldHeader.querySelector('#'+id);
+  if(control)headerActions.append(control);
+ }
  oldHeader.replaceWith(header);oldNav.replaceWith(nav);
  notify.className='workspace-notify';notify.innerHTML=workspaceIcon('bell');headerActions.append(notify);
  const menu=document.createElement('details');menu.className='workspace-profile-dropdown';menu.innerHTML='<summary id="workspace-profile" aria-label="'+words('Меню пользователя','User menu')+'"><span></span><i>⌄</i></summary><div class="workspace-profile-menu"></div>';header.querySelector('.workspace-header-actions').append(menu);
  for(const row of [['profile','Профиль','Profile','contacts'],['vks','Видеоконференции','Video meetings','chat'],['migration','Перенос данных','Import data','migration']]){const b=button(menu.lastElementChild,...row);b.addEventListener('click',()=>menu.open=false)}menu.lastElementChild.append(logout);
  header.querySelector('form').onsubmit=e=>{e.preventDefault();const query=$('workspace-search').value.trim();showApp('mail');$('mail-search').value=query;mailState.searchQ=query;mailState.offset=0;refreshMailMessages()};
  let collapsed=false;try{collapsed=localStorage.getItem('tayga.sidebarCollapsed')==='true'}catch{}
- const settingsApps=new Set(['profile','security','appearance','filters','language']);const adminApps=new Set(['monitor','backups','sessions','devices','tenants','outbound','antispam','maillog','migration','tls','mattermost','server','cos']);
+ const settingsApps=new Set(['profile','security','appearance','filters','language']);const adminApps=new Set(['monitor','backups','sessions','devices','tenants','outbound','antispam','maillog','migration','tls','mattermost','telephony','sfu','server','cos']);
  function hideTip(){tooltip.hidden=true;nav.querySelectorAll('[aria-describedby]').forEach(b=>b.removeAttribute('aria-describedby'))}
  function sync(){
   const active=document.querySelector('.app-page:not(.hidden)')?.id.replace('app-','')||'mail';const isAdmin=!!state.me?.is_admin;const area=isAdmin&&adminApps.has(active)?'admin':'apps';shell.dataset.workspaceArea=area;shell.dataset.workspaceApp=active;shell.classList.toggle('sidebar-collapsed',collapsed);apps.hidden=area==='admin';admins.hidden=area!=='admin';if(admins.classList.contains('hidden'))admins.classList.remove('hidden');adminEntry.hidden=!isAdmin;settings.classList.toggle('is-active',settingsApps.has(active));if(folders)folders.hidden=active!=='mail';
@@ -14177,8 +14328,33 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  for(const [id,ru,en] of [['chart-delivery','Обработка входящей почты','Incoming mail'],['chart-host-cpu','Процессор сервера','Server CPU'],['chart-host-memory','Оперативная память сервера','Server RAM']]){const card=document.createElement('section');card.className='chart-card';const h=document.createElement('h4');h.className='chart-title';h.textContent=words(ru,en);const body=document.createElement('div');body.id=id;body.className='chart-host';card.append(h,body);charts.append(card)}
  const serviceHost=document.createElement('section');serviceHost.className='workspace-service-list';serviceHost.innerHTML='<h3>'+words('Службы','Services')+'</h3>';charts.after(serviceHost);
  for(const child of [...monitor.children])if(![toolbar,grid,charts,serviceHost].includes(child)&&child.id!=='monitor-msg')extra.append(child);monitor.append(advanced);for(const node of [...$('app-monitor').children])if(node.tagName==='BUTTON')extra.append(node);
- const oldMonitor=refreshMonitor;refreshMonitor=async function(){await oldMonitor();const metrics=[...grid.children];if(metrics.length>=12){const labels={Tenant:words('Организация','Organization'),Uptime:words('Время работы','Uptime'),'Users (tenant)':words('Пользователи организации','Organization users'),Domains:words('Домены','Domains'),'Messages (tenant)':words('Письма организации','Organization messages'),'Bytes (tenant)':words('Хранилище организации','Organization storage'),'Users (server)':words('Пользователи сервера','Server users'),'Messages (server)':words('Писем на сервере','Server messages'),'Bytes (server)':words('Хранилище','Storage'),'Outbound queued':words('Исходящая очередь','Outgoing queue'),Goroutines:'Goroutines',Heap:words('Память процесса','Process memory')};for(const node of metrics){const key=node.firstElementChild?.textContent;if(labels[key])node.firstElementChild.textContent=labels[key]}const secondary=document.createElement('div');secondary.className='monitor-grid';for(const i of [0,2,3,4,5,6,7,8,10,11])secondary.append(metrics[i]);$('workspace-monitor-secondary')?.remove();secondary.id='workspace-monitor-secondary';extra.prepend(secondary);const observations=monitorLastHistory?.global?monitorLastHistory.server||[]:[],a=observations.at(-1),b=observations.at(-2);const total=a&&b?a.values['host.cpu_total']-b.values['host.cpu_total']:0,idle=a&&b?a.values['host.cpu_idle']-b.values['host.cpu_idle']:NaN,cpu=a&&b&&a.boot===b.boot&&a.at-b.at<=150000&&total>0&&idle>=0&&idle<=total?Math.round(100*(1-idle/total))+' %':'—';const memory=a?.values['host.memory_total']?fmtBytes(a.values['host.memory_used'])+' / '+fmtBytes(a.values['host.memory_total']):'—';const cards=[['CPU',cpu],[words('Память сервера','Server RAM'),memory]].map(([label,value])=>{const card=document.createElement('div');card.innerHTML='<span class="meta">'+esc(label)+'</span><br><strong>'+esc(value)+'</strong>';return card});grid.replaceChildren(...cards,metrics[9],metrics[1])}
-  try{const status=await api('/api/v1/admin/status');serviceHost.querySelector('table')?.remove();const table=document.createElement('table');table.innerHTML='<tbody>'+[['SMTP',status.listeners?.smtp_submission||status.listeners?.smtp_mx],['IMAP',status.listeners?.imaps||status.listeners?.imap],['HTTP / HTTPS',status.listeners?.https||status.listeners?.http],['ManageSieve',status.listeners?.managesieve]].map(([name,address])=>'<tr><td><span class="workspace-service-dot '+(address?'is-on':'')+'"></span>'+name+'</td><td>'+esc(address||words('Не настроен','Not configured'))+'</td><td><span class="badge">'+words(address?'Настроен':'Выключен',address?'Configured':'Disabled')+'</span></td></tr>').join('')+'</tbody>';serviceHost.append(table)}catch{}
+ const oldMonitor=refreshMonitor;refreshMonitor=async function(){const status=await oldMonitor();if(!status)return;const metrics=[...grid.children];if(metrics.length>=12){const labels={Tenant:words('Организация','Organization'),Uptime:words('Время работы','Uptime'),'Users (tenant)':words('Пользователи организации','Organization users'),Domains:words('Домены','Domains'),'Messages (tenant)':words('Письма организации','Organization messages'),'Bytes (tenant)':words('Хранилище организации','Organization storage'),'Users (server)':words('Пользователи сервера','Server users'),'Messages (server)':words('Писем на сервере','Server messages'),'Bytes (server)':words('Хранилище','Storage'),'Outbound queued':words('Исходящая очередь','Outgoing queue'),Goroutines:'Goroutines',Heap:words('Память процесса','Process memory')};for(const node of metrics){const key=node.firstElementChild?.textContent;if(labels[key])node.firstElementChild.textContent=labels[key]}const secondary=document.createElement('div');secondary.className='monitor-grid';for(const i of [0,2,3,4,5,6,7,8,10,11])secondary.append(metrics[i]);$('workspace-monitor-secondary')?.remove();secondary.id='workspace-monitor-secondary';extra.prepend(secondary);const observations=monitorLastHistory?.global?monitorLastHistory.server||[]:[],a=observations.at(-1),b=observations.at(-2);const total=a&&b?a.values['host.cpu_total']-b.values['host.cpu_total']:0,idle=a&&b?a.values['host.cpu_idle']-b.values['host.cpu_idle']:NaN,cpu=a&&b&&a.boot===b.boot&&a.at-b.at<=150000&&total>0&&idle>=0&&idle<=total?Math.round(100*(1-idle/total))+' %':'—';const memory=a?.values['host.memory_total']?fmtBytes(a.values['host.memory_used'])+' / '+fmtBytes(a.values['host.memory_total']):'—';const cards=[['CPU',cpu],[words('Память сервера','Server RAM'),memory]].map(([label,value])=>{const card=document.createElement('div');card.innerHTML='<span class="meta">'+esc(label)+'</span><br><strong>'+esc(value)+'</strong>';return card});grid.replaceChildren(...cards,metrics[9],metrics[1])}
+  const listeners=status.listeners||{};
+  const services=status.services||{};
+  const states={
+   configured:words('Настроен','Configured'),
+   running:words('Работает','Running'),
+   disabled:words('Выключен','Disabled'),
+   unavailable:words('Недоступен','Unavailable'),
+  };
+  const rows=[
+   ['SMTP',listeners.smtp_submission||listeners.smtp_mx],
+   ['IMAP',listeners.imaps||listeners.imap],
+   ['HTTP / HTTPS',listeners.https||listeners.http],
+   ['ManageSieve',listeners.managesieve],
+  ].map(([name,address])=>({name,address,state:address?'configured':'disabled'}));
+  for(const [key,name] of [['sip','SIP'],['mattermost','Mattermost']]){
+   const service=services[key]||{state:'unavailable'};
+   rows.push({...service,name});
+  }
+  serviceHost.querySelector('table')?.remove();
+  const table=document.createElement('table');
+  table.innerHTML='<tbody>'+rows.map(({name,address,state})=>{
+   const active=state==='configured'||state==='running';
+   return '<tr><td><span class="workspace-service-dot '+(active?'is-on':'')+'"></span>'+esc(name)+
+    '</td><td>'+esc(address||'—')+'</td><td><span class="badge">'+esc(states[state]||states.unavailable)+'</span></td></tr>';
+  }).join('')+'</tbody>';
+  serviceHost.append(table);
  };
  // Queue: the table always keeps its geometry, including the empty state.
  const queue=$('app-outbound');queue.innerHTML='<div class="workspace-admin-heading"><h2>'+words('Исходящая почтовая очередь','Outgoing mail queue')+'</h2><button type="button" id="workspace-queue-refresh" class="btn-secondary">'+words('Обновить','Refresh')+'</button></div><div class="workspace-queue-filters"><input type="search" class="field-input" id="workspace-queue-search" placeholder="'+words('Поиск на странице по отправителю и получателю','Search senders and recipients on this page')+'"><div class="workspace-view-tabs"><button type="button" data-queue-filter="all" aria-pressed="true">'+words('Все','All')+'</button><button type="button" data-queue-filter="pending">'+words('Ожидание','Pending')+'</button><button type="button" data-queue-filter="error">'+words('Ошибки','Errors')+'</button></div></div><p id="outbound-msg" class="msg" role="status"></p><div class="workspace-record-layout"><div class="workspace-record-table"><table><thead><tr><th>'+words('Отправитель','Sender')+'</th><th>'+words('Получатель','Recipient')+'</th><th>'+words('Статус','Status')+'</th><th>'+words('Следующая попытка','Next attempt')+'</th></tr></thead><tbody id="outbound-list"></tbody></table><div id="outbound-pager" class="file-library-nav"></div></div><aside id="workspace-queue-detail" class="workspace-record-aside"></aside></div>';

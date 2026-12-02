@@ -1,6 +1,6 @@
 /* Typed configuration forms follow the schema exposed by the server. */
 const CONFIG_GROUPS = [
-  { title: ["Почта и клиенты", "Mail and clients"], icon: "mail", sections: ["smtp", "imap", "pop3", "managesieve", "flowsync", "mattermost"] },
+  { title: ["Почта и клиенты", "Mail and clients"], icon: "mail", sections: ["smtp", "imap", "pop3", "managesieve", "flowsync", "mattermost", "sip", "meetings"] },
   { title: ["Защита почты", "Mail protection"], icon: "lock", sections: ["spam", "scan", "dkim_verify", "spf", "iprev", "helo", "greylist", "dmarc", "arc"] },
   { title: ["Вход и пользователи", "Identity and users"], icon: "user", sections: ["ldap", "oidc", "mfa", "seed"] },
   { title: ["Хранение и доступность", "Storage and availability"], icon: "files", sections: ["storage", "mailstore", "files", "ha"] },
@@ -14,6 +14,8 @@ const CONFIG_SECTIONS = {
   managesieve: ["ManageSieve", "Подключение клиентов для управления почтовыми фильтрами."],
   flowsync: ["FlowSync", "Синхронизация клиентов ActiveSync и EWS."],
   mattermost:["Mattermost","Сервер, тенанты, домены и плагины."],
+  sip: ["SIP", "Слушатели, TLS, WebRTC и автопровижининг."],
+  meetings: ["Медиаузлы Tayga SFU", "Узлы, TLS и переменные окружения для подключения."],
   spam: ["Антиспам", "Rspamd, пороги оценки и обработка подозрительных писем."],
   scan: ["Антивирус", "ClamAV, ICAP или внешняя команда проверки."],
   dkim_verify: ["Проверка DKIM", "Проверка подписей входящей почты."],

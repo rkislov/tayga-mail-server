@@ -49,13 +49,21 @@ func ConfigSchema() map[string]FieldSchema {
 	out := map[string]FieldSchema{}
 	v := reflect.ValueOf(config.Default()).Elem()
 	for i := 0; i < v.NumField(); i++ {
-		key := v.Type().Field(i).Tag.Get("yaml")
-		out[key] = schemaField(key, key, v.Field(i), key == "storage" || key == "cluster" || key == "sip")
+		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("yaml"), ",")
+		out[key] = schemaField(key, key, v.Field(i), key == "storage" || key == "cluster" || key == "sip" || key == "meetings")
 	}
 	return out
 }
 
 func schemaField(key, path string, value reflect.Value, locked bool) FieldSchema {
+	if value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			value = reflect.Zero(value.Type().Elem())
+		} else {
+			value = value.Elem()
+		}
+	}
+
 	help := fieldCatalog[key]
 	if specific, ok := fieldCatalog[path]; ok {
 		help = specific
@@ -73,7 +81,7 @@ func schemaField(key, path string, value reflect.Value, locked bool) FieldSchema
 	case reflect.Struct:
 		f.Kind = "object"
 		for i := 0; i < value.NumField(); i++ {
-			childKey := value.Type().Field(i).Tag.Get("yaml")
+			childKey, _, _ := strings.Cut(value.Type().Field(i).Tag.Get("yaml"), ",")
 			if childKey == "" || childKey == "-" {
 				continue
 			}
@@ -83,7 +91,7 @@ func schemaField(key, path string, value reflect.Value, locked bool) FieldSchema
 		f.Kind = "map"
 		item := schemaField(key, path+".*", reflect.Zero(value.Type().Elem()), f.ReadOnly)
 		f.Item = &item
-	case reflect.Slice:
+	case reflect.Slice, reflect.Array:
 		if value.Type().Elem().Kind() == reflect.String {
 			f.Kind = "strings"
 		} else {
@@ -94,6 +102,9 @@ func schemaField(key, path string, value reflect.Value, locked bool) FieldSchema
 	case reflect.Bool:
 		f.Kind = "boolean"
 		f.Default = value.Bool()
+	case reflect.Uint, reflect.Uint16:
+		f.Kind = "integer"
+		f.Default = value.Uint()
 	case reflect.Int, reflect.Int64:
 		f.Kind = "integer"
 		f.Default = value.Int()

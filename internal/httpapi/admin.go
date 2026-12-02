@@ -99,35 +99,21 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-		out := make([]map[string]any, 0, len(users))
-		for _, u := range users {
-			if u.AuthSource == "resource" {
-				continue // managed via /admin/resources
+		visible := users[:0]
+		for _, user := range users {
+			if user.AuthSource != "resource" && s.adminCanManageUser(r, admin, user) &&
+				adminAccountMatches(user.DisplayName, user.Email, search) {
+				visible = append(visible, user)
 			}
-			if !s.adminCanManageUser(r, admin, u) {
-				continue
-			}
-			if search != "" && !strings.Contains(strings.ToLower(u.DisplayName+" "+u.Email), search) {
-				continue
-			}
-			used, _ := s.store.SumMailboxBytes(r.Context(), u.ID)
-			domainIDs, _ := s.store.ListDomainAdminDomains(r.Context(), u.ID)
-			out = append(out, map[string]any{
-				"id":                u.ID,
-				"email":             u.Email,
-				"display_name":      u.DisplayName,
-				"quota_bytes":       u.QuotaBytes,
-				"used_bytes":        used,
-				"enabled":           u.Enabled,
-				"auth_source":       u.AuthSource,
-				"roles":             storage.ParseRoles(u.Roles),
-				"is_global_admin":   s.isGlobalAdminUser(u),
-				"domain_ids":        domainIDs,
-				"domain_id":         u.DomainID,
-				"tenant_id":         u.TenantID,
-				"service_class_id":  u.ServiceClassID,
-				"migration_enabled": u.MigrationEnabled,
-			})
+		}
+		query := r.URL.Query()
+		if query.Has("page") || query.Has("page_size") {
+			s.writeAdminAccountsPage(w, r, admin, visible, domainID, tenantID, search)
+			return
+		}
+		out := make([]map[string]any, 0, len(visible))
+		for _, user := range visible {
+			out = append(out, s.adminUserJSON(r, user))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"users": out})
 

@@ -233,6 +233,8 @@
           <button type="button" class="nav-btn" data-app="migration"><span class="nav-ico" data-ico="filter" aria-hidden="true"></span><span data-i18n="nav_migration">Миграция IMAP/DAV</span></button>
           <button type="button" class="nav-btn" data-app="tenants"><span class="nav-ico" data-ico="domains" aria-hidden="true"></span><span data-i18n="nav_tenants">Домены и пользователи</span></button>
           <button type="button" class="nav-btn" data-app="tls"><span class="nav-ico" data-ico="tls" aria-hidden="true"></span><span data-i18n="nav_tls">УЦ</span></button>
+          <button type="button" class="nav-btn" data-app="telephony" hidden><span class="nav-ico" data-ico="phone" aria-hidden="true"></span><span data-i18n="nav_telephony">Телефония</span></button>
+          <button type="button" class="nav-btn" data-app="sfu"><span class="nav-ico" data-ico="server" aria-hidden="true"></span><span data-i18n="nav_sfu">Tayga SFU</span></button>
           <button type="button" class="nav-btn" data-app="mattermost"><span class="nav-ico" data-ico="chat" aria-hidden="true"></span><span data-i18n="nav_mattermost">Mattermost</span></button>
           <button type="button" class="nav-btn" data-app="server"><span class="nav-ico" data-ico="server" aria-hidden="true"></span><span data-i18n="nav_server">Сервер</span></button>
           <button type="button" class="nav-btn" data-app="cos"><span class="nav-ico" data-ico="filter" aria-hidden="true"></span><span data-i18n="nav_cos">CoS</span></button>
@@ -987,8 +989,6 @@ keep;</textarea>
         <div class="card" id="card-admin">
           <div class="admin-directory-nav" role="navigation"><button type="button" data-directory="tenants" data-i18n="tenants_title"></button><button type="button" data-directory="domains" data-i18n="domains_title"></button><button type="button" data-directory="users" data-i18n="users_title"></button><button type="button" data-directory="cos" data-i18n="nav_cos"></button></div><nav class="tenant-crumb" id="tenant-crumb" aria-label="Breadcrumb"></nav>
           <h3 class="heading" id="tenant-heading" data-i18n="tenants_title">Тенанты</h3>
- <button type="button" class="btn-secondary hidden" id="tenant-sip-button" data-i18n="sip_routing_admin">Транки и диалплан</button>
- <button type="button" class="btn-secondary hidden" id="tenant-sip-diagnostics" data-i18n="sip_diagnostics">Диагностика телефонии</button>
           <p class="meta" id="tenant-meta"></p>
 
           <div id="tenant-level-tenants">
@@ -1025,6 +1025,17 @@ keep;</textarea>
             </form></details>
             <label class="field admin-user-search-field" for="admin-user-search">Поиск пользователей<input type="search" id="admin-user-search" class="field-input" placeholder="Имя или email" autocomplete="off" /></label><p id="admin-user-search-status" class="meta" role="status"></p>
             <div class="admin-table-scroll"><table class="admin-users-table"><thead><tr><th data-i18n="users_name"></th><th data-i18n="email"></th><th data-i18n="users_status"></th><th data-i18n="users_storage"></th><th data-i18n="nav_cos"></th><th data-i18n="mig_policy"></th><th data-i18n="users_actions"></th></tr></thead><tbody id="admin-user-list"></tbody></table></div>
+            <nav class="admin-users-pagination" data-i18n-aria-label="users_pagination" aria-label="Страницы пользователей">
+              <label for="admin-user-page-size"><span data-i18n="users_page_size">На странице</span>
+                <select id="admin-user-page-size" class="field-input">
+                  <option value="10">10</option><option value="25" selected>25</option>
+                  <option value="50">50</option><option value="100">100</option>
+                </select>
+              </label>
+              <button type="button" class="btn-secondary" id="admin-user-page-prev" data-i18n="users_page_prev" disabled>Назад</button>
+              <span class="meta" id="admin-user-page-status" role="status"></span>
+              <button type="button" class="btn-secondary" id="admin-user-page-next" data-i18n="users_page_next" disabled>Далее</button>
+            </nav>
 
             <h4 class="heading" style="font-size:1rem;margin-top:1.25rem" data-i18n="resources_title">Ресурсы календаря</h4>
             <p class="meta" data-i18n="resources_lede">Комнаты и оборудование с free/busy (room-201@domain, projector@domain…).</p>
@@ -1146,18 +1157,38 @@ keep;</textarea>
  <button class="btn-spray" type="submit">Создать встречу</button></form>
  <p class="msg" id="vks-msg" role="status"></p><div id="vks-meetings"></div>
  <h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden">Завершить участие</button><div id="vks-conference"></div>
- <details id="vks-admin" class="hidden mt-6"><summary>Настройки ВКС и STUN/TURN</summary>
+        </div>
+      </div>
+      <div id="app-telephony" class="app-page hidden panel-page panel-page-wide">
+        <div class="card">
+          <h3 class="heading" data-i18n="nav_telephony">Телефония</h3>
+          <label class="field-label" for="sip-admin-tenant" data-i18n="sip_admin_tenant">Организация</label>
+          <select id="sip-admin-tenant" class="field-input" disabled></select>
+          <div class="actions">
+            <button type="button" id="sip-admin-routing" class="btn-spray" data-i18n="sip_routing_admin" disabled>Транки и диалплан</button>
+            <button type="button" id="sip-admin-diagnostics" class="btn-secondary" data-i18n="sip_diagnostics" disabled>Диагностика телефонии</button>
+            <button type="button" id="sip-admin-supervisor" class="btn-secondary" data-i18n="sip_supervisor" disabled>Панель супервизора</button>
+            <button type="button" id="sip-admin-bootstrap" class="btn-secondary" data-i18n="sip_admin_bootstrap" hidden>Параметры SIP-сервера</button>
+          </div>
+          <p class="msg" id="sip-admin-msg" role="status"></p>
+        </div>
+      </div>
+      <div id="app-sfu" class="app-page hidden panel-page panel-page-wide">
+        <div class="card">
+          <div class="pane-head">
+            <h3 class="heading" data-i18n="nav_sfu">Tayga SFU</h3>
+            <button type="button" id="sfu-admin-bootstrap" class="btn-secondary" data-i18n="sfu_admin_bootstrap" hidden>Медиаузлы</button>
+          </div>
  <label class="field-label">Область<select id="vks-scope" class="field-input"></select></label><p class="field-hint" id="vks-policy-status"></p>
- <form id="vks-policy-form" class="grid gap-3">
+ <form id="vks-policy-form" class="grid gap-3" inert>
  <label class="field-label">Доступ к ВКС<select id="vks-enabled" class="field-input"><option value="inherit">Наследовать</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
  <label class="field-label">Видеосервис<select id="vks-provider" class="field-input"><option value="inherit">Наследовать</option><option value="tayga_sfu">Tayga SFU</option><option value="jitsi">Jitsi Meet с Videobridge</option><option value="kontur_talk">Контур.Толк</option></select></label>
  <label class="field-label"><input type="checkbox" id="vks-kontur-inherit" checked> Наследовать адрес Контур.Толка</label>
  <label class="field-label">Адрес пространства Контур.Толка<input id="vks-kontur-url" class="field-input" type="url" placeholder="https://team.ktalk.ru"></label>
  <label class="field-label"><input type="checkbox" id="vks-stun-inherit" checked> Наследовать STUN</label><label class="field-label">STUN URL (по одному на строку)<textarea id="vks-stun" class="field-input"></textarea></label>
  <label class="field-label"><input type="checkbox" id="vks-turn-inherit" checked> Наследовать TURN</label><label class="field-label">TURN URL (по одному на строку)<textarea id="vks-turn" class="field-input"></textarea></label>
- <p>TURN и брендирование используются встроенными встречами Jitsi. Контур.Толк открывается в отдельной вкладке по правилам пространства.</p>
- <button class="btn-spray">Сохранить область</button><p class="msg" id="vks-policy-msg" role="status"></p></form></details></div>
- </div>
+ <button class="btn-spray">Сохранить область</button><p class="msg" id="vks-policy-msg" role="status"></p></form>        </div>
+      </div>
       <div id="app-mattermost" class="app-page hidden panel-page panel-page-wide">
         <div class="card">
           <div class="pane-head"><h3 class="heading">Mattermost</h3><button type="button" class="btn-secondary" id="mm-refresh">Обновить</button></div>
@@ -1305,6 +1336,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.12-sfu-sip.1"></script>
+  <script src="/assets/app.js?v=1.3.13"></script>
 </body>
 </html>

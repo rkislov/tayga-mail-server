@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"github.com/tayga/tms/internal/topology"
 	"io"
 	"net/http"
 	"runtime"
@@ -10,10 +9,40 @@ import (
 
 	"github.com/tayga/tms/internal/backup"
 	"github.com/tayga/tms/internal/metrics"
+	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/version"
 )
 
 var startedAt = time.Now().UTC()
+
+type adminServiceStatus struct {
+	State   string `json:"state"`
+	Address string `json:"address,omitempty"`
+}
+
+func (s *Server) adminCommunicationServices() map[string]adminServiceStatus {
+	cfg := s.cfgLive()
+	sip := adminServiceStatus{State: "disabled"}
+	if cfg.SIP.Enabled {
+		sip.State = "unavailable"
+		sip.Address = cfg.SIP.Listen
+		if cfg.SIP.TLS != nil {
+			sip.Address = "TLS " + cfg.SIP.TLS.Listen + " · UDP " + cfg.SIP.Listen
+		}
+		if s.sip != nil {
+			sip.State = "running"
+		}
+	}
+	mattermost := adminServiceStatus{State: "disabled"}
+	if cfg.Mattermost.Enabled {
+		mattermost.State = "unavailable"
+		mattermost.Address = "/mattermost/"
+		if s.mattermostAPI != nil {
+			mattermost.State = "running"
+		}
+	}
+	return map[string]adminServiceStatus{"sip": sip, "mattermost": mattermost}
+}
 
 func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	admin, ok := s.requireAdmin(w, r)
@@ -69,6 +98,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"server":     global,
 		"tenant":     tenant,
 		"tls":        tls,
+		"services":   s.adminCommunicationServices(),
 		"listeners": map[string]string{
 			"smtp_mx":         s.cfg.SMTP.MX,
 			"smtp_submission": s.cfg.SMTP.Submission,

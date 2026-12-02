@@ -6419,3 +6419,18 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
   .sip-queue-overview .admin-users-table { font-size: .8125rem; }
   .sip-stats-period .field { flex: 1 1 8rem; }
 }
+
+.admin-users-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+  margin-block: .8rem 1.2rem;
+}
+.admin-users-pagination label {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  margin-inline-end: auto;
+}
+.admin-users-pagination select { width: auto; }

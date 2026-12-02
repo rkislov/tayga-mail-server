@@ -964,3 +964,61 @@ async function openSIPExtension(user) {
   };
   number.defaultValue = number.value;
 }
+
+let sipAdminTenants = [];
+let sipAdminRequest = 0;
+const sipAdminTenant = $('sip-admin-tenant');
+const sipAdminActions = [
+  [$('sip-admin-routing'), openAdminSIP],
+  [$('sip-admin-diagnostics'), openSIPDiagnostics],
+  [$('sip-admin-supervisor'), openSIPQueueOverview],
+];
+
+function canManageTelephony(account) {
+  return account?.is_global_admin || account?.admin_scope === 'tenant';
+}
+
+async function refreshTelephony() {
+  const request = ++sipAdminRequest;
+  const account = state.me;
+  const preferred = sipAdminTenant.value || tenantNav.tenantID || account?.tenant_id;
+  sipAdminTenant.disabled = true;
+  sipAdminActions.forEach(([button]) => {button.disabled = true;});
+  $('sip-admin-bootstrap').hidden = !account?.is_global_admin;
+  if (!canManageTelephony(account)) {
+    sipAdminTenant.replaceChildren();
+    setMsg($('sip-admin-msg'), mailImageText('Доступно администраторам организации.', 'Available to organization administrators.'));
+    return;
+  }
+  try {
+    const {tenants} = await api('/api/v1/admin/tenants');
+    if (request !== sipAdminRequest || state.me?.id !== account.id) return;
+    sipAdminTenants = tenants || [];
+    sipAdminTenant.replaceChildren(...sipAdminTenants.map(tenant => new Option(tenant.name, tenant.id)));
+    if (sipAdminTenants.some(tenant => tenant.id === preferred)) sipAdminTenant.value = preferred;
+    sipAdminTenant.disabled = sipAdminTenants.length < 2;
+    sipAdminActions.forEach(([button]) => {button.disabled = sipAdminTenants.length === 0;});
+    setMsg($('sip-admin-msg'), sipAdminTenants.length ? '' : mailImageText('Нет доступных организаций.', 'No organizations available.'));
+  } catch (error) {
+    if (request === sipAdminRequest && state.me?.id === account.id) setMsg($('sip-admin-msg'), error.message, 'err');
+  }
+}
+
+for (const [button, open] of sipAdminActions) {
+  button.addEventListener('click', () => {
+    const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
+    if (tenant) open(tenant);
+  });
+}
+
+async function openCommunicationBootstrap(section, status) {
+  if (!state.me?.is_global_admin) return;
+  try {
+    await refreshSettings();
+    if (!settingsState.all?.schema?.[section]) throw new Error(t('config_no_results'));
+    await openAdminConfig(section);
+  } catch (error) {
+    setMsg(status, error.message, 'err');
+  }
+}
+$('sip-admin-bootstrap').addEventListener('click', () => openCommunicationBootstrap('sip', $('sip-admin-msg')));
