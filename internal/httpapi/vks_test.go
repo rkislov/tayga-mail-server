@@ -12,6 +12,7 @@ import (
 	"github.com/tayga/tms/internal/chat"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/httpapi"
+	"github.com/tayga/tms/internal/meetings"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/vks"
 	"log/slog"
@@ -40,6 +41,7 @@ func TestVKSAuthenticatedRoomBrandingAndICE(t *testing.T) {
 	}))
 	defer upstream.Close()
 	cfg.VKS = config.VKSConfig{Upstream: upstream.URL, Enabled: true, PublicURL: "https://meet.example.test", SigningKeyFile: filepath.Join(dir, "key"), KeyID: "test-key", STUNURLs: []string{"stun:meet.example.test:3478"}, TURNURLs: []string{"turn:meet.example.test:3478?transport=udp"}, TURNSecretFile: filepath.Join(dir, "secret"), TURNTTL: time.Hour}
+	jitsiConfig := cfg.VKS
 	os.WriteFile(cfg.VKS.SigningKeyFile, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), 0600)
 	os.WriteFile(cfg.VKS.TURNSecretFile, bytes.Repeat([]byte("s"), 40), 0600)
 	st, e := storage.Open(ctx, cfg.Storage)
@@ -242,4 +244,65 @@ func TestVKSAuthenticatedRoomBrandingAndICE(t *testing.T) {
 	}
 	request("PUT", adminPath+"&domain_id="+domain.ID, domainAdminToken, `{"kontur_url":"https://other.ktalk.host"}`, 200)
 	request("POST", path, member, "", 404)
+
+	// Putting SFU behind an existing VKS policy preserves invitation links and
+	// their permissions. Native media session IDs are scoped to one account.
+	if err := policy.Save(ctx, root, vks.Policy{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.Save(ctx, own, vks.Policy{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.VKS = jitsiConfig
+	cfg.VKS.Provider = string(vks.ProviderSFU)
+	cfg.Meetings = config.MeetingsConfig{
+		Nodes:         []config.MeetingNodeConfig{{URL: "https://127.0.0.1:9444", Capacity: 128}},
+		MediaTokenEnv: "TAYGA_MEDIA_TEST_TOKEN",
+	}
+	t.Setenv("TAYGA_MEDIA_TEST_TOKEN", strings.Repeat("x", 40))
+	sfu, err := meetings.Start(ctx, cfg.Meetings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sfu.Close()
+	srv := httpapi.New(cfg, slog.Default(), st, layer, nil, nil, nil)
+	srv.SetMeetings(sfu)
+	h = srv.Handler()
+	legacy := request("POST", "/api/v1/vks/join/"+room, member, "", 200)
+	if legacy["provider"] != string(vks.ProviderSFU) || legacy["room"] != room || legacy["jwt"] != nil {
+		t.Fatalf("legacy invitation did not route to Tayga SFU: %v", legacy)
+	}
+	request("POST", "/conference-request/v1", joined["jwt"].(string), focusBody, 403)
+	sfuPath := "/api/v1/vks/sfu/" + room
+	request("GET", sfuPath, outsider, "", 404)
+	request("GET", sfuPath, foreign, "", 404)
+	request("GET", sfuPath, member, "", 200)
+	peer := request("POST", sfuPath+"/join", member, "", 201)
+	if peer["room"].(map[string]any)["id"] != room || len(peer["ice_servers"].([]any)) != 2 {
+		t.Fatalf("unexpected native join data: %v", peer)
+	}
+	session := sfuPath + "/participants/" + peer["session"].(string)
+	request("DELETE", session, token, "", 404)
+	request("DELETE", session, member, "", 204)
+
+	webinar := request("POST", "/api/v1/vks/meetings", token, `{"title":"Webinar","webinar":true}`, 201)
+	webinarPath := "/api/v1/vks/sfu/" + webinar["room"].(string)
+	request("GET", webinarPath, foreign, "", 404)
+	viewer := request("POST", webinarPath+"/join", outsider, "", 201)
+	if viewer["slot"] != float64(-1) || viewer["room"].(map[string]any)["capacity"] != float64(1000) {
+		t.Fatalf("unexpected webinar join data: %v", viewer)
+	}
+	channelJoin := request("POST", "/api/v1/vks/join/"+callRoom, token, "", 200)
+	if channelJoin["provider"] != string(vks.ProviderSFU) {
+		t.Fatalf("channel invitation did not route to Tayga SFU: %v", channelJoin)
+	}
+	request("GET", "/api/v1/vks/sfu/"+callRoom, token, "", 200)
+	request("GET", "/api/v1/vks/sfu/"+callRoom, member, "", 404)
+	newCall := request("POST", apps+"/call", token, callBody, 200)
+	link, err = url.Parse(newCall["navigate_to_url"].(string))
+	if err != nil || link.Host != "mail.example.test" {
+		t.Fatalf("unexpected SFU channel invitation: %v %v", link, err)
+	}
+	newCallRoom := link.Query().Get("room")
+	request("POST", "/api/v1/vks/join/"+newCallRoom, token, "", 200)
 }

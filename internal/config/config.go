@@ -33,6 +33,7 @@ type MattermostConfig struct {
 // TURN credentials are generated server-side from a protected shared-secret file.
 type VKSConfig struct {
 	Enabled        bool          `yaml:"enabled"`
+	Provider       string        `yaml:"provider"`
 	PublicURL      string        `yaml:"public_url"`
 	Upstream       string        `yaml:"upstream"`
 	SigningKeyFile string        `yaml:"signing_key_file"`
@@ -46,6 +47,7 @@ type VKSConfig struct {
 // Config is the top-level server configuration loaded from YAML.
 type Config struct {
 	VKS         VKSConfig         `yaml:"vks"`
+	Meetings    MeetingsConfig    `yaml:"meetings"`
 	Mattermost  MattermostConfig  `yaml:"mattermost"`
 	Server      ServerConfig      `yaml:"server"`
 	Storage     StorageConfig     `yaml:"storage"`
@@ -732,10 +734,22 @@ func Default() *Config {
 
 // Validate checks required fields.
 func (c *Config) Validate() error {
+	if err := c.Meetings.Validate(); err != nil {
+		return err
+	}
+	switch c.VKS.Provider {
+	case "", "jitsi":
+	case "tayga_sfu":
+		if len(c.Meetings.Nodes) == 0 {
+			return fmt.Errorf("vks.provider tayga_sfu requires meetings.nodes")
+		}
+	default:
+		return fmt.Errorf("vks.provider must be jitsi or tayga_sfu")
+	}
 	if c.FlowSync.StateRetentionDays != 0 && (c.FlowSync.StateRetentionDays < 30 || c.FlowSync.StateRetentionDays > 3650) {
 		return fmt.Errorf("flowsync.state_retention_days must be 0 or 30..3650")
 	}
-	if c.VKS.Enabled {
+	if c.VKS.Enabled && (c.VKS.Provider != "tayga_sfu" || c.VKS.PublicURL != "") {
 		u, err := url.Parse(c.VKS.PublicURL)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("vks.public_url must be an HTTPS origin")
@@ -747,6 +761,8 @@ func (c *Config) Validate() error {
 		if c.VKS.SigningKeyFile == "" || c.VKS.KeyID == "" {
 			return fmt.Errorf("vks signing key file and key id are required")
 		}
+	}
+	if c.VKS.Enabled {
 		if len(c.VKS.TURNURLs) > 0 && c.VKS.TURNSecretFile == "" {
 			return fmt.Errorf("vks.turn_secret_file is required with TURN")
 		}

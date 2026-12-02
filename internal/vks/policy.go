@@ -16,6 +16,7 @@ type Provider string
 const (
 	ProviderJitsi  Provider = "jitsi"
 	ProviderKontur Provider = "kontur_talk"
+	ProviderSFU    Provider = "tayga_sfu"
 )
 
 var konturSpaceHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ktalk\.(ru|host)$`)
@@ -101,7 +102,7 @@ func (p Policies) Save(ctx context.Context, s Scope, value Policy) error {
 	if err := p.Validate(ctx, s); err != nil {
 		return err
 	}
-	if value.Provider != nil && *value.Provider != ProviderJitsi && *value.Provider != ProviderKontur {
+	if value.Provider != nil && *value.Provider != ProviderJitsi && *value.Provider != ProviderKontur && *value.Provider != ProviderSFU {
 		return errors.New("unknown conferencing provider")
 	}
 	if value.KonturURL != nil {

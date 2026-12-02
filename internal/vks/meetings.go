@@ -29,6 +29,7 @@ type Meeting struct {
 	DomainID     string    `json:"domain_id"`
 	OwnerID      string    `json:"owner_id"`
 	Participants []string  `json:"participants"`
+	Webinar      bool      `json:"webinar,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 type Meetings struct {
@@ -62,7 +63,7 @@ func (v Meeting) Allows(u *storage.User) bool {
 	if v.ChannelID != "" || u == nil || !u.Enabled || u.TenantID != v.TenantID || u.DomainID != v.DomainID {
 		return false
 	}
-	if u.ID == v.OwnerID {
+	if v.Webinar || u.ID == v.OwnerID {
 		return true
 	}
 	for _, id := range v.Participants {
@@ -73,6 +74,10 @@ func (v Meeting) Allows(u *storage.User) bool {
 	return false
 }
 func (m Meetings) Create(ctx context.Context, u *storage.User, title string, participants []string) (Meeting, error) {
+	return m.CreateWithWebinar(ctx, u, title, participants, false)
+}
+
+func (m Meetings) CreateWithWebinar(ctx context.Context, u *storage.User, title string, participants []string, webinar bool) (Meeting, error) {
 	var out Meeting
 	if u == nil || !u.Enabled || u.TenantID == "" || u.DomainID == "" {
 		return out, errors.New("authenticated domain identity required")
@@ -80,6 +85,9 @@ func (m Meetings) Create(ctx context.Context, u *storage.User, title string, par
 	title = strings.TrimSpace(title)
 	if len(title) == 0 || len(title) > 240 || len(participants) > 100 {
 		return out, errors.New("invalid meeting title or participant count")
+	}
+	if webinar && (m.Policy.Provider != ProviderSFU || len(participants) > 5) {
+		return out, errors.New("a Tayga webinar supports up to five invited presenters")
 	}
 	ids := []string{}
 	seen := map[string]bool{u.ID: true}
@@ -100,7 +108,7 @@ func (m Meetings) Create(ctx context.Context, u *storage.User, title string, par
 		seen[p.ID] = true
 		ids = append(ids, p.ID)
 	}
-	return m.save(ctx, Meeting{Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: ids})
+	return m.save(ctx, Meeting{Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: ids, Webinar: webinar})
 }
 
 func (m Meetings) save(ctx context.Context, meeting Meeting) (Meeting, error) {

@@ -1,5 +1,18 @@
 const I18N = {
   ru: {
+    meetings_title:"Видеовстречи", meetings_name:"Название встречи", meetings_create:"Создать встречу", meetings_created:"Созданные встречи",
+    meetings_invite:"Ссылка для коллег", meetings_copy:"Скопировать ссылку", meetings_copied:"Ссылка скопирована",
+    meetings_webinar:"Вебинар до 1000 участников", meetings_speakers:"Почта докладчиков, до пяти через запятую", meetings_viewer:"Вы подключены как зритель",
+    meetings_join:"Войти во встречу", meetings_back:"К списку встреч", meetings_participants:"Участники",
+    meetings_mic:"Микрофон", meetings_camera:"Камера", meetings_screen:"Показать экран", meetings_stop_screen:"Остановить показ",
+    meetings_leave:"Выйти", meetings_play_audio:"Воспроизвести звук", meetings_you:"вы", meetings_loading:"Загрузка…",
+    meetings_connecting:"Подключение…", meetings_disconnected:"Связь прервалась. Можно войти снова.",
+    meetings_media_error:"Не удалось включить устройство или демонстрацию экрана.", meetings_secure:"Для встречи нужен браузер с WebRTC и защищённое подключение HTTPS.",
+    meeting_disabled:"Видеовстречи выключены.", meeting_access:"Видеовстреча недоступна для этой учётной записи.",
+    meeting_not_found:"Встреча недоступна или её срок истёк.", meeting_full:"Достигнут лимит участников встречи.",
+    meeting_conflict:"Эта учётная запись уже подключена к встрече.", meeting_limit:"Достигнут лимит встреч или участников.",
+    meeting_invalid:"Проверьте название встречи или настройки WebRTC.", meeting_error:"Не удалось открыть встречу.",
+    meeting_connect_failed:"Не удалось подключить звук и видео. Повторите вход.",
  branding_enabled: "Свой брендинг", branding_tenant: "Брендинг тенанта", branding_domain: "Брендинг домена",
     branding_title: "Брендинг шапки",
     branding_hint: "Брендинг домена заменяет брендинг тенанта. Если свой брендинг выключен, используется оформление тенанта или Тайга Майл. Подпись платформы всегда видна.",
@@ -544,6 +557,19 @@ contacts_search: "Поиск контактов…",
     save: "Сохранить",
   },
   en: {
+    meetings_title:"Video meetings", meetings_name:"Meeting title", meetings_create:"Create meeting", meetings_created:"Created meetings",
+    meetings_invite:"Link for colleagues", meetings_copy:"Copy link", meetings_copied:"Link copied",
+    meetings_webinar:"Webinar for up to 1,000 participants", meetings_speakers:"Presenter emails, up to five separated by commas", meetings_viewer:"You joined as an attendee",
+    meetings_join:"Join meeting", meetings_back:"Back to meetings", meetings_participants:"Participants",
+    meetings_mic:"Microphone", meetings_camera:"Camera", meetings_screen:"Share screen", meetings_stop_screen:"Stop sharing",
+    meetings_leave:"Leave", meetings_play_audio:"Play sound", meetings_you:"you", meetings_loading:"Loading…",
+    meetings_connecting:"Connecting…", meetings_disconnected:"Connection lost. You can rejoin.",
+    meetings_media_error:"Could not start the device or screen sharing.", meetings_secure:"Meetings need a WebRTC browser and a secure HTTPS connection.",
+    meeting_disabled:"Video meetings are disabled.", meeting_access:"Video meetings are unavailable for this account.",
+    meeting_not_found:"This meeting is unavailable or has expired.", meeting_full:"This meeting has reached its participant limit.",
+    meeting_conflict:"This account is already connected to the meeting.", meeting_limit:"The meeting or participant limit has been reached.",
+    meeting_invalid:"Check the meeting title or WebRTC settings.", meeting_error:"Could not open the meeting.",
+    meeting_connect_failed:"Could not connect audio and video. Try joining again.",
  branding_enabled: "Custom branding", branding_tenant: "Tenant branding", branding_domain: "Domain branding",
     branding_title: "Header branding",
     branding_hint: "Domain branding overrides tenant branding. When disabled, tenant branding or Tayga Mail is used. Platform attribution always stays visible.",
@@ -8335,6 +8361,10 @@ async function refreshVKS() {
  const epoch=++vksEpoch, account=state.me?.id, guard=vksGuard(epoch,account);
  try {
   const out=await api('/api/v1/vks/meetings',{_guard:guard});
+  const native=out.provider==='tayga_sfu';
+  $('vks-webinar-field').classList.toggle('hidden',!native);
+  if(!native) $('vks-webinar').checked=false;
+  updateVKSSpeakers();
   $('vks-meetings').replaceChildren();
   for(const meeting of out.meetings||[]) {
    const item=document.createElement('div');item.className='flex items-center gap-3 py-2';
@@ -8369,12 +8399,16 @@ async function loadVKSScope(){
    $('vks-'+kind+'-inherit').checked=urls===undefined;
   }
   const status=value.available?'доступна':effective.enabled?'требует настройки':'выключена';
-  const provider=effective.provider==='kontur_talk'?'Контур.Толк':'Jitsi Meet';
+  const provider={tayga_sfu:'Tayga SFU',kontur_talk:'Контур.Толк',jitsi:'Jitsi Meet'}[effective.provider]||effective.provider;
   $('vks-policy-status').textContent=`ВКС ${status} · ${provider}`;
   setMsg($('vks-policy-msg'),'');
  }catch(e){if(epoch===vksScopeEpoch)setMsg($('vks-policy-msg'),e.message,'err');}finally{if(epoch===vksScopeEpoch)$('vks-policy-form').inert=false;}
 }
 $('vks-scope')?.addEventListener('change',loadVKSScope);
+function updateVKSSpeakers(){
+ $('vks-participants-label').textContent=$('vks-webinar').checked?t('meetings_speakers'):'Email участников своего домена (через пробел)';
+}
+$('vks-webinar')?.addEventListener('change',updateVKSSpeakers);
 $('vks-kontur-inherit')?.addEventListener('change',event=>{
  $('vks-kontur-url').disabled=event.currentTarget.checked;
 });
@@ -8390,13 +8424,22 @@ $('vks-policy-form')?.addEventListener('submit',async event=>{
 $('vks-create')?.addEventListener('submit',async event=>{
  event.preventDefault();const epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
  try{const resolved=$('vks-participants').value.split(/[\s,]+/).filter(Boolean);
- const meeting=await api('/api/v1/vks/meetings',{method:'POST',body:JSON.stringify({title:$('vks-title').value,participants:resolved}),_guard:guard});await refreshVKS();await joinVKS(meeting.room);
+ const meeting=await api('/api/v1/vks/meetings',{method:'POST',body:JSON.stringify({title:$('vks-title').value,participants:resolved,webinar:$('vks-webinar').checked}),_guard:guard});await refreshVKS();await joinVKS(meeting.room);
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
 });
 async function joinVKS(room){
  const epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
  try{
   const out=await api('/api/v1/vks/join/'+encodeURIComponent(room),{method:'POST',_guard:guard});
+  if(out.provider==='tayga_sfu'){
+   guard();
+   vksMeetingAPI?.dispose();vksMeetingAPI=null;
+   $('vks-conference-title').textContent='';
+   $('vks-conference').replaceChildren();
+   $('vks-leave').classList.add('hidden');
+   await window.TaygaMeetings.open(out.room);
+   return;
+  }
   if(out.provider==='kontur_talk'){
    const destination=new URL(out.join_url);
    if(destination.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
@@ -8417,7 +8460,393 @@ async function joinVKS(room){
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
 }
 $('vks-leave')?.addEventListener('click',()=>{vksMeetingAPI?.dispose();vksMeetingAPI=null;$('vks-conference').replaceChildren();$('vks-leave').classList.add('hidden');});
-$('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMeetingAPI?.dispose();vksMeetingAPI=null;});
+$('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMeetingAPI?.dispose();vksMeetingAPI=null;window.TaygaMeetings?.close();});
+(() => {
+  const dialog = $('meeting-dialog');
+  if (!dialog) return;
+  const kinds = ['audio', 'video', 'video'];
+  const stageSize = 6;
+  const endpoint = '/api/v1/vks/sfu';
+  const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
+  let room;
+  let connection;
+  let viewVersion = 0;
+
+  function notice(message, kind) {
+    setMsg($('meeting-status'), message, kind);
+  }
+
+  function displayError(error) {
+    const key = String(error.message || '');
+    notice(/^meeting_/.test(key) ? t(key) : t('meeting_error'), 'err');
+  }
+
+  function show(view) {
+    for (const id of ['preview', 'room']) $('meeting-' + id).hidden = view !== id;
+    const title = $('meeting-title');
+    if (room) {
+      title.removeAttribute('data-i18n');
+      title.textContent = room.title;
+    } else {
+      title.setAttribute('data-i18n', 'meetings_title');
+      title.textContent = t('meetings_title');
+    }
+  }
+
+  function inviteURL(id) {
+    const link = new URL('/', location.origin);
+    link.searchParams.set('app', 'vks');
+    link.searchParams.set('room', id);
+    return link.href;
+  }
+
+  function openDialog() {
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function showPreview(entry) {
+    room = entry;
+    $('meeting-link').value = inviteURL(room.id);
+    show('preview');
+    notice('');
+  }
+
+  async function preview(id) {
+    stopConnection();
+    const version = ++viewVersion;
+    openDialog();
+    room = null;
+    show('loading');
+    notice(t('meetings_loading'));
+    try {
+      const entry = await api(endpoint + '/' + encodeURIComponent(id));
+      if (version === viewVersion && dialog.open) showPreview(entry);
+    } catch (error) {
+      if (version === viewVersion && dialog.open) displayError(error);
+    }
+  }
+
+  function leaveRemote(path) {
+    const token = state.tokens?.access_token;
+    if (path && token) {
+      fetch(path, {method:'DELETE', keepalive:true, headers:{Authorization:'Bearer ' + token}}).catch(() => {});
+    }
+  }
+
+  function stopConnection() {
+    const current = connection;
+    if (!current) return;
+    connection = null;
+    clearInterval(current.timer);
+    clearTimeout(current.disconnectTimer);
+    current.controller.abort();
+    current.tracks.forEach(track => track?.stop());
+    current.pc?.close();
+    for (const seat of current.seats.values()) {
+      for (const element of seat.elements) {
+        element.srcObject = null;
+        if (element.tagName === 'AUDIO') element.remove();
+      }
+    }
+    $('meeting-tiles').replaceChildren();
+    $('meeting-shares').replaceChildren();
+    $('meeting-shares').hidden = true;
+    $('meeting-audio').hidden = true;
+    $('meeting-role').hidden = true;
+    leaveRemote(current.path);
+  }
+
+  function gather(pc, signal) {
+    return new Promise((resolve, reject) => {
+      const done = error => {
+        clearTimeout(timeout);
+        pc.removeEventListener('icegatheringstatechange', change);
+        signal.removeEventListener('abort', abort);
+        if (error) reject(error); else resolve();
+      };
+      const change = () => { if (pc.iceGatheringState === 'complete') done(); };
+      const abort = () => done(new Error('meeting_connect_failed'));
+      const timeout = setTimeout(() => {
+        if (pc.localDescription?.sdp.includes('a=candidate:')) done();
+        else abort();
+      },10000);
+      pc.addEventListener('icegatheringstatechange', change);
+      signal.addEventListener('abort', abort, {once:true});
+      if (signal.aborted) abort(); else change();
+    });
+  }
+
+  function selectCodec(transceiver, kind) {
+    const mime = kind === 'audio' ? 'audio/opus' : 'video/vp8';
+    const codecs = RTCRtpReceiver.getCapabilities?.(kind)?.codecs.filter(codec => codec.mimeType.toLowerCase() === mime);
+    if (codecs?.length && transceiver.setCodecPreferences) transceiver.setCodecPreferences(codecs);
+  }
+
+  function mediaElement(tag) {
+    const media = document.createElement(tag);
+    media.autoplay = true;
+    if (tag === 'video') {
+      media.playsInline = true;
+      media.muted = true;
+    }
+    return media;
+  }
+
+  function seatFor(current, slot) {
+    if (current.seats.has(slot)) return current.seats.get(slot);
+    const tile = document.createElement('figure');
+    const presentation = document.createElement('figure');
+    tile.className = 'meeting-tile';
+    presentation.className = 'meeting-presentation';
+    tile.dataset.slot = presentation.dataset.slot = slot;
+    tile.style.order = slot === current.slot ? -1 : slot;
+    if (slot === current.slot) tile.classList.add('is-local');
+    const avatar = document.createElement('span');
+    avatar.className = 'meeting-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    const name = document.createElement('figcaption');
+    const sharer = document.createElement('figcaption');
+    const audio = mediaElement('audio');
+    const camera = mediaElement('video');
+    const screen = mediaElement('video');
+    tile.append(avatar, camera, name);
+    presentation.append(screen, sharer);
+    tile.hidden = presentation.hidden = true;
+    $('meeting-tiles').append(tile);
+    $('meeting-shares').append(presentation);
+    if (slot !== current.slot) {
+      audio.hidden = true;
+      $('meeting-room').append(audio);
+    }
+    const seat = {tile, presentation, avatar, name, sharer, elements:[audio, camera, screen]};
+    current.seats.set(slot, seat);
+    return seat;
+  }
+
+  function playRemoteAudio(audio, current) {
+    return audio.play().catch(error => {
+      if (error.name === 'NotAllowedError' && connection === current) $('meeting-audio').hidden = false;
+    });
+  }
+
+  function paint(current) {
+    if (connection !== current) return;
+    const flags = current.tracks.map(Boolean);
+    const activeSeats = new Set();
+    let sharing = false;
+    for (const person of current.participants) {
+      const seat = seatFor(current, person.slot);
+      const mine = person.slot === current.slot;
+      const name = person.name || '—';
+      const showCamera = mine ? flags[1] : person.camera;
+      const showScreen = mine ? flags[2] : person.screen;
+      const showMic = mine ? flags[0] : person.mic;
+      activeSeats.add(person.slot);
+      seat.tile.hidden = false;
+      seat.avatar.textContent = name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toUpperCase();
+      seat.name.textContent = name + (mine ? ' · ' + t('meetings_you') : '') + (showMic ? '' : ' · 🔇');
+      seat.sharer.textContent = name;
+      seat.elements[1].hidden = !showCamera || !seat.elements[1].srcObject;
+      seat.presentation.hidden = !showScreen || !seat.elements[2].srcObject;
+      sharing = sharing || !seat.presentation.hidden;
+    }
+    for (const [slot, seat] of current.seats) {
+      if (activeSeats.has(slot)) continue;
+      seat.tile.hidden = seat.presentation.hidden = true;
+    }
+    $('meeting-shares').hidden = !sharing;
+    controls.forEach((button, index) => {
+      button.setAttribute('aria-pressed', flags[index] ? 'true' : 'false');
+    });
+    const label = flags[2] ? 'meetings_stop_screen' : 'meetings_screen';
+    controls[2].setAttribute('data-i18n', label);
+    controls[2].textContent = t(label);
+  }
+
+  function mediaFailed(current, message) {
+    if (connection !== current) return;
+    stopConnection();
+    if (dialog.open && room) {
+      show('preview');
+      notice(message, 'err');
+    }
+  }
+
+  async function sync(current) {
+    if (connection !== current || current.polling || !current.ready) return;
+    current.polling = true;
+    const [mic,camera,screen] = current.tracks.map(Boolean);
+    try {
+      const report = await api(current.path + '/state', {
+        method:'POST', body:JSON.stringify({mic,camera,screen}), signal:current.controller.signal,
+      });
+      if (connection !== current) return;
+      current.lastPoll = Date.now();
+      current.participants = report.participants;
+      paint(current);
+      const message = current.pc.connectionState === 'connected'
+        ? `${t('meetings_participants')} ${report.room.participants} / ${report.room.capacity}` : t('meetings_connecting');
+      if (!$('meeting-status').classList.contains('err')) notice(message);
+      if (current.tracks.some((track, i) => !!track !== [mic,camera,screen][i])) {
+        queueMicrotask(() => sync(current));
+      }
+    } catch (error) {
+      if (connection === current && (error.status === 401 || error.status === 403 || error.status === 404 || Date.now() - current.lastPoll > 18000)) {
+        mediaFailed(current, error.status === 404 ? t('meeting_not_found') : t('meetings_disconnected'));
+      }
+    } finally { current.polling = false; }
+  }
+
+  async function join() {
+    if (!room || connection) return;
+    if (!window.isSecureContext || !window.RTCPeerConnection || !navigator.mediaDevices) {
+      notice(t('meetings_secure'), 'err');
+      return;
+    }
+    const current = {controller:new AbortController(), room, tracks:[null,null,null], seats:new Map(),
+      sends:[], participants:[], lastPoll:Date.now()};
+    connection = current;
+    const joinButton = $('meeting-join');
+    joinButton.disabled = true;
+    notice(t('meetings_connecting'));
+    try {
+      const data = await api(endpoint + '/' + current.room.id + '/join', {method:'POST'});
+      current.path = endpoint + '/' + current.room.id + '/participants/' + data.session;
+      if (connection !== current) { leaveRemote(current.path); return; }
+      current.slot = data.slot;
+      const pc = current.pc = new RTCPeerConnection({bundlePolicy:'max-bundle', iceServers:data.ice_servers || []});
+      const receive = new Map();
+      if (current.slot >= 0) {
+        for (const kind of kinds) {
+          const media = pc.addTransceiver(kind, {direction:'sendonly'});
+          selectCodec(media, kind);
+          current.sends.push(media.sender);
+        }
+      }
+      for (let slot = 0; slot < stageSize; slot++) {
+        if (slot === current.slot) continue;
+        kinds.forEach((kind, medium) => {
+          const transceiver = pc.addTransceiver(kind, {direction:'recvonly'});
+          selectCodec(transceiver, kind);
+          receive.set(transceiver, {slot,medium});
+        });
+      }
+      pc.ontrack = event => {
+        if (connection !== current) return;
+        const position = receive.get(event.transceiver);
+        if (!position) return;
+        const media = seatFor(current, position.slot).elements[position.medium];
+        media.srcObject = new MediaStream([event.track]);
+        if (position.medium === 0) playRemoteAudio(media, current);
+        paint(current);
+      };
+      pc.onconnectionstatechange = () => {
+        clearTimeout(current.disconnectTimer);
+        if (pc.connectionState === 'failed') mediaFailed(current, t('meetings_disconnected'));
+        else if (pc.connectionState === 'disconnected') {
+          current.disconnectTimer = setTimeout(() => mediaFailed(current, t('meetings_disconnected')), 8000);
+        } else if (pc.connectionState === 'connected') sync(current);
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+      await gather(pc, current.controller.signal);
+      const answer = await api(current.path + '/offer', {method:'POST',
+        body:JSON.stringify({sdp:pc.localDescription.sdp}), signal:current.controller.signal});
+      await pc.setRemoteDescription({type:'answer', sdp:answer.sdp});
+      if (connection !== current) return;
+      current.ready = true;
+      controls.forEach(button => {button.hidden = current.slot < 0;});
+      $('meeting-role').hidden = current.slot >= 0;
+      show('room');
+      paint(current);
+      current.timer = setInterval(() => sync(current), current.slot < 0 ? 6000 : 2000);
+      sync(current);
+    } catch (error) {
+      if (connection === current) {
+        stopConnection();
+        displayError(error);
+      }
+    } finally { joinButton.disabled = false; }
+  }
+
+  async function toggle(medium, endedTrack) {
+    const current = connection;
+    if (!current?.ready || current.slot < 0 || (endedTrack && endedTrack !== current.tracks[medium])) return;
+    const button = controls[medium];
+    if (button.disabled) return;
+    button.disabled = true;
+    notice('');
+    let acquired;
+    try {
+      const existing = current.tracks[medium];
+      if (existing) {
+        await current.sends[medium].replaceTrack(null);
+        existing.stop();
+        current.tracks[medium] = null;
+      } else {
+        const stream = medium === 2 ? await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{max:30}}}) :
+          await navigator.mediaDevices.getUserMedia(medium === 0 ? {audio:true} :
+            {video:{width:{ideal:1280},height:{ideal:720},frameRate:{max:30}}});
+        acquired = stream.getTracks()[0];
+        if (connection !== current) return;
+        await current.sends[medium].replaceTrack(acquired);
+        if (connection !== current) return;
+        current.tracks[medium] = acquired;
+        acquired.addEventListener('ended', () => toggle(medium, acquired), {once:true});
+      }
+      if (connection !== current) return;
+      if (medium !== 0) {
+        const element = seatFor(current,current.slot).elements[medium];
+        element.srcObject = existing ? null : new MediaStream([acquired]);
+      }
+      paint(current);
+      sync(current);
+    } catch (_) {
+      if (connection === current) notice(t('meetings_media_error'), 'err');
+    } finally {
+      if (acquired && (connection !== current || current.tracks[medium] !== acquired)) acquired.stop();
+      button.disabled = false;
+    }
+  }
+
+  async function copyInvite() {
+    if (!room) return;
+    try {
+      await navigator.clipboard.writeText(inviteURL(room.id));
+      notice(t('meetings_copied'), 'ok');
+    } catch (_) {
+      if (!connection) $('meeting-link').select();
+      else notice(inviteURL(room.id));
+    }
+  }
+
+  $('meeting-join').onclick = join;
+  $('meeting-copy').onclick = copyInvite;
+  $('meeting-copy-live').onclick = copyInvite;
+  $('meeting-close').onclick = () => dialog.close();
+  $('meeting-leave').onclick = () => {
+    stopConnection();
+    showPreview(room);
+  };
+  $('meeting-audio').onclick = () => {
+    if (!connection) return;
+    $('meeting-audio').hidden = true;
+    for (const seat of connection.seats.values()) {
+      if (seat.elements[0].srcObject) playRemoteAudio(seat.elements[0], connection);
+    }
+  };
+  controls.forEach((button,index) => { button.onclick = () => toggle(index); });
+  dialog.addEventListener('close', () => {
+    viewVersion++;
+    stopConnection();
+    room = null;
+  });
+  window.addEventListener('pagehide', () => {
+    if (!connection) return;
+    stopConnection();
+    show('preview');
+  });
+  window.TaygaMeetings = {open: preview, close: () => dialog.close()};
+})();
 // Account preferences are cached by access token, never shared between logins.
 let mailImagePreferences = {mode: "block", senders: []};
 let mailImagePreferenceToken = "";

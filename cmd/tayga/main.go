@@ -22,6 +22,7 @@ import (
 	"github.com/tayga/tms/internal/logging"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/managesieve"
+	"github.com/tayga/tms/internal/meetings"
 	"github.com/tayga/tms/internal/metrics"
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/notify"
@@ -629,6 +630,14 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 		}
 	}
 	httpSrv := httpapi.New(cfg, log, store, authn, ms, tlsMgr, hub)
+	if len(cfg.Meetings.Nodes) > 0 {
+		service, err := meetings.Start(ctx, cfg.Meetings)
+		if err != nil {
+			return fmt.Errorf("meetings: %w", err)
+		}
+		defer service.Close()
+		httpSrv.SetMeetings(service)
+	}
 	httpSrv.SetDeploymentProvider(deployment)
 	httpSrv.SetMailCollector(collector)
 	httpSrv.SetFlowSyncSubmit(smtpSrv.SubmitAuthenticated)

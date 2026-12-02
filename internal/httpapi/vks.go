@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -17,16 +16,18 @@ import (
 
 func (s *Server) vksPolicies() vks.Policies {
 	c := s.cfgLive().VKS
-	return vks.Policies{Store: s.store, Defaults: vks.Effective{Enabled: c.Enabled, STUNURLs: c.STUNURLs, TURNURLs: c.TURNURLs}}
+	return vks.Policies{Store: s.store, Defaults: vks.Effective{Enabled: c.Enabled, Provider: vks.Provider(c.Provider), STUNURLs: c.STUNURLs, TURNURLs: c.TURNURLs}}
 }
 
-func vksAvailable(policy vks.Effective, jitsiEnabled bool) bool {
+func (s *Server) vksAvailable(policy vks.Effective) bool {
 	if !policy.Enabled {
 		return false
 	}
 	switch policy.Provider {
 	case vks.ProviderJitsi:
-		return jitsiEnabled
+		return s.cfgLive().VKS.Enabled && s.cfgLive().VKS.PublicURL != ""
+	case vks.ProviderSFU:
+		return s.meetings != nil
 	case vks.ProviderKontur:
 		_, err := vks.KonturSpace(policy.KonturURL)
 		return err == nil
@@ -77,7 +78,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		policy, err := s.vksPolicies().Resolve(r.Context(), vks.Scope{TenantID: meeting.TenantID, DomainID: meeting.DomainID})
-		if err != nil || meeting.Backend() != vks.ProviderJitsi || policy.Provider != vks.ProviderJitsi || !vksAvailable(policy, cfg.Enabled) {
+		if err != nil || meeting.Backend() != vks.ProviderJitsi || policy.Provider != vks.ProviderJitsi || !s.vksAvailable(policy) {
 			http.NotFound(w, r)
 			return
 		}
@@ -106,13 +107,17 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, err := s.store.GetUserByID(r.Context(), session.ID)
-	if err != nil || !user.Enabled {
+	if err != nil || !user.Enabled || user.AuthSource == "resource" {
 		w.WriteHeader(401)
 		return
 	}
 	policy, err := s.vksPolicies().Resolve(r.Context(), vks.Scope{TenantID: user.TenantID, DomainID: user.DomainID})
-	if err != nil || !vksAvailable(policy, cfg.Enabled) {
+	if err != nil || !s.vksAvailable(policy) {
 		writeJSON(w, 403, map[string]string{"error": "conferencing disabled for this domain"})
+		return
+	}
+	if roomPath, ok := strings.CutPrefix(r.URL.Path, "/api/v1/vks/sfu/"); ok {
+		s.handleVKSSFU(w, r, user, policy, roomPath)
 		return
 	}
 	meetings.Policy = policy
@@ -126,16 +131,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(405)
 			return
 		}
-		secret := ""
-		if len(policy.TURNURLs) > 0 {
-			raw, e := os.ReadFile(cfg.TURNSecretFile)
-			if e != nil {
-				writeJSON(w, 503, map[string]string{"error": "TURN secret unavailable"})
-				return
-			}
-			secret = strings.TrimSpace(string(raw))
-		}
-		credentials, e := (vks.ICEConfig{STUNURLs: policy.STUNURLs, TURNURLs: policy.TURNURLs, Secret: secret, TTL: cfg.TURNTTL}).Credentials(time.Now(), user.TenantID, user.DomainID, user.ID)
+		credentials, e := s.vksICE(policy, user)
 		if e != nil {
 			writeJSON(w, 503, map[string]string{"error": "invalid ICE service configuration"})
 			return
@@ -157,7 +153,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			writeJSON(w, 200, map[string]any{"meetings": items})
+			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider})
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -167,11 +163,12 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Title        string   `json:"title"`
 			Participants []string `json:"participants"`
+			Webinar      bool     `json:"webinar"`
 		}
 		if !decodeVKS(w, r, &req) {
 			return
 		}
-		meeting, e := meetings.Create(r.Context(), user, req.Title, req.Participants)
+		meeting, e := meetings.CreateWithWebinar(r.Context(), user, req.Title, req.Participants, req.Webinar)
 		if e != nil {
 			writeJSON(w, 400, map[string]string{"error": e.Error()})
 			return
@@ -188,8 +185,13 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		meeting, e := meetings.Get(r.Context(), room)
-		if e != nil || !s.allowsVKSMeeting(r.Context(), meeting, user) {
+		provider := s.vksMeetingProvider(r.Context(), meeting, user)
+		if e != nil || provider == "" {
 			http.NotFound(w, r)
+			return
+		}
+		if provider == vks.ProviderSFU {
+			writeJSON(w, 200, map[string]any{"provider": provider, "room": room})
 			return
 		}
 		if meeting.Backend() == vks.ProviderKontur {
@@ -278,7 +280,7 @@ func (s *Server) handleVKSSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hostEnabled := s.cfgLive().VKS.Enabled
-	writeJSON(w, 200, map[string]any{"scope": scope, "overrides": value, "effective": effective, "host_enabled": hostEnabled, "available": vksAvailable(effective, hostEnabled)})
+	writeJSON(w, 200, map[string]any{"scope": scope, "overrides": value, "effective": effective, "host_enabled": hostEnabled, "available": s.vksAvailable(effective)})
 }
 
 // Native Jitsi's nginx listens only on loopback. TMS retains ports 80/443 and
@@ -333,12 +335,12 @@ func (s *Server) withVKSProxy(next http.Handler) http.Handler {
 					return
 				}
 				user, e := s.store.GetUserByID(r.Context(), userID)
-				if e != nil || !s.allowsVKSMeeting(r.Context(), meeting, user) {
+				if e != nil || s.vksMeetingProvider(r.Context(), meeting, user) != vks.ProviderJitsi {
 					w.WriteHeader(403)
 					return
 				}
 				policy, e := s.vksPolicies().Resolve(r.Context(), vks.Scope{TenantID: user.TenantID, DomainID: user.DomainID})
-				if e != nil || !vksAvailable(policy, cfg.Enabled) {
+				if e != nil || policy.Provider != vks.ProviderJitsi || !s.vksAvailable(policy) {
 					w.WriteHeader(403)
 					return
 				}

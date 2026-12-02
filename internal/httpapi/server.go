@@ -22,6 +22,7 @@ import (
 	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/mattermost"
+	"github.com/tayga/tms/internal/meetings"
 	"github.com/tayga/tms/internal/metrics"
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/notify"
@@ -80,6 +81,7 @@ type Server struct {
 	notificationJournal     *notify.Journal
 	webpush                 *webpush.Service
 	siem                    *siem.Exporter
+	meetings                *meetings.Service
 	servers                 []*http.Server
 }
 

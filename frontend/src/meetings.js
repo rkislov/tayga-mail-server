@@ -1,0 +1,386 @@
+(() => {
+  const dialog = $('meeting-dialog');
+  if (!dialog) return;
+  const kinds = ['audio', 'video', 'video'];
+  const stageSize = 6;
+  const endpoint = '/api/v1/vks/sfu';
+  const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
+  let room;
+  let connection;
+  let viewVersion = 0;
+
+  function notice(message, kind) {
+    setMsg($('meeting-status'), message, kind);
+  }
+
+  function displayError(error) {
+    const key = String(error.message || '');
+    notice(/^meeting_/.test(key) ? t(key) : t('meeting_error'), 'err');
+  }
+
+  function show(view) {
+    for (const id of ['preview', 'room']) $('meeting-' + id).hidden = view !== id;
+    const title = $('meeting-title');
+    if (room) {
+      title.removeAttribute('data-i18n');
+      title.textContent = room.title;
+    } else {
+      title.setAttribute('data-i18n', 'meetings_title');
+      title.textContent = t('meetings_title');
+    }
+  }
+
+  function inviteURL(id) {
+    const link = new URL('/', location.origin);
+    link.searchParams.set('app', 'vks');
+    link.searchParams.set('room', id);
+    return link.href;
+  }
+
+  function openDialog() {
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function showPreview(entry) {
+    room = entry;
+    $('meeting-link').value = inviteURL(room.id);
+    show('preview');
+    notice('');
+  }
+
+  async function preview(id) {
+    stopConnection();
+    const version = ++viewVersion;
+    openDialog();
+    room = null;
+    show('loading');
+    notice(t('meetings_loading'));
+    try {
+      const entry = await api(endpoint + '/' + encodeURIComponent(id));
+      if (version === viewVersion && dialog.open) showPreview(entry);
+    } catch (error) {
+      if (version === viewVersion && dialog.open) displayError(error);
+    }
+  }
+
+  function leaveRemote(path) {
+    const token = state.tokens?.access_token;
+    if (path && token) {
+      fetch(path, {method:'DELETE', keepalive:true, headers:{Authorization:'Bearer ' + token}}).catch(() => {});
+    }
+  }
+
+  function stopConnection() {
+    const current = connection;
+    if (!current) return;
+    connection = null;
+    clearInterval(current.timer);
+    clearTimeout(current.disconnectTimer);
+    current.controller.abort();
+    current.tracks.forEach(track => track?.stop());
+    current.pc?.close();
+    for (const seat of current.seats.values()) {
+      for (const element of seat.elements) {
+        element.srcObject = null;
+        if (element.tagName === 'AUDIO') element.remove();
+      }
+    }
+    $('meeting-tiles').replaceChildren();
+    $('meeting-shares').replaceChildren();
+    $('meeting-shares').hidden = true;
+    $('meeting-audio').hidden = true;
+    $('meeting-role').hidden = true;
+    leaveRemote(current.path);
+  }
+
+  function gather(pc, signal) {
+    return new Promise((resolve, reject) => {
+      const done = error => {
+        clearTimeout(timeout);
+        pc.removeEventListener('icegatheringstatechange', change);
+        signal.removeEventListener('abort', abort);
+        if (error) reject(error); else resolve();
+      };
+      const change = () => { if (pc.iceGatheringState === 'complete') done(); };
+      const abort = () => done(new Error('meeting_connect_failed'));
+      const timeout = setTimeout(() => {
+        if (pc.localDescription?.sdp.includes('a=candidate:')) done();
+        else abort();
+      },10000);
+      pc.addEventListener('icegatheringstatechange', change);
+      signal.addEventListener('abort', abort, {once:true});
+      if (signal.aborted) abort(); else change();
+    });
+  }
+
+  function selectCodec(transceiver, kind) {
+    const mime = kind === 'audio' ? 'audio/opus' : 'video/vp8';
+    const codecs = RTCRtpReceiver.getCapabilities?.(kind)?.codecs.filter(codec => codec.mimeType.toLowerCase() === mime);
+    if (codecs?.length && transceiver.setCodecPreferences) transceiver.setCodecPreferences(codecs);
+  }
+
+  function mediaElement(tag) {
+    const media = document.createElement(tag);
+    media.autoplay = true;
+    if (tag === 'video') {
+      media.playsInline = true;
+      media.muted = true;
+    }
+    return media;
+  }
+
+  function seatFor(current, slot) {
+    if (current.seats.has(slot)) return current.seats.get(slot);
+    const tile = document.createElement('figure');
+    const presentation = document.createElement('figure');
+    tile.className = 'meeting-tile';
+    presentation.className = 'meeting-presentation';
+    tile.dataset.slot = presentation.dataset.slot = slot;
+    tile.style.order = slot === current.slot ? -1 : slot;
+    if (slot === current.slot) tile.classList.add('is-local');
+    const avatar = document.createElement('span');
+    avatar.className = 'meeting-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    const name = document.createElement('figcaption');
+    const sharer = document.createElement('figcaption');
+    const audio = mediaElement('audio');
+    const camera = mediaElement('video');
+    const screen = mediaElement('video');
+    tile.append(avatar, camera, name);
+    presentation.append(screen, sharer);
+    tile.hidden = presentation.hidden = true;
+    $('meeting-tiles').append(tile);
+    $('meeting-shares').append(presentation);
+    if (slot !== current.slot) {
+      audio.hidden = true;
+      $('meeting-room').append(audio);
+    }
+    const seat = {tile, presentation, avatar, name, sharer, elements:[audio, camera, screen]};
+    current.seats.set(slot, seat);
+    return seat;
+  }
+
+  function playRemoteAudio(audio, current) {
+    return audio.play().catch(error => {
+      if (error.name === 'NotAllowedError' && connection === current) $('meeting-audio').hidden = false;
+    });
+  }
+
+  function paint(current) {
+    if (connection !== current) return;
+    const flags = current.tracks.map(Boolean);
+    const activeSeats = new Set();
+    let sharing = false;
+    for (const person of current.participants) {
+      const seat = seatFor(current, person.slot);
+      const mine = person.slot === current.slot;
+      const name = person.name || '—';
+      const showCamera = mine ? flags[1] : person.camera;
+      const showScreen = mine ? flags[2] : person.screen;
+      const showMic = mine ? flags[0] : person.mic;
+      activeSeats.add(person.slot);
+      seat.tile.hidden = false;
+      seat.avatar.textContent = name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toUpperCase();
+      seat.name.textContent = name + (mine ? ' · ' + t('meetings_you') : '') + (showMic ? '' : ' · 🔇');
+      seat.sharer.textContent = name;
+      seat.elements[1].hidden = !showCamera || !seat.elements[1].srcObject;
+      seat.presentation.hidden = !showScreen || !seat.elements[2].srcObject;
+      sharing = sharing || !seat.presentation.hidden;
+    }
+    for (const [slot, seat] of current.seats) {
+      if (activeSeats.has(slot)) continue;
+      seat.tile.hidden = seat.presentation.hidden = true;
+    }
+    $('meeting-shares').hidden = !sharing;
+    controls.forEach((button, index) => {
+      button.setAttribute('aria-pressed', flags[index] ? 'true' : 'false');
+    });
+    const label = flags[2] ? 'meetings_stop_screen' : 'meetings_screen';
+    controls[2].setAttribute('data-i18n', label);
+    controls[2].textContent = t(label);
+  }
+
+  function mediaFailed(current, message) {
+    if (connection !== current) return;
+    stopConnection();
+    if (dialog.open && room) {
+      show('preview');
+      notice(message, 'err');
+    }
+  }
+
+  async function sync(current) {
+    if (connection !== current || current.polling || !current.ready) return;
+    current.polling = true;
+    const [mic,camera,screen] = current.tracks.map(Boolean);
+    try {
+      const report = await api(current.path + '/state', {
+        method:'POST', body:JSON.stringify({mic,camera,screen}), signal:current.controller.signal,
+      });
+      if (connection !== current) return;
+      current.lastPoll = Date.now();
+      current.participants = report.participants;
+      paint(current);
+      const message = current.pc.connectionState === 'connected'
+        ? `${t('meetings_participants')} ${report.room.participants} / ${report.room.capacity}` : t('meetings_connecting');
+      if (!$('meeting-status').classList.contains('err')) notice(message);
+      if (current.tracks.some((track, i) => !!track !== [mic,camera,screen][i])) {
+        queueMicrotask(() => sync(current));
+      }
+    } catch (error) {
+      if (connection === current && (error.status === 401 || error.status === 403 || error.status === 404 || Date.now() - current.lastPoll > 18000)) {
+        mediaFailed(current, error.status === 404 ? t('meeting_not_found') : t('meetings_disconnected'));
+      }
+    } finally { current.polling = false; }
+  }
+
+  async function join() {
+    if (!room || connection) return;
+    if (!window.isSecureContext || !window.RTCPeerConnection || !navigator.mediaDevices) {
+      notice(t('meetings_secure'), 'err');
+      return;
+    }
+    const current = {controller:new AbortController(), room, tracks:[null,null,null], seats:new Map(),
+      sends:[], participants:[], lastPoll:Date.now()};
+    connection = current;
+    const joinButton = $('meeting-join');
+    joinButton.disabled = true;
+    notice(t('meetings_connecting'));
+    try {
+      const data = await api(endpoint + '/' + current.room.id + '/join', {method:'POST'});
+      current.path = endpoint + '/' + current.room.id + '/participants/' + data.session;
+      if (connection !== current) { leaveRemote(current.path); return; }
+      current.slot = data.slot;
+      const pc = current.pc = new RTCPeerConnection({bundlePolicy:'max-bundle', iceServers:data.ice_servers || []});
+      const receive = new Map();
+      if (current.slot >= 0) {
+        for (const kind of kinds) {
+          const media = pc.addTransceiver(kind, {direction:'sendonly'});
+          selectCodec(media, kind);
+          current.sends.push(media.sender);
+        }
+      }
+      for (let slot = 0; slot < stageSize; slot++) {
+        if (slot === current.slot) continue;
+        kinds.forEach((kind, medium) => {
+          const transceiver = pc.addTransceiver(kind, {direction:'recvonly'});
+          selectCodec(transceiver, kind);
+          receive.set(transceiver, {slot,medium});
+        });
+      }
+      pc.ontrack = event => {
+        if (connection !== current) return;
+        const position = receive.get(event.transceiver);
+        if (!position) return;
+        const media = seatFor(current, position.slot).elements[position.medium];
+        media.srcObject = new MediaStream([event.track]);
+        if (position.medium === 0) playRemoteAudio(media, current);
+        paint(current);
+      };
+      pc.onconnectionstatechange = () => {
+        clearTimeout(current.disconnectTimer);
+        if (pc.connectionState === 'failed') mediaFailed(current, t('meetings_disconnected'));
+        else if (pc.connectionState === 'disconnected') {
+          current.disconnectTimer = setTimeout(() => mediaFailed(current, t('meetings_disconnected')), 8000);
+        } else if (pc.connectionState === 'connected') sync(current);
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+      await gather(pc, current.controller.signal);
+      const answer = await api(current.path + '/offer', {method:'POST',
+        body:JSON.stringify({sdp:pc.localDescription.sdp}), signal:current.controller.signal});
+      await pc.setRemoteDescription({type:'answer', sdp:answer.sdp});
+      if (connection !== current) return;
+      current.ready = true;
+      controls.forEach(button => {button.hidden = current.slot < 0;});
+      $('meeting-role').hidden = current.slot >= 0;
+      show('room');
+      paint(current);
+      current.timer = setInterval(() => sync(current), current.slot < 0 ? 6000 : 2000);
+      sync(current);
+    } catch (error) {
+      if (connection === current) {
+        stopConnection();
+        displayError(error);
+      }
+    } finally { joinButton.disabled = false; }
+  }
+
+  async function toggle(medium, endedTrack) {
+    const current = connection;
+    if (!current?.ready || current.slot < 0 || (endedTrack && endedTrack !== current.tracks[medium])) return;
+    const button = controls[medium];
+    if (button.disabled) return;
+    button.disabled = true;
+    notice('');
+    let acquired;
+    try {
+      const existing = current.tracks[medium];
+      if (existing) {
+        await current.sends[medium].replaceTrack(null);
+        existing.stop();
+        current.tracks[medium] = null;
+      } else {
+        const stream = medium === 2 ? await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{max:30}}}) :
+          await navigator.mediaDevices.getUserMedia(medium === 0 ? {audio:true} :
+            {video:{width:{ideal:1280},height:{ideal:720},frameRate:{max:30}}});
+        acquired = stream.getTracks()[0];
+        if (connection !== current) return;
+        await current.sends[medium].replaceTrack(acquired);
+        if (connection !== current) return;
+        current.tracks[medium] = acquired;
+        acquired.addEventListener('ended', () => toggle(medium, acquired), {once:true});
+      }
+      if (connection !== current) return;
+      if (medium !== 0) {
+        const element = seatFor(current,current.slot).elements[medium];
+        element.srcObject = existing ? null : new MediaStream([acquired]);
+      }
+      paint(current);
+      sync(current);
+    } catch (_) {
+      if (connection === current) notice(t('meetings_media_error'), 'err');
+    } finally {
+      if (acquired && (connection !== current || current.tracks[medium] !== acquired)) acquired.stop();
+      button.disabled = false;
+    }
+  }
+
+  async function copyInvite() {
+    if (!room) return;
+    try {
+      await navigator.clipboard.writeText(inviteURL(room.id));
+      notice(t('meetings_copied'), 'ok');
+    } catch (_) {
+      if (!connection) $('meeting-link').select();
+      else notice(inviteURL(room.id));
+    }
+  }
+
+  $('meeting-join').onclick = join;
+  $('meeting-copy').onclick = copyInvite;
+  $('meeting-copy-live').onclick = copyInvite;
+  $('meeting-close').onclick = () => dialog.close();
+  $('meeting-leave').onclick = () => {
+    stopConnection();
+    showPreview(room);
+  };
+  $('meeting-audio').onclick = () => {
+    if (!connection) return;
+    $('meeting-audio').hidden = true;
+    for (const seat of connection.seats.values()) {
+      if (seat.elements[0].srcObject) playRemoteAudio(seat.elements[0], connection);
+    }
+  };
+  controls.forEach((button,index) => { button.onclick = () => toggle(index); });
+  dialog.addEventListener('close', () => {
+    viewVersion++;
+    stopConnection();
+    room = null;
+  });
+  window.addEventListener('pagehide', () => {
+    if (!connection) return;
+    stopConnection();
+    show('preview');
+  });
+  window.TaygaMeetings = {open: preview, close: () => dialog.close()};
+})();

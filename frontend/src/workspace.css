@@ -6323,3 +6323,37 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
 .agents-dialog .agents-schedule-days:not([hidden]) {display:flex;flex-wrap:wrap;gap:8px 16px;}
 .agents-dialog .agents-schedule-days .agents-checkbox {gap:4px;}
 .agents-image-settings:not([hidden]) {display:grid;gap:8px;margin-inline-start:20px;}
+
+.meeting-dialog { width: min(600px, calc(100vw - 24px)); }
+.meeting-dialog:has(.meeting-room:not([hidden])) { width: min(1120px, calc(100vw - 24px)); }
+.meeting-dialog [hidden] { display: none; }
+.meeting-header, .meeting-form-row, .meeting-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.meeting-header { justify-content: space-between; }
+.meeting-header h2 { overflow-wrap: anywhere; min-width: 0; }
+.meeting-status:empty { display: none; }
+.meeting-preview, .meeting-room, .meeting-shares { display: grid; gap: .85rem; }
+.meeting-preview, .meeting-room { margin-top: 1rem; }
+.meeting-form-row input { flex: 1 1 14rem; min-width: 0; }
+.meeting-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: .6rem; }
+.meeting-shares { grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); }
+.meeting-tile, .meeting-presentation { margin: 0; position: relative; overflow: hidden; color: #fff; background: #192134; border-radius: .8rem; }
+.meeting-tile { aspect-ratio: 16 / 10; }
+.meeting-presentation { aspect-ratio: 16 / 9; }
+.meeting-tile video, .meeting-presentation video { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+.meeting-presentation video { object-fit: contain; }
+.meeting-tile.is-local video { transform: scaleX(-1); }
+.meeting-avatar { position: absolute; inset: 0; display: grid; place-items: center; font-size: clamp(1.3rem, 4vw, 2.5rem); font-weight: 650; color: #d7ddff; }
+.meeting-tile figcaption, .meeting-presentation figcaption {
+  position: absolute;
+  inset: auto auto .6rem .65rem;
+  max-width: calc(100% - 1.3rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: .2rem .55rem;
+  border-radius: .4rem;
+  background: #0c111dd9;
+  font-size: .85rem;
+}
+.meeting-controls button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent, #5358ca); }
+.meeting-leave { margin-inline-start: auto; }

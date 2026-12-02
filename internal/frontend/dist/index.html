@@ -1097,7 +1097,8 @@ keep;</textarea>
  <div class="card"><h3 class="heading" data-i18n="nav_vks">Видеоконференции</h3>
  <form id="vks-create" class="grid gap-3 mb-4">
  <label class="field-label">Название встречи<input id="vks-title" class="field-input" required maxlength="120"></label>
- <label class="field-label">Email участников своего домена (через пробел)<input id="vks-participants" class="field-input"></label>
+ <label class="field-check hidden" id="vks-webinar-field"><input type="checkbox" id="vks-webinar"><span data-i18n="meetings_webinar">Вебинар до 1000 участников</span></label>
+ <label class="field-label"><span id="vks-participants-label">Email участников своего домена (через пробел)</span><input id="vks-participants" class="field-input"></label>
  <button class="btn-spray" type="submit">Создать встречу</button></form>
  <p class="msg" id="vks-msg" role="status"></p><div id="vks-meetings"></div>
  <h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden">Завершить участие</button><div id="vks-conference"></div>
@@ -1105,7 +1106,7 @@ keep;</textarea>
  <label class="field-label">Область<select id="vks-scope" class="field-input"></select></label><p class="field-hint" id="vks-policy-status"></p>
  <form id="vks-policy-form" class="grid gap-3">
  <label class="field-label">Доступ к ВКС<select id="vks-enabled" class="field-input"><option value="inherit">Наследовать</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
- <label class="field-label">Видеосервис<select id="vks-provider" class="field-input"><option value="inherit">Наследовать</option><option value="jitsi">Jitsi Meet с Videobridge</option><option value="kontur_talk">Контур.Толк</option></select></label>
+ <label class="field-label">Видеосервис<select id="vks-provider" class="field-input"><option value="inherit">Наследовать</option><option value="tayga_sfu">Tayga SFU</option><option value="jitsi">Jitsi Meet с Videobridge</option><option value="kontur_talk">Контур.Толк</option></select></label>
  <label class="field-label"><input type="checkbox" id="vks-kontur-inherit" checked> Наследовать адрес Контур.Толка</label>
  <label class="field-label">Адрес пространства Контур.Толка<input id="vks-kontur-url" class="field-input" type="url" placeholder="https://team.ktalk.ru"></label>
  <label class="field-label"><input type="checkbox" id="vks-stun-inherit" checked> Наследовать STUN</label><label class="field-label">STUN URL (по одному на строку)<textarea id="vks-stun" class="field-input"></textarea></label>
@@ -1227,7 +1228,39 @@ keep;</textarea>
             </div>
             <p id="branding-msg" class="msg" role="status"></p>
           </form></template>
+  <dialog class="migration-dialog meeting-dialog" id="meeting-dialog" aria-labelledby="meeting-title">
+    <header class="meeting-header">
+      <h2 class="heading" id="meeting-title" data-i18n="meetings_title">Видеовстречи</h2>
+      <button class="btn-secondary btn-sm" type="button" id="meeting-close" data-i18n="close">Закрыть</button>
+    </header>
+    <p class="msg meeting-status" id="meeting-status" role="status" aria-live="polite"></p>
+    <div class="meeting-preview" id="meeting-preview" hidden>
+      <div class="meeting-invite">
+        <label class="field-label" for="meeting-link" data-i18n="meetings_invite">Ссылка для коллег</label>
+        <div class="meeting-form-row">
+          <input class="field-input" type="text" id="meeting-link" readonly />
+          <button class="btn-secondary" type="button" id="meeting-copy" data-i18n="meetings_copy">Скопировать</button>
+        </div>
+      </div>
+      <div class="meeting-form-row">
+        <button class="btn-primary" type="button" id="meeting-join" data-i18n="meetings_join">Войти во встречу</button>
+      </div>
+    </div>
+    <div class="meeting-room" id="meeting-room" hidden>
+      <p class="meta" id="meeting-role" data-i18n="meetings_viewer" hidden>Вы подключены как зритель</p>
+      <div id="meeting-shares" class="meeting-shares" hidden></div>
+      <div id="meeting-tiles" class="meeting-tiles" aria-label="Участники" data-i18n-aria-label="meetings_participants"></div>
+      <div class="meeting-controls">
+        <button class="btn-secondary" type="button" id="meeting-mic" aria-pressed="false" data-i18n="meetings_mic">Микрофон</button>
+        <button class="btn-secondary" type="button" id="meeting-camera" aria-pressed="false" data-i18n="meetings_camera">Камера</button>
+        <button class="btn-secondary" type="button" id="meeting-screen" aria-pressed="false" data-i18n="meetings_screen">Показать экран</button>
+        <button class="btn-secondary" type="button" id="meeting-audio" hidden data-i18n="meetings_play_audio">Воспроизвести звук</button>
+        <button class="btn-secondary" type="button" id="meeting-copy-live" data-i18n="meetings_copy">Скопировать ссылку</button>
+        <button class="btn-secondary meeting-leave" type="button" id="meeting-leave" data-i18n="meetings_leave">Выйти</button>
+      </div>
+    </div>
+  </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.4-agent-images"></script>
+  <script src="/assets/app.js?v=1.3.12-sfu.1"></script>
 </body>
 </html>
