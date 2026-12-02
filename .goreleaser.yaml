@@ -46,6 +46,7 @@ archives:
       - configs/tayga.example.yaml
       - deploy/systemd/tayga.service
       - deploy/systemd/update-binary.sh
+      - scripts/profile-mattermost-6cpu.sh
       - scripts/install-mattermost-webapp.py
       - scripts/postgres/bootstrap.sh
       - deploy/packages/*
@@ -170,7 +171,7 @@ nfpms:
         dst: /usr/share/tayga-mail/agents/install-searxng.sh
       - src: scripts/mattermost/restore-product-dbs.py
         dst: /usr/share/tayga-mail/mattermost/restore-product-dbs.py
-      - src: docs/release-1.3.12-rc.1.md
+      - src: docs/release-1.3.12.md
         dst: /usr/share/doc/tayga-mail/release-notes.md
       - src: deploy/cluster/tayga@.service
         dst: /usr/lib/systemd/system/tayga@.service
@@ -182,8 +183,47 @@ nfpms:
         dst: /usr/share/doc/tayga-mail/examples/cluster/backend-mount.conf
       - src: docs/dynamic-cluster.md
         dst: /usr/share/doc/tayga-mail/dynamic-cluster.md
-      - src: docs/distribution-1.3.12-rc.1.md
-        dst: /usr/share/doc/tayga-mail/distribution-1.3.12-rc.1.md
+      - src: docs/distribution-1.3.12.md
+        dst: /usr/share/doc/tayga-mail/distribution-1.3.12.md
+
+      - src: docs/performance-1.3.12.md
+        dst: /usr/share/doc/tayga-mail/performance-1.3.12.md
+      - src: docs/activesync-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/activesync-optimization-2026-12-01.md
+      - src: docs/calendar-batch-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/calendar-batch-optimization-2026-12-01.md
+      - src: docs/calendar-recurrence-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/calendar-recurrence-optimization-2026-12-01.md
+      - src: docs/ews-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/ews-optimization-2026-12-01.md
+      - src: docs/mail-page-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mail-page-optimization-2026-12-01.md
+      - src: docs/mattermost-200-rps-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-200-rps-2026-12-01.md
+      - src: docs/mattermost-6cpu-stability-2026-12-02.md
+        dst: /usr/share/doc/tayga-mail/mattermost-6cpu-stability-2026-12-02.md
+      - src: docs/mattermost-fe-proxy-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-fe-proxy-2026-12-01.md
+      - src: docs/mattermost-http-allocations-2026-12-02.md
+        dst: /usr/share/doc/tayga-mail/mattermost-http-allocations-2026-12-02.md
+      - src: docs/mattermost-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-optimization-2026-12-01.md
+      - src: docs/mattermost-pg-activity-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-pg-activity-2026-12-01.md
+      - src: docs/mattermost-post-encoding-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-post-encoding-2026-12-01.md
+      - src: docs/mattermost-profiling-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-profiling-2026-12-01.md
+      - src: docs/profiling-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/profiling-2026-12-01.md
+      - src: docs/quiet-calendar-ping-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/quiet-calendar-ping-2026-12-01.md
+      - src: docs/sizing-8000-after-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/sizing-8000-after-optimization-2026-12-01.md
+      - src: docs/sync-state-version-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/sync-state-version-optimization-2026-12-01.md
+      - src: docs/ews-notification-batch-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/ews-notification-batch-2026-12-01.md
 
 checksum:
   name_template: checksums.txt

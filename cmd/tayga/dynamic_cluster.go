@@ -138,8 +138,8 @@ func runDynamicCluster(parent context.Context, bootstrap *config.Config) error {
 	}
 	defer func() { cancel(nil); store.Close() }()
 	db := store.DB()
-	db.SetMaxOpenConns(25)
-	db.SetMaxIdleConns(5)
+	// Keep the Store pool policy; overriding its idle limit causes connection
+	// churn between bursts of REST and WebSocket authorization.
 	hub := settings.NewHub(store, bootstrap)
 	if err = hub.Load(ctx); err != nil {
 		return err

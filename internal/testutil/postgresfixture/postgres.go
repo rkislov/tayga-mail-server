@@ -14,7 +14,7 @@ import (
 	"github.com/tayga/tms/internal/storage"
 )
 
-func Open(t *testing.T) (storage.Driver, string) {
+func Open(t testing.TB) (storage.Driver, string) {
 	t.Helper()
 	raw := os.Getenv("TAYGA_TEST_CLUSTER_POSTGRES_DSN")
 	if raw == "" {

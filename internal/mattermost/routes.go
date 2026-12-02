@@ -186,6 +186,7 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 	suffix := strings.Join(parts[2:], "/")
 	if suffix == "channel_members" && r.Method == http.MethodGet {
 		channels, err := s.chat.Channels(r.Context(), u)
+		profileHTTPStage(w, "data")
 		if err != nil {
 			s.failure(w, err)
 			return
@@ -457,7 +458,15 @@ func (s *API) channels(w http.ResponseWriter, r *http.Request, u *storage.User, 
 		}
 		newMemberID = req.UserID
 	}
-	c, err := s.chat.Channel(r.Context(), u, parts[1])
+	var c chat.Channel
+	var err error
+	if len(parts) == 3 && parts[2] == "posts" {
+		// History needs the fresh access gate and ID, not full channel counters.
+		c, err = s.chat.DeliveryChannel(r.Context(), u.TenantID, u.ID, parts[1])
+	} else {
+		c, err = s.chat.Channel(r.Context(), u, parts[1])
+	}
+
 	if errors.Is(err, storage.ErrNotFound) && len(parts) == 2 && r.Method == http.MethodGet {
 		c, err = s.chat.PublicChannel(r.Context(), u, parts[1])
 	}
@@ -512,6 +521,7 @@ func (s *API) channels(w http.ResponseWriter, r *http.Request, u *storage.User, 
 			s.failure(w, err)
 			return
 		}
+		profileHTTPStage(w, "data")
 		write(w, 200, postList(posts))
 	case "members":
 		targetID := newMemberID
@@ -600,6 +610,7 @@ func (s *API) posts(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 			return
 		}
 		p, err := s.chat.SendWithFiles(r.Context(), u, req.ChannelID, req.RootID, req.Message, req.PendingID, req.Props, req.FileIDs)
+		profileHTTPStage(w, "data")
 		if err != nil {
 			s.failure(w, err)
 			return

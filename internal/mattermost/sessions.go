@@ -60,8 +60,19 @@ func (s *API) authenticate(ctx context.Context, token string) (*storage.User, er
 	if !u.Enabled || u.TenantID != session.TenantID || u.DomainID != session.DomainID {
 		return nil, auth.ErrInvalidToken
 	}
-	if e = s.chat.TouchSession(ctx, backing.ID, time.Now().UnixMilli()); e != nil {
-		return nil, e
+	now := time.Now().UnixMilli()
+	if session.ExpiresAt <= now {
+		return nil, auth.ErrTokenExpired
+	}
+	// Session was freshly read above. Skip the no-op UPDATE within the existing
+	// minute window; PostgreSQL coalesces updates when it is actually due.
+	if session.LastActivityAt < now-60000 {
+		if e = s.chat.TouchSession(ctx, backing.ID, now); e != nil {
+			return nil, e
+		}
+		if session.ExpiresAt <= time.Now().UnixMilli() {
+			return nil, auth.ErrTokenExpired
+		}
 	}
 	return u, nil
 }

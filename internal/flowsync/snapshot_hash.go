@@ -15,10 +15,14 @@ func snapshotItemHashes(kind collectionKind, commands *protocolNode, preferences
 	if commands == nil {
 		return current, acknowledged
 	}
+	var preferenceHash string
+	if kind != kindMail {
+		preferenceHash = preferences.hash()
+	}
 	for _, item := range commands.Children {
 		id := item.value("ServerId")
 		if kind != kindMail {
-			current[id] = digest(item.render() + preferences.hash())
+			current[id] = digest(item.render() + preferenceHash)
 			continue
 		}
 		data := item.child("ApplicationData")

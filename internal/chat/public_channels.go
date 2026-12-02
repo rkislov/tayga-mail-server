@@ -73,7 +73,7 @@ func (s *Service) JoinPublicChannel(ctx context.Context, u *storage.User, id str
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	_, err = s.Channel(ctx, u, id)
+	err = s.requireChannel(ctx, u, id)
 	return err
 }
 

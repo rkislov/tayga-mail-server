@@ -72,20 +72,28 @@ func (s *Store) CalendarAttachmentLinks(ctx context.Context, objectID, userID st
 	if len(s.calendarLinkKey) == 0 {
 		return nil, nil
 	}
-	obj, err := s.GetCalendarObjectByID(ctx, objectID)
+	// Check the current object, its owner and the matching active invitation
+	// together. Only dtend and the invitation ID are needed for signing; do
+	// not reload the whole iCalendar payload for every event in a Sync/Ping.
+	var end sql.NullTime
+	var inviteID sql.NullString
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT o.dtend,
+		(SELECT i.id FROM calendar_invites i WHERE i.calendar_object_id=o.id AND i.attendee_user_id=? AND i.event_uid=o.uid AND i.partstat IN ('NEEDS-ACTION','ACCEPTED','TENTATIVE') ORDER BY i.id LIMIT 1)
+		FROM calendar_objects o JOIN calendars c ON c.id=o.calendar_id WHERE o.id=? AND c.user_id=?`), userID, objectID, userID).Scan(&end, &inviteID)
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
 	if err != nil {
 		return nil, err
 	}
-	if _, err = s.GetCalendarByID(ctx, userID, obj.CalendarID); err != nil {
-		return nil, err
-	}
-	var id string
-	err = s.db.QueryRowContext(ctx, s.rebind(`SELECT id FROM calendar_invites WHERE calendar_object_id=? AND attendee_user_id=? AND event_uid=? AND partstat IN ('NEEDS-ACTION','ACCEPTED','TENTATIVE') ORDER BY id LIMIT 1`), objectID, userID, obj.UID).Scan(&id)
-	if err == sql.ErrNoRows {
+	if !inviteID.Valid {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
+	id := inviteID.String
+	var eventEnd *time.Time
+	if end.Valid {
+		value := end.Time.UTC()
+		eventEnd = &value
 	}
 	inv, err := s.GetCalendarInvite(ctx, id)
 	if err != nil {
@@ -103,7 +111,7 @@ func (s *Store) CalendarAttachmentLinks(ctx context.Context, objectID, userID st
 			}
 			return nil, err
 		}
-		if link := s.calendarDownloadURL(inv, file, obj.DTEnd); link != "" {
+		if link := s.calendarDownloadURL(inv, file, eventEnd); link != "" {
 			links = append(links, CalendarAttachmentLink{file, link})
 		}
 	}

@@ -464,6 +464,10 @@ func calendarLocationXML(ctx context.Context, data string) string {
 		return ""
 	}
 	p, _ := calutil.ParseICS(data)
+	return calendarLocationParsedXML(p)
+}
+
+func calendarLocationParsedXML(p calutil.ParseResult) string {
 	var out strings.Builder
 	out.WriteString(`<Location xmlns="AirSyncBase:"><DisplayName>` + xmlEscape(p.Location) + `</DisplayName>`)
 	parts := strings.Split(p.Geo, ";")
@@ -483,15 +487,23 @@ func calendarMeetingXML(data, viewer string) string {
 	if err != nil {
 		return ""
 	}
+	return calendarMeetingParsedXML(data, viewer, p)
+}
+
+func calendarMeetingParsedXML(data, viewer string, p calutil.ParseResult) string {
+	// Preserve the legacy first text-property match, including nested components
+	// and empty values, but unfold the original lines only once for this event.
+	lines := unfoldICS(data)
+	property := func(name string) string { return davTextPropertyLines(lines, name) }
 	var out strings.Builder
 	field := func(k, v string) {
 		fmt.Fprintf(&out, `<Calendar:%s xmlns:Calendar="Calendar:">%s</Calendar:%s>`, k, xmlEscape(v), k)
 	}
 	busy := "2"
-	if strings.EqualFold(p.Status, "CANCELLED") || strings.EqualFold(davTextProperty(data, "TRANSP"), "TRANSPARENT") {
+	if strings.EqualFold(p.Status, "CANCELLED") || strings.EqualFold(property("TRANSP"), "TRANSPARENT") {
 		busy = "0"
 	} else {
-		switch strings.ToUpper(davTextProperty(data, "X-MICROSOFT-CDO-BUSYSTATUS")) {
+		switch strings.ToUpper(property("X-MICROSOFT-CDO-BUSYSTATUS")) {
 		case "TENTATIVE":
 			busy = "1"
 		case "OOF":
@@ -500,7 +512,7 @@ func calendarMeetingXML(data, viewer string) string {
 			busy = "4"
 		}
 	}
-	if stamp := davTextProperty(data, "DTSTAMP"); stamp != "" {
+	if stamp := property("DTSTAMP"); stamp != "" {
 		field("DTStamp", stamp)
 	}
 	field("BusyStatus", busy)

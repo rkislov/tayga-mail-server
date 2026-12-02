@@ -269,18 +269,26 @@ func BuildSimpleVEVENT(ev Event) (string, error) {
 
 // ParseICS decodes METHOD, ORGANIZER, ATTENDEE and core event fields.
 func ParseICS(data string) (ParseResult, error) {
+	_, out, _ := DecodeICS(data)
+	// Preserve the tolerant line-parser fallback used by scheduling callers.
+	return out, nil
+}
+
+// DecodeICS returns an owned decoded calendar for request-local reuse. On a
+// decoder error the ParseResult retains ParseICS's tolerant line fallback,
+// while callers requiring a structured calendar must handle the error.
+func DecodeICS(data string) (*ical.Calendar, ParseResult, error) {
 	var out ParseResult
 	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
 	if err != nil {
-		// Fall back to line parser for minimal / hand-built ICS.
-		return parseSimple(data), nil
+		return nil, parseSimple(data), err
 	}
 	if m, err := cal.Props.Text(ical.PropMethod); err == nil {
 		out.Method = strings.ToUpper(m)
 	}
 	master := MasterEvent(cal)
 	if master == nil {
-		return out, nil
+		return cal, out, nil
 	}
 	for _, event := range []ical.Event{{Component: master}} {
 		out.source = data
@@ -338,7 +346,7 @@ func ParseICS(data string) (ParseResult, error) {
 		}
 		break
 	}
-	return out, nil
+	return cal, out, nil
 }
 
 func attendeeFromProp(prop ical.Prop) Attendee {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/emersion/go-ical"
 	"github.com/tayga/tms/internal/calutil"
 	"github.com/tayga/tms/internal/storage"
 	"reflect"
@@ -114,7 +115,16 @@ func easRecurrence(data string, n *protocolNode) (string, error) {
 }
 
 func calendarRecurrenceXML(ctx context.Context, data, viewer string) (string, error) {
-	p, err := readCalendarPattern(data)
+	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
+	return calendarDecodedRecurrenceXML(ctx, cal, err, viewer)
+}
+
+func calendarDecodedRecurrenceXML(ctx context.Context, calendar *ical.Calendar, decodeErr error, viewer string) (string, error) {
+	cal, master, start, err := decodedCalendarComponent(calendar, decodeErr)
+	if err != nil {
+		return "", err
+	}
+	p, err := readCalendarComponentPattern(master, start)
 	if err != nil {
 		return "", err
 	}
@@ -128,11 +138,7 @@ func calendarRecurrenceXML(ctx context.Context, data, viewer string) (string, er
 		return "", err
 	}
 
-	_, _, start, err := calendarComponent(data)
-	if err != nil {
-		return "", err
-	}
-	zone := calutil.ReadRecurrence(data).Timezone
+	zone := calutil.ReadRecurrenceCalendar(cal).Timezone
 	if zone == "" || zone == "floating" {
 		zone = "UTC"
 	}
@@ -198,7 +204,7 @@ func calendarRecurrenceXML(ctx context.Context, data, viewer string) (string, er
 		field("MonthOfYear", strconv.Itoa(p.Month))
 	}
 	b.WriteString(`</Calendar:Recurrence>`)
-	exceptions, err := calutil.RecurrenceExceptions(data)
+	exceptions, err := calutil.RecurrenceExceptionsCalendar(cal)
 	if err != nil {
 		return "", err
 	}

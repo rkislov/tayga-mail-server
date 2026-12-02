@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -32,10 +33,11 @@ func (s *Service) StartCluster(ctx context.Context, dsn string) error {
 	}
 	s.clusterStarted = true
 	s.mu.Unlock()
-	listener, err := pgnotify.Start(ctx, dsn, chatNotifyChannel, func(event pq.ListenerEventType, _ error) {
+	listener, err := pgnotify.Start(ctx, dsn, chatNotifyChannel, func(event pq.ListenerEventType, err error) {
 		switch event {
 		case pq.ListenerEventDisconnected:
-			s.clusterState(false)
+			slog.Warn("chat notification listener disconnected", "error", err)
+			s.clusterState(false, "listener_disconnected")
 		case pq.ListenerEventReconnected:
 			s.clusterState(true)
 		}
@@ -49,7 +51,7 @@ func (s *Service) StartCluster(ctx context.Context, dsn string) error {
 	s.clusterState(true)
 	go func() {
 		defer listener.Close()
-		defer s.clusterState(false)
+		defer s.clusterState(false, "shutdown")
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		lastCleanup := time.Now()
@@ -65,7 +67,8 @@ func (s *Service) StartCluster(ctx context.Context, dsn string) error {
 					lastCleanup = time.Now()
 				}
 				if err := listener.Ping(); err != nil {
-					s.clusterState(false)
+					slog.Warn("chat notification listener ping failed", "error", err)
+					s.clusterState(false, "listener_ping")
 				} else {
 					s.clusterState(true)
 				}
@@ -76,7 +79,7 @@ func (s *Service) StartCluster(ctx context.Context, dsn string) error {
 				if notification == nil {
 					// lib/pq signals a reconnect gap even when a disconnect was
 					// brief. Existing streams cannot assume no events were lost.
-					s.clusterState(false)
+					s.clusterState(false, "notification_gap")
 					s.clusterState(true)
 					continue
 				}
@@ -92,7 +95,7 @@ func (s *Service) StartCluster(ctx context.Context, dsn string) error {
 					cancel()
 					var event Event
 					if err != nil || json.Unmarshal([]byte(raw), &event) != nil {
-						s.clusterState(false)
+						s.clusterState(false, "event_load")
 						s.clusterState(true)
 						continue
 					}
@@ -107,7 +110,7 @@ func (s *Service) StartCluster(ctx context.Context, dsn string) error {
 				cancel()
 				if err != nil {
 					// Losing a referenced event also requires history resync.
-					s.clusterState(false)
+					s.clusterState(false, "post_load")
 					s.clusterState(true)
 					continue
 				}
@@ -135,15 +138,24 @@ func (s *Service) clusterInstallation(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-func (s *Service) clusterState(ready bool) {
+func (s *Service) clusterState(ready bool, reason ...string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.clusterReady = ready
+	closed := 0
 	if !ready {
 		for ch := range s.subscribers {
 			close(ch)
 			delete(s.subscribers, ch)
+			closed++
 		}
+	}
+	s.mu.Unlock()
+	if closed > 0 {
+		why := "cluster_unavailable"
+		if len(reason) > 0 {
+			why = reason[0]
+		}
+		slog.Warn("chat event streams closed", "reason", why, "count", closed)
 	}
 }
 

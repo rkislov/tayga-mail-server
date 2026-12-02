@@ -68,7 +68,7 @@ func CheckSQLitePostgresTransfer(ctx context.Context, path string, target *Store
 	return transferSQLiteToPostgres(ctx, path, target, progress, true)
 }
 func transferSQLiteToPostgres(ctx context.Context, path string, target *Store, progress func(TransferTable), checkOnly bool) (report TransferReport, err error) {
-	report = TransferReport{CheckOnly: checkOnly, Version: 1, Tables: []TransferTable{}, Derived: []string{"mail_log_fts is rebuilt from mail_log by PostgreSQL queries", "message_search.tsv is regenerated with the PostgreSQL simple dictionary; duplicate SQLite search documents use their latest rowid and skipped duplicates are counted; orphan document references still fail; invalid UTF-8 and NUL are normalized only in derived search text and counted per table", "Malformed subject/from_addr/to_addr display metadata is normalized only with exact original bytes verified in message_header_bytes; counts are reported per table", "SQL timestamps are normalized to UTC at PostgreSQL microsecond precision; raw calendar/JSON/MIME data remains unchanged"}, Excluded: []string{}}
+	report = TransferReport{CheckOnly: checkOnly, Version: 1, Tables: []TransferTable{}, Derived: []string{"Missing synchronization state generations are initialized for older schemas; logical payload and replay are unchanged", "Missing calendar Ping revision rows are initialized for older source schemas; existing tokens are copied unchanged", "mail_log_fts is rebuilt from mail_log by PostgreSQL queries", "message_search.tsv is regenerated with the PostgreSQL simple dictionary; duplicate SQLite search documents use their latest rowid and skipped duplicates are counted; orphan document references still fail; invalid UTF-8 and NUL are normalized only in derived search text and counted per table", "Malformed subject/from_addr/to_addr display metadata is normalized only with exact original bytes verified in message_header_bytes; counts are reported per table", "SQL timestamps are normalized to UTC at PostgreSQL microsecond precision; raw calendar/JSON/MIME data remains unchanged"}, Excluded: []string{}}
 	if target == nil || target.dialect != DialectPostgres {
 		return report, errors.New("target must be PostgreSQL")
 	}
@@ -145,6 +145,23 @@ func transferSQLiteToPostgres(ctx context.Context, path string, target *Store, p
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE message_search SET tsv=to_tsvector('simple',coalesce(subject,'') || ' ' || coalesce(from_addr,'') || ' ' || coalesce(to_addr,'') || ' ' || coalesce(body,''))`); err != nil {
 		return report, errors.New("cannot rebuild PostgreSQL message search")
+	}
+	// Older source schemas predate Ping revisions. Existing tokens are copied
+	// verbatim; initialize only missing rows before re-enabling write triggers.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO calendar_ping_revisions(id) SELECT 'calendar:' || id FROM calendars ON CONFLICT(id) DO NOTHING`); err != nil {
+		return report, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO calendar_ping_revisions(id) SELECT 'user:' || id FROM users ON CONFLICT(id) DO NOTHING`); err != nil {
+		return report, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO calendar_ping_revisions(id) SELECT 'invite:' || id FROM calendar_invites ON CONFLICT(id) DO NOTHING`); err != nil {
+		return report, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO calendar_ping_revisions(id) SELECT 'graph:' || id FROM users ON CONFLICT(id) DO NOTHING`); err != nil {
+		return report, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE flowsync_states SET state_generation=md5(random()::text || clock_timestamp()::text) WHERE state_generation=''`); err != nil {
+		return report, err
 	}
 	if _, err = tx.ExecContext(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 		return report, errors.New("destination foreign-key validation failed; transaction rolled back")

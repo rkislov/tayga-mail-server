@@ -88,6 +88,14 @@ func recurrenceCalendar(data string) (*ical.Calendar, *ical.Component, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return validateRecurrenceCalendar(cal)
+}
+
+// Validation/defaults apply only to the caller's owned, decoded calendar.
+func validateRecurrenceCalendar(cal *ical.Calendar) (*ical.Calendar, *ical.Component, error) {
+	if cal == nil {
+		return nil, nil, fmt.Errorf("VEVENT required")
+	}
 	master := MasterEvent(cal)
 	if master == nil {
 		return nil, nil, fmt.Errorf("VEVENT required")

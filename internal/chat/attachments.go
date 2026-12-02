@@ -288,7 +288,7 @@ func (s *Service) repairPostAttachmentSnapshot(ctx context.Context, postID, snap
 }
 
 func (s *Service) UploadAttachments(ctx context.Context, u *storage.User, channel string, uploads []StagedUpload) ([]Attachment, error) {
-	if _, err := s.Channel(ctx, u, channel); err != nil {
+	if err := s.requireChannel(ctx, u, channel); err != nil {
 		return nil, err
 	}
 	if len(uploads) == 0 || len(uploads) > MaxFilesPerPost {

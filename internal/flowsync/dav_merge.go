@@ -116,10 +116,21 @@ func ewsDate(t *time.Time) string {
 	}
 	return t.UTC().Format(time.RFC3339)
 }
+
+var calendarPropertyTextReplacer = strings.NewReplacer(`\n`, "\n", `\N`, "\n", `\,`, ",", `\;`, ";", `\\`, `\`)
+
 func davTextProperty(data, property string) string {
-	for _, line := range unfoldICS(data) {
-		if strings.EqualFold(strings.SplitN(strings.SplitN(line, ":", 2)[0], ";", 2)[0], property) {
-			return strings.NewReplacer(`\n`, "\n", `\N`, "\n", `\,`, ",", `\;`, ";", `\\`, `\`).Replace(icsValue(line))
+	return davTextPropertyLines(unfoldICS(data), property)
+}
+
+func davTextPropertyLines(lines []string, property string) string {
+	for _, line := range lines {
+		name := line
+		if end := strings.IndexAny(line, ":;"); end >= 0 {
+			name = line[:end]
+		}
+		if strings.EqualFold(name, property) {
+			return calendarPropertyTextReplacer.Replace(icsValue(line))
 		}
 	}
 	return ""

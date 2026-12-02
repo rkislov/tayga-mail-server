@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
@@ -51,6 +52,7 @@ type Member struct {
 	LastViewedAt, ReadCount int64
 }
 type Event struct {
+	encodings                           *eventPostEncodings // local immutable payloads; never part of bus JSON
 	Post                                Post
 	Type                                string
 	Data                                map[string]any
@@ -68,6 +70,14 @@ type Service struct {
 	postgres                     bool
 	mu                           sync.Mutex
 	subscribers                  map[chan Event]struct{}
+	postEncoders                 []postEncoder
+	socketReadMu                 sync.Mutex
+	socketRead                   *sql.Stmt
+	socketBatchMu                sync.Mutex
+	socketPending                *socketAuthorizationBatch
+	sessionTouchPending          *socketAuthorizationBatch
+	socketBatchSlots             chan struct{}
+	socketBatchRead              *sql.Stmt
 }
 
 func New(store storage.Driver) *Service {
@@ -123,6 +133,18 @@ const channelColumns = "c.id,c.tenant_id,c.name,c.display_name,c.kind,c.creator_
 func (s *Service) Channel(ctx context.Context, u *storage.User, id string) (Channel, error) {
 	return scanChannel(s.db.QueryRowContext(ctx, s.q(`SELECT `+channelColumns+` FROM chat_channels c JOIN chat_members m ON m.channel_id=c.id WHERE c.id=? AND c.tenant_id=? AND m.user_id=?`+channelDomainPredicate), id, u.TenantID, u.ID, DomainScope(ctx), DomainScope(ctx)))
 }
+
+// requireChannel enforces the same fresh tenant/domain/membership gate as
+// Channel without computing counters that callers would discard.
+func (s *Service) requireChannel(ctx context.Context, u *storage.User, id string) error {
+	var allowed int
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT 1 FROM chat_channels c JOIN chat_members m ON m.channel_id=c.id WHERE c.id=? AND c.tenant_id=? AND m.user_id=?`+channelDomainPredicate), id, u.TenantID, u.ID, DomainScope(ctx), DomainScope(ctx)).Scan(&allowed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.ErrNotFound
+	}
+	return err
+}
+
 func (s *Service) Channels(ctx context.Context, u *storage.User) ([]Channel, error) {
 	rows, err := s.db.QueryContext(ctx, s.q(`SELECT `+channelColumns+` FROM chat_channels c JOIN chat_members m ON m.channel_id=c.id WHERE c.tenant_id=? AND m.user_id=?`+channelDomainPredicate+` ORDER BY c.created_at,c.id`), u.TenantID, u.ID, DomainScope(ctx), DomainScope(ctx))
 	if err != nil {
@@ -256,7 +278,7 @@ func (s *Service) AddMember(ctx context.Context, u *storage.User, channelID, use
 	return tx.Commit()
 }
 func (s *Service) Members(ctx context.Context, u *storage.User, channelID string) ([]Member, error) {
-	if _, err := s.Channel(ctx, u, channelID); err != nil {
+	if err := s.requireChannel(ctx, u, channelID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, s.q(`SELECT m.user_id,m.last_viewed_at,(SELECT COUNT(*) FROM chat_posts p WHERE p.channel_id=m.channel_id AND p.created_at<=m.last_viewed_at) FROM chat_members m WHERE m.channel_id=? AND (?='' OR EXISTS(SELECT 1 FROM users scope_user WHERE scope_user.id=m.user_id AND scope_user.domain_id=?)) ORDER BY m.user_id`), channelID, DomainScope(ctx), DomainScope(ctx))
@@ -275,7 +297,7 @@ func (s *Service) Members(ctx context.Context, u *storage.User, channelID string
 	return out, rows.Err()
 }
 func (s *Service) View(ctx context.Context, u *storage.User, channelID string) error {
-	if _, err := s.Channel(ctx, u, channelID); err != nil {
+	if err := s.requireChannel(ctx, u, channelID); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE chat_members SET last_viewed_at=? WHERE channel_id=? AND user_id=?`), time.Now().UnixMilli(), channelID, u.ID)
@@ -297,18 +319,18 @@ func scanPost(row interface{ Scan(...any) error }) (Post, error) {
 	return p, err
 }
 
-const postColumns = "id,channel_id,user_id,root_id,message,created_at,pending_id,(SELECT COUNT(*) FROM chat_posts replies WHERE replies.root_id=chat_posts.id),props,post_type,attachments"
+const postColumns = "id,channel_id,user_id,root_id,message,created_at,pending_id,(SELECT COUNT(*) FROM chat_posts replies WHERE replies.root_id=chat_posts.id AND replies.root_id<>''),props,post_type,attachments"
 
 func (s *Service) Post(ctx context.Context, u *storage.User, id string) (Post, error) {
 	p, err := scanPost(s.db.QueryRowContext(ctx, s.q(`SELECT `+postColumns+` FROM chat_posts WHERE id=?`), id))
 	if err != nil {
 		return p, err
 	}
-	_, err = s.Channel(ctx, u, p.ChannelID)
+	err = s.requireChannel(ctx, u, p.ChannelID)
 	return p, err
 }
 func (s *Service) Posts(ctx context.Context, u *storage.User, channelID string, limit, offset int, since int64) ([]Post, error) {
-	if _, err := s.Channel(ctx, u, channelID); err != nil {
+	if err := s.requireChannel(ctx, u, channelID); err != nil {
 		return nil, err
 	}
 	if limit < 1 || limit > 200 || offset < 0 {
@@ -341,7 +363,7 @@ func (s *Service) SendWithFiles(ctx context.Context, u *storage.User, channelID,
 }
 
 func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, message, pendingID string, props map[string]any, postType string, fileIDs []string, reference *fileReference) (Post, error) {
-	if _, err := s.Channel(ctx, u, channelID); err != nil {
+	if err := s.requireChannel(ctx, u, channelID); err != nil {
 		return Post{}, err
 	}
 	if u.AuthSource != "federated" {
@@ -456,16 +478,8 @@ func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, 
 		return Post{}, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for ch := range s.subscribers {
-		select {
-		case ch <- Event{Post: p}:
-		default:
-			close(ch)
-			delete(s.subscribers, ch)
-		}
-	}
+	// Publish one immutable snapshot; every subscriber shares its encodings.
+	s.broadcast(p)
 	return p, nil
 }
 
@@ -570,15 +584,36 @@ func (s *Service) publishLocal(event Event) error {
 	if err = json.Unmarshal(raw, &clone); err != nil {
 		return err
 	}
+	clone.encodings = &eventPostEncodings{post: clone.Post}
+	// Prepare deterministic wire data before waking subscribers. A slow first
+	// encoder must not block thousands of consumers behind sync.Once.
+	if clone.Type == "" {
+		s.mu.Lock()
+		encoders := s.postEncoders
+		s.mu.Unlock()
+		for _, encoder := range encoders {
+			_, _ = clone.EncodePost(encoder.format, encoder.encode)
+		}
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	dropped := 0
 	for ch := range s.subscribers {
 		select {
 		case ch <- clone:
 		default:
 			close(ch)
 			delete(s.subscribers, ch)
+			dropped++
 		}
+	}
+	s.mu.Unlock()
+	if dropped > 0 {
+		var stats sql.DBStats
+		if s.db != nil {
+			stats = s.db.Stats()
+		}
+		slog.Warn("chat event streams closed", "reason", "slow_consumer", "count", dropped,
+			"db_open", stats.OpenConnections, "db_in_use", stats.InUse, "db_wait_count", stats.WaitCount, "db_wait_ms", stats.WaitDuration.Milliseconds())
 	}
 	return nil
 }

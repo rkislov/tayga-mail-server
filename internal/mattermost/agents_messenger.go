@@ -172,7 +172,8 @@ func (s *API) nativeAgentPost(w http.ResponseWriter, r *http.Request, u *storage
 		return false
 	}
 	ctx := chat.WithDomainScope(r.Context(), u.DomainID)
-	channel, err := s.chat.Channel(ctx, u, channelID)
+	// Dispatch needs current access and channel kind, never message counters.
+	channel, err := s.chat.DeliveryChannel(ctx, u.TenantID, u.ID, channelID)
 	if err != nil || channel.Kind != "D" {
 		return false
 	}

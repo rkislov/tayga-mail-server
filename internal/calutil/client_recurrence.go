@@ -106,7 +106,17 @@ type RecurrenceException struct {
 
 // Includes EXDATE cancellations, without expanding an unbounded series.
 func RecurrenceExceptions(data string) ([]RecurrenceException, error) {
-	cal, master, err := recurrenceCalendar(data)
+	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
+	if err != nil {
+		return nil, err
+	}
+	return RecurrenceExceptionsCalendar(cal)
+}
+
+// RecurrenceExceptionsCalendar reuses an owned decoded calendar. It retains
+// UID, detached-instance, RANGE and date-type validation before projection.
+func RecurrenceExceptionsCalendar(calendar *ical.Calendar) ([]RecurrenceException, error) {
+	cal, master, err := validateRecurrenceCalendar(calendar)
 	if err != nil {
 		return nil, err
 	}

@@ -34,8 +34,15 @@ jobs:
             echo "published=true" >> "$GITHUB_OUTPUT"
             gh release download "$RELEASE_TAG" --dir /tmp/tayga-release-check
             cd /tmp/tayga-release-check
-            test "$(find . -maxdepth 1 -name 'tayga-mail_*.tar.gz' -o -name 'tayga-mail_*.zip' | wc -l)" -eq 7
-            test "$(find . -maxdepth 1 -name 'tayga-mail_*.deb' -o -name 'tayga-mail_*.rpm' | wc -l)" -eq 4
+            version="${RELEASE_TAG#v}"
+            for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64 freebsd_amd64; do
+              ext=tar.gz
+              case "$target" in windows_*) ext=zip;; esac
+              test -s "tayga-mail_${version}_${target}.${ext}"
+            done
+            for arch in amd64 arm64; do
+              for format in deb rpm; do test -s "tayga-mail_${version}_${arch}.${format}"; done
+            done
             sha256sum --check checksums.txt
           else
             echo "published=false" >> "$GITHUB_OUTPUT"

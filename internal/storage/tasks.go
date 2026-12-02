@@ -224,40 +224,78 @@ func (s *Store) syncMessageTask(ctx context.Context, tx *sql.Tx, id, flags strin
 	return s.recordTaskUpdate(ctx, tx, after.UserID, before, after)
 }
 
-func (s *Store) ListTasks(ctx context.Context, user string) ([]Task, error) {
+func (s *Store) reconcileMessageTasks(ctx context.Context, user string) error {
 	// Reconcile messages inserted with a flag (e.g. IMAP APPEND or migration), too.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback()
+	// Retain the same row locks as syncMessageTask, but acquire existing
+	// candidates once. Most mail-derived tasks already match their message
+	// flags; reading the full task and its users once per message is needless.
+	// Hold these locks until reconciliation commits so a concurrent task edit
+	// cannot invalidate the completed-state fast path.
+	lockQuery := `SELECT t.source_message_id,t.completed FROM tasks t JOIN messages m ON m.id=t.source_message_id JOIN mailboxes b ON b.id=m.mailbox_id WHERE b.user_id=? AND (m.flags LIKE ? OR t.user_id=?) ORDER BY t.id`
+	if s.dialect == DialectPostgres {
+		lockQuery += ` FOR UPDATE OF t`
+	}
+	lockedRows, err := tx.QueryContext(ctx, s.rebind(lockQuery), user, `%\Flagged%`, user)
+	if err != nil {
+		return err
+	}
+	completed := map[string]bool{}
+	for lockedRows.Next() {
+		var id string
+		var value bool
+		if err = lockedRows.Scan(&id, &value); err != nil {
+			lockedRows.Close()
+			return err
+		}
+		completed[id] = value
+	}
+	err = lockedRows.Err()
+	lockedRows.Close()
+	if err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, s.rebind(`SELECT m.id,m.flags FROM messages m JOIN mailboxes b ON b.id=m.mailbox_id WHERE b.user_id=? AND (m.flags LIKE ? OR m.id IN (SELECT source_message_id FROM tasks WHERE user_id=?))`), user, `%\Flagged%`, user)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	pairs := [][2]string{}
 	for rows.Next() {
 		var p [2]string
 		if err = rows.Scan(&p[0], &p[1]); err != nil {
 			rows.Close()
-			return nil, err
+			return err
 		}
 		pairs = append(pairs, p)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, p := range pairs {
+		if done, exists := completed[p[0]]; exists && done != HasFlag(p[1], `\Flagged`) {
+			continue
+		}
 		if err = s.syncMessageTask(ctx, tx, p[0], p[1]); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) ListTasks(ctx context.Context, user string) ([]Task, error) {
+	if err := s.reconcileMessageTasks(ctx, user); err != nil {
 		return nil, err
 	}
-	rows, err = s.db.QueryContext(ctx, s.rebind(taskSelect+`WHERE `+taskAccess+` ORDER BY t.completed,t.due,t.title,t.id`), user, user)
+	rows, err := s.db.QueryContext(ctx, s.rebind(taskSelect+`WHERE `+taskAccess+` ORDER BY t.completed,t.due,t.title,t.id`), user, user)
 	if err != nil {
 		return nil, err
 	}
@@ -271,6 +309,17 @@ func (s *Store) ListTasks(ctx context.Context, user string) ([]Task, error) {
 		out = append(out, *t)
 	}
 	return out, rows.Err()
+}
+
+// CountTasks reconciles legacy flagged mail exactly as ListTasks does, then
+// counts the same visible rows without fetching task bodies/properties.
+func (s *Store) CountTasks(ctx context.Context, user string) (int, error) {
+	if err := s.reconcileMessageTasks(ctx, user); err != nil {
+		return 0, err
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT count(*) FROM tasks t JOIN users o ON o.id=t.user_id LEFT JOIN users a ON a.id=t.assignee_id WHERE `+taskAccess), user, user).Scan(&count)
+	return count, err
 }
 
 func (s *Store) SaveTask(ctx context.Context, user string, t *Task) error {

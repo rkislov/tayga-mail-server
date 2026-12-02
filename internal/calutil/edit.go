@@ -176,7 +176,15 @@ func WithAttendeeStatus(data, email, status string) (string, error) {
 // remains visible even when every guest declines it.
 func DeclinedBy(data, email string) bool {
 	p, err := ParseICS(data)
-	if err != nil || strings.EqualFold(p.Organizer.Email, email) {
+	if err != nil {
+		return false
+	}
+	return p.DeclinedBy(email)
+}
+
+// DeclinedBy reuses the already parsed master event.
+func (p ParseResult) DeclinedBy(email string) bool {
+	if strings.EqualFold(p.Organizer.Email, email) {
 		return false
 	}
 	for _, a := range p.Attendees {

@@ -230,11 +230,6 @@ func (s *Server) mailListMessages(w http.ResponseWriter, r *http.Request, au *au
 		writeJSON(w, code, map[string]string{"error": http.StatusText(code)})
 		return
 	}
-	msgs, err := s.store.ListMessages(r.Context(), mb.ID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
 	limit, offset := 100, 0
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 500 {
@@ -247,57 +242,77 @@ func (s *Server) mailListMessages(w http.ResponseWriter, r *http.Request, au *au
 		}
 	}
 	filter := r.URL.Query().Get("filter")
-	filtered := msgs[:0]
-	for _, msg := range msgs {
-		flags := strings.ToUpper(msg.Flags)
-		if filter == "attachments" && !s.hasMailAttachments(msg.FilePath) {
-			continue
+	var msgs []*storage.Message
+	total := 0
+	pager, paged := s.store.(storage.MessagePageReader)
+	sortBy := r.URL.Query().Get("sort")
+	if paged && sortBy != "from" && sortBy != "subject" && filter != "attachments" && filter != "unread" && filter != "flagged" {
+		page, err := pager.ListMessagePage(r.Context(), mb.ID, limit, offset, r.URL.Query().Get("order") == "asc")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
 		}
-		if filter == "unread" && strings.Contains(flags, `\SEEN`) {
-			continue
+		msgs, total, offset = page.Messages, page.Total, page.Offset
+	} else {
+		var err error
+		msgs, err = s.store.ListMessages(r.Context(), mb.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
 		}
-		if filter == "flagged" && !strings.Contains(flags, `\FLAGGED`) {
-			continue
-		}
-		filtered = append(filtered, msg)
-	}
-	msgs = filtered
-	sortField := r.URL.Query().Get("sort")
-	ascending := r.URL.Query().Get("order") == "asc"
-	sort.SliceStable(msgs, func(i, j int) bool {
-		x, y := msgs[i], msgs[j]
-		comparison := 0
-		switch sortField {
-		case "from":
-			comparison = strings.Compare(strings.ToLower(mailsearch.DecodeHeader(x.FromAddr)), strings.ToLower(mailsearch.DecodeHeader(y.FromAddr)))
-		case "subject":
-			comparison = strings.Compare(strings.ToLower(mailsearch.DecodeHeader(x.Subject)), strings.ToLower(mailsearch.DecodeHeader(y.Subject)))
-		default:
-			if x.InternalDate.Before(y.InternalDate) {
-				comparison = -1
-			} else if x.InternalDate.After(y.InternalDate) {
-				comparison = 1
+		filtered := msgs[:0]
+		for _, msg := range msgs {
+			flags := strings.ToUpper(msg.Flags)
+			if filter == "attachments" && !s.hasMailAttachments(msg.FilePath) {
+				continue
 			}
+			if filter == "unread" && strings.Contains(flags, `\SEEN`) {
+				continue
+			}
+			if filter == "flagged" && !strings.Contains(flags, `\FLAGGED`) {
+				continue
+			}
+			filtered = append(filtered, msg)
 		}
-		if comparison == 0 {
-			comparison = strings.Compare(x.ID, y.ID)
+		msgs = filtered
+		sortField := r.URL.Query().Get("sort")
+		ascending := r.URL.Query().Get("order") == "asc"
+		sort.SliceStable(msgs, func(i, j int) bool {
+			x, y := msgs[i], msgs[j]
+			comparison := 0
+			switch sortField {
+			case "from":
+				comparison = strings.Compare(strings.ToLower(mailsearch.DecodeHeader(x.FromAddr)), strings.ToLower(mailsearch.DecodeHeader(y.FromAddr)))
+			case "subject":
+				comparison = strings.Compare(strings.ToLower(mailsearch.DecodeHeader(x.Subject)), strings.ToLower(mailsearch.DecodeHeader(y.Subject)))
+			default:
+				if x.InternalDate.Before(y.InternalDate) {
+					comparison = -1
+				} else if x.InternalDate.After(y.InternalDate) {
+					comparison = 1
+				}
+			}
+			if comparison == 0 {
+				comparison = strings.Compare(x.ID, y.ID)
+			}
+			if ascending {
+				return comparison < 0
+			}
+			return comparison > 0
+		})
+		if offset > len(msgs) {
+			offset = len(msgs)
 		}
-		if ascending {
-			return comparison < 0
+		end := offset + limit
+		if end > len(msgs) {
+			end = len(msgs)
 		}
-		return comparison > 0
-	})
-	if offset > len(msgs) {
-		offset = len(msgs)
+		msgs = msgs[offset:end]
+		total = len(filtered)
 	}
-	end := offset + limit
-	if end > len(msgs) {
-		end = len(msgs)
-	}
-	slice := msgs[offset:end]
 	canManage := s.mailboxAllows(r, au, mb, "t")
-	out := make([]map[string]any, 0, len(slice))
-	for _, m := range slice {
+	out := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
 		subject, from, to, date := mailsearch.DecodeHeader(m.Subject), mailsearch.DecodeHeader(m.FromAddr), mailsearch.DecodeHeader(m.ToAddr), m.DateHdr
 		if subject == "" && from == "" {
 			hdr := s.parseMsgHeaders(m.FilePath)
@@ -329,7 +344,7 @@ func (s *Server) mailListMessages(w http.ResponseWriter, r *http.Request, au *au
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"messages": out, "total": len(msgs), "offset": offset, "limit": limit,
+		"messages": out, "total": total, "offset": offset, "limit": limit,
 	})
 }
 

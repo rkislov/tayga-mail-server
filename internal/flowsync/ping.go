@@ -4,6 +4,7 @@ package flowsync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/tayga/tms/internal/storage"
 	"strconv"
@@ -27,7 +28,12 @@ func (h *easHandler) collectionSnapshot(ctx context.Context, u *storage.User, id
 	case kindTasks:
 		full, taskHashes, err = h.taskSnapshot(ctx, u, id, "snapshot", nil)
 	case kindCalendar:
-		full, _, err = h.syncCalendar(ctx, u, id, "snapshot", false, nil)
+		current, err := h.calendarSnapshotHashes(ctx, u, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, previous := snapshotItemHashes(kindCalendar, nil, contextPreferences(ctx), state.Items)
+		return current, previous, nil
 	case kindContacts:
 		full, _, err = h.syncContacts(ctx, id, "snapshot", false, nil)
 	case kindNotes:
@@ -111,19 +117,19 @@ func (h *easHandler) ping(ctx context.Context, u *storage.User, dev *storage.Flo
 	defer deadline.Stop()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+	proofs := map[string]calendarPingProof{}
 	for {
 		var changed []string
 		for _, id := range sub.Folders {
-			state, err := loadCollectionState(ctx, h.store, u.ID, dev.ID, id)
+			different, err := h.pingCollectionChanged(ctx, u, dev, id, proofs)
 			if err != nil {
-				return "", err
-			}
-			snapshot, previous, err := h.collectionSnapshot(context.WithValue(ctx, preferencesKey{}, state.Preferences), u, id, state)
-			if err != nil {
+				var stateErr *pingStateReadError
+				if errors.As(err, &stateErr) {
+					return "", stateErr.err
+				}
 				return status(7), nil
 			}
-			ids, _, _ := diffItems(previous, snapshot, 1)
-			if len(ids) > 0 {
+			if different {
 				changed = append(changed, id)
 			}
 		}

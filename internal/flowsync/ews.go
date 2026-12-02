@@ -237,6 +237,10 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 		}
 		fmt.Fprintf(&b, `<t:Folder><t:FolderId Id="root:%s"/><t:ParentFolderId Id="root:%s"/><t:DisplayName>%s</t:DisplayName><t:FolderClass>IPF.Note</t:FolderClass><t:TotalCount>0</t:TotalCount></t:Folder>`, xmlEscape(ownerID), xmlEscape(u.ID), xmlEscape(owner.Email))
 	}
+	counts, err := h.mailboxMessageCounts(ctx, mbs)
+	if err != nil {
+		return "", err
+	}
 	for _, mb := range mbs {
 		parent := "root:" + u.ID
 		displayName := mb.Name
@@ -249,23 +253,15 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 				}
 			}
 		}
-		messages, e := h.store.ListMessages(ctx, mb.ID)
-		if e != nil {
-			return "", e
-		}
-		unread, children := 0, 0
-		for _, m := range messages {
-			if !storage.HasFlag(m.Flags, `\Seen`) {
-				unread++
-			}
-		}
+		count := counts[mb.ID]
+		children := 0
 		for _, child := range mbs {
 			if child.UserID == mb.UserID && strings.HasPrefix(child.Name, mb.Name+"/") && !strings.Contains(strings.TrimPrefix(child.Name, mb.Name+"/"), "/") {
 				children++
 			}
 		}
 		fmt.Fprintf(&b, `<t:Folder><t:FolderId Id="%s" ChangeKey="0"/><t:ParentFolderId Id="%s"/><t:DisplayName>%s</t:DisplayName><t:FolderClass>IPF.Note</t:FolderClass><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount><t:UnreadCount>%d</t:UnreadCount></t:Folder>`,
-			xmlEscape(mb.ID), xmlEscape(parent), xmlEscape(displayName), len(messages), children, unread)
+			xmlEscape(mb.ID), xmlEscape(parent), xmlEscape(displayName), count.Total, children, count.Unread)
 	}
 	for _, cal := range cals {
 		name := calendarClientName(ctx, cal)

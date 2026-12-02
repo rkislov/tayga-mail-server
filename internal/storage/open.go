@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/maintenance"
@@ -63,7 +64,11 @@ func openDatabase(ctx context.Context, cfg config.StorageConfig, apply, offline 
 			return nil, fmt.Errorf("open postgres: %w", err)
 		}
 		db.SetMaxOpenConns(25)
-		db.SetMaxIdleConns(5)
+		// Broadcast authorization and REST arrive in short concurrent waves.
+		// Retain the bounded pool between waves instead of repeatedly closing
+		// PostgreSQL sessions and discarding their prepared statements.
+		db.SetMaxIdleConns(25)
+		db.SetConnMaxIdleTime(5 * time.Minute)
 		dialect = DialectPostgres
 	default:
 		return nil, fmt.Errorf("unknown storage driver %q", cfg.Driver)
@@ -204,6 +209,10 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"096_mail_reports.sqlite.sql",
 			"097_runtime_observations.sqlite.sql",
 			"098_chat_cluster_events.sqlite.sql",
+			"099_mail_message_page.sqlite.sql",
+			"100_calendar_ping.sqlite.sql",
+			"101_sync_state_version.sqlite.sql",
+			"102_chat_reply_count.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -305,6 +314,10 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"096_mail_reports.postgres.sql",
 			"097_runtime_observations.postgres.sql",
 			"098_chat_cluster_events.postgres.sql",
+			"099_mail_message_page.postgres.sql",
+			"100_calendar_ping.postgres.sql",
+			"101_sync_state_version.postgres.sql",
+			"102_chat_reply_count.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

@@ -499,24 +499,48 @@ func exerciseDynamicRuntime(t *testing.T, sharding bool) {
 		}
 	}
 	for _, token := range tokens {
-		ws, err := websocket.Dial("ws://"+front.HTTP.Listen+"/api/v4/websocket", "", base)
-		if err != nil {
-			t.Fatal(err)
+		for _, mode := range []string{"challenge", "bearer", "cookie"} {
+			config, err := websocket.NewConfig("ws://"+front.HTTP.Listen+"/api/v4/websocket", base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "bearer" {
+				config.Header.Set("Authorization", "Bearer "+token)
+			}
+			if mode == "cookie" {
+				config.Header.Set("Cookie", "MMAUTHTOKEN="+token)
+			}
+			ws, err := websocket.DialConfig(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if mode == "challenge" {
+				if err = websocket.JSON.Send(ws, map[string]any{"seq": 1, "action": "authentication_challenge", "data": map[string]string{"token": token}}); err != nil {
+					t.Fatal(err)
+				}
+				var ack map[string]any
+				if err = websocket.JSON.Receive(ws, &ack); err != nil || ack["status"] != "OK" {
+					t.Fatalf("routed %s auth: %v %v", mode, ack, err)
+				}
+			}
+			var hello map[string]any
+			if err = websocket.JSON.Receive(ws, &hello); err != nil || hello["event"] != "hello" {
+				t.Fatalf("routed %s hello: %v %v", mode, hello, err)
+			}
+			// This exceeds a default 4KiB client write buffer. The proxy must send
+			// one complete frame to the backend's x/net JSON decoder.
+			if err = websocket.JSON.Send(ws, map[string]any{"seq": 3, "action": "ping", "padding": strings.Repeat("x", 60000)}); err != nil {
+				t.Fatal(err)
+			}
+			var pong map[string]any
+			if err = websocket.JSON.Receive(ws, &pong); err != nil || pong["seq_reply"] != float64(3) || pong["status"] != "OK" {
+				t.Fatalf("routed %s large ping: %v %v", mode, pong, err)
+			}
+			ws.Close()
 		}
-		websocket.JSON.Send(ws, map[string]any{"seq": 1, "action": "authentication_challenge", "data": map[string]string{"token": token}})
-		ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-		var ack, hello map[string]any
-		if err = websocket.JSON.Receive(ws, &ack); err != nil {
-			t.Fatal(err)
-		}
-		if err = websocket.JSON.Receive(ws, &hello); err != nil {
-			t.Fatal(err)
-		}
-		if ack["status"] != "OK" || hello["event"] != "hello" {
-			t.Fatalf("routed websocket handshake: %v %v", ack, hello)
-		}
-		ws.Close()
 	}
+
 	// Existing mail protocols are proxied through the same mTLS owner guard.
 	conn, err := net.DialTimeout("tcp", front.IMAP.Listen, 5*time.Second)
 	if err != nil {
