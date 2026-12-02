@@ -544,6 +544,7 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
   display:flex;
   gap:9px;
   align-items:center;
+  justify-content:flex-start;
   text-align:left;
   padding:10px;
   border:0;
@@ -789,7 +790,7 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
   justify-content:center;
   padding-inline:0
 }
-.sidebar-collapsed .nav-user-meta,.sidebar-collapsed .nav-btn>span:last-child,.sidebar-collapsed .workspace-mail-folders,.sidebar-collapsed .workspace-admin-more {
+.sidebar-collapsed .nav-user-meta,.sidebar-collapsed .workspace-nav .nav-btn>span:last-child,.sidebar-collapsed .workspace-mail-folders,.sidebar-collapsed .workspace-admin-more {
   display:none
 }
 .sidebar-collapsed .workspace-nav .nav-btn {
