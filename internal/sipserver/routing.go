@@ -33,10 +33,11 @@ type RoutingTrunk struct {
 }
 
 type routingDocument struct {
-	Trunks       []storedTrunk             `json:"trunks"`
-	Dialplan     []config.SIPDialRule      `json:"dialplan"`
-	Voice        VoiceConfig               `json:"voice"`
-	Provisioning *storedDomainProvisioning `json:"provisioning,omitempty"`
+	Trunks        []storedTrunk             `json:"trunks"`
+	Dialplan      []config.SIPDialRule      `json:"dialplan"`
+	Voice         VoiceConfig               `json:"voice"`
+	Notifications *voiceNotifications       `json:"notifications,omitempty"`
+	Provisioning  *storedDomainProvisioning `json:"provisioning,omitempty"`
 }
 
 type storedTrunk struct {
@@ -220,7 +221,7 @@ func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) 
 	for _, t := range old.Trunks {
 		byName[t.Name] = t
 	}
-	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice, Provisioning: old.Provisioning}
+	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice, Provisioning: old.Provisioning, Notifications: old.Notifications}
 	for _, input := range plan.Trunks {
 		spec := input.SIPTrunkConfig
 		if spec.PasswordEnv != "" {
@@ -286,8 +287,8 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 			if current := s.routing.active.Load(); current != nil {
 				voice = current.voice[row.TenantID]
 			}
-			if voice == nil || !reflect.DeepEqual(voice.config, doc.Voice) {
-				voice, err = compileVoice(doc.Voice)
+			if voice == nil || !reflect.DeepEqual(voice.config, doc.Voice) || !reflect.DeepEqual(voice.notificationConfig, doc.Notifications) {
+				voice, err = compileVoice(doc.Voice, doc.Notifications)
 				if err != nil {
 					return nil, fmt.Errorf("organization %s: %w", row.TenantName, err)
 				}

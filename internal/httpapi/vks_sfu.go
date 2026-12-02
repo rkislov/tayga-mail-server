@@ -64,6 +64,23 @@ func (s *Server) handleVKSSFU(w http.ResponseWriter, r *http.Request, user *stor
 		writeJSON(w, http.StatusOK, room)
 	case len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost:
 		s.joinSFURoom(w, r, account, meeting, roomID, policy)
+	case len(parts) == 3 && parts[1] == "waiting" && len(parts[2]) == 36 && r.Method == http.MethodPost:
+		if !meeting.IsCalendar() || meeting.OwnerID != user.ID {
+			writeMeetingError(w, meetings.ErrNotFound)
+			return
+		}
+		var input struct {
+			Decision meetings.LobbyStatus `json:"decision"`
+		}
+		if err := decodeMeetingRequest(w, r, &input, 256); err != nil {
+			writeMeetingError(w, meetings.ErrInvalid)
+			return
+		}
+		if err := s.meetings.DecideGuestAdmission(account, roomID, parts[2], input.Decision); err != nil {
+			writeMeetingError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case len(parts) >= 3 && parts[1] == "participants" && len(parts[2]) == 36:
 		s.meetingParticipant(w, r, s.meetings, account, roomID, parts[2:])
 	default:
@@ -93,6 +110,7 @@ func (s *Server) joinSFURoom(w http.ResponseWriter, r *http.Request, account mee
 		}
 	}
 	joined.Room.ID = meeting.Room
+	joined.CanModerateGuests = meeting.IsCalendar() && account.UserID == meeting.OwnerID
 	writeJSON(w, http.StatusCreated, joined)
 }
 
@@ -192,6 +210,12 @@ func decodeMeetingRequest(w http.ResponseWriter, r *http.Request, dest any, limi
 func writeMeetingError(w http.ResponseWriter, err error) {
 	status, message := http.StatusInternalServerError, "meeting_error"
 	switch {
+	case errors.Is(err, meetings.ErrGuestAdmission):
+		status, message = http.StatusForbidden, "meeting_guest_admission_required"
+	case errors.Is(err, meetings.ErrLobbyDecided):
+		status, message = http.StatusConflict, "meeting_guest_decided"
+	case errors.Is(err, meetings.ErrLobbyExpired):
+		status, message = http.StatusNotFound, "meeting_guest_request_expired"
 	case errors.Is(err, meetings.ErrInvalid):
 		status, message = http.StatusBadRequest, "meeting_invalid"
 	case errors.Is(err, meetings.ErrNotFound):

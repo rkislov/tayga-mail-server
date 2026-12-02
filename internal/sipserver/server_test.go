@@ -61,8 +61,13 @@ func (p *phone) send(m sip.Message) {
 
 func (p *phone) receive() sip.Message {
 	p.t.Helper()
+	return p.receiveWithin(4 * time.Second)
+}
+
+func (p *phone) receiveWithin(timeout time.Duration) sip.Message {
+	p.t.Helper()
 	if p.signaling != nil {
-		_ = p.signaling.SetReadDeadline(time.Now().Add(4 * time.Second))
+		_ = p.signaling.SetReadDeadline(time.Now().Add(timeout))
 		var header strings.Builder
 		length := 0
 		for {
@@ -96,7 +101,7 @@ func (p *phone) receive() sip.Message {
 		}
 		return message
 	}
-	_ = p.conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+	_ = p.conn.SetReadDeadline(time.Now().Add(timeout))
 	buf := make([]byte, 8192)
 	n, addr, err := p.conn.ReadFromUDP(buf)
 	if err != nil {
@@ -131,7 +136,12 @@ func (p *phone) response(code int) *sip.Response {
 
 func (p *phone) request(method sip.RequestMethod) *sip.Request {
 	p.t.Helper()
-	m := p.receive()
+	return p.requestWithin(method, 4*time.Second)
+}
+
+func (p *phone) requestWithin(method sip.RequestMethod, timeout time.Duration) *sip.Request {
+	p.t.Helper()
+	m := p.receiveWithin(timeout)
 	if req, ok := m.(*sip.Request); ok && req.Method == method {
 		return req
 	}

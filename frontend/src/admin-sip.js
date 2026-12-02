@@ -213,7 +213,7 @@ async function openAdminSIP(tenant, domain) {
       const box = group(menu.extension || label('Новое меню','New menu'));
       box.append(input(label('Добавочный меню','Menu extension'),menu.extension,value=>{menu.extension=value.trim();},{required:true}),
         input(label('Добавочный при таймауте','Timeout extension'),menu.timeout_to,value=>{menu.timeout_to=value.trim();}));
-      box.append(promptInput(menu, label('Приветствие WAV, моно 8 кГц, PCM 16 бит','Greeting WAV, mono 8 kHz, 16-bit PCM')));
+      box.append(promptInput(menu, label('Своё приветствие WAV (необязательно)','Custom WAV greeting (optional)')));
       for (const [key,option] of menu.optionRows.entries()) {
         const row = document.createElement('div'); row.className='config-field-grid';
         row.append(input(label('Клавиша','Digit'),option.digit,value=>{option.digit=value.trim();},{required:true}),
@@ -1028,6 +1028,7 @@ const sipAdminTenant = $('sip-admin-tenant');
 const sipAdminDomain = $('sip-admin-domain');
 const sipAdminOrganizationActions = [
   [$('sip-admin-organization'), tenant => openAdminSIP(tenant)],
+  [$('sip-admin-voice-notifications'), tenant => openSIPVoiceNotifications(tenant)],
   [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
   [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],
 ];

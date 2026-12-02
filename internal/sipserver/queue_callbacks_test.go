@@ -52,7 +52,7 @@ func testSIPQueueCallbackKeepsPosition(t *testing.T, store storage.Driver) {
 	first, firstAnswer := dial(caller)
 	other, otherAnswer := dial(newer)
 	callbackDTMF(t, caller, first, firstAnswer, "1")
-	caller.send(reply(caller.request(sip.BYE), 200, "OK", "", ""))
+	caller.send(reply(caller.requestWithin(sip.BYE, 10*time.Second), 200, "OK", "", ""))
 	job := waitCallbackState(t, store, tenant.ID, storage.SIPCallbackWaiting)
 	overview, err := s.QueueOverview(ctx, tenant.ID)
 	if err != nil || len(overview) != 1 || overview[0].Waiting != 1 || overview[0].CallbackWaiting != 1 || !overview[0].Agents[0].Paused {
@@ -154,7 +154,7 @@ func TestSIPQueueExternalCallback(t *testing.T) {
 	if _, err := carrier.rtp.WriteToUDP(wire, advertisedAudio(t, ready.Body())); err != nil {
 		t.Fatal(err)
 	}
-	carrier.send(reply(carrier.request(sip.BYE), 200, "OK", "", ""))
+	carrier.send(reply(carrier.requestWithin(sip.BYE, 10*time.Second), 200, "OK", "", ""))
 	waitCallbackState(t, store, tenant.ID, storage.SIPCallbackWaiting)
 	if _, err := s.ChangeQueueParticipation(t.Context(), agentUser, "710", QueueJoin); err != nil {
 		t.Fatal(err)

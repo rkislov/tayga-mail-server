@@ -8,6 +8,7 @@ const I18N = {
     sip_admin_domain: "Домен",
     sip_call_log: "Журнал звонков",
     sip_provisioning: "Автонастройка телефонов",
+    sip_voice_notifications: "Голосовые уведомления",
     sip_profile_devices: "Мои телефоны",
     sip_provisioning_listener: "Слушатель TFTP",
     sip_admin_organization: "Голосовые сервисы организации",
@@ -73,6 +74,10 @@ const I18N = {
     meeting_disabled:"Видеовстречи выключены.", meeting_access:"Видеовстреча недоступна для этой учётной записи.",
     meetings_guest_title:"Видеовстреча Tayga", meetings_guest_reopen:"Открыть приглашение",
     meetings_guest_name:"Ваше имя", meetings_guest_badge:"гость",
+    meetings_lobby_title:"Зал ожидания", meetings_lobby_request:"Запросить вход", meetings_lobby_wait:"Организатор увидит ваш запрос и сможет впустить вас во встречу.",
+    meetings_lobby_cancel:"Отменить запрос", meetings_lobby_admit:"Впустить", meetings_lobby_decline:"Отклонить",
+    meeting_guest_declined:"Организатор отклонил запрос на вход.", meeting_guest_admission_required:"Дождитесь, пока организатор впустит вас во встречу.",
+    meeting_guest_decided:"Запрос уже обработан.", meeting_guest_request_expired:"Запрос больше не активен. Запросите вход ещё раз.",
     meeting_guest_schedule:"Гостевой вход открывается за 15 минут до начала встречи и закрывается через час после её окончания.",
     meeting_guest_name_invalid:"Введите имя длиной до 60 символов.",
     meeting_not_found:"Встреча недоступна или её срок истёк.", meeting_full:"Достигнут лимит участников встречи.",
@@ -644,6 +649,7 @@ contacts_search: "Поиск контактов…",
     sip_admin_domain: "Domain",
     sip_call_log: "Call log",
     sip_provisioning: "Phone provisioning",
+    sip_voice_notifications: "Voice notifications",
     sip_profile_devices: "My phones",
     sip_provisioning_listener: "TFTP listener",
     sip_admin_organization: "Organization voice services",
@@ -709,6 +715,10 @@ contacts_search: "Поиск контактов…",
     meeting_disabled:"Video meetings are disabled.", meeting_access:"Video meetings are unavailable for this account.",
     meetings_guest_title:"Tayga video meeting", meetings_guest_reopen:"Open invitation",
     meetings_guest_name:"Your name", meetings_guest_badge:"guest",
+    meetings_lobby_title:"Waiting room", meetings_lobby_request:"Ask to join", meetings_lobby_wait:"The organizer will see your request and can let you into the meeting.",
+    meetings_lobby_cancel:"Cancel request", meetings_lobby_admit:"Admit", meetings_lobby_decline:"Decline",
+    meeting_guest_declined:"The organizer declined your request.", meeting_guest_admission_required:"Wait for the organizer to let you into the meeting.",
+    meeting_guest_decided:"This request has already been handled.", meeting_guest_request_expired:"This request is no longer active. Ask to join again.",
     meeting_guest_schedule:"Guests can join from 15 minutes before the meeting until one hour after it ends.",
     meeting_guest_name_invalid:"Enter a name of up to 60 characters.",
     meeting_not_found:"This meeting is unavailable or has expired.", meeting_full:"This meeting has reached its participant limit.",
@@ -8892,11 +8902,11 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   const guestInvite = guestLink && new URLSearchParams(guestLink.hash.slice(1)).get('guest');
   const guestHeaders = videoGuestPage ? {
     'X-Tayga-Guest-Invite': guestInvite || '',
-    'X-Tayga-Guest-Session': bufToB64url(crypto.getRandomValues(new Uint8Array(32))),
   } : null;
   const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
   let room;
   let connection;
+  let lobby;
   let viewVersion = 0;
 
   function notice(message, kind) {
@@ -8910,7 +8920,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
 
   async function meetingRequest(path, opts = {}) {
     if (!videoGuestPage) return api(path, opts);
-    const headers = {...guestHeaders};
+    const headers = {...guestHeaders, ...opts.headers};
     if (opts.body) headers['Content-Type'] = 'application/json';
     const response = await fetch(path, {...opts, headers, credentials:'omit', cache:'no-store'});
     const data = await response.json().catch(() => null);
@@ -8923,7 +8933,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   }
 
   function show(view) {
-    for (const id of ['preview', 'room']) $('meeting-' + id).hidden = view !== id;
+    for (const id of ['preview', 'lobby', 'room']) $('meeting-' + id).hidden = view !== id;
     $('meeting-close').hidden = view === 'room';
     const title = $('meeting-title');
     if (room) {
@@ -8955,6 +8965,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   }
 
   async function preview(id) {
+    stopLobby();
     stopConnection();
     const version = ++viewVersion;
     openDialog();
@@ -8972,12 +8983,113 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     }
   }
 
-  function leaveRemote(path) {
+  function leaveRemote(path, guestSessionHeaders) {
     const token = state.tokens?.access_token;
     if (path && (videoGuestPage || token)) {
-      const headers = videoGuestPage ? guestHeaders : {Authorization:'Bearer ' + token};
+      const headers = videoGuestPage ? {...guestHeaders, ...guestSessionHeaders} : {Authorization:'Bearer ' + token};
       fetch(path, {method:'DELETE', keepalive:true, headers, credentials:'omit'}).catch(() => {});
     }
+  }
+
+  function stopLobby(withdraw = true) {
+    if (!lobby) return;
+    const pending = lobby;
+    lobby = null;
+    clearTimeout(pending.timer);
+    if (withdraw) leaveRemote(pending.path, pending.headers);
+  }
+
+  async function pollLobby(pending, opts) {
+    try {
+      const report = await meetingRequest(pending.path, {...opts, headers:pending.headers});
+      if (lobby !== pending) {
+        if (opts?.method === 'POST') leaveRemote(pending.path, pending.headers);
+        return;
+      }
+      switch (report.status) {
+        case 'waiting':
+          pending.lastReport = Date.now();
+          pending.timer = setTimeout(() => pollLobby(pending), 2000);
+          return;
+        case 'admitted':
+          stopLobby(false);
+          show('loading');
+          join(pending.headers);
+          return;
+        case 'declined':
+          stopLobby(false);
+          show('declined');
+          notice(t('meeting_guest_declined'), 'err');
+          $('meeting-close').focus();
+          return;
+        default:
+          throw new Error('meeting_error');
+      }
+    } catch (error) {
+      if (lobby !== pending) return;
+      if (!opts && (!error.status || error.status >= 500) && Date.now() - pending.lastReport < 16000) {
+        pending.timer = setTimeout(() => pollLobby(pending), 2000);
+        return;
+      }
+      stopLobby();
+      showPreview(room);
+      displayError(error);
+    }
+  }
+
+  function requestGuestAdmission() {
+    if (!room || connection || lobby || !checkWebRTC()) return;
+    const path = endpoint + '/' + room.id + '/waiting';
+    const headers = {'X-Tayga-Guest-Session':bufToB64url(crypto.getRandomValues(new Uint8Array(32)))};
+    const pending = lobby = {path, headers, lastReport:Date.now()};
+    show('lobby');
+    notice('');
+    $('meeting-lobby-cancel').focus();
+    pollLobby(pending, {method:'POST', body:JSON.stringify({name:guestName.value.trim()})});
+  }
+
+  function renderHostLobby(current, guests) {
+    if (!current.canModerateGuests) return;
+    const key = guests.map(guest => guest.id).join(',');
+    if (key === current.lobbyKey) return;
+    current.lobbyKey = key;
+    $('meeting-host-lobby').hidden = !guests.length;
+    $('meeting-host-lobby-count').textContent = guests.length;
+    const rows = guests.map(guest => {
+      const row = document.createElement('li');
+      const name = document.createElement('strong');
+      name.textContent = guest.name;
+      const actions = document.createElement('span');
+      for (const [decision, label, style] of [
+        ['admitted', 'meetings_lobby_admit', 'btn-primary'],
+        ['declined', 'meetings_lobby_decline', 'btn-secondary'],
+      ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = style + ' btn-sm';
+        button.setAttribute('data-i18n', label);
+        button.textContent = t(label);
+        button.onclick = async () => {
+          const buttons = [...actions.children];
+          buttons.forEach(control => { control.disabled = true; });
+          try {
+            await meetingRequest(endpoint + '/' + current.room.id + '/waiting/' + guest.id, {
+              method:'POST', body:JSON.stringify({decision}), signal:current.controller.signal,
+            });
+            if (connection === current) sync(current);
+          } catch (error) {
+            if (connection !== current) return;
+            buttons.forEach(control => { control.disabled = false; });
+            displayError(error);
+            sync(current);
+          }
+        };
+        actions.append(button);
+      }
+      row.append(name, actions);
+      return row;
+    });
+    $('meeting-host-lobby-list').replaceChildren(...rows);
   }
 
   function stopConnection() {
@@ -9000,7 +9112,9 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     $('meeting-shares').hidden = true;
     $('meeting-audio').hidden = true;
     $('meeting-role').hidden = true;
-    leaveRemote(current.path);
+    $('meeting-host-lobby').hidden = true;
+    $('meeting-host-lobby-list').replaceChildren();
+    leaveRemote(current.path, current.headers);
   }
 
   function gather(pc, signal) {
@@ -9122,12 +9236,13 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     const [mic,camera,screen] = current.tracks.map(Boolean);
     try {
       const report = await meetingRequest(current.path + '/state', {
-        method:'POST', body:JSON.stringify({mic,camera,screen}), signal:current.controller.signal,
+        method:'POST', body:JSON.stringify({mic,camera,screen}), signal:current.controller.signal, headers:current.headers,
       });
       if (connection !== current) return;
       current.lastPoll = Date.now();
       current.participants = report.participants;
       paint(current);
+      renderHostLobby(current, report.waiting_guests || []);
       const message = current.pc.connectionState === 'connected'
         ? `${t('meetings_participants')} ${report.room.participants} / ${report.room.capacity}` : t('meetings_connecting');
       if (!$('meeting-status').classList.contains('err')) notice(message);
@@ -9142,24 +9257,25 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     } finally { current.polling = false; }
   }
 
-  async function join() {
-    if (!room || connection) return;
-    if (!window.isSecureContext || !window.RTCPeerConnection || !navigator.mediaDevices) {
-      notice(t('meetings_secure'), 'err');
-      return;
-    }
-    const current = {controller:new AbortController(), room, tracks:[null,null,null], seats:new Map(),
+  function checkWebRTC() {
+    if (window.isSecureContext && window.RTCPeerConnection && navigator.mediaDevices) return true;
+    notice(t('meetings_secure'), 'err');
+    return false;
+  }
+
+  async function join(headers) {
+    if (!room || connection || !checkWebRTC()) return;
+    const current = {controller:new AbortController(), room, headers, tracks:[null,null,null], seats:new Map(),
       sends:[], participants:[], lastPoll:Date.now()};
     connection = current;
     const joinButton = $('meeting-join');
     joinButton.disabled = true;
     notice(t('meetings_connecting'));
     try {
-      const joinRequest = {method:'POST'};
-      if (videoGuestPage) joinRequest.body = JSON.stringify({name:guestName.value.trim()});
-      const data = await meetingRequest(endpoint + '/' + current.room.id + '/join', joinRequest);
+      const data = await meetingRequest(endpoint + '/' + current.room.id + '/join', {method:'POST', headers});
+      current.canModerateGuests = data.can_moderate_guests === true;
       current.path = endpoint + '/' + current.room.id + '/participants/' + data.session;
-      if (connection !== current) { leaveRemote(current.path); return; }
+      if (connection !== current) { leaveRemote(current.path, current.headers); return; }
       current.slot = data.slot;
       const stageSize = data.room?.stage_size ?? legacyStageSize;
       const pc = current.pc = new RTCPeerConnection({bundlePolicy:'max-bundle', iceServers:data.ice_servers || []});
@@ -9198,7 +9314,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       await pc.setLocalDescription(await pc.createOffer());
       await gather(pc, current.controller.signal);
       const answer = await meetingRequest(current.path + '/offer', {method:'POST',
-        body:JSON.stringify({sdp:pc.localDescription.sdp}), signal:current.controller.signal});
+        body:JSON.stringify({sdp:pc.localDescription.sdp}), signal:current.controller.signal, headers});
       await pc.setRemoteDescription({type:'answer', sdp:answer.sdp});
       if (connection !== current) return;
       current.ready = true;
@@ -9212,6 +9328,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     } catch (error) {
       if (connection === current) {
         stopConnection();
+        if (videoGuestPage) showPreview(room);
         displayError(error);
       }
     } finally { joinButton.disabled = false; }
@@ -9270,7 +9387,12 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
 
   $('meeting-join-form').onsubmit = event => {
     event.preventDefault();
-    join();
+    if (videoGuestPage) requestGuestAdmission();
+    else join();
+  };
+  $('meeting-lobby-cancel').onclick = () => {
+    stopLobby();
+    showPreview(room);
   };
   $('meeting-copy').onclick = copyInvite;
   $('meeting-copy-live').onclick = copyInvite;
@@ -9289,6 +9411,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   controls.forEach((button,index) => { button.onclick = () => toggle(index); });
   dialog.addEventListener('close', () => {
     viewVersion++;
+    stopLobby();
     stopConnection();
     const url = new URL(location.href);
     if (!videoGuestPage && room && url.searchParams.get('room') === room.id) {
@@ -9298,7 +9421,8 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     room = null;
   });
   window.addEventListener('pagehide', () => {
-    if (!connection) return;
+    if (!connection && !lobby) return;
+    stopLobby();
     stopConnection();
     show('preview');
   });
@@ -9310,6 +9434,9 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     $('meeting-invite').hidden = true;
     $('meeting-copy-live').hidden = true;
     guestName.disabled = false;
+    const joinButton = $('meeting-join');
+    joinButton.dataset.i18n = 'meetings_lobby_request';
+    joinButton.textContent = t('meetings_lobby_request');
     const reopen = () => preview(guestLink.searchParams.get('room'));
     $('meeting-guest-reopen').onclick = reopen;
     reopen();
@@ -9530,7 +9657,7 @@ async function openAdminSIP(tenant, domain) {
       const box = group(menu.extension || label('Новое меню','New menu'));
       box.append(input(label('Добавочный меню','Menu extension'),menu.extension,value=>{menu.extension=value.trim();},{required:true}),
         input(label('Добавочный при таймауте','Timeout extension'),menu.timeout_to,value=>{menu.timeout_to=value.trim();}));
-      box.append(promptInput(menu, label('Приветствие WAV, моно 8 кГц, PCM 16 бит','Greeting WAV, mono 8 kHz, 16-bit PCM')));
+      box.append(promptInput(menu, label('Своё приветствие WAV (необязательно)','Custom WAV greeting (optional)')));
       for (const [key,option] of menu.optionRows.entries()) {
         const row = document.createElement('div'); row.className='config-field-grid';
         row.append(input(label('Клавиша','Digit'),option.digit,value=>{option.digit=value.trim();},{required:true}),
@@ -10345,6 +10472,7 @@ const sipAdminTenant = $('sip-admin-tenant');
 const sipAdminDomain = $('sip-admin-domain');
 const sipAdminOrganizationActions = [
   [$('sip-admin-organization'), tenant => openAdminSIP(tenant)],
+  [$('sip-admin-voice-notifications'), tenant => openSIPVoiceNotifications(tenant)],
   [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
   [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],
 ];
@@ -10562,6 +10690,220 @@ $('sip-admin-call-log').addEventListener('click', () => {
   const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
   if (tenant && domain) openSIPCallLog(tenant, domain, sipAdminDomains);
 });
+async function wavForSIPVoiceNotification(file) {
+  const sizeLimit = 15 * 1024 * 1024;
+  if (!file.size || file.size > sizeLimit) {
+    throw new Error(mailImageText('Выберите аудиофайл размером до 15 МБ.', 'Choose an audio file of up to 15 MB.'));
+  }
+  const AudioDecoder = window.AudioContext || window.webkitAudioContext;
+  const AudioRenderer = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!AudioDecoder || !AudioRenderer) throw new Error(mailImageText('В браузере недоступна обработка аудио.', 'Audio processing is unavailable in this browser.'));
+  const decoder = new AudioDecoder();
+  try {
+    let sourceBuffer;
+    try { sourceBuffer = await decoder.decodeAudioData(await file.arrayBuffer()); }
+    catch { throw new Error(mailImageText('Браузер не смог открыть этот аудиофайл. Попробуйте WAV или MP3.', 'This browser could not open the file. Try WAV or MP3.')); }
+    if (!sourceBuffer.length || sourceBuffer.duration > 30) {
+      throw new Error(mailImageText('Длительность записи должна быть до 30 секунд.', 'A recording must be up to 30 seconds long.'));
+    }
+    const rate = 8000, frames = Math.max(1, Math.round(sourceBuffer.duration * rate));
+    const renderer = new AudioRenderer(1, frames, rate);
+    const source = renderer.createBufferSource();
+    source.buffer = sourceBuffer;
+    source.connect(renderer.destination);
+    source.start();
+    const samples = (await renderer.startRendering()).getChannelData(0);
+    const wav = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(wav);
+    for (const [offset, word] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']]) {
+      for (let i = 0; i < word.length; i++) view.setUint8(offset+i, word.charCodeAt(i));
+    }
+    view.setUint32(4, wav.byteLength-8, true);
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate*2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    view.setUint32(40, samples.length*2, true);
+    for (let i = 0; i < samples.length; i++) {
+      const sample = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(44 + i*2, sample * (sample < 0 ? 32768 : 32767), true);
+    }
+    return wav;
+  } finally { await decoder.close(); }
+}
+
+function openSIPVoiceNotifications(tenant) {
+  const label = mailImageText;
+  const account = state.me?.id;
+  const endpoint = '/api/v1/admin/tenants/' + encodeURIComponent(tenant.id) + '/sip/notifications';
+  const dialog = directoryDialog(t('sip_voice_notifications') + ' · ' + tenant.name, 'sip-notification-dialog');
+  const panel = document.createElement('div');
+  panel.className = 'sip-notification-panel';
+  const preferences = document.createElement('form');
+  preferences.className = 'sip-notification-preferences';
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role','status');
+  const liveProfile = document.createElement('p');
+  liveProfile.className = 'meta';
+  const player = document.createElement('audio');
+  player.controls = true;
+  player.hidden = true;
+  const nowPlaying = document.createElement('p');
+  nowPlaying.className = 'meta';
+  const items = document.createElement('div');
+  items.className = 'sip-notification-items';
+  const save = document.createElement('button');
+  save.className = 'btn-primary';
+  save.type = 'submit';
+  save.textContent = t('save');
+  let settings, objectURL, previewRequest = 0;
+  let busy = false;
+
+  function selector(text, choices) {
+    const field = document.createElement('label');
+    field.className = 'field';
+    const select = document.createElement('select');
+    select.className = 'field-input';
+    select.setAttribute('aria-label',text);
+    for (const [value,name] of choices) select.append(new Option(name,value));
+    field.append(text,select);
+    return {field,select};
+  }
+  const languages = [['ru','Русский'],['en','English']];
+  const voices = [['female',label('Женский','Female')],['male',label('Мужской','Male')]];
+  const language = selector(label('Язык уведомлений','Notification language'),languages);
+  const voice = selector(label('Голос','Voice'),voices);
+  preferences.append(language.field, voice.field, save);
+  panel.append(preferences, liveProfile, items, nowPlaying, player);
+  dialog.append(panel,status);
+  const titles = {
+    voicemail: label('Приветствие голосовой почты','Voicemail greeting'),
+    queue_wait: label('Ожидание в очереди','Queue welcome and hold'),
+    queue_timeout: label('Истекло время ожидания','Queue timeout'),
+    callback_success: label('Обратный звонок принят','Callback confirmed'),
+    callback_failure: label('Ошибка обратного звонка','Callback request failed'),
+    ivr_welcome: label('Стандартное приветствие IVR','Default IVR greeting'),
+  };
+
+  function guard() {
+    if (!dialog.open || state.me?.id !== account) throw new Error(label('Учётная запись изменилась.','The account has changed.'));
+  }
+  function stopPreview() {
+    previewRequest++;
+    player.pause();
+    player.hidden = true;
+    player.removeAttribute('src');
+    player.load();
+    nowPlaying.textContent = '';
+    if (objectURL) URL.revokeObjectURL(objectURL);
+    objectURL = null;
+  }
+  async function preview(kind, builtin) {
+    stopPreview();
+    const request = previewRequest;
+    setMsg(status,'');
+    try {
+      guard();
+      const query = new URLSearchParams({voice:voice.select.value});
+      if (builtin) query.set('builtin','1');
+      const response = await fetch(promptPath(language.select.value,kind)+'?'+query, {
+        headers:{Authorization:'Bearer '+state.tokens.access_token}, credentials:'omit',
+      });
+      if (!response.ok) throw new Error(label('Не удалось загрузить запись.','Could not load the recording.'));
+      const data = await response.blob();
+      guard();
+      if (request !== previewRequest) return;
+      objectURL = URL.createObjectURL(data);
+      nowPlaying.textContent = titles[kind] || kind;
+      player.src = objectURL;
+      player.hidden = false;
+      player.play().catch(() => {});
+    } catch (error) {
+      if (request === previewRequest && dialog.open) setMsg(status,error.message,'err');
+    }
+  }
+  function promptPath(lang,kind) { return endpoint+'/'+encodeURIComponent(lang)+'/'+encodeURIComponent(kind); }
+
+  function render() {
+    if (!settings) return;
+    const lang = language.select.value;
+    const currentVoice = voices.find(([key])=>key===settings.voice)?.[1];
+    const currentLang = languages.find(([key])=>key===settings.language)?.[1];
+    liveProfile.textContent = label('Используется в звонках','Used in calls')+' · '+currentLang+' · '+currentVoice;
+    save.disabled = language.select.value === settings.language && voice.select.value === settings.voice;
+    items.replaceChildren(...settings.prompts.map(kind=>{
+      const custom = settings.custom[lang]?.includes(kind);
+      const item = document.createElement('section');
+      item.className = 'sip-notification-item';
+      const title = document.createElement('strong');
+      title.textContent = titles[kind] || kind;
+      const source = document.createElement('p');
+      source.className = 'meta';
+      source.textContent = custom ? label('Своя запись','Custom recording') : label('Стандартная запись','Built-in recording');
+      const actions = document.createElement('div');
+      actions.className = 'sip-notification-actions';
+      const play = directoryButton(label('Прослушать','Preview'),()=>preview(kind,false));
+      const file = document.createElement('input');
+      file.type = 'file';
+      file.accept = 'audio/*,.wav,.mp3,.ogg,.m4a,.flac';
+      file.hidden = true;
+      const upload = directoryButton(label('Загрузить запись','Upload recording'),()=>file.click());
+      file.onchange = () => {
+        const picked = file.files[0];
+        if (!picked) return;
+        mutate(async () => {
+          const wav = await wavForSIPVoiceNotification(picked);
+          guard();
+          return api(promptPath(lang,kind),{method:'PUT',body:wav,headers:{'Content-Type':'audio/wav','If-Match':String(settings.revision)},_guard:guard});
+        });
+      };
+      actions.append(play, upload, file);
+      if (custom) {
+        actions.append(directoryButton(label('Стандартная запись','Preview built-in'),()=>preview(kind,true)),
+          directoryButton(label('Вернуть стандартную','Restore built-in'),async()=>{
+            if (!await askConfirm(label('Удалить свою запись для этой фразы?', 'Remove the custom recording for this prompt?'),{danger:true})) return;
+            mutate(()=>api(promptPath(lang,kind),{method:'DELETE',headers:{'If-Match':String(settings.revision)},_guard:guard}));
+          }));
+      }
+      item.append(title,source,actions);
+      return item;
+    }));
+  }
+  async function mutate(action) {
+    if (!settings || busy) return;
+    busy = panel.inert = true;
+    setMsg(status, '');
+    try {
+      guard();
+      settings = await action();
+      stopPreview();
+      render();
+      setMsg(status,t('saved'),'ok');
+    } catch (error) {
+      if (error.status === 409 && dialog.open) {
+        try { settings = await api(endpoint,{_guard:guard}); render(); } catch (_) {}
+      }
+      if (dialog.open) setMsg(status,error.message,'err');
+    } finally { busy = panel.inert = false; }
+  }
+  preferences.onsubmit = event => {
+    event.preventDefault();
+    mutate(()=>api(endpoint,{method:'PUT',body:JSON.stringify({revision:settings.revision,language:language.select.value,voice:voice.select.value}),_guard:guard}));
+  };
+  language.select.onchange = voice.select.onchange = () => { stopPreview(); render(); };
+  dialog.addEventListener('close',stopPreview,{once:true});
+  panel.inert = true;
+  api(endpoint,{_guard:guard}).then(result=>{
+    settings = result;
+    language.select.value = settings.language;
+    voice.select.value = settings.voice;
+    render();
+  }).catch(error=>{if (dialog.open) setMsg(status,error.message,'err');}).finally(()=>{panel.inert = false;});
+}
 (() => {
   const uri = "/api/v1/sip/web";
   const queueURI = "/api/v1/sip/queues";

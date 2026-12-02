@@ -49,13 +49,20 @@ type voiceMenu struct {
 
 type tenantVoice struct {
 	config               VoiceConfig
+	notificationConfig   *voiceNotifications
+	prompts              map[string][]byte
 	voicemail, recording bool
 	menus                map[string]voiceMenu
 	queues               map[string]*VoiceQueue
 }
 
-func compileVoice(cfg VoiceConfig) (*tenantVoice, error) {
-	v := &tenantVoice{config: cfg, voicemail: cfg.Voicemail, recording: cfg.Recording, menus: make(map[string]voiceMenu), queues: make(map[string]*VoiceQueue)}
+func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*tenantVoice, error) {
+	prompts, err := compileNotifications(notificationConfig.effective())
+	if err != nil {
+		return nil, err
+	}
+	v := &tenantVoice{config: cfg, notificationConfig: notificationConfig, prompts: prompts,
+		voicemail: cfg.Voicemail, recording: cfg.Recording, menus: make(map[string]voiceMenu), queues: make(map[string]*VoiceQueue)}
 	for _, q := range cfg.Queues {
 		if !validExtension(q.Extension) || v.queues[q.Extension] != nil || len(q.Agents) == 0 || q.WaitSeconds < 5 || q.WaitSeconds > 300 || q.TimeoutTo != "" && !validExtension(q.TimeoutTo) {
 			return nil, fmt.Errorf("invalid SIP queue %q", q.Extension)
@@ -92,9 +99,12 @@ func compileVoice(cfg VoiceConfig) (*tenantVoice, error) {
 		if !validExtension(m.Extension) || v.queues[m.Extension] != nil || v.menus[m.Extension].Extension != "" || len(m.Options) == 0 || m.TimeoutTo != "" && !validExtension(m.TimeoutTo) {
 			return nil, fmt.Errorf("invalid SIP menu %q", m.Extension)
 		}
-		pcm, err := promptPCM(m.Prompt)
-		if err != nil {
-			return nil, fmt.Errorf("SIP menu %s: %w", m.Extension, err)
+		pcm := prompts[promptIVR]
+		if len(m.Prompt) != 0 {
+			pcm, err = promptPCM(m.Prompt)
+			if err != nil {
+				return nil, fmt.Errorf("SIP menu %s: %w", m.Extension, err)
+			}
 		}
 		for digit, to := range m.Options {
 			if len(digit) != 1 || !(digit[0] >= '0' && digit[0] <= '9' || digit[0] == '*' || digit[0] == '#') || !validExtension(to) || to == m.Extension {
@@ -109,7 +119,7 @@ func compileVoice(cfg VoiceConfig) (*tenantVoice, error) {
 // promptPCM accepts normal mono PCM WAV and ignores ancillary RIFF chunks.
 func promptPCM(wav []byte) ([]byte, error) {
 	bad := fmt.Errorf("prompt must be mono 8 kHz 16-bit PCM WAV, up to 30 seconds")
-	if len(wav) < 44 || len(wav) > 500000 || string(wav[:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
+	if len(wav) < 44 || len(wav) > MaxVoicePromptBytes || string(wav[:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
 		return nil, bad
 	}
 	var audio []byte

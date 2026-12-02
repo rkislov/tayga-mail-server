@@ -58,12 +58,21 @@ func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request
 	}
 	account := meetings.Account{TenantID: meeting.TenantID, GuestInvite: inviteHash,
 		UserID: "guest:" + calendarGuestHash("session:"+inviteHash, sessionSecret)}
+	waiting := len(parts) == 2 && parts[1] == "waiting"
+	if waiting && r.Method == http.MethodDelete {
+		s.meetings.WithdrawGuestAdmission(account, roomID)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	participant := len(parts) >= 3 && parts[1] == "participants" && len(parts[2]) == 36
 	if participant && len(parts) == 3 && r.Method == http.MethodDelete {
 		s.meetingParticipant(w, r, s.meetings, account, roomID, parts[2:])
 		return
 	}
 	if !calendarGuestScheduled(event.Data, time.Now()) {
+		if waiting {
+			s.meetings.WithdrawGuestAdmission(account, roomID)
+		}
 		if participant {
 			_ = s.meetings.Leave(account, roomID, parts[2])
 		}
@@ -71,7 +80,7 @@ func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request
 		return
 	}
 	switch {
-	case len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost:
+	case waiting && r.Method == http.MethodPost:
 		var input struct {
 			Name string `json:"name"`
 		}
@@ -86,12 +95,30 @@ func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "meeting_guest_name_invalid"})
 			return
 		}
+		if _, err := s.sfuRoom(r.Context(), account, meeting, roomID); err != nil {
+			writeMeetingError(w, err)
+			return
+		}
+		status, err := s.meetings.RequestGuestAdmission(account, roomID)
+		writeGuestAdmission(w, status, err)
+	case waiting && r.Method == http.MethodGet:
+		status, err := s.meetings.GuestAdmission(account, roomID)
+		writeGuestAdmission(w, status, err)
+	case len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost:
 		s.joinSFURoom(w, r, account, meeting, roomID, policy)
 	case participant:
 		s.meetingParticipant(w, r, s.meetings, account, roomID, parts[2:])
 	default:
 		writeMeetingError(w, meetings.ErrNotFound)
 	}
+}
+
+func writeGuestAdmission(w http.ResponseWriter, status meetings.LobbyStatus, err error) {
+	if err != nil {
+		writeMeetingError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]meetings.LobbyStatus{"status": status})
 }
 
 // Use the current calendar interval, including rescheduled or cancelled occurrences.

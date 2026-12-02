@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/mail"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,9 +27,22 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 	ctx := t.Context()
 	f.s.cfg.VKS = config.VKSConfig{Enabled: true, Provider: "tayga_sfu"}
 	t.Setenv("TAYGA_CALENDAR_GUEST_TEST_MEDIA", "guest-test-token-at-least-thirty-two-characters")
+	node := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			writeJSON(w, http.StatusOK, map[string]string{"sdp": "test answer"})
+		} else {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(node.Close)
+	ca := filepath.Join(t.TempDir(), "node.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: node.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
 	service, err := meetings.Start(ctx, config.MeetingsConfig{
 		MediaTokenEnv: "TAYGA_CALENDAR_GUEST_TEST_MEDIA",
-		Nodes:         []config.MeetingNodeConfig{{URL: "https://127.0.0.1:1", Capacity: 20}},
+		MediaCAFile:   ca,
+		Nodes:         []config.MeetingNodeConfig{{URL: node.URL, Capacity: 20}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,16 +117,55 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 		return f.call(-1, method, path, body, status, "X-Tayga-Guest-Invite", invite, "X-Tayga-Guest-Session", secret).Body.Bytes()
 	}
 	first, second := opaque(7), opaque(9)
-	guest(http.MethodPost, path+"/join", `{"name":" "}`, http.StatusBadRequest, first)
+	guest(http.MethodPost, path+"/join", "", http.StatusForbidden, first)
+	guest(http.MethodPost, path+"/waiting", `{"name":" "}`, http.StatusBadRequest, first)
+	waiting := guest(http.MethodPost, path+"/waiting", `{"name":"External Client"}`, http.StatusOK, first)
+	if !bytes.Contains(waiting, []byte(`"status":"waiting"`)) {
+		t.Fatal("guest did not enter the waiting room")
+	}
+	guest(http.MethodGet, path+"/waiting", "", http.StatusNotFound, second)
+	guest(http.MethodPost, path+"/join", "", http.StatusForbidden, first)
+	guest(http.MethodPost, path+"/waiting", `{"name":"Another Client"}`, http.StatusOK, second)
+
+	hostURL := "/api/v1/vks/sfu/" + room
+	var host meetings.Join
+	hostJoin := f.call(0, http.MethodPost, hostURL+"/join", "", http.StatusCreated).Body.Bytes()
+	if err := json.Unmarshal(hostJoin, &host); err != nil || !host.CanModerateGuests {
+		t.Fatalf("organizer cannot moderate the waiting room: %v", err)
+	}
+	hostParticipant := hostURL + "/participants/" + host.Session
+	f.call(0, http.MethodPost, hostParticipant+"/offer", `{"sdp":"test offer"}`, http.StatusOK)
+	var state meetings.State
+	hostState := f.call(0, http.MethodPost, hostParticipant+"/state", "{}", http.StatusOK).Body.Bytes()
+	if err := json.Unmarshal(hostState, &state); err != nil || len(state.Participants) != 1 || len(state.WaitingGuests) != 2 {
+		t.Fatalf("unexpected organizer state: %+v %v", state, err)
+	}
+	admit := hostURL + "/waiting/" + state.WaitingGuests[0].ID
+	decline := hostURL + "/waiting/" + state.WaitingGuests[1].ID
+	f.call(1, http.MethodPost, admit, `{"decision":"admitted"}`, http.StatusNotFound)
+	f.call(0, http.MethodPost, decline, `{"decision":"declined"}`, http.StatusNoContent)
+	status := guest(http.MethodGet, path+"/waiting", "", http.StatusOK, second)
+	if !bytes.Contains(status, []byte(`"status":"declined"`)) {
+		t.Fatal("guest did not receive the decision")
+	}
+	guest(http.MethodPost, path+"/join", "", http.StatusForbidden, second)
+	f.call(0, http.MethodPost, admit, `{"decision":"admitted"}`, http.StatusNoContent)
+
 	var joined meetings.Join
-	raw := guest(http.MethodPost, path+"/join", `{"name":"External Client"}`, http.StatusCreated, first)
-	if err := json.Unmarshal(raw, &joined); err != nil || joined.Session == "" || joined.Room.Capacity != 20 {
-		t.Fatalf("guest did not join the room: %v", err)
+	raw := guest(http.MethodPost, path+"/join", `{"name":"Changed Name"}`, http.StatusCreated, first)
+	if err := json.Unmarshal(raw, &joined); err != nil || joined.Session == "" || joined.Room.Capacity != 20 || joined.CanModerateGuests {
+		t.Fatalf("guest did not join after approval: %v", err)
 	}
 	participant := path + "/participants/" + joined.Session
+	guest(http.MethodPost, participant+"/offer", `{"sdp":"test offer"}`, http.StatusOK, first)
+	guestState := guest(http.MethodPost, participant+"/state", "{}", http.StatusOK, first)
+	if !bytes.Contains(guestState, []byte("External Client")) || bytes.Contains(guestState, []byte("Changed Name")) ||
+		bytes.Contains(guestState, []byte("waiting_guests")) {
+		t.Fatal("approved identity changed or guest could read the lobby")
+	}
 	guest(http.MethodDelete, participant, "", http.StatusNotFound, second)
 	guest(http.MethodDelete, participant, "", http.StatusNoContent, first)
-	guest(http.MethodPost, path+"/join", `{"name":"External Client"}`, http.StatusCreated, first)
+	guest(http.MethodPost, path+"/join", "", http.StatusForbidden, first)
 
 	edit := func(enabled bool) calendarLink {
 		t.Helper()

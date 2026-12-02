@@ -122,6 +122,10 @@ func (m Meetings) CalendarMeetingFromEvent(ctx context.Context, meeting storage.
 		calendarAttendees: append([]calutil.Attendee{}, p.Attendees...),
 	}, nil
 }
+func (v Meeting) IsCalendar() bool {
+	return v.calendarAttendees != nil
+}
+
 func (m Meetings) Create(ctx context.Context, u *storage.User, title string, participants []string) (Meeting, error) {
 	return m.CreateWithWebinar(ctx, u, title, participants, false)
 }

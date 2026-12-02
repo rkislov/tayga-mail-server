@@ -197,6 +197,9 @@ func (v *voiceSession) play(ctx context.Context, pcm []byte) {
 	timer := time.NewTicker(20 * time.Millisecond)
 	defer timer.Stop()
 	for offset := 0; offset < len(pcm); offset += 320 {
+		if ctx.Err() != nil {
+			return
+		}
 		data := pcm[offset:min(offset+320, len(pcm))]
 		payload := g711.EncodeUlaw(data)
 		if v.payload == 8 {
@@ -330,8 +333,11 @@ func (v *voiceSession) enterQueue(record *storage.SIPCall, voice *tenantVoice, q
 	if !answered {
 		v.s.saveQueueVisit(visit)
 	}
-	if !answered && v.ctx.Err() == nil && queue.TimeoutTo != "" {
-		v.routeVoiceTarget(record, voice, queue.TimeoutTo)
+	if !answered && v.ctx.Err() == nil {
+		v.play(v.ctx, voice.prompts[promptQueueTimeout])
+		if queue.TimeoutTo != "" && v.ctx.Err() == nil {
+			v.routeVoiceTarget(record, voice, queue.TimeoutTo)
+		}
 	}
 }
 
@@ -370,7 +376,7 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 	for ctx.Err() == nil {
 		offerCtx, cancel := context.WithCancelCause(ctx)
 		watcher := make(chan struct{})
-		var prompt []byte
+		prompt := voice.prompts[promptQueueWait]
 		if choice != nil {
 			prompt = queue.callbackPCM
 			go func(options *callbackChoice) {
@@ -399,12 +405,12 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 		}
 		if err := v.s.enqueueCallback(record, visit); err == nil {
 			v.callbackID = record.ID
-			v.play(v.ctx, tone(950, 250))
+			v.play(v.ctx, voice.prompts[promptCallbackSuccess])
 			return false, true
 		}
 		// Keep the original place and remaining wait if the request could not be saved.
 		choice = nil
-		v.play(ctx, tone(425, 450))
+		v.play(ctx, voice.prompts[promptCallbackFailure])
 	}
 	return false, false
 }
@@ -415,9 +421,11 @@ func (v *voiceSession) queueHold(ctx context.Context, prompt []byte) func() {
 	go func() {
 		defer close(done)
 		ring := append(tone(425, 800), make([]byte, 16000*2)...)
+		var nextPrompt time.Time
 		for working.Err() == nil {
-			if len(prompt) != 0 {
+			if len(prompt) != 0 && !time.Now().Before(nextPrompt) {
 				v.play(working, prompt)
+				nextPrompt = time.Now().Add(15 * time.Second)
 			}
 			v.play(working, ring)
 		}
@@ -457,7 +465,7 @@ func (v *voiceSession) routeVoiceTarget(record *storage.SIPCall, voice *tenantVo
 	if err == nil {
 		record.CalleeID = user.UserID
 		record.CalleeExtension = extension
-		v.captureVoicemail(record)
+		v.captureVoicemail(record, voice)
 		v.s.saveVoiceCall(record)
 	}
 }
@@ -621,7 +629,10 @@ func (s *Server) saveVoiceCall(record *storage.SIPCall) {
 	}
 }
 
-func (v *voiceSession) captureVoicemail(record *storage.SIPCall) {
+func (v *voiceSession) captureVoicemail(record *storage.SIPCall, voice *tenantVoice) {
+	if voice != nil {
+		v.play(v.ctx, voice.prompts[promptVoicemail])
+	}
 	v.play(v.ctx, tone(950, 300))
 	capture := &audioCapture{limit: voicemailSeconds * 16000}
 	stream := &v.relay.ends[0].streams[0]
@@ -646,7 +657,8 @@ func (s *Server) voicemail(req *sip.Request, tx sip.ServerTransaction, record *s
 	}
 	defer v.finish()
 	record.Status, record.AnsweredAt = 200, time.Now().Unix()
-	v.captureVoicemail(record)
+	voice := s.routing.active.Load().voice[record.TenantID]
+	v.captureVoicemail(record, voice)
 	return true
 }
 

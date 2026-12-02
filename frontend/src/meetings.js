@@ -9,11 +9,11 @@
   const guestInvite = guestLink && new URLSearchParams(guestLink.hash.slice(1)).get('guest');
   const guestHeaders = videoGuestPage ? {
     'X-Tayga-Guest-Invite': guestInvite || '',
-    'X-Tayga-Guest-Session': bufToB64url(crypto.getRandomValues(new Uint8Array(32))),
   } : null;
   const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
   let room;
   let connection;
+  let lobby;
   let viewVersion = 0;
 
   function notice(message, kind) {
@@ -27,7 +27,7 @@
 
   async function meetingRequest(path, opts = {}) {
     if (!videoGuestPage) return api(path, opts);
-    const headers = {...guestHeaders};
+    const headers = {...guestHeaders, ...opts.headers};
     if (opts.body) headers['Content-Type'] = 'application/json';
     const response = await fetch(path, {...opts, headers, credentials:'omit', cache:'no-store'});
     const data = await response.json().catch(() => null);
@@ -40,7 +40,7 @@
   }
 
   function show(view) {
-    for (const id of ['preview', 'room']) $('meeting-' + id).hidden = view !== id;
+    for (const id of ['preview', 'lobby', 'room']) $('meeting-' + id).hidden = view !== id;
     $('meeting-close').hidden = view === 'room';
     const title = $('meeting-title');
     if (room) {
@@ -72,6 +72,7 @@
   }
 
   async function preview(id) {
+    stopLobby();
     stopConnection();
     const version = ++viewVersion;
     openDialog();
@@ -89,12 +90,113 @@
     }
   }
 
-  function leaveRemote(path) {
+  function leaveRemote(path, guestSessionHeaders) {
     const token = state.tokens?.access_token;
     if (path && (videoGuestPage || token)) {
-      const headers = videoGuestPage ? guestHeaders : {Authorization:'Bearer ' + token};
+      const headers = videoGuestPage ? {...guestHeaders, ...guestSessionHeaders} : {Authorization:'Bearer ' + token};
       fetch(path, {method:'DELETE', keepalive:true, headers, credentials:'omit'}).catch(() => {});
     }
+  }
+
+  function stopLobby(withdraw = true) {
+    if (!lobby) return;
+    const pending = lobby;
+    lobby = null;
+    clearTimeout(pending.timer);
+    if (withdraw) leaveRemote(pending.path, pending.headers);
+  }
+
+  async function pollLobby(pending, opts) {
+    try {
+      const report = await meetingRequest(pending.path, {...opts, headers:pending.headers});
+      if (lobby !== pending) {
+        if (opts?.method === 'POST') leaveRemote(pending.path, pending.headers);
+        return;
+      }
+      switch (report.status) {
+        case 'waiting':
+          pending.lastReport = Date.now();
+          pending.timer = setTimeout(() => pollLobby(pending), 2000);
+          return;
+        case 'admitted':
+          stopLobby(false);
+          show('loading');
+          join(pending.headers);
+          return;
+        case 'declined':
+          stopLobby(false);
+          show('declined');
+          notice(t('meeting_guest_declined'), 'err');
+          $('meeting-close').focus();
+          return;
+        default:
+          throw new Error('meeting_error');
+      }
+    } catch (error) {
+      if (lobby !== pending) return;
+      if (!opts && (!error.status || error.status >= 500) && Date.now() - pending.lastReport < 16000) {
+        pending.timer = setTimeout(() => pollLobby(pending), 2000);
+        return;
+      }
+      stopLobby();
+      showPreview(room);
+      displayError(error);
+    }
+  }
+
+  function requestGuestAdmission() {
+    if (!room || connection || lobby || !checkWebRTC()) return;
+    const path = endpoint + '/' + room.id + '/waiting';
+    const headers = {'X-Tayga-Guest-Session':bufToB64url(crypto.getRandomValues(new Uint8Array(32)))};
+    const pending = lobby = {path, headers, lastReport:Date.now()};
+    show('lobby');
+    notice('');
+    $('meeting-lobby-cancel').focus();
+    pollLobby(pending, {method:'POST', body:JSON.stringify({name:guestName.value.trim()})});
+  }
+
+  function renderHostLobby(current, guests) {
+    if (!current.canModerateGuests) return;
+    const key = guests.map(guest => guest.id).join(',');
+    if (key === current.lobbyKey) return;
+    current.lobbyKey = key;
+    $('meeting-host-lobby').hidden = !guests.length;
+    $('meeting-host-lobby-count').textContent = guests.length;
+    const rows = guests.map(guest => {
+      const row = document.createElement('li');
+      const name = document.createElement('strong');
+      name.textContent = guest.name;
+      const actions = document.createElement('span');
+      for (const [decision, label, style] of [
+        ['admitted', 'meetings_lobby_admit', 'btn-primary'],
+        ['declined', 'meetings_lobby_decline', 'btn-secondary'],
+      ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = style + ' btn-sm';
+        button.setAttribute('data-i18n', label);
+        button.textContent = t(label);
+        button.onclick = async () => {
+          const buttons = [...actions.children];
+          buttons.forEach(control => { control.disabled = true; });
+          try {
+            await meetingRequest(endpoint + '/' + current.room.id + '/waiting/' + guest.id, {
+              method:'POST', body:JSON.stringify({decision}), signal:current.controller.signal,
+            });
+            if (connection === current) sync(current);
+          } catch (error) {
+            if (connection !== current) return;
+            buttons.forEach(control => { control.disabled = false; });
+            displayError(error);
+            sync(current);
+          }
+        };
+        actions.append(button);
+      }
+      row.append(name, actions);
+      return row;
+    });
+    $('meeting-host-lobby-list').replaceChildren(...rows);
   }
 
   function stopConnection() {
@@ -117,7 +219,9 @@
     $('meeting-shares').hidden = true;
     $('meeting-audio').hidden = true;
     $('meeting-role').hidden = true;
-    leaveRemote(current.path);
+    $('meeting-host-lobby').hidden = true;
+    $('meeting-host-lobby-list').replaceChildren();
+    leaveRemote(current.path, current.headers);
   }
 
   function gather(pc, signal) {
@@ -239,12 +343,13 @@
     const [mic,camera,screen] = current.tracks.map(Boolean);
     try {
       const report = await meetingRequest(current.path + '/state', {
-        method:'POST', body:JSON.stringify({mic,camera,screen}), signal:current.controller.signal,
+        method:'POST', body:JSON.stringify({mic,camera,screen}), signal:current.controller.signal, headers:current.headers,
       });
       if (connection !== current) return;
       current.lastPoll = Date.now();
       current.participants = report.participants;
       paint(current);
+      renderHostLobby(current, report.waiting_guests || []);
       const message = current.pc.connectionState === 'connected'
         ? `${t('meetings_participants')} ${report.room.participants} / ${report.room.capacity}` : t('meetings_connecting');
       if (!$('meeting-status').classList.contains('err')) notice(message);
@@ -259,24 +364,25 @@
     } finally { current.polling = false; }
   }
 
-  async function join() {
-    if (!room || connection) return;
-    if (!window.isSecureContext || !window.RTCPeerConnection || !navigator.mediaDevices) {
-      notice(t('meetings_secure'), 'err');
-      return;
-    }
-    const current = {controller:new AbortController(), room, tracks:[null,null,null], seats:new Map(),
+  function checkWebRTC() {
+    if (window.isSecureContext && window.RTCPeerConnection && navigator.mediaDevices) return true;
+    notice(t('meetings_secure'), 'err');
+    return false;
+  }
+
+  async function join(headers) {
+    if (!room || connection || !checkWebRTC()) return;
+    const current = {controller:new AbortController(), room, headers, tracks:[null,null,null], seats:new Map(),
       sends:[], participants:[], lastPoll:Date.now()};
     connection = current;
     const joinButton = $('meeting-join');
     joinButton.disabled = true;
     notice(t('meetings_connecting'));
     try {
-      const joinRequest = {method:'POST'};
-      if (videoGuestPage) joinRequest.body = JSON.stringify({name:guestName.value.trim()});
-      const data = await meetingRequest(endpoint + '/' + current.room.id + '/join', joinRequest);
+      const data = await meetingRequest(endpoint + '/' + current.room.id + '/join', {method:'POST', headers});
+      current.canModerateGuests = data.can_moderate_guests === true;
       current.path = endpoint + '/' + current.room.id + '/participants/' + data.session;
-      if (connection !== current) { leaveRemote(current.path); return; }
+      if (connection !== current) { leaveRemote(current.path, current.headers); return; }
       current.slot = data.slot;
       const stageSize = data.room?.stage_size ?? legacyStageSize;
       const pc = current.pc = new RTCPeerConnection({bundlePolicy:'max-bundle', iceServers:data.ice_servers || []});
@@ -315,7 +421,7 @@
       await pc.setLocalDescription(await pc.createOffer());
       await gather(pc, current.controller.signal);
       const answer = await meetingRequest(current.path + '/offer', {method:'POST',
-        body:JSON.stringify({sdp:pc.localDescription.sdp}), signal:current.controller.signal});
+        body:JSON.stringify({sdp:pc.localDescription.sdp}), signal:current.controller.signal, headers});
       await pc.setRemoteDescription({type:'answer', sdp:answer.sdp});
       if (connection !== current) return;
       current.ready = true;
@@ -329,6 +435,7 @@
     } catch (error) {
       if (connection === current) {
         stopConnection();
+        if (videoGuestPage) showPreview(room);
         displayError(error);
       }
     } finally { joinButton.disabled = false; }
@@ -387,7 +494,12 @@
 
   $('meeting-join-form').onsubmit = event => {
     event.preventDefault();
-    join();
+    if (videoGuestPage) requestGuestAdmission();
+    else join();
+  };
+  $('meeting-lobby-cancel').onclick = () => {
+    stopLobby();
+    showPreview(room);
   };
   $('meeting-copy').onclick = copyInvite;
   $('meeting-copy-live').onclick = copyInvite;
@@ -406,6 +518,7 @@
   controls.forEach((button,index) => { button.onclick = () => toggle(index); });
   dialog.addEventListener('close', () => {
     viewVersion++;
+    stopLobby();
     stopConnection();
     const url = new URL(location.href);
     if (!videoGuestPage && room && url.searchParams.get('room') === room.id) {
@@ -415,7 +528,8 @@
     room = null;
   });
   window.addEventListener('pagehide', () => {
-    if (!connection) return;
+    if (!connection && !lobby) return;
+    stopLobby();
     stopConnection();
     show('preview');
   });
@@ -427,6 +541,9 @@
     $('meeting-invite').hidden = true;
     $('meeting-copy-live').hidden = true;
     guestName.disabled = false;
+    const joinButton = $('meeting-join');
+    joinButton.dataset.i18n = 'meetings_lobby_request';
+    joinButton.textContent = t('meetings_lobby_request');
     const reopen = () => preview(guestLink.searchParams.get('room'));
     $('meeting-guest-reopen').onclick = reopen;
     reopen();

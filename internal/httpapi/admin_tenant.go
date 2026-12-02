@@ -61,6 +61,11 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 		s.handleTenantSIP(w, r, admin, tenantID)
 		return
 	}
+	if tenantID, suffix, found := strings.Cut(path, "/"); found && tenantID != "" &&
+		(suffix == "sip/notifications" || strings.HasPrefix(suffix, "sip/notifications/")) {
+		s.handleSIPVoiceNotifications(w, r, admin, tenantID, strings.TrimPrefix(suffix, "sip/notifications"))
+		return
+	}
 	if tenantID, suffix, found := strings.Cut(path, "/sip/diagnostics"); found && tenantID != "" && (suffix == "" || strings.HasPrefix(suffix, "/")) {
 		s.handleTenantSIPDiagnostics(w, r, admin, tenantID, strings.Trim(suffix, "/"))
 		return

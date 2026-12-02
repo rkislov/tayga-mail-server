@@ -31,12 +31,15 @@ const (
 )
 
 var (
-	ErrNotFound    = errors.New("meeting not found")
-	ErrFull        = errors.New("meeting is full")
-	ErrLimit       = errors.New("meeting limit reached")
-	ErrConflict    = errors.New("meeting session already active")
-	ErrInvalid     = errors.New("invalid meeting request")
-	ErrUnavailable = errors.New("meeting service unavailable")
+	ErrNotFound       = errors.New("meeting not found")
+	ErrFull           = errors.New("meeting is full")
+	ErrLimit          = errors.New("meeting limit reached")
+	ErrConflict       = errors.New("meeting session already active")
+	ErrInvalid        = errors.New("invalid meeting request")
+	ErrUnavailable    = errors.New("meeting service unavailable")
+	ErrGuestAdmission = errors.New("guest admission required")
+	ErrLobbyDecided   = errors.New("guest admission was already decided")
+	ErrLobbyExpired   = errors.New("guest admission request expired")
 )
 
 type Account struct {
@@ -81,15 +84,17 @@ type ICEServer struct {
 }
 
 type Join struct {
-	Session    string      `json:"session"`
-	Slot       int         `json:"slot"`
-	Room       Room        `json:"room"`
-	ICEServers []ICEServer `json:"ice_servers,omitempty"`
+	Session           string      `json:"session"`
+	Slot              int         `json:"slot"`
+	Room              Room        `json:"room"`
+	ICEServers        []ICEServer `json:"ice_servers,omitempty"`
+	CanModerateGuests bool        `json:"can_moderate_guests,omitempty"`
 }
 
 type State struct {
-	Room         Room          `json:"room"`
-	Participants []Participant `json:"participants"`
+	Room          Room           `json:"room"`
+	Participants  []Participant  `json:"participants"`
+	WaitingGuests []WaitingGuest `json:"waiting_guests,omitempty"`
 }
 
 type meetingRoom struct {
@@ -97,6 +102,7 @@ type meetingRoom struct {
 	expires                  time.Time
 	members                  map[string]*member
 	byUser                   map[string]*member
+	lobby                    map[string]*lobbyEntry
 	speakers                 map[string]int
 	slots                    [Capacity]*member
 	mediaSlots               int
@@ -275,6 +281,13 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 	if r.byUser[account.UserID] != nil {
 		return Join{}, ErrConflict
 	}
+	if account.GuestInvite != "" {
+		entry := r.guestEntry(account, time.Now())
+		if entry == nil || entry.status != LobbyAdmitted {
+			return Join{}, ErrGuestAdmission
+		}
+		account.Name = entry.Name
+	}
 	if len(r.members) >= r.capacity() {
 		return Join{}, ErrFull
 	}
@@ -327,6 +340,9 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	p := &member{id: storage.NewID(), user: account.UserID, name: account.Name, guestInvite: account.GuestInvite, slot: slot, expires: time.Now().Add(memberLease), ctx: ctx, cancel: cancel, node: node}
 	r.members[p.id], r.byUser[p.user] = p, p
+	if account.GuestInvite != "" {
+		delete(r.lobby, account.UserID)
+	}
 	if slot >= 0 {
 		r.slots[slot] = p
 	}
@@ -424,6 +440,9 @@ func (s *Service) State(ctx context.Context, account Account, id, session string
 		p.state = input
 	}
 	result := State{Room: r.view(), Participants: []Participant{}}
+	if account.UserID == r.owner {
+		result.WaitingGuests = r.waitingGuests(time.Now())
+	}
 	for _, other := range r.slots[:r.mediaSlots] {
 		if other != nil && other.ready {
 			result.Participants = append(result.Participants, Participant{ID: other.id, Name: other.name, Slot: other.slot, Guest: other.guestInvite != "", MediaState: other.state})
@@ -446,7 +465,7 @@ func (s *Service) Leave(account Account, id, session string) error {
 	return nil
 }
 
-// RevokeGuests disconnects the participants admitted by one invitation.
+// RevokeGuests clears requests and disconnects participants using one invitation.
 func (s *Service) RevokeGuests(tenantID, roomID, invite string) {
 	if invite == "" {
 		return
@@ -454,6 +473,11 @@ func (s *Service) RevokeGuests(tenantID, roomID, invite string) {
 	s.mu.Lock()
 	var removed []*member
 	if room := s.rooms[roomID]; room != nil && room.tenant == tenantID {
+		for id, entry := range room.lobby {
+			if entry.invite == invite {
+				delete(room.lobby, id)
+			}
+		}
 		for _, p := range room.members {
 			if p.guestInvite == invite {
 				s.detach(room, p)
@@ -568,6 +592,8 @@ func (s *Service) reap(now time.Time, shutdown bool) {
 		}
 		if expired {
 			delete(s.rooms, id)
+		} else {
+			r.pruneLobby(now)
 		}
 	}
 }
