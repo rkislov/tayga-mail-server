@@ -266,14 +266,14 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 		if provider != nil && (menu.LanguageSelection == nil || *menu.LanguageSelection) {
 			v.chooseLanguage(voice.languageMenu)
 		}
-		target := v.choose(menu)
-		if target == "" {
+		target := v.chooseIVRDestination(menu, voice, tenantID, provider != nil)
+		if target.number == "" {
 			return true
 		}
-		traceRoute(tx, "ivr", target, "")
-		queue = voice.queues[target]
-		if queue == nil {
-			v.routeVoiceTarget(&record, voice, target)
+		traceRoute(tx, "ivr", target.number, "")
+		queue = voice.queues[target.number]
+		if target.direct || queue == nil {
+			v.routeVoiceTarget(&record, voice, target.number)
 			return true
 		}
 	}
@@ -310,33 +310,17 @@ func (v *voiceSession) chooseLanguage(prompt []byte) {
 	}
 }
 
-func (v *voiceSession) choose(menu voiceMenu) string {
-	digit := v.selectDigit(menu.pcm[v.language], func(digit byte) bool { return menu.Options[string(digit)] != "" })
-	if v.ctx.Err() != nil {
-		return ""
-	}
-	if digit == 0 {
-		return menu.TimeoutTo
-	}
-	return menu.Options[string(digit)]
-}
-
 func (v *voiceSession) selectDigit(prompt []byte, accepts func(byte) bool) byte {
 	if v.ctx.Err() != nil {
 		return 0
 	}
-	defer v.listenForRTPDigits()()
-	ctx, cancel := context.WithCancel(v.ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); v.play(ctx, prompt) }()
-	defer func() { cancel(); <-done }()
-	timer := time.NewTimer(time.Duration(len(prompt))*time.Second/16000 + 8*time.Second)
-	defer timer.Stop()
+	deadline, stop := v.startIVRPrompt(prompt)
+	defer stop()
 	for {
 		select {
 		case <-v.ctx.Done():
 			return 0
-		case <-timer.C:
+		case <-deadline:
 			return 0
 		case digit := <-v.digits:
 			if accepts(digit) {

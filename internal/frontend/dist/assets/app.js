@@ -9660,11 +9660,19 @@ async function openAdminSIP(tenant, domain) {
       box.append(
         input(label('Предлагать выбор языка при входящем звонке','Offer a language choice on inbound calls'),
           menu.language_selection !== false, value=>{ menu.language_selection = value; }, {type:'checkbox'}),
+        input(label('Разрешить набор добавочного при входящем звонке','Allow extension dialing on inbound calls'),
+          menu.direct_dial !== false, value=>{ menu.direct_dial = value; }, {type:'checkbox'}),
+        input(label('Клавиша 0 · добавочный или очередь оператора','Key 0 · operator extension or queue'),
+          menu.operator,value=>{menu.operator=value.trim();}),
         localizedPromptFields(menu, label('Приветствие IVR','IVR greeting')),
       );
       for (const [key,option] of menu.optionRows.entries()) {
         const row = document.createElement('div'); row.className='config-field-grid';
-        row.append(input(label('Клавиша','Digit'),option.digit,value=>{option.digit=value.trim();},{required:true}),
+        const keyField = input(label('Клавиша','Digit'),option.digit,value=>{option.digit=value.trim();},{required:true});
+        const keyInput = keyField.querySelector('input');
+        keyInput.maxLength = 1;
+        keyInput.pattern = '[1-9*#]';
+        row.append(keyField,
           input(label('Добавочный или очередь','Extension or queue'),option.extension,value=>{option.extension=value.trim();},{required:true}),
           directoryButton(t('delete'),()=>{menu.optionRows.splice(key,1);render();}));
         box.append(row);
@@ -9798,7 +9806,11 @@ async function openAdminSIP(tenant, domain) {
 
   function setPlan(data) {
     const voice=data.voice||{};
-    plan = { ...data, voice:{...voice, queues:voice.queues||[], menus:(voice.menus||[]).map(menu=>({...menu,optionRows:Object.entries(menu.options||{}).map(([digit,extension])=>({digit,extension}))}))}, trunks: data.trunks.map(trunk => ({...trunk,
+    const menus = (voice.menus || []).map(menu=>({
+      ...menu, operator:menu.options?.['0'] || '',
+      optionRows:Object.entries(menu.options || {}).filter(([digit])=>digit !== '0').map(([digit,extension])=>({digit,extension})),
+    }));
+    plan = { ...data, voice:{...voice, queues:voice.queues||[], menus}, trunks: data.trunks.map(trunk => ({...trunk,
       inboundRows:Object.entries(trunk.inbound || {}).map(([did,extension]) => ({ did, extension })),
     })) };
     render();
@@ -9821,9 +9833,10 @@ async function openAdminSIP(tenant, domain) {
         if (Object.keys(inbound).length !== inboundRows.length) throw Error(label('Повторяющийся входящий номер','Duplicate inbound number'));
         return {...spec, inbound, ...(password ? {password} : {})};
       });
-      const voice={...plan.voice,menus:plan.voice.menus.map(({optionRows,...menu})=>{
+      const voice={...plan.voice,menus:plan.voice.menus.map(({optionRows,operator,...menu})=>{
         const options=Object.fromEntries(optionRows.map(({digit,extension})=>[digit,extension]));
         if(Object.keys(options).length!==optionRows.length)throw Error(label('Повторяющаяся клавиша меню','Duplicate menu digit'));
+        if (operator) options['0'] = operator;
         return {...menu,options};
       })};
       lock(true);
@@ -10814,6 +10827,9 @@ function openSIPVoiceNotifications(tenant) {
     callback_failure: label('Ошибка обратного звонка','Callback request failed'),
     ivr_welcome: label('Стандартное приветствие IVR','Default IVR greeting'),
     language_menu: label('Выбор языка во входящем IVR','Inbound IVR language selection'),
+    ivr_extension: label('Подсказка для набора добавочного','Extension dialing prompt'),
+    ivr_operator: label('Подсказка для связи с оператором','Operator prompt'),
+    ivr_invalid: label('Добавочный недоступен','Extension unavailable'),
   };
 
   function guard() {

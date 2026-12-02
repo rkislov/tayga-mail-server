@@ -20,8 +20,10 @@ import (
 
 var ErrExtension = errors.New("extension must contain 2 to 8 digits")
 
+const maxExtensionDigits = 8
+
 func validExtension(number string) bool {
-	if len(number) < 2 || len(number) > 8 {
+	if len(number) < 2 || len(number) > maxExtensionDigits {
 		return false
 	}
 	for _, c := range number {

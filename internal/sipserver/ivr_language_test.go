@@ -50,8 +50,8 @@ func TestInboundIVRKeepsLanguageThroughQueueAndVoicemail(t *testing.T) {
 		}}},
 		Voice: VoiceConfig{Voicemail: true,
 			Menus: []VoiceMenu{
-				{Extension: "700", Prompts: greetings, Options: map[string]string{"1": "710", "2": "710"}},
-				{Extension: "701", Prompts: greetings, Options: map[string]string{"1": "710"}, LanguageSelection: &languageSelection},
+				{Extension: "700", Prompts: greetings, DirectDial: &languageSelection, Options: map[string]string{"1": "710", "2": "710"}},
+				{Extension: "701", Prompts: greetings, DirectDial: &languageSelection, Options: map[string]string{"1": "710"}, LanguageSelection: &languageSelection},
 			},
 			Queues: []VoiceQueue{{Extension: "710", Agents: []string{"102"}, WaitSeconds: 5, TimeoutTo: "103"}},
 		},

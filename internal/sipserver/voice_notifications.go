@@ -18,6 +18,9 @@ const (
 	promptCallbackFailure = "callback_failure"
 	promptIVR             = "ivr_welcome"
 	promptLanguageMenu    = "language_menu"
+	promptIVRExtension    = "ivr_extension"
+	promptIVROperator     = "ivr_operator"
+	promptIVRInvalid      = "ivr_invalid"
 	promptCallbackOffer   = "callback_offer"
 	promptCallbackKeys    = "callback_keys"
 	telephoneDigits       = "0123456789*#"
@@ -25,7 +28,10 @@ const (
 	MaxVoicePromptBytes   = 500000
 )
 
-var promptKinds = []string{promptVoicemail, promptQueueWait, promptQueueTimeout, promptCallbackSuccess, promptCallbackFailure, promptIVR, promptLanguageMenu}
+var promptKinds = []string{
+	promptVoicemail, promptQueueWait, promptQueueTimeout, promptCallbackSuccess, promptCallbackFailure,
+	promptIVR, promptLanguageMenu, promptIVRExtension, promptIVROperator, promptIVRInvalid,
+}
 var notificationLanguages = []string{"ru", "en"}
 
 type voiceNotifications struct {

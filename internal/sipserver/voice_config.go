@@ -21,6 +21,7 @@ type VoiceMenu struct {
 	PromptLanguage    string            `json:"prompt_language,omitempty"`
 	Prompts           map[string][]byte `json:"prompts,omitempty"`
 	LanguageSelection *bool             `json:"language_selection,omitempty"`
+	DirectDial        *bool             `json:"direct_dial,omitempty"`
 	Options           map[string]string `json:"options"`
 	TimeoutTo         string            `json:"timeout_to"`
 }
@@ -51,6 +52,10 @@ var callbackPrefix = regexp.MustCompile(`^\+[1-9][0-9]{0,14}$`)
 type voiceMenu struct {
 	VoiceMenu
 	pcm map[string][]byte
+}
+
+func (m VoiceMenu) allowsDirectDial() bool {
+	return m.DirectDial == nil || *m.DirectDial
 }
 
 type tenantVoice struct {
@@ -109,7 +114,9 @@ func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*ten
 		v.queues[q.Extension] = &q
 	}
 	for _, m := range cfg.Menus {
-		if !validExtension(m.Extension) || v.queues[m.Extension] != nil || v.menus[m.Extension].Extension != "" || len(m.Options) == 0 || m.TimeoutTo != "" && !validExtension(m.TimeoutTo) {
+		if !validExtension(m.Extension) || v.queues[m.Extension] != nil || v.menus[m.Extension].Extension != "" ||
+			len(m.Options) == 0 && !m.allowsDirectDial() && m.TimeoutTo == "" ||
+			m.TimeoutTo != "" && !validExtension(m.TimeoutTo) {
 			return nil, fmt.Errorf("invalid SIP menu %q", m.Extension)
 		}
 		pcm, err := compileLocalizedPrompt(m.Prompt, m.PromptLanguage, m.Prompts, pack.Language, func(lang string) ([]byte, error) {
