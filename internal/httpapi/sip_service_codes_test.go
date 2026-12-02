@@ -64,8 +64,14 @@ func TestSIPServiceCodeSettingsAreScopedAndSurviveRoutingEdits(t *testing.T) {
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 			t.Fatal(err)
 		}
-		if len(result.Services) != 3 || result.Services[0].Code != "*43" || result.Services[1].Code != "*65" || result.Services[2].Code != "*97" {
+		wantCodes := []string{"*43", "*65", "*72", "*73", "*78", "*79", "*97"}
+		if len(result.Services) != len(wantCodes) {
 			t.Fatalf("unexpected built-in services: %+v", result.Services)
+		}
+		for i, code := range wantCodes {
+			if result.Services[i].Code != code {
+				t.Fatalf("unexpected built-in service %d: %+v", i, result.Services[i])
+			}
 		}
 		if !result.Time.Enabled || result.Time.Code != "*200" || result.Time.TimeZone != "Asia/Yekaterinburg" || len(result.Queue) != 4 ||
 			fmt.Sprint(result.QueueExtensions) != map[int]string{0: "[]", 1: "[710]"}[index] {

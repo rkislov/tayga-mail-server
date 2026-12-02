@@ -333,7 +333,8 @@
         list.append(phoneListItem(t('sip_time_service'), codes.time.code + ' · ' + codes.time.time_zone, codes.time.code));
       }
       for (const service of codes.services || []) {
-        list.append(phoneListItem(t('sip_' + service.action), service.code, service.code));
+        const detail = service.action === 'forward_enable' ? service.code + ' · ' + t('sip_forward_dial_hint') : service.code;
+        list.append(phoneListItem(t('sip_' + service.action), detail, service.code));
       }
       for (const extension of codes.queue_extensions) {
         for (const entry of codes.queue) {

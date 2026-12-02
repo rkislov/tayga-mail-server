@@ -15,14 +15,21 @@ func (s *Server) findExtension(ctx context.Context, tenantID, number string) (*s
 	if err != nil {
 		return nil, err
 	}
-	user, err := s.store.GetUserByID(ctx, extension.UserID)
-	if err != nil {
+	if err := s.extensionAllowed(ctx, extension); err != nil {
 		return nil, err
 	}
-	if !storage.ServiceAllowed(ctx, s.store, user, "sip") {
-		return nil, storage.ErrNotFound
-	}
 	return extension, nil
+}
+
+func (s *Server) extensionAllowed(ctx context.Context, line *storage.SIPExtension) error {
+	user, err := s.store.GetUserByID(ctx, line.UserID)
+	if err != nil {
+		return err
+	}
+	if user.TenantID != line.TenantID || !user.Enabled || user.AuthSource == "resource" || !storage.ServiceAllowed(ctx, s.store, user, "sip") {
+		return storage.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Server) phoneName(tenantID, viewerID, callerID, number string) string {

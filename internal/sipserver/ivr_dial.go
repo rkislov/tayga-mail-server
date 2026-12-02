@@ -42,7 +42,7 @@ func (v *voiceSession) chooseIVRDestination(menu voiceMenu, voice *tenantVoice, 
 
 	next := prompt
 	for range ivrDialAttempts {
-		input := v.readIVRNumber(next, menu.Options)
+		input := v.readIVRNumber(next, menu.Options, ivrInterdigitTimeout)
 		if v.ctx.Err() != nil {
 			return ivrDestination{}
 		}
@@ -85,7 +85,7 @@ func (v *voiceSession) startIVRPrompt(prompt []byte) (<-chan time.Time, func()) 
 
 // Numeric keys can also be the first digit of an extension. A short pause
 // or a trailing # submits the whole number before routing it.
-func (v *voiceSession) readIVRNumber(prompt []byte, options map[string]string) string {
+func (v *voiceSession) readIVRNumber(prompt []byte, options map[string]string, interdigitTimeout time.Duration) string {
 	if v.ctx.Err() != nil {
 		return ""
 	}
@@ -129,10 +129,10 @@ func (v *voiceSession) readIVRNumber(prompt []byte, options map[string]string) s
 			n++
 			deadline = nil
 			if gap == nil {
-				gap = time.NewTimer(ivrInterdigitTimeout)
+				gap = time.NewTimer(interdigitTimeout)
 				interdigit = gap.C
 			} else {
-				gap.Reset(ivrInterdigitTimeout)
+				gap.Reset(interdigitTimeout)
 			}
 		}
 	}

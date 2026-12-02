@@ -22,6 +22,10 @@ type DialServiceCode struct {
 var builtinDialServices = []DialServiceCode{
 	{Action: "echo_test", Code: "*43", ru: "Эхо-тест", en: "Echo test"},
 	{Action: "my_extension", Code: "*65", ru: "Мой добавочный", en: "My extension"},
+	{Action: "forward_enable", Code: "*72", ru: "Включить переадресацию", en: "Enable call forwarding"},
+	{Action: "forward_disable", Code: "*73", ru: "Отключить переадресацию", en: "Disable call forwarding"},
+	{Action: "dnd_enable", Code: "*78", ru: "Включить «Не беспокоить»", en: "Enable Do Not Disturb"},
+	{Action: "dnd_disable", Code: "*79", ru: "Отключить «Не беспокоить»", en: "Disable Do Not Disturb"},
 	{Action: "my_voicemail", Code: myVoicemailCode, ru: "Моя голосовая почта", en: "My voicemail"},
 }
 
@@ -80,6 +84,8 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 		v.play(v.ctx, v.serviceSpeech(pack, words...))
 	case "my_voicemail":
 		v.playMailbox(caller, pack)
+	case "forward_enable", "forward_disable", "dnd_enable", "dnd_disable":
+		v.changeCallPreference(caller, pack, service.Action)
 	}
 	return true
 }

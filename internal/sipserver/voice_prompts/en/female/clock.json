@@ -374,5 +374,33 @@
   "mail_unavailable": [
     1278670,
     1321200
+  ],
+  "forward_prompt": [
+    1321200,
+    1379282
+  ],
+  "forward_enable_ok": [
+    1379282,
+    1408530
+  ],
+  "forward_disable_ok": [
+    1408530,
+    1437870
+  ],
+  "forward_invalid": [
+    1437870,
+    1487046
+  ],
+  "dnd_enable_ok": [
+    1487046,
+    1513786
+  ],
+  "dnd_disable_ok": [
+    1513786,
+    1541038
+  ],
+  "call_preference_failed": [
+    1541038,
+    1571678
   ]
 }

@@ -50,7 +50,8 @@ const I18N = {
     sip_routing_admin:"Транки и диалплан",
     sip_diagnostics:"Диагностика телефонии",
     sip_directory:"Телефонный справочник", sip_directory_search:"Имя, почта или добавочный", sip_voicemail:"Голосовая почта", sip_dtmf:"Клавиша меню", sip_voicemail_empty:"Голосовых сообщений пока нет",
-    sip_service_codes:"Сервисные коды", sip_builtin_codes:"Встроенные сервисы", sip_echo_test:"Эхо-тест", sip_my_extension:"Мой добавочный", sip_my_voicemail:"Моя голосовая почта", sip_time_service:"Дата и точное время", sip_service_codes_empty:"Нет доступных сервисных кодов",
+    sip_service_codes:"Сервисные коды", sip_builtin_codes:"Встроенные сервисы", sip_echo_test:"Эхо-тест", sip_my_extension:"Мой добавочный", sip_my_voicemail:"Моя голосовая почта",
+    sip_forward_enable:"Включить переадресацию", sip_forward_disable:"Отключить переадресацию", sip_dnd_enable:"Включить «Не беспокоить»", sip_dnd_disable:"Отключить «Не беспокоить»", sip_forward_dial_hint:"После ответа наберите добавочный и нажмите #", sip_time_service:"Дата и точное время", sip_service_codes_empty:"Нет доступных сервисных кодов",
     sip_queues:"Мои очереди", sip_queue_number:"Очередь", sip_queue_joined:"В очереди", sip_queue_left:"Вне очереди", sip_queue_join:"Войти", sip_queue_leave:"Выйти", sip_queue_error:"Не удалось обновить участие в очередях",
     sip_queue_paused:"На паузе", sip_queue_pause:"Поставить на паузу", sip_queue_resume:"Снять паузу",
     sip_supervisor:"Панель супервизора", sip_supervisor_role:"Супервизор SIP", sip_supervisor_waiting:"Вызовы в ожидании", sip_supervisor_agent:"Оператор", sip_supervisor_membership:"Участие", sip_supervisor_call:"Звонок", sip_supervisor_talking:"Разговаривает", sip_supervisor_ringing:"Дозвон", sip_supervisor_unavailable:"Добавочный недоступен", sip_supervisor_empty:"Очереди пока не настроены", sip_supervisor_error:"Не удалось обновить статусы очередей",
@@ -692,7 +693,8 @@ contacts_search: "Поиск контактов…",
     sip_routing_admin:"SIP trunks and dial plan",
     sip_diagnostics:"Telephony diagnostics",
     sip_directory:"Phone directory", sip_directory_search:"Name, email or extension", sip_voicemail:"Voicemail", sip_dtmf:"Menu digit", sip_voicemail_empty:"No voicemail messages yet",
-    sip_service_codes:"Service codes", sip_builtin_codes:"Built-in services", sip_echo_test:"Echo test", sip_my_extension:"My extension", sip_my_voicemail:"My voicemail", sip_time_service:"Date and time", sip_service_codes_empty:"No service codes available",
+    sip_service_codes:"Service codes", sip_builtin_codes:"Built-in services", sip_echo_test:"Echo test", sip_my_extension:"My extension", sip_my_voicemail:"My voicemail",
+    sip_forward_enable:"Enable call forwarding", sip_forward_disable:"Disable call forwarding", sip_dnd_enable:"Enable Do Not Disturb", sip_dnd_disable:"Disable Do Not Disturb", sip_forward_dial_hint:"After the answer, enter the extension and press #", sip_time_service:"Date and time", sip_service_codes_empty:"No service codes available",
     sip_queues:"My queues", sip_queue_number:"Queue", sip_queue_joined:"Joined", sip_queue_left:"Not joined", sip_queue_join:"Join", sip_queue_leave:"Leave", sip_queue_error:"Could not update queue participation",
     sip_queue_paused:"Paused", sip_queue_pause:"Pause", sip_queue_resume:"Resume",
     sip_supervisor:"Supervisor dashboard", sip_supervisor_role:"SIP supervisor", sip_supervisor_waiting:"Calls waiting", sip_supervisor_agent:"Agent", sip_supervisor_membership:"Participation", sip_supervisor_call:"Call", sip_supervisor_talking:"On a call", sip_supervisor_ringing:"Ringing", sip_supervisor_unavailable:"Extension unavailable", sip_supervisor_empty:"No queues configured", sip_supervisor_error:"Could not update queue status",
@@ -9994,6 +9996,8 @@ function sipCallCardRenderer(label, text, date) {
     external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
     ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'), time_service: t('sip_time_service'),
     echo_test: t('sip_echo_test'), my_extension: t('sip_my_extension'), my_voicemail: t('sip_my_voicemail'),
+    call_forward: label('Переадресация', 'Call forwarding'), forward_enable: t('sip_forward_enable'), forward_disable: t('sip_forward_disable'),
+    dnd_enable: t('sip_dnd_enable'), dnd_disable: t('sip_dnd_disable'),
   };
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
   const problems = {
@@ -10003,7 +10007,8 @@ function sipCallCardRenderer(label, text, date) {
     invalid_answer: label('Назначение вернуло неподдерживаемые параметры звука', 'Destination returned unsupported audio settings'),
     destination_unknown: label('Добавочный не найден', 'Extension was not found'),
     destination_unregistered: label('У назначения нет активной регистрации', 'Destination has no active registration'),
-    line_busy: label('Линия занята', 'Line is busy'),
+    line_busy: label('Линия занята', 'Line is busy'), do_not_disturb: label('Не беспокоить', 'Do Not Disturb'),
+    forward_loop: label('Цикл переадресации', 'Forwarding loop'),
     media_resources: label('Нет доступных портов для звука', 'No media ports available'),
     destination_send_failure: label('Отправка INVITE не удалась', 'Could not send INVITE'),
     destination_timeout: label('Истекло время ожидания назначения', 'Destination timed out'),
@@ -11399,7 +11404,8 @@ function openSIPVoiceNotifications(tenant) {
         list.append(phoneListItem(t('sip_time_service'), codes.time.code + ' · ' + codes.time.time_zone, codes.time.code));
       }
       for (const service of codes.services || []) {
-        list.append(phoneListItem(t('sip_' + service.action), service.code, service.code));
+        const detail = service.action === 'forward_enable' ? service.code + ' · ' + t('sip_forward_dial_hint') : service.code;
+        list.append(phoneListItem(t('sip_' + service.action), detail, service.code));
       }
       for (const extension of codes.queue_extensions) {
         for (const entry of codes.queue) {

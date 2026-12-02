@@ -548,6 +548,8 @@ function sipCallCardRenderer(label, text, date) {
     external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
     ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'), time_service: t('sip_time_service'),
     echo_test: t('sip_echo_test'), my_extension: t('sip_my_extension'), my_voicemail: t('sip_my_voicemail'),
+    call_forward: label('Переадресация', 'Call forwarding'), forward_enable: t('sip_forward_enable'), forward_disable: t('sip_forward_disable'),
+    dnd_enable: t('sip_dnd_enable'), dnd_disable: t('sip_dnd_disable'),
   };
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
   const problems = {
@@ -557,7 +559,8 @@ function sipCallCardRenderer(label, text, date) {
     invalid_answer: label('Назначение вернуло неподдерживаемые параметры звука', 'Destination returned unsupported audio settings'),
     destination_unknown: label('Добавочный не найден', 'Extension was not found'),
     destination_unregistered: label('У назначения нет активной регистрации', 'Destination has no active registration'),
-    line_busy: label('Линия занята', 'Line is busy'),
+    line_busy: label('Линия занята', 'Line is busy'), do_not_disturb: label('Не беспокоить', 'Do Not Disturb'),
+    forward_loop: label('Цикл переадресации', 'Forwarding loop'),
     media_resources: label('Нет доступных портов для звука', 'No media ports available'),
     destination_send_failure: label('Отправка INVITE не удалась', 'Could not send INVITE'),
     destination_timeout: label('Истекло время ожидания назначения', 'Destination timed out'),

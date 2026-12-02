@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -470,16 +471,31 @@ func (v *voiceSession) offerWaitingCall(ctx context.Context, key queueKey, recor
 }
 
 func (v *voiceSession) routeVoiceTarget(record *storage.SIPCall, voice *tenantVoice, extension string) {
-	if v.dialAgent(v.ctx, record, voice, nil, extension, func() bool { return true }) || !voice.voicemail || v.ctx.Err() != nil {
+	ctx, cancel := context.WithTimeout(v.ctx, 3*time.Second)
+	callee, err := v.s.findExtension(ctx, record.TenantID, extension)
+	if err == nil {
+		callee, err = v.s.followForwarding(ctx, callee)
+	}
+	cancel()
+	if err != nil {
+		if errors.Is(err, storage.ErrSIPForwardLoop) {
+			traceProblem(v.trace, "forward_loop")
+		}
 		return
 	}
-	user, err := v.s.findExtension(v.ctx, record.TenantID, extension)
-	if err == nil {
-		record.CalleeID = user.UserID
-		record.CalleeExtension = extension
-		v.captureVoicemail(record, voice)
-		v.s.saveVoiceCall(record)
+	if callee.Number != extension {
+		traceRoute(v.trace, "call_forward", callee.Number, "")
 	}
+	if callee.DoNotDisturb {
+		traceProblem(v.trace, "do_not_disturb")
+	}
+	if v.dialVoicePeer(v.ctx, record, voice, nil, callee, func() bool { return true }) || !voice.voicemail || v.ctx.Err() != nil {
+		return
+	}
+	record.CalleeID = callee.UserID
+	record.CalleeExtension = callee.Number
+	v.captureVoicemail(record, voice)
+	v.s.saveVoiceCall(record)
 }
 
 func (s *Server) releaseUser(id string) {
@@ -494,7 +510,14 @@ func (s *Server) releaseUser(id string) {
 
 func (v *voiceSession) dialAgent(ctx context.Context, record *storage.SIPCall, voice *tenantVoice, visit *queueVisit, extension string, connect func() bool) bool {
 	callee, err := v.s.findExtension(ctx, record.TenantID, extension)
-	if err != nil || !v.s.reserve("", callee.UserID) {
+	if err != nil {
+		return false
+	}
+	return v.dialVoicePeer(ctx, record, voice, visit, callee, connect)
+}
+
+func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCall, voice *tenantVoice, visit *queueVisit, callee *storage.SIPExtension, connect func() bool) bool {
+	if !v.s.reserve("", callee.UserID) {
 		return false
 	}
 	defer v.s.releaseUser(callee.UserID)

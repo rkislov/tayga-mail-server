@@ -37,6 +37,7 @@ type callPeer struct {
 	source    string
 	transport string
 	carrier   bool
+	dnd       bool
 	trunk     *trunk
 	webKey    string
 	voice     *tenantVoice
@@ -174,10 +175,26 @@ func (s *Server) resolveExtension(req *sip.Request, tx sip.ServerTransaction, sc
 		}
 		return nil
 	}
-	return callee
+	target, err := s.followForwarding(ctx, callee)
+	if err != nil {
+		if errors.Is(err, storage.ErrSIPForwardLoop) {
+			traceProblem(tx, "forward_loop")
+			respond(req, tx, 483, "Too Many Hops")
+		} else {
+			respond(req, tx, 503, "Service Unavailable")
+		}
+		return nil
+	}
+	if target.UserID != callee.UserID {
+		traceRoute(tx, "call_forward", target.Number, "")
+	}
+	return target
 }
 
 func (s *Server) phonePeer(callee *storage.SIPExtension) callPeer {
+	if callee.DoNotDisturb {
+		return callPeer{dnd: true}
+	}
 	if p := s.webDestination(callee); p != nil {
 		uri, err := sourceURI(callee.Number, p.source)
 		if err == nil {
@@ -211,15 +228,19 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 		}
 	}()
 	if to.source == "" {
-		traceProblem(tx, "destination_unregistered")
-		if to.canVoicemail(&record) && s.unreachableVoicemail(req, tx, &record, to.trunk) {
+		code, reason, problem := 480, "Temporarily Unavailable", "destination_unregistered"
+		if to.dnd {
+			code, reason, problem = 486, "Busy Here", "do_not_disturb"
+		}
+		traceProblem(tx, problem)
+		if to.canVoicemail(&record) && record.CallerID != record.CalleeID && s.unreachableVoicemail(req, tx, &record, to.trunk) {
 			return
 		}
-		record.Status = 480
-		respond(req, tx, 480, "Temporarily Unavailable")
+		record.Status = code
+		respond(req, tx, code, reason)
 		return
 	}
-	if !s.reserveFor(record.CallerID, record.CalleeID, record.CalleeExtension) {
+	if !s.reserveFor(record.CallerID, record.CalleeID, req.Recipient.User) {
 		traceProblem(tx, "line_busy")
 		if to.canVoicemail(&record) && record.CallerID != record.CalleeID && s.unreachableVoicemail(req, tx, &record, to.trunk) {
 			return

@@ -49,6 +49,8 @@ type Driver interface {
 	FindSIPExtension(context.Context, string, string) (*SIPExtension, error)
 	SaveSIPExtension(context.Context, *User, *SIPExtension) error
 	DeleteSIPExtension(context.Context, string) error
+	SetSIPCallForward(context.Context, *SIPExtension, string) error
+	SetSIPDoNotDisturb(context.Context, *SIPExtension, bool) error
 	SaveSIPCall(context.Context, SIPCall) error
 	ListSIPCalls(context.Context, string, string) ([]SIPCall, error)
 	PendingCalendarDeliveriesForNode(context.Context, BackgroundOwner) ([]CalendarDelivery, error)
