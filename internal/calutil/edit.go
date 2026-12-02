@@ -90,6 +90,25 @@ func mergeStoredEvent(ev Event, generated *ical.Calendar, method string) (*ical.
 			target.Props.Add(&p)
 		}
 	}
+	if ev.VideoMeetingURL != before.VideoMeetingURL {
+		updateConference := func(c *ical.Component) {
+			old := c.Props.Values("CONFERENCE")
+			delete(c.Props, "CONFERENCE")
+			for _, prop := range old {
+				if !strings.EqualFold(prop.Params.Get("LABEL"), "Tayga") {
+					c.Props.Add(&prop)
+				}
+			}
+			for _, prop := range fresh.Props.Values("CONFERENCE") {
+				c.Props.Add(&prop)
+			}
+		}
+		for _, child := range cal.Children {
+			if child.Name == "VEVENT" {
+				updateConference(child)
+			}
+		}
+	}
 	if changed["DTEND"] {
 		delete(target.Props, "DURATION")
 	}

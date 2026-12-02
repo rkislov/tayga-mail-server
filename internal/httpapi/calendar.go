@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -271,6 +272,14 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		item["ics"] = o.Data
+		organizerID := au.ID
+		if cal.DelegateOrganizerEmail != "" {
+			organizerID = cal.UserID
+		}
+		if video, ok := s.calendarGuestSettings(r.Context(), o.ID, ev.VideoMeetingURL, organizerID); ok &&
+			!strings.EqualFold(ev.Status, "CANCELLED") {
+			item["video_guests_allowed"] = video.GuestTokenHash != ""
+		}
 		if atts := s.attachmentsForEventJSON(r, o.ID); len(atts) > 0 {
 			item["attachments"] = atts
 		}
@@ -306,6 +315,7 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 			Recurrence         *calutil.RecurrenceRule `json:"recurrence"`
 			Timezone           string                  `json:"timezone"`
 			CreateVideoMeeting bool                    `json:"create_video_meeting"`
+			AllowVideoGuests   *bool                   `json:"allow_video_guests"`
 			Attendees          []struct {
 				Email string `json:"email"`
 				Name  string `json:"name"`
@@ -392,6 +402,7 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 			Organizer: calutil.Attendee{Email: user.Email, Name: user.DisplayName},
 		}
 		var video *storage.CalendarVideoMeeting
+		var revokedInvite string
 		if req.CreateVideoMeeting {
 			base := s.calendarVideoMeetingBase(r.Context(), user)
 			if base == nil {
@@ -400,7 +411,7 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 			}
 			room := "tms-" + strings.ReplaceAll(storage.NewID(), "-", "")
 			video = &storage.CalendarVideoMeeting{Room: room, OrganizerID: user.ID}
-			ev.VideoMeetingURL = calendarVideoMeetingLink(base, room)
+			ev.VideoMeetingURL = setCalendarGuestLink(base, video, req.AllowVideoGuests != nil && *req.AllowVideoGuests)
 		}
 		if previous != nil {
 			updated := *previous
@@ -409,6 +420,29 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 			updated.Sequence, updated.Status, updated.Organizer = ev.Sequence, ev.Status, ev.Organizer
 			updated.Attendees = nil
 			ev = updated
+			if req.AllowVideoGuests != nil {
+				record, ok := s.calendarGuestSettings(r.Context(), previousObject.ID, previous.VideoMeetingURL, user.ID)
+				if !ok {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "guest access can only be changed by the organizer of a Tayga video meeting"})
+					return
+				}
+				if *req.AllowVideoGuests != (record.GuestTokenHash != "") {
+					base := s.calendarVideoMeetingBase(r.Context(), user)
+					if base == nil && !*req.AllowVideoGuests {
+						base, _ = url.Parse(previous.VideoMeetingURL)
+					}
+					if base == nil {
+						writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tayga video meetings are unavailable for this organizer"})
+						return
+					}
+					revokedInvite = record.GuestTokenHash
+					ev.VideoMeetingURL = setCalendarGuestLink(base, &record, *req.AllowVideoGuests)
+					video = &record
+				}
+			}
+		} else if !req.CreateVideoMeeting && req.AllowVideoGuests != nil && *req.AllowVideoGuests {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "guest access requires a Tayga video meeting"})
+			return
 		}
 		seenAtt := map[string]struct{}{}
 		for _, a := range req.Attendees {
@@ -506,6 +540,10 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+		if revokedInvite != "" && s.meetings != nil {
+			roomID, _ := calendarMeetingID(video.Room)
+			s.meetings.RevokeGuests(user.TenantID, roomID, revokedInvite)
 		}
 		result := map[string]any{"id": saved.ID, "uid": saved.UID, "calendar_id": cal.ID}
 		if ev.VideoMeetingURL != "" {

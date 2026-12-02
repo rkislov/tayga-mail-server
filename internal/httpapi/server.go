@@ -122,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/vks/", s.handleVKS)
+	mux.HandleFunc(calendarGuestPath, s.handleCalendarVideoGuest)
 	mux.HandleFunc("/.well-known/vks/keys/", s.handleVKS)
 	mux.HandleFunc("/api/v1/admin/vks", s.handleVKSSettings)
 	mux.HandleFunc("/api/v1/admin/vks/nodes", s.handleSFUNodes)
@@ -250,7 +251,17 @@ func (s *Server) Handler() http.Handler {
 	dav.Mount(mux, s.store, s.authn)
 	flowsync.Mount(mux, s.cfg, s.log, s.store, s.authn, s.ms, s.flowSubmit)
 
-	mux.Handle("/", frontend.Handler())
+	web := frontend.Handler()
+	mux.Handle("GET /meeting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Robots-Tag", "noindex")
+		public := r.Clone(r.Context())
+		public.URL.Path = "/"
+		web.ServeHTTP(w, public)
+	}))
+	mux.Handle("/", web)
 	if s.tls != nil {
 		return s.workspaceIdentity(s.tls.HTTPChallengeHandler(s.withVKSProxy(s.spaceRecoveryReadIsolation(mux))))
 	}

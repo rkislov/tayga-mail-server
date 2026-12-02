@@ -474,10 +474,15 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 		return nil, err
 	}
 	if o.VideoMeeting != nil {
-		if !o.CreateOnly || actorID == "" || clientWrite {
+		if actorID == "" || clientWrite {
 			return nil, ErrUnauthorized
 		}
-		if err = s.createCalendarVideoMeeting(ctx, tx, o); err != nil {
+		if o.CreateOnly {
+			err = s.createCalendarVideoMeeting(ctx, tx, o)
+		} else {
+			err = s.updateCalendarVideoGuests(ctx, tx, o)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}

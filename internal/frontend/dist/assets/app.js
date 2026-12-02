@@ -71,6 +71,10 @@ const I18N = {
     meetings_connecting:"Подключение…", meetings_disconnected:"Связь прервалась. Можно войти снова.",
     meetings_media_error:"Не удалось включить устройство или демонстрацию экрана.", meetings_secure:"Для встречи нужен браузер с WebRTC и защищённое подключение HTTPS.",
     meeting_disabled:"Видеовстречи выключены.", meeting_access:"Видеовстреча недоступна для этой учётной записи.",
+    meetings_guest_title:"Видеовстреча Tayga", meetings_guest_reopen:"Открыть приглашение",
+    meetings_guest_name:"Ваше имя", meetings_guest_badge:"гость",
+    meeting_guest_schedule:"Гостевой вход открывается за 15 минут до начала встречи и закрывается через час после её окончания.",
+    meeting_guest_name_invalid:"Введите имя длиной до 60 символов.",
     meeting_not_found:"Встреча недоступна или её срок истёк.", meeting_full:"Достигнут лимит участников встречи.",
     meeting_conflict:"Эта учётная запись уже подключена к встрече.", meeting_limit:"Достигнут лимит встреч или участников.",
     meeting_invalid:"Проверьте название встречи или настройки WebRTC.", meeting_error:"Не удалось открыть встречу.",
@@ -513,6 +517,9 @@ const I18N = {
     cal_video_create: "Создать видеовстречу в Tayga",
     cal_video_hint: "Ссылка попадёт в событие и приглашения. Войти смогут приглашённые пользователи этого домена.",
     cal_video_join: "Войти в Tayga",
+    cal_video_allow_guests: "Разрешить гостям вход по ссылке",
+    cal_video_guest_hint: "Вход без учётной записи Tayga. Ссылка действует за 15 минут до начала встречи и ещё час после её окончания.",
+    cal_video_guest_link: "Гостевая ссылка",
     select_event: "Выберите событие",
     empty_calendar: "Нет событий",
     cal_new: "Новый календарь",
@@ -700,6 +707,10 @@ contacts_search: "Поиск контактов…",
     meetings_connecting:"Connecting…", meetings_disconnected:"Connection lost. You can rejoin.",
     meetings_media_error:"Could not start the device or screen sharing.", meetings_secure:"Meetings need a WebRTC browser and a secure HTTPS connection.",
     meeting_disabled:"Video meetings are disabled.", meeting_access:"Video meetings are unavailable for this account.",
+    meetings_guest_title:"Tayga video meeting", meetings_guest_reopen:"Open invitation",
+    meetings_guest_name:"Your name", meetings_guest_badge:"guest",
+    meeting_guest_schedule:"Guests can join from 15 minutes before the meeting until one hour after it ends.",
+    meeting_guest_name_invalid:"Enter a name of up to 60 characters.",
     meeting_not_found:"This meeting is unavailable or has expired.", meeting_full:"This meeting has reached its participant limit.",
     meeting_conflict:"This account is already connected to the meeting.", meeting_limit:"The meeting or participant limit has been reached.",
     meeting_invalid:"Check the meeting title or WebRTC settings.", meeting_error:"Could not open the meeting.",
@@ -1143,6 +1154,9 @@ contacts_search: "Поиск контактов…",
     cal_video_create: "Create a Tayga video meeting",
     cal_video_hint: "The link will appear in the event and invitations. Invited users from this domain can join.",
     cal_video_join: "Join in Tayga",
+    cal_video_allow_guests: "Let guests join via link",
+    cal_video_guest_hint: "Guests can join without a Tayga account from 15 minutes before the meeting until one hour after it ends.",
+    cal_video_guest_link: "Guest link",
     select_event: "Select an event",
     empty_calendar: "No events",
     cal_new: "New calendar",
@@ -1293,6 +1307,7 @@ function applyLang(next) {
     lang = "en";
   }
 })();
+const videoGuestPage = location.pathname === "/meeting";
 const state = {
   tokens: null,
   email: "",
@@ -4801,6 +4816,8 @@ function showCalCompose(open) {
   if (open) {
     $("cal-create-video").checked = false;
     $("cal-video-option").hidden = !state.me?.can_create_tayga_meeting;
+    $("cal-video-guests").checked = false;
+    $("cal-video-guest-option").hidden = true;
     const title=$('event-editor-title');if(title){title.removeAttribute('data-i18n');title.textContent=t('new_event');}
     if($('event-calendar-choice'))$('event-calendar-choice').disabled=false;
     setMsg($("cal-msg"), "");
@@ -5529,16 +5546,26 @@ function showCalReader(ev) {
   $("cal-read-end").textContent = fmtCalEventWhen(ev,ev.end);
   $("cal-read-location").textContent = ev.location || "—";
   const videoLink = $("cal-read-video-link");
-  let room;
+  const guestLink = $("cal-read-guest-link");
+  let room, guest;
   if (ev.video_meeting_url && !ev.busy_only && ev.status !== "CANCELLED") {
     try {
       const video = new URL(ev.video_meeting_url);
-      if (video.pathname === "/" && video.searchParams.get("app") === "vks") room = video.searchParams.get("room");
+      if (video.protocol === "https:" && video.pathname === "/" && video.searchParams.get("app") === "vks") {
+        room = video.searchParams.get("room");
+      } else if (video.protocol === "https:" && video.host === location.host && video.pathname === "/meeting" &&
+                 /^#guest=[A-Za-z0-9_-]{43}$/.test(video.hash)) {
+        room = video.searchParams.get("room");
+        guest = video.hash;
+      }
     } catch { /* An imported event may contain an invalid conference URI. */ }
   }
   const videoParams = /^tms-[a-f0-9]{32}$/.test(room || "") ? new URLSearchParams({app:"vks", room}) : null;
   if (videoParams) videoLink.href = "/?" + videoParams;
   else videoLink.removeAttribute("href");
+  guestLink.hidden = !videoParams || !guest;
+  if (!guestLink.hidden) guestLink.href = "/meeting?" + new URLSearchParams({room}) + guest;
+  else guestLink.removeAttribute("href");
   $("cal-read-video-row").classList.toggle("hidden", !videoParams);
   renderCalendarMap(ev.geo);
   $("cal-read-body").textContent = ev.description || "";
@@ -5694,6 +5721,11 @@ $("btn-cal-prev")?.addEventListener("click", () => shiftCalMonth(-1));
 $("btn-cal-next")?.addEventListener("click", () => shiftCalMonth(1));
 $("btn-cal-today")?.addEventListener("click", () => goCalToday());
 $("btn-cal-new")?.addEventListener("click", () => startNewCalEvent());
+$("cal-create-video")?.addEventListener("change", (event) => {
+  const enabled = event.target.checked;
+  $("cal-video-guest-option").hidden = !enabled;
+  if (!enabled) $("cal-video-guests").checked = false;
+});
 $("btn-cal-close")?.addEventListener("click", () => showCalCompose(false));
 $("cal-backdrop")?.addEventListener("click", (e) => {
   if (e.target === $("cal-backdrop")) showCalCompose(false);
@@ -5781,6 +5813,7 @@ $("form-cal-event")?.addEventListener("submit", async (e) => {
         end: editing?.all_day ? $("cal-end").value+'T00:00:00.000Z' : localInputToISO($("cal-end").value),
         recurrence,
         create_video_meeting: !editing && $("cal-create-video").checked,
+        allow_video_guests: $("cal-video-guest-option").hidden ? undefined : $("cal-video-guests").checked,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         attendees: calState.attendees.map((a) => ({
           email: a.email,
@@ -6989,6 +7022,10 @@ updateNavUser(state.email || localStorage.getItem("tayga.email") || "", false);
 
 // Restore session — invalid/expired tokens send user back to login
 (async function restoreSession() {
+if (videoGuestPage) {
+  $("auth-layout").classList.add("hidden");
+  return;
+}
 try {
   const tok = JSON.parse(localStorage.getItem("tayga.tokens") || "null");
   const email = localStorage.getItem("tayga.email") || "";
@@ -8849,7 +8886,14 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   if (!dialog) return;
   const kinds = ['audio', 'video', 'video'];
   const legacyStageSize = 6;
-  const endpoint = '/api/v1/vks/sfu';
+  const endpoint = videoGuestPage ? '/api/v1/vks/guest' : '/api/v1/vks/sfu';
+  const guestName = $('meeting-guest-display-name');
+  const guestLink = videoGuestPage ? new URL(location.href) : null;
+  const guestInvite = guestLink && new URLSearchParams(guestLink.hash.slice(1)).get('guest');
+  const guestHeaders = videoGuestPage ? {
+    'X-Tayga-Guest-Invite': guestInvite || '',
+    'X-Tayga-Guest-Session': bufToB64url(crypto.getRandomValues(new Uint8Array(32))),
+  } : null;
   const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
   let room;
   let connection;
@@ -8862,6 +8906,20 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   function displayError(error) {
     const key = String(error.message || '');
     notice(/^meeting_/.test(key) ? t(key) : t('meeting_error'), 'err');
+  }
+
+  async function meetingRequest(path, opts = {}) {
+    if (!videoGuestPage) return api(path, opts);
+    const headers = {...guestHeaders};
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, {...opts, headers, credentials:'omit', cache:'no-store'});
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const error = new Error(data?.error || 'meeting_error');
+      error.status = response.status;
+      throw error;
+    }
+    return data;
   }
 
   function show(view) {
@@ -8890,9 +8948,10 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
 
   function showPreview(entry) {
     room = entry;
-    $('meeting-link').value = inviteURL(room.id);
+    if (!videoGuestPage) $('meeting-link').value = inviteURL(room.id);
     show('preview');
     notice('');
+    if (videoGuestPage) guestName.focus();
   }
 
   async function preview(id) {
@@ -8903,7 +8962,10 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     show('loading');
     notice(t('meetings_loading'));
     try {
-      const entry = await api(endpoint + '/' + encodeURIComponent(id));
+      if (videoGuestPage && !(/^tms-[a-f0-9]{32}$/.test(id || '') && /^[A-Za-z0-9_-]{43}$/.test(guestInvite || ''))) {
+        throw new Error('meeting_not_found');
+      }
+      const entry = await meetingRequest(endpoint + '/' + encodeURIComponent(id));
       if (version === viewVersion && dialog.open) showPreview(entry);
     } catch (error) {
       if (version === viewVersion && dialog.open) displayError(error);
@@ -8912,8 +8974,9 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
 
   function leaveRemote(path) {
     const token = state.tokens?.access_token;
-    if (path && token) {
-      fetch(path, {method:'DELETE', keepalive:true, headers:{Authorization:'Bearer ' + token}}).catch(() => {});
+    if (path && (videoGuestPage || token)) {
+      const headers = videoGuestPage ? guestHeaders : {Authorization:'Bearer ' + token};
+      fetch(path, {method:'DELETE', keepalive:true, headers, credentials:'omit'}).catch(() => {});
     }
   }
 
@@ -9028,7 +9091,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       activeSeats.add(person.slot);
       seat.tile.hidden = false;
       seat.avatar.textContent = name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toUpperCase();
-      seat.name.textContent = name + (mine ? ' · ' + t('meetings_you') : '') + (showMic ? '' : ' · 🔇');
+      seat.name.textContent = name + (person.guest ? ' · ' + t('meetings_guest_badge') : '') + (mine ? ' · ' + t('meetings_you') : '') + (showMic ? '' : ' · 🔇');
       seat.sharer.textContent = name;
       seat.elements[1].hidden = !showCamera || !seat.elements[1].srcObject;
       seat.presentation.hidden = !showScreen || !seat.elements[2].srcObject;
@@ -9058,7 +9121,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     current.polling = true;
     const [mic,camera,screen] = current.tracks.map(Boolean);
     try {
-      const report = await api(current.path + '/state', {
+      const report = await meetingRequest(current.path + '/state', {
         method:'POST', body:JSON.stringify({mic,camera,screen}), signal:current.controller.signal,
       });
       if (connection !== current) return;
@@ -9073,7 +9136,8 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       }
     } catch (error) {
       if (connection === current && (error.status === 401 || error.status === 403 || error.status === 404 || Date.now() - current.lastPoll > 18000)) {
-        mediaFailed(current, error.status === 404 ? t('meeting_not_found') : t('meetings_disconnected'));
+        mediaFailed(current, error.message === 'meeting_guest_schedule' ? t(error.message) :
+          error.status === 404 ? t('meeting_not_found') : t('meetings_disconnected'));
       }
     } finally { current.polling = false; }
   }
@@ -9091,7 +9155,9 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     joinButton.disabled = true;
     notice(t('meetings_connecting'));
     try {
-      const data = await api(endpoint + '/' + current.room.id + '/join', {method:'POST'});
+      const joinRequest = {method:'POST'};
+      if (videoGuestPage) joinRequest.body = JSON.stringify({name:guestName.value.trim()});
+      const data = await meetingRequest(endpoint + '/' + current.room.id + '/join', joinRequest);
       current.path = endpoint + '/' + current.room.id + '/participants/' + data.session;
       if (connection !== current) { leaveRemote(current.path); return; }
       current.slot = data.slot;
@@ -9131,7 +9197,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       };
       await pc.setLocalDescription(await pc.createOffer());
       await gather(pc, current.controller.signal);
-      const answer = await api(current.path + '/offer', {method:'POST',
+      const answer = await meetingRequest(current.path + '/offer', {method:'POST',
         body:JSON.stringify({sdp:pc.localDescription.sdp}), signal:current.controller.signal});
       await pc.setRemoteDescription({type:'answer', sdp:answer.sdp});
       if (connection !== current) return;
@@ -9202,7 +9268,10 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     }
   }
 
-  $('meeting-join').onclick = join;
+  $('meeting-join-form').onsubmit = event => {
+    event.preventDefault();
+    join();
+  };
   $('meeting-copy').onclick = copyInvite;
   $('meeting-copy-live').onclick = copyInvite;
   $('meeting-close').onclick = () => dialog.close();
@@ -9222,7 +9291,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     viewVersion++;
     stopConnection();
     const url = new URL(location.href);
-    if (room && url.searchParams.get('room') === room.id) {
+    if (!videoGuestPage && room && url.searchParams.get('room') === room.id) {
       url.searchParams.delete('room');
       history.replaceState(history.state, '', url);
     }
@@ -9234,6 +9303,17 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     show('preview');
   });
   window.TaygaMeetings = {open: preview, close: () => dialog.close()};
+  if (videoGuestPage) {
+    document.title = t('meetings_guest_title');
+    $('meeting-guest-page').hidden = false;
+    $('meeting-guest-name').hidden = false;
+    $('meeting-invite').hidden = true;
+    $('meeting-copy-live').hidden = true;
+    guestName.disabled = false;
+    const reopen = () => preview(guestLink.searchParams.get('room'));
+    $('meeting-guest-reopen').onclick = reopen;
+    reopen();
+  }
 })();
 async function openAdminSIP(tenant, domain) {
   if (!tenant.id) return;
@@ -11545,6 +11625,8 @@ async function editCalendarRecord(selected) {
     showCalCompose(true);
     calState.editingEvent=record;
     $('cal-video-option').hidden=true;
+    $('cal-video-guest-option').hidden=typeof record.video_guests_allowed !== 'boolean';
+    $('cal-video-guests').checked=record.video_guests_allowed === true;
     form.dataset.editorUser=userID;
     const series=!!record.recurrence?.raw;
     const title=$('event-editor-title');title.removeAttribute('data-i18n');

@@ -86,7 +86,7 @@ func exercise1311Upgrade(t *testing.T, cfg config.StorageConfig, dialect Dialect
 		t.Fatalf("lost setting: %s %v", got, e)
 	}
 	var count int
-	if err = st.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil || count != 115 {
+	if err = st.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil || count != 116 {
 		t.Fatalf("upgraded: %d %v", count, err)
 	}
 	rows, err := st.DB().Query(`SELECT version FROM schema_migrations WHERE version LIKE '089%' OR version LIKE '098%'`)

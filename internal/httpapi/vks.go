@@ -136,7 +136,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(405)
 			return
 		}
-		credentials, e := s.vksICE(policy, user)
+		credentials, e := s.vksICE(policy, user.TenantID, user.DomainID, user.ID)
 		if e != nil {
 			writeJSON(w, 503, map[string]string{"error": "invalid ICE service configuration"})
 			return

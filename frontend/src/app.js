@@ -1,3 +1,4 @@
+const videoGuestPage = location.pathname === "/meeting";
 const state = {
   tokens: null,
   email: "",
@@ -3506,6 +3507,8 @@ function showCalCompose(open) {
   if (open) {
     $("cal-create-video").checked = false;
     $("cal-video-option").hidden = !state.me?.can_create_tayga_meeting;
+    $("cal-video-guests").checked = false;
+    $("cal-video-guest-option").hidden = true;
     const title=$('event-editor-title');if(title){title.removeAttribute('data-i18n');title.textContent=t('new_event');}
     if($('event-calendar-choice'))$('event-calendar-choice').disabled=false;
     setMsg($("cal-msg"), "");
@@ -4234,16 +4237,26 @@ function showCalReader(ev) {
   $("cal-read-end").textContent = fmtCalEventWhen(ev,ev.end);
   $("cal-read-location").textContent = ev.location || "—";
   const videoLink = $("cal-read-video-link");
-  let room;
+  const guestLink = $("cal-read-guest-link");
+  let room, guest;
   if (ev.video_meeting_url && !ev.busy_only && ev.status !== "CANCELLED") {
     try {
       const video = new URL(ev.video_meeting_url);
-      if (video.pathname === "/" && video.searchParams.get("app") === "vks") room = video.searchParams.get("room");
+      if (video.protocol === "https:" && video.pathname === "/" && video.searchParams.get("app") === "vks") {
+        room = video.searchParams.get("room");
+      } else if (video.protocol === "https:" && video.host === location.host && video.pathname === "/meeting" &&
+                 /^#guest=[A-Za-z0-9_-]{43}$/.test(video.hash)) {
+        room = video.searchParams.get("room");
+        guest = video.hash;
+      }
     } catch { /* An imported event may contain an invalid conference URI. */ }
   }
   const videoParams = /^tms-[a-f0-9]{32}$/.test(room || "") ? new URLSearchParams({app:"vks", room}) : null;
   if (videoParams) videoLink.href = "/?" + videoParams;
   else videoLink.removeAttribute("href");
+  guestLink.hidden = !videoParams || !guest;
+  if (!guestLink.hidden) guestLink.href = "/meeting?" + new URLSearchParams({room}) + guest;
+  else guestLink.removeAttribute("href");
   $("cal-read-video-row").classList.toggle("hidden", !videoParams);
   renderCalendarMap(ev.geo);
   $("cal-read-body").textContent = ev.description || "";
@@ -4399,6 +4412,11 @@ $("btn-cal-prev")?.addEventListener("click", () => shiftCalMonth(-1));
 $("btn-cal-next")?.addEventListener("click", () => shiftCalMonth(1));
 $("btn-cal-today")?.addEventListener("click", () => goCalToday());
 $("btn-cal-new")?.addEventListener("click", () => startNewCalEvent());
+$("cal-create-video")?.addEventListener("change", (event) => {
+  const enabled = event.target.checked;
+  $("cal-video-guest-option").hidden = !enabled;
+  if (!enabled) $("cal-video-guests").checked = false;
+});
 $("btn-cal-close")?.addEventListener("click", () => showCalCompose(false));
 $("cal-backdrop")?.addEventListener("click", (e) => {
   if (e.target === $("cal-backdrop")) showCalCompose(false);
@@ -4486,6 +4504,7 @@ $("form-cal-event")?.addEventListener("submit", async (e) => {
         end: editing?.all_day ? $("cal-end").value+'T00:00:00.000Z' : localInputToISO($("cal-end").value),
         recurrence,
         create_video_meeting: !editing && $("cal-create-video").checked,
+        allow_video_guests: $("cal-video-guest-option").hidden ? undefined : $("cal-video-guests").checked,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         attendees: calState.attendees.map((a) => ({
           email: a.email,
@@ -5694,6 +5713,10 @@ updateNavUser(state.email || localStorage.getItem("tayga.email") || "", false);
 
 // Restore session — invalid/expired tokens send user back to login
 (async function restoreSession() {
+if (videoGuestPage) {
+  $("auth-layout").classList.add("hidden");
+  return;
+}
 try {
   const tok = JSON.parse(localStorage.getItem("tayga.tokens") || "null");
   const email = localStorage.getItem("tayga.email") || "";

@@ -9,19 +9,34 @@ import (
 type CalendarVideoMeeting struct {
 	EventID, Room, OrganizerID string
 	CreatedAt                  time.Time
+	GuestTokenHash             string
 }
 
 func (s *Store) createCalendarVideoMeeting(ctx context.Context, tx *sql.Tx, event *CalendarObject) error {
 	video := event.VideoMeeting
-	_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO calendar_video_meetings (event_id,room,organizer_user_id,created_at)
-		VALUES (?,?,?,?)`), event.ID, video.Room, video.OrganizerID, time.Now().UTC())
+	_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO calendar_video_meetings (event_id,room,organizer_user_id,created_at,guest_token_hash)
+		VALUES (?,?,?,?,?)`), event.ID, video.Room, video.OrganizerID, time.Now().UTC(), video.GuestTokenHash)
 	return mapErr(err)
+}
+
+func (s *Store) updateCalendarVideoGuests(ctx context.Context, tx *sql.Tx, event *CalendarObject) error {
+	video := event.VideoMeeting
+	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE calendar_video_meetings SET guest_token_hash=?
+		WHERE event_id=? AND room=? AND organizer_user_id=?`), video.GuestTokenHash, event.ID, video.Room, video.OrganizerID)
+	if err != nil {
+		return mapErr(err)
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return ErrCalendarConflict
+	}
+	return err
 }
 
 func (s *Store) GetCalendarVideoMeeting(ctx context.Context, room string) (CalendarVideoMeeting, error) {
 	var meeting CalendarVideoMeeting
-	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT event_id,room,organizer_user_id,created_at
-		FROM calendar_video_meetings WHERE room=?`), room).Scan(&meeting.EventID, &meeting.Room, &meeting.OrganizerID, &meeting.CreatedAt)
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT event_id,room,organizer_user_id,created_at,guest_token_hash
+		FROM calendar_video_meetings WHERE room=?`), room).Scan(&meeting.EventID, &meeting.Room, &meeting.OrganizerID, &meeting.CreatedAt, &meeting.GuestTokenHash)
 	return meeting, mapErr(err)
 }
 

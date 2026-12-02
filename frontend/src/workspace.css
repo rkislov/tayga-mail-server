@@ -6489,6 +6489,21 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
 .cal-video-option[hidden] { display: none; }
 .cal-video-option input { margin-top: .2em; }
 .cal-video-option small { display: block; color: var(--work-muted); }
+.cal-video-links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
+.cal-video-links [hidden], .meeting-guest-page[hidden] { display: none; }
+.meeting-guest-page { display: grid; min-height: 100dvh; place-items: center; padding: 1.5rem; }
+.meeting-guest-page > div {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  padding: clamp(1.3rem, 5vw, 2.2rem);
+  border: 1px solid var(--work-line);
+  border-radius: 1rem;
+  background: var(--work-panel);
+}
+.meeting-join-form { display: grid; gap: .9rem; }
+.meeting-guest-name .field-input { margin-top: .25rem; }
+
 #cal-read-video-link { color: var(--work-accent); text-decoration: underline; text-underline-offset: .15em; }
 .communications-title { margin: 0; font-size: clamp(1.35rem, 3vw, 1.8rem); }
 .communications-card {

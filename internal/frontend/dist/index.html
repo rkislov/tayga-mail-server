@@ -7,7 +7,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.3.13-vks.1" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.3.13-vks.2" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -406,7 +406,10 @@
               <div><dt data-i18n="col_start">Начало</dt><dd id="cal-read-start"></dd></div>
               <div><dt data-i18n="col_end">Конец</dt><dd id="cal-read-end"></dd></div>
               <div><dt data-i18n="col_location">Место</dt><dd id="cal-read-location"></dd></div>
-              <div id="cal-read-video-row" class="hidden"><dt data-i18n="cal_video_meeting">Видеовстреча</dt><dd><a id="cal-read-video-link" target="_blank" rel="noopener noreferrer" data-i18n="cal_video_join">Войти в Tayga</a></dd></div>
+              <div id="cal-read-video-row" class="hidden"><dt data-i18n="cal_video_meeting">Видеовстреча</dt><dd class="cal-video-links">
+                <a id="cal-read-video-link" target="_blank" rel="noopener noreferrer" data-i18n="cal_video_join">Войти в Tayga</a>
+                <a id="cal-read-guest-link" target="_blank" rel="noopener noreferrer" data-i18n="cal_video_guest_link" hidden>Гостевая ссылка</a>
+              </dd></div>
               <div id="cal-read-attendees-row" class="hidden"><dt data-i18n="cal_attendees">Участники</dt><dd id="cal-read-attendees"></dd></div>
               <div id="cal-read-attach-row" class="hidden"><dt data-i18n="cal_attachments">Вложения</dt><dd id="cal-read-attachments"></dd></div>
             </dl>
@@ -431,6 +434,12 @@
               <input id="cal-create-video" type="checkbox" aria-describedby="cal-video-hint" />
               <span><span data-i18n="cal_video_create">Создать видеовстречу в Tayga</span>
                 <small id="cal-video-hint" data-i18n="cal_video_hint">Ссылка попадёт в событие и приглашения. Войти смогут приглашённые пользователи этого домена.</small>
+              </span>
+            </label>
+            <label id="cal-video-guest-option" class="cal-video-option" hidden>
+              <input id="cal-video-guests" type="checkbox" aria-describedby="cal-video-guest-hint" />
+              <span><span data-i18n="cal_video_allow_guests">Разрешить гостям вход по ссылке</span>
+                <small id="cal-video-guest-hint" data-i18n="cal_video_guest_hint">Участники смогут войти без учётной записи Tayga. Ссылка действует с 15 минут до начала встречи до часа после её окончания.</small>
               </span>
             </label>
             <label class="field-label" data-i18n="col_start">Начало</label>
@@ -1391,6 +1400,12 @@ keep;</textarea>
             </div>
             <p id="branding-msg" class="msg" role="status"></p>
           </form></template>
+  <main id="meeting-guest-page" class="meeting-guest-page" hidden>
+    <div>
+      <h1 class="heading" data-i18n="meetings_guest_title">Видеовстреча Tayga</h1>
+      <button class="btn-primary" type="button" id="meeting-guest-reopen" data-i18n="meetings_guest_reopen">Открыть приглашение</button>
+    </div>
+  </main>
   <dialog class="migration-dialog meeting-dialog" id="meeting-dialog" aria-labelledby="meeting-title">
     <header class="meeting-header">
       <h2 class="heading" id="meeting-title" data-i18n="meetings_title">Видеовстречи</h2>
@@ -1398,16 +1413,22 @@ keep;</textarea>
     </header>
     <p class="msg meeting-status" id="meeting-status" role="status" aria-live="polite"></p>
     <div class="meeting-preview" id="meeting-preview" hidden>
-      <div class="meeting-invite">
+      <div class="meeting-invite" id="meeting-invite">
         <label class="field-label" for="meeting-link" data-i18n="meetings_invite">Ссылка для коллег</label>
         <div class="meeting-form-row">
           <input class="field-input" type="text" id="meeting-link" readonly />
           <button class="btn-secondary" type="button" id="meeting-copy" data-i18n="meetings_copy">Скопировать</button>
         </div>
       </div>
-      <div class="meeting-form-row">
-        <button class="btn-primary" type="button" id="meeting-join" data-i18n="meetings_join">Войти во встречу</button>
-      </div>
+      <form class="meeting-join-form" id="meeting-join-form">
+        <div class="meeting-guest-name" id="meeting-guest-name" hidden>
+          <label class="field-label" for="meeting-guest-display-name" data-i18n="meetings_guest_name">Ваше имя</label>
+          <input class="field-input" type="text" id="meeting-guest-display-name" maxlength="60" autocomplete="name" disabled required />
+        </div>
+        <div class="meeting-form-row">
+          <button class="btn-primary" type="submit" id="meeting-join" data-i18n="meetings_join">Войти во встречу</button>
+        </div>
+      </form>
     </div>
     <div class="meeting-room" id="meeting-room" hidden>
       <p class="meta" id="meeting-role" data-i18n="meetings_viewer" hidden>Вы подключены как зритель</p>
@@ -1440,6 +1461,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.13-vks.1"></script>
+  <script src="/assets/app.js?v=1.3.13-vks.2"></script>
 </body>
 </html>

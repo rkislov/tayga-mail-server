@@ -85,11 +85,15 @@ func (v Meeting) Allows(u *storage.User) bool {
 }
 
 func (m Meetings) CalendarMeeting(ctx context.Context, meeting storage.CalendarVideoMeeting) (Meeting, error) {
-	var out Meeting
 	event, err := m.Store.GetCalendarObjectByID(ctx, meeting.EventID)
 	if err != nil {
-		return out, err
+		return Meeting{}, err
 	}
+	return m.CalendarMeetingFromEvent(ctx, meeting, event)
+}
+
+func (m Meetings) CalendarMeetingFromEvent(ctx context.Context, meeting storage.CalendarVideoMeeting, event *storage.CalendarObject) (Meeting, error) {
+	var out Meeting
 	owner, err := m.Store.GetUserByID(ctx, meeting.OrganizerID)
 	if err != nil {
 		return out, err

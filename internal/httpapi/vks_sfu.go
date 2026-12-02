@@ -63,33 +63,37 @@ func (s *Server) handleVKSSFU(w http.ResponseWriter, r *http.Request, user *stor
 		room.ID = meeting.Room
 		writeJSON(w, http.StatusOK, room)
 	case len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost:
-		credentials, err := s.vksICE(policy, user)
-		if err != nil {
-			writeMeetingError(w, meetings.ErrUnavailable)
-			return
-		}
-		if _, err := s.sfuRoom(r.Context(), account, meeting, roomID); err != nil {
-			writeMeetingError(w, err)
-			return
-		}
-		joined, err := s.meetings.Join(account, roomID)
-		if err != nil {
-			writeMeetingError(w, err)
-			return
-		}
-		if len(credentials.ICEServers) > 0 {
-			joined.ICEServers = make([]meetings.ICEServer, 0, len(credentials.ICEServers))
-			for _, ice := range credentials.ICEServers {
-				joined.ICEServers = append(joined.ICEServers, meetings.ICEServer(ice))
-			}
-		}
-		joined.Room.ID = meeting.Room
-		writeJSON(w, http.StatusCreated, joined)
+		s.joinSFURoom(w, r, account, meeting, roomID, policy)
 	case len(parts) >= 3 && parts[1] == "participants" && len(parts[2]) == 36:
 		s.meetingParticipant(w, r, s.meetings, account, roomID, parts[2:])
 	default:
 		writeMeetingError(w, meetings.ErrNotFound)
 	}
+}
+
+func (s *Server) joinSFURoom(w http.ResponseWriter, r *http.Request, account meetings.Account, meeting vks.Meeting, roomID string, policy vks.Effective) {
+	credentials, err := s.vksICE(policy, meeting.TenantID, meeting.DomainID, account.UserID)
+	if err != nil {
+		writeMeetingError(w, meetings.ErrUnavailable)
+		return
+	}
+	if _, err := s.sfuRoom(r.Context(), account, meeting, roomID); err != nil {
+		writeMeetingError(w, err)
+		return
+	}
+	joined, err := s.meetings.Join(account, roomID)
+	if err != nil {
+		writeMeetingError(w, err)
+		return
+	}
+	if len(credentials.ICEServers) > 0 {
+		joined.ICEServers = make([]meetings.ICEServer, 0, len(credentials.ICEServers))
+		for _, ice := range credentials.ICEServers {
+			joined.ICEServers = append(joined.ICEServers, meetings.ICEServer(ice))
+		}
+	}
+	joined.Room.ID = meeting.Room
+	writeJSON(w, http.StatusCreated, joined)
 }
 
 func (s *Server) sfuRoom(ctx context.Context, account meetings.Account, meeting vks.Meeting, roomID string) (meetings.Room, error) {
@@ -115,7 +119,7 @@ func (s *Server) sfuRoom(ctx context.Context, account meetings.Account, meeting 
 	return s.meetings.EnsureRoom(owner, roomID, input)
 }
 
-func (s *Server) vksICE(policy vks.Effective, user *storage.User) (vks.ICECredentials, error) {
+func (s *Server) vksICE(policy vks.Effective, tenantID, domainID, userID string) (vks.ICECredentials, error) {
 	cfg := s.cfgLive().VKS
 	secret := ""
 	if len(policy.TURNURLs) != 0 {
@@ -126,7 +130,7 @@ func (s *Server) vksICE(policy vks.Effective, user *storage.User) (vks.ICECreden
 		secret = strings.TrimSpace(string(raw))
 	}
 	ice := vks.ICEConfig{STUNURLs: policy.STUNURLs, TURNURLs: policy.TURNURLs, Secret: secret, TTL: cfg.TURNTTL}
-	return ice.Credentials(time.Now(), user.TenantID, user.DomainID, user.ID)
+	return ice.Credentials(time.Now(), tenantID, domainID, userID)
 }
 
 func (s *Server) meetingParticipant(w http.ResponseWriter, r *http.Request, service *meetings.Service, account meetings.Account, room string, path []string) {

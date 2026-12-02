@@ -39,7 +39,10 @@ var (
 	ErrUnavailable = errors.New("meeting service unavailable")
 )
 
-type Account struct{ TenantID, UserID, Name, Email string }
+type Account struct {
+	TenantID, UserID, Name, Email string
+	GuestInvite                   string
+}
 
 type CreateOptions struct {
 	Title    string   `json:"title"`
@@ -64,9 +67,10 @@ type MediaState struct {
 }
 
 type Participant struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Slot int    `json:"slot"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Slot  int    `json:"slot"`
+	Guest bool   `json:"guest,omitempty"`
 	MediaState
 }
 
@@ -116,6 +120,7 @@ type member struct {
 	ctx                context.Context
 	node               *mediaNode
 	negotiating, ready bool
+	guestInvite        string
 	state              MediaState
 }
 
@@ -320,7 +325,7 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 		node.used++
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	p := &member{id: storage.NewID(), user: account.UserID, name: account.Name, slot: slot, expires: time.Now().Add(memberLease), ctx: ctx, cancel: cancel, node: node}
+	p := &member{id: storage.NewID(), user: account.UserID, name: account.Name, guestInvite: account.GuestInvite, slot: slot, expires: time.Now().Add(memberLease), ctx: ctx, cancel: cancel, node: node}
 	r.members[p.id], r.byUser[p.user] = p, p
 	if slot >= 0 {
 		r.slots[slot] = p
@@ -421,7 +426,7 @@ func (s *Service) State(ctx context.Context, account Account, id, session string
 	result := State{Room: r.view(), Participants: []Participant{}}
 	for _, other := range r.slots[:r.mediaSlots] {
 		if other != nil && other.ready {
-			result.Participants = append(result.Participants, Participant{ID: other.id, Name: other.name, Slot: other.slot, MediaState: other.state})
+			result.Participants = append(result.Participants, Participant{ID: other.id, Name: other.name, Slot: other.slot, Guest: other.guestInvite != "", MediaState: other.state})
 		}
 	}
 	return result, nil
@@ -439,6 +444,27 @@ func (s *Service) Leave(account Account, id, session string) error {
 	s.mu.Unlock()
 	s.release(r.id, p)
 	return nil
+}
+
+// RevokeGuests disconnects the participants admitted by one invitation.
+func (s *Service) RevokeGuests(tenantID, roomID, invite string) {
+	if invite == "" {
+		return
+	}
+	s.mu.Lock()
+	var removed []*member
+	if room := s.rooms[roomID]; room != nil && room.tenant == tenantID {
+		for _, p := range room.members {
+			if p.guestInvite == invite {
+				s.detach(room, p)
+				removed = append(removed, p)
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, p := range removed {
+		go s.release(roomID, p)
+	}
 }
 
 // These lookups and detach require the service lock.
