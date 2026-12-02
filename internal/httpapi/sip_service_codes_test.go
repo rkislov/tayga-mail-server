@@ -40,6 +40,7 @@ func TestSIPServiceCodeSettingsAreScopedAndSurviveRoutingEdits(t *testing.T) {
 	f.call(0, http.MethodGet, "/api/v1/admin/tenants/"+other.ID+"/sip/service-codes", "", http.StatusForbidden)
 	f.call(0, http.MethodPut, adminURL, `{"revision":0,"time":{"enabled":true,"code":"*81710","time_zone":"Europe/Moscow"}}`, http.StatusBadRequest)
 	f.call(0, http.MethodPut, adminURL, `{"revision":0,"time":{"enabled":true,"code":"*200","time_zone":"Local"}}`, http.StatusBadRequest)
+	f.call(0, http.MethodPut, adminURL, `{"revision":0,"time":{"enabled":true,"code":"*43","time_zone":"Europe/Moscow"}}`, http.StatusBadRequest)
 	const valid = `{"revision":0,"time":{"enabled":true,"code":"*200","time_zone":"Asia/Yekaterinburg"}}`
 	f.call(0, http.MethodPut, adminURL, valid, http.StatusOK)
 	f.call(0, http.MethodPut, adminURL, valid, http.StatusConflict)
@@ -62,6 +63,9 @@ func TestSIPServiceCodeSettingsAreScopedAndSurviveRoutingEdits(t *testing.T) {
 		response := f.call(index, http.MethodGet, userURL, "", http.StatusOK)
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 			t.Fatal(err)
+		}
+		if len(result.Services) != 3 || result.Services[0].Code != "*43" || result.Services[1].Code != "*65" || result.Services[2].Code != "*97" {
+			t.Fatalf("unexpected built-in services: %+v", result.Services)
 		}
 		if !result.Time.Enabled || result.Time.Code != "*200" || result.Time.TimeZone != "Asia/Yekaterinburg" || len(result.Queue) != 4 ||
 			fmt.Sprint(result.QueueExtensions) != map[int]string{0: "[]", 1: "[710]"}[index] {

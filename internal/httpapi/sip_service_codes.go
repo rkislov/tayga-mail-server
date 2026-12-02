@@ -67,5 +67,5 @@ func (s *Server) handleSIPServiceCodes(w http.ResponseWriter, r *http.Request) {
 	for _, queue := range participation {
 		extensions = append(extensions, queue.Extension)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"time": codes.Time, "queue": codes.Queue, "queue_extensions": extensions})
+	writeJSON(w, http.StatusOK, map[string]any{"time": codes.Time, "queue": codes.Queue, "services": codes.Services, "queue_extensions": extensions})
 }

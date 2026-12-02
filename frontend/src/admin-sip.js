@@ -547,6 +547,7 @@ function sipCallCardRenderer(label, text, date) {
     dialplan: label('Правило диалплана', 'Dial plan rule'), trunk_prefix: label('Префикс транка', 'Trunk prefix'),
     external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
     ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'), time_service: t('sip_time_service'),
+    echo_test: t('sip_echo_test'), my_extension: t('sip_my_extension'), my_voicemail: t('sip_my_voicemail'),
   };
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
   const problems = {
@@ -1114,6 +1115,16 @@ async function openSIPServiceCodes(tenant) {
     actions.append(save);
     form.append(title, activation, fields, zones, actions);
 
+    const serviceTitle = document.createElement('h3');
+    serviceTitle.textContent = t('sip_builtin_codes');
+    const serviceList = document.createElement('ul');
+    serviceList.className = 'sip-phone-list';
+    function codeRow(label, number) {
+      const row = document.createElement('li'), code = document.createElement('code');
+      code.textContent = number;
+      row.append(label, code);
+      return row;
+    }
     const queueTitle = document.createElement('h3');
     queueTitle.textContent = mailImageText('Коды операторов очереди', 'Queue agent codes');
     const help = document.createElement('p');
@@ -1122,18 +1133,18 @@ async function openSIPServiceCodes(tenant) {
     const list = document.createElement('ul');
     list.className = 'sip-phone-list';
     for (const entry of settings.queue) {
-      const row = document.createElement('li'), code = document.createElement('code');
-      code.textContent = entry.prefix;
-      row.append(t('sip_queue_' + entry.action), code);
-      list.append(row);
+      list.append(codeRow(t('sip_queue_' + entry.action), entry.prefix));
     }
     dialog.insertBefore(form, status);
-    dialog.append(queueTitle, help, list);
+    dialog.append(serviceTitle, serviceList, queueTitle, help, list);
 
     const apply = () => {
       enabled.checked = settings.time.enabled;
       number.value = settings.time.code;
       zone.value = settings.time.time_zone;
+      const services = settings.services || [];
+      serviceTitle.hidden = serviceList.hidden = services.length === 0;
+      serviceList.replaceChildren(...services.map(service => codeRow(t('sip_' + service.action), service.code)));
     };
     apply();
     form.onsubmit = async event => {

@@ -117,6 +117,18 @@ func TestSecureSIPAndTFTPProvisioning(t *testing.T) {
 	if err != nil || !strings.Contains(book, "Phone callee") || strings.Contains(book, pass) {
 		t.Fatal("TFTP did not deliver the tenant directory")
 	}
+	cards, err := retrieve("127.0.0.1", "service-codes-001122334455.vcf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"*43", "*65", "*97"} {
+		if !strings.Contains(book, code) || !strings.Contains(cards, code) || strings.Contains(cards, pass) {
+			t.Fatalf("TFTP service code %s is missing or its file contains SIP credentials", code)
+		}
+	}
+	if _, err := retrieve("127.0.0.2", "service-codes-001122334455.vcf"); err == nil {
+		t.Fatal("TFTP service codes were disclosed to the wrong IP")
+	}
 	udp := newPhone(t, s, "101", caller, pass)
 	udp.send(udp.start(sip.REGISTER, "sip:"+s.addr.String(), "", nil))
 	udp.response(403)

@@ -18,6 +18,13 @@ func ExportPhonebook(ctx context.Context, store storage.Driver, tenantID, format
 	if err != nil {
 		return nil, err
 	}
+	if format == "yealink-local" {
+		return nil, ErrPhonebookFormat
+	}
+	return encodePhonebook(format, entries)
+}
+
+func encodePhonebook(format string, entries []storage.SIPDirectoryEntry) ([]byte, error) {
 	var output bytes.Buffer
 	if format == "" || format == "vcard" {
 		encoder := vcard.NewEncoder(&output)
@@ -26,7 +33,11 @@ func ExportPhonebook(ctx context.Context, store storage.Driver, tenantID, format
 			card.SetValue(vcard.FieldVersion, "3.0")
 			card.SetValue(vcard.FieldFormattedName, directoryName(entry))
 			card.SetValue(vcard.FieldTelephone, entry.Extension)
-			card.SetValue(vcard.FieldEmail, entry.Email)
+			if entry.Email != "" {
+				card.SetValue(vcard.FieldEmail, entry.Email)
+			} else {
+				card.SetName(&vcard.Name{FamilyName: directoryName(entry)})
+			}
 			if err := encoder.Encode(card); err != nil {
 				return nil, err
 			}
@@ -41,6 +52,12 @@ func ExportPhonebook(ctx context.Context, store storage.Driver, tenantID, format
 			fmt.Fprintf(&output, "<DirectoryEntry><Name>%s</Name><Telephone>%s</Telephone></DirectoryEntry>", xmlValue(directoryName(entry)), xmlValue(entry.Extension))
 		}
 		output.WriteString("</YealinkIPPhoneDirectory>")
+	case "yealink-local":
+		output.WriteString("<root_contact>")
+		for _, entry := range entries {
+			fmt.Fprintf(&output, `<contact display_name="%s" office_number="%s" line="1"/>`, xmlValue(directoryName(entry)), xmlValue(entry.Extension))
+		}
+		output.WriteString("</root_contact>")
 	case "grandstream":
 		output.WriteString("<AddressBook>")
 		for _, entry := range entries {
@@ -63,6 +80,15 @@ func ExportPhonebook(ctx context.Context, store storage.Driver, tenantID, format
 		return nil, ErrPhonebookFormat
 	}
 	return output.Bytes(), nil
+}
+
+func provisionPhonebookFormat(profile string) string {
+	switch profile {
+	case "grandstream", "cisco-mpp", "poly-uc":
+		return profile
+	default:
+		return "yealink"
+	}
 }
 
 func directoryName(entry storage.SIPDirectoryEntry) string {

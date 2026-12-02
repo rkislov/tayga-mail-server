@@ -27,6 +27,7 @@ type ServiceCodeSettings struct {
 	Revision int64               `json:"revision"`
 	Time     TimeServiceSettings `json:"time"`
 	Queue    []QueueServiceCode  `json:"queue"`
+	Services []DialServiceCode   `json:"services"`
 }
 
 type timeService struct {
@@ -57,7 +58,15 @@ func compileTimeService(settings *TimeServiceSettings) (timeService, error) {
 func (s *Server) serviceCodeView(revision int64, clock timeService) ServiceCodeSettings {
 	settings := clock.TimeServiceSettings
 	settings.Enabled = settings.Enabled && s.addr.Addr().Is4()
-	return ServiceCodeSettings{Revision: revision, Time: settings, Queue: slices.Clone(queueServiceCodes)}
+	services := []DialServiceCode{}
+	if s.addr.Addr().Is4() {
+		for _, service := range builtinDialServices {
+			if !settings.Enabled || settings.Code != service.Code {
+				services = append(services, service)
+			}
+		}
+	}
+	return ServiceCodeSettings{Revision: revision, Time: settings, Queue: slices.Clone(queueServiceCodes), Services: services}
 }
 
 func (s *Server) GetServiceCodes(ctx context.Context, tenantID string) (ServiceCodeSettings, error) {
@@ -70,6 +79,9 @@ func (s *Server) GetServiceCodes(ctx context.Context, tenantID string) (ServiceC
 }
 
 func (s *Server) PutServiceCodes(ctx context.Context, tenantID string, revision int64, settings TimeServiceSettings) (ServiceCodeSettings, error) {
+	if settings.Enabled && slices.ContainsFunc(builtinDialServices, func(service DialServiceCode) bool { return service.Code == settings.Code }) {
+		return ServiceCodeSettings{}, fmt.Errorf("%w: %s is reserved for a built-in service", ErrSIPRoutingInvalid, settings.Code)
+	}
 	clock, err := compileTimeService(&settings)
 	if err != nil {
 		return ServiceCodeSettings{}, fmt.Errorf("%w: %v", ErrSIPRoutingInvalid, err)
@@ -138,7 +150,7 @@ func clockAnnouncement(language, voice string, words []string) ([]byte, error) {
 	for _, word := range words {
 		clip := clips[word]
 		if len(clip) == 0 {
-			return nil, fmt.Errorf("missing time service recording %s/%s/%s", language, voice, word)
+			return nil, fmt.Errorf("missing SIP voice clip %s/%s/%s", language, voice, word)
 		}
 		audio = append(audio, clip...)
 	}

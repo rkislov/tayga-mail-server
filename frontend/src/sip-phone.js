@@ -332,6 +332,9 @@
       if (codes.time.enabled) {
         list.append(phoneListItem(t('sip_time_service'), codes.time.code + ' · ' + codes.time.time_zone, codes.time.code));
       }
+      for (const service of codes.services || []) {
+        list.append(phoneListItem(t('sip_' + service.action), service.code, service.code));
+      }
       for (const extension of codes.queue_extensions) {
         for (const entry of codes.queue) {
           const number = entry.prefix + extension;

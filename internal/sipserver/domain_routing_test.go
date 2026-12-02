@@ -130,6 +130,18 @@ func TestDomainSIPDialplanAndOwnedProvisioning(t *testing.T) {
 	if !bytes.Contains(data, []byte(password)) || !bytes.Contains(data, []byte("static.openvpn.url = https://vpn.east.test/phone.tar")) {
 		t.Fatal("downloaded profile lacks the assigned SIP and OpenVPN settings")
 	}
+	for _, filename := range []string{"service-codes.vcf", "service-codes.txt", "service-codes.xml"} {
+		file, err := reader.Open(filename)
+		requireSIPValue(t, file, err)
+		content, err := io.ReadAll(file)
+		file.Close()
+		requireSIPValue(t, content, err)
+		for _, code := range []string{"*43", "*65", "*97"} {
+			if !bytes.Contains(content, []byte(code)) || bytes.Contains(content, []byte(password)) {
+				t.Fatalf("%s is missing %s or contains configuration credentials", filename, code)
+			}
+		}
+	}
 	client, err := tftp.NewClient(s.provisioning.conn.LocalAddr().String())
 	requireSIPValue(t, client, err)
 	client.SetTimeout(time.Second)

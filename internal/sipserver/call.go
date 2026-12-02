@@ -103,7 +103,8 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 }
 
 func (s *Server) dial(req *sip.Request, tx sip.ServerTransaction, routes *routingSnapshot, caller *storage.SIPExtension) {
-	if s.serveTimeService(req, tx, routes.voice[caller.TenantID], caller) || s.queueCode(req, tx, caller) {
+	voice := routes.voice[caller.TenantID]
+	if s.serveTimeService(req, tx, voice, caller) || s.queueCode(req, tx, caller) || s.serveDialService(req, tx, voice, caller) {
 		return
 	}
 	number := req.Recipient.User

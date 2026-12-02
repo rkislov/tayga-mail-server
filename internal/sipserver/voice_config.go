@@ -187,8 +187,16 @@ func compileLocalizedPrompt(legacy []byte, legacyLanguage string, overrides map[
 
 // promptPCM accepts normal mono PCM WAV and ignores ancillary RIFF chunks.
 func promptPCM(wav []byte) ([]byte, error) {
-	bad := fmt.Errorf("prompt must be mono 8 kHz 16-bit PCM WAV, up to 30 seconds")
-	if len(wav) < 44 || len(wav) > MaxVoicePromptBytes || string(wav[:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
+	audio, err := readMonoPCM(wav, MaxVoicePromptBytes, 30*16000)
+	if err != nil {
+		return nil, fmt.Errorf("prompt must be mono 8 kHz 16-bit PCM WAV, up to 30 seconds")
+	}
+	return audio, nil
+}
+
+func readMonoPCM(wav []byte, maxWAV, maxAudio int) ([]byte, error) {
+	bad := fmt.Errorf("invalid mono 8 kHz 16-bit PCM WAV")
+	if len(wav) < 44 || len(wav) > maxWAV || string(wav[:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
 		return nil, bad
 	}
 	var audio []byte
@@ -209,7 +217,7 @@ func promptPCM(wav []byte) ([]byte, error) {
 		}
 		pos += n + n%2
 	}
-	if !format || len(audio) < 2 || len(audio) > 30*16000 || len(audio)%2 != 0 {
+	if !format || len(audio) < 2 || len(audio) > maxAudio || len(audio)%2 != 0 {
 		return nil, bad
 	}
 	return audio, nil

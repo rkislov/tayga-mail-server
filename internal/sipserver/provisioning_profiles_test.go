@@ -84,12 +84,22 @@ func TestEltexAndOpenStageProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	var profile struct {
+		System struct {
+			Autoprovision struct {
+				PhoneBook struct {
+					Remote struct {
+						Enable bool
+						URL    string
+					}
+				}
+			}
+		}
 		VoIP struct {
 			Accounts struct {
 				Account1 struct {
 					Common struct {
-						Enable       bool
-						Name, Number string
+						Enable                        bool
+						Name, Number, VoiceMailNumber string
 					}
 					SIP struct {
 						Common struct{ Transport, AuthUsername, AuthPassword string }
@@ -114,11 +124,16 @@ func TestEltexAndOpenStageProvisioning(t *testing.T) {
 	}
 	line := profile.VoIP.Accounts.Account1
 	registrar := net.JoinHostPort("sip.test", strconv.Itoa(server.tlsPort))
-	if !line.Common.Enable || line.Common.Number != "101" || line.Common.Name != phoneName ||
+	if !line.Common.Enable || line.Common.Number != "101" || line.Common.Name != phoneName || line.Common.VoiceMailNumber != "*97" ||
 		line.SIP.Common.Transport != "TLS" || line.SIP.Common.AuthUsername != user.Email || line.SIP.Common.AuthPassword != password ||
 		line.SIP.Proxy.ProxyList.Proxy1.ProxyServer != registrar || line.SIP.Proxy.ProxyList.Proxy1.RegistrationServer != registrar ||
 		!line.RTP.SRTP.Enable || line.RTP.SRTP.CryptoSuiteOrder1 != sdesSuite {
 		t.Fatal("Eltex JSON has incorrect SIP settings")
+	}
+
+	directory := profile.System.Autoprovision.PhoneBook.Remote
+	if !directory.Enable || directory.URL != "tftp://"+server.provisioning.conn.LocalAddr().String()+"/phonebook-001122334455.xml" {
+		t.Fatalf("Eltex does not fetch the provisioned phonebook: %+v", directory)
 	}
 
 	request := func(scheme, source, reason, items string) *httptest.ResponseRecorder {

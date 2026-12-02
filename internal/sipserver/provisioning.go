@@ -68,10 +68,12 @@ type provisionFile struct {
 	ip        netip.Addr
 	profile   *template.Template
 	directory bool
+	codesOnly bool
 }
 
 type profileValues struct {
 	Host, Port, Registrar, Extension, User, Password, Name, MAC string
+	VoicemailNumber, PhonebookURL, ProvisioningHost             string
 	Secure                                                      bool
 }
 
@@ -97,6 +99,8 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 		return nil, errors.New("SIP provisioning registrar must be host:port")
 	}
 	files := make(map[string]provisionFile)
+	serviceFiles := make(map[string]provisionFile)
+	grandstreamBooks := make(map[netip.Addr]provisionFile)
 	dls := openStageProvisioning{
 		networks: networks,
 		devices:  make(map[netip.Addr]config.SIPProvisioningDevice),
@@ -120,6 +124,8 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 			return nil, fmt.Errorf("duplicate provisioning MAC %q", device.MAC)
 		}
 		macs[device.MAC] = true
+		codesFile := "service-codes-" + device.MAC + ".vcf"
+		serviceFiles[codesFile] = provisionFile{device: device, ip: ip, directory: true, codesOnly: true}
 		if device.Profile == "siemens-openstage" {
 			if device.Filename != "" || device.TemplateFile != "" {
 				return nil, fmt.Errorf("phone %s uses DLS and does not take a filename or template_file", device.MAC)
@@ -166,6 +172,14 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 		}
 		files[name] = provisionFile{device: device, ip: ip, profile: tpl}
 		files[book] = provisionFile{device: device, ip: ip, directory: true}
+		if device.Profile == "grandstream" {
+			if _, found := grandstreamBooks[ip]; found {
+				// A fixed phonebook.xml request cannot distinguish devices sharing an IP.
+				grandstreamBooks[ip] = provisionFile{}
+			} else {
+				grandstreamBooks[ip] = files[book]
+			}
+		}
 		if device.Profile == "poly-uc" {
 			master := device.MAC + ".cfg"
 			if master != name {
@@ -203,6 +217,13 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 		name := strings.ToLower(filename)
 		assigned, assignedOK := s.routing.active.Load().provisioning.files[provisioningFileKey{ip, name}]
 		item, legacyOK := files[name]
+		if !legacyOK || item.ip != ip {
+			if name == "phonebook.xml" {
+				item, legacyOK = grandstreamBooks[ip]
+			} else {
+				item, legacyOK = serviceFiles[name]
+			}
+		}
 		if assignedOK {
 			item = assigned.file
 		} else if !legacyOK || item.ip != ip {
@@ -226,6 +247,18 @@ func (s *Server) startProvisioning(cfg config.SIPProvisioningConfig) (*phoneProv
 		if err != nil {
 			cancel()
 			return os.ErrNotExist
+		}
+		addr := conn.LocalAddr().(*net.UDPAddr).AddrPort()
+		tftpHost := addr.String()
+		if addr.Port() == 69 {
+			tftpHost = addr.Addr().String()
+		}
+		values.PhonebookURL = "tftp://" + tftpHost + "/phonebook-" + item.device.MAC + ".xml"
+		if item.device.Profile == "grandstream" {
+			legacyBook := grandstreamBooks[ip].device.MAC == item.device.MAC && (files["phonebook.xml"].ip != ip)
+			if assignedOK || legacyBook {
+				values.ProvisioningHost = tftpHost
+			}
 		}
 		data, err := s.provisionData(ctx, item, user, values)
 		cancel()
@@ -258,11 +291,15 @@ func (p *phoneProvisioning) close() {
 
 func (s *Server) provisionData(ctx context.Context, item provisionFile, user *storage.User, values profileValues) ([]byte, error) {
 	if item.directory {
-		profile := item.device.Profile
-		if profile != "grandstream" && profile != "cisco-mpp" && profile != "poly-uc" {
-			profile = "yealink"
+		codes := s.provisionServiceContacts(user.TenantID)
+		if item.codesOnly {
+			return encodePhonebook("vcard", codes)
 		}
-		return ExportPhonebook(ctx, s.store, user.TenantID, profile)
+		entries, err := s.store.ListSIPExtensions(ctx, user.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		return encodePhonebook(provisionPhonebookFormat(item.device.Profile), append(codes, entries...))
 	}
 	var data bytes.Buffer
 	if err := item.profile.Execute(&data, values); err != nil {
@@ -311,6 +348,11 @@ func (s *Server) provisionValuesWithSecret(ctx context.Context, device config.SI
 	}
 	values := profileValues{Host: host, Port: port, Registrar: net.JoinHostPort(host, port),
 		Extension: line.Number, User: user.Email, Password: secret, Name: name, MAC: device.MAC, Secure: device.Secure}
+	for _, service := range s.UserServiceCodes(user.TenantID).Services {
+		if service.Action == "my_voicemail" {
+			values.VoicemailNumber = service.Code
+		}
+	}
 	return user, values, nil
 }
 
@@ -340,7 +382,8 @@ var phoneTemplates = map[string]phoneTemplate{
         "Common": {
           "Enable": true,
           "Name": {{json .Name}},
-          "Number": {{json .Extension}}
+          "Number": {{json .Extension}}{{if .VoicemailNumber}},
+          "VoiceMailNumber": {{json .VoicemailNumber}}{{end}}
         },
         "SIP": {
           "Common": {
@@ -365,7 +408,28 @@ var phoneTemplates = map[string]phoneTemplate{
         }
       }
     }
-  }
+  }{{if .PhonebookURL}},
+  "System": {
+    "Autoprovision": {
+      "PhoneBook": {
+        "Remote": {
+          "Enable": true,
+          "URL": {{json .PhonebookURL}},
+          "Mode": "Periodic",
+          "Period": 300
+        }
+      }
+    }
+  },
+  "UserInterface": {
+    "PhoneBook": {
+      "Remote": {
+        "Common": {
+          "InputFileFormat": "XML"
+        }
+      }
+    }
+  }{{end}}
 }
 `},
 	"yealink": {
@@ -381,7 +445,8 @@ account.1.sip_server.1.address = {{.Host}}
 account.1.sip_server.1.port = {{.Port}}
 account.1.sip_server.1.transport_type = {{if .Secure}}2{{else}}0{{end}}
 account.1.srtp_encryption = {{if .Secure}}2{{else}}0{{end}}
-`},
+{{if .VoicemailNumber}}voice_mail.number.1 = {{.VoicemailNumber}}
+{{end}}`},
 	"grandstream": {
 		file: "cfg{mac}.xml",
 		body: `<?xml version="1.0" encoding="UTF-8"?>
@@ -389,6 +454,7 @@ account.1.srtp_encryption = {{if .Secure}}2{{else}}0{{end}}
 <P271>1</P271><P47>{{xml .Registrar}}</P47>
 <P35>{{xml .Extension}}</P35><P36>{{xml .User}}</P36><P34>{{xml .Password}}</P34><P3>{{xml .Name}}</P3>
 <P130>{{if .Secure}}2{{else}}0{{end}}</P130><P183>{{if .Secure}}2{{else}}0{{end}}</P183>
+{{if .ProvisioningHost}}<P330>2</P330><P331>{{xml .ProvisioningHost}}</P331><P333>0</P333>{{end}}
 </config></gs_provision>
 `},
 	"cisco-mpp": {
@@ -399,6 +465,7 @@ account.1.srtp_encryption = {{if .Secure}}2{{else}}0{{end}}
 <Display_Name_1_>{{xml .Name}}</Display_Name_1_><User_ID_1_>{{xml .Extension}}</User_ID_1_>
 <Use_Auth_ID_1_>Yes</Use_Auth_ID_1_><Auth_ID_1_>{{xml .User}}</Auth_ID_1_><Password_1_>{{xml .Password}}</Password_1_>
 <SIP_Transport_1_>{{if .Secure}}TLS{{else}}UDP{{end}}</SIP_Transport_1_>
+{{if .VoicemailNumber}}<Voice_Mail_Number>{{xml .VoicemailNumber}}</Voice_Mail_Number>{{end}}
 {{if .Secure}}<Secure_Call_Serv>Yes</Secure_Call_Serv><Secure_Call_Option_1_>Strict</Secure_Call_Option_1_>{{end}}
 </flat-profile>
 `},
@@ -406,7 +473,8 @@ account.1.srtp_encryption = {{if .Secure}}2{{else}}0{{end}}
 		file: "{mac}-reg.cfg",
 		body: `<?xml version="1.0" encoding="UTF-8"?>
 <polycomConfig><reg reg.1.address="{{xml .Extension}}" reg.1.auth.userId="{{xml .User}}" reg.1.auth.password="{{xml .Password}}" reg.1.label="{{xml .Name}}" reg.1.server.1.address="{{xml .Host}}" reg.1.server.1.port="{{.Port}}" reg.1.server.1.transport="{{if .Secure}}TLS{{else}}UDPOnly{{end}}"/>
-{{if .Secure}}<sec sec.srtp.offer="1" sec.srtp.require="1"/>{{end}}</polycomConfig>
+{{if .Secure}}<sec sec.srtp.offer="1" sec.srtp.require="1"/>{{end}}
+{{if .VoicemailNumber}}<msg msg.mwi.1.callBackMode="contact" msg.mwi.1.callBack="{{xml .VoicemailNumber}}"/>{{end}}</polycomConfig>
 `},
 	"snom-d": {
 		file: "{mac}.xml",

@@ -50,7 +50,7 @@ const I18N = {
     sip_routing_admin:"Транки и диалплан",
     sip_diagnostics:"Диагностика телефонии",
     sip_directory:"Телефонный справочник", sip_directory_search:"Имя, почта или добавочный", sip_voicemail:"Голосовая почта", sip_dtmf:"Клавиша меню", sip_voicemail_empty:"Голосовых сообщений пока нет",
-    sip_service_codes:"Сервисные коды", sip_time_service:"Дата и точное время", sip_service_codes_empty:"Нет доступных сервисных кодов",
+    sip_service_codes:"Сервисные коды", sip_builtin_codes:"Встроенные сервисы", sip_echo_test:"Эхо-тест", sip_my_extension:"Мой добавочный", sip_my_voicemail:"Моя голосовая почта", sip_time_service:"Дата и точное время", sip_service_codes_empty:"Нет доступных сервисных кодов",
     sip_queues:"Мои очереди", sip_queue_number:"Очередь", sip_queue_joined:"В очереди", sip_queue_left:"Вне очереди", sip_queue_join:"Войти", sip_queue_leave:"Выйти", sip_queue_error:"Не удалось обновить участие в очередях",
     sip_queue_paused:"На паузе", sip_queue_pause:"Поставить на паузу", sip_queue_resume:"Снять паузу",
     sip_supervisor:"Панель супервизора", sip_supervisor_role:"Супервизор SIP", sip_supervisor_waiting:"Вызовы в ожидании", sip_supervisor_agent:"Оператор", sip_supervisor_membership:"Участие", sip_supervisor_call:"Звонок", sip_supervisor_talking:"Разговаривает", sip_supervisor_ringing:"Дозвон", sip_supervisor_unavailable:"Добавочный недоступен", sip_supervisor_empty:"Очереди пока не настроены", sip_supervisor_error:"Не удалось обновить статусы очередей",
@@ -692,7 +692,7 @@ contacts_search: "Поиск контактов…",
     sip_routing_admin:"SIP trunks and dial plan",
     sip_diagnostics:"Telephony diagnostics",
     sip_directory:"Phone directory", sip_directory_search:"Name, email or extension", sip_voicemail:"Voicemail", sip_dtmf:"Menu digit", sip_voicemail_empty:"No voicemail messages yet",
-    sip_service_codes:"Service codes", sip_time_service:"Date and time", sip_service_codes_empty:"No service codes available",
+    sip_service_codes:"Service codes", sip_builtin_codes:"Built-in services", sip_echo_test:"Echo test", sip_my_extension:"My extension", sip_my_voicemail:"My voicemail", sip_time_service:"Date and time", sip_service_codes_empty:"No service codes available",
     sip_queues:"My queues", sip_queue_number:"Queue", sip_queue_joined:"Joined", sip_queue_left:"Not joined", sip_queue_join:"Join", sip_queue_leave:"Leave", sip_queue_error:"Could not update queue participation",
     sip_queue_paused:"Paused", sip_queue_pause:"Pause", sip_queue_resume:"Resume",
     sip_supervisor:"Supervisor dashboard", sip_supervisor_role:"SIP supervisor", sip_supervisor_waiting:"Calls waiting", sip_supervisor_agent:"Agent", sip_supervisor_membership:"Participation", sip_supervisor_call:"Call", sip_supervisor_talking:"On a call", sip_supervisor_ringing:"Ringing", sip_supervisor_unavailable:"Extension unavailable", sip_supervisor_empty:"No queues configured", sip_supervisor_error:"Could not update queue status",
@@ -9993,6 +9993,7 @@ function sipCallCardRenderer(label, text, date) {
     dialplan: label('Правило диалплана', 'Dial plan rule'), trunk_prefix: label('Префикс транка', 'Trunk prefix'),
     external_forbidden: label('Исходящий маршрут недоступен', 'Outbound route unavailable'),
     ivr: 'IVR', queue: label('Очередь', 'Queue'), queue_code: label('Код оператора', 'Agent code'), time_service: t('sip_time_service'),
+    echo_test: t('sip_echo_test'), my_extension: t('sip_my_extension'), my_voicemail: t('sip_my_voicemail'),
   };
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
   const problems = {
@@ -10560,6 +10561,16 @@ async function openSIPServiceCodes(tenant) {
     actions.append(save);
     form.append(title, activation, fields, zones, actions);
 
+    const serviceTitle = document.createElement('h3');
+    serviceTitle.textContent = t('sip_builtin_codes');
+    const serviceList = document.createElement('ul');
+    serviceList.className = 'sip-phone-list';
+    function codeRow(label, number) {
+      const row = document.createElement('li'), code = document.createElement('code');
+      code.textContent = number;
+      row.append(label, code);
+      return row;
+    }
     const queueTitle = document.createElement('h3');
     queueTitle.textContent = mailImageText('Коды операторов очереди', 'Queue agent codes');
     const help = document.createElement('p');
@@ -10568,18 +10579,18 @@ async function openSIPServiceCodes(tenant) {
     const list = document.createElement('ul');
     list.className = 'sip-phone-list';
     for (const entry of settings.queue) {
-      const row = document.createElement('li'), code = document.createElement('code');
-      code.textContent = entry.prefix;
-      row.append(t('sip_queue_' + entry.action), code);
-      list.append(row);
+      list.append(codeRow(t('sip_queue_' + entry.action), entry.prefix));
     }
     dialog.insertBefore(form, status);
-    dialog.append(queueTitle, help, list);
+    dialog.append(serviceTitle, serviceList, queueTitle, help, list);
 
     const apply = () => {
       enabled.checked = settings.time.enabled;
       number.value = settings.time.code;
       zone.value = settings.time.time_zone;
+      const services = settings.services || [];
+      serviceTitle.hidden = serviceList.hidden = services.length === 0;
+      serviceList.replaceChildren(...services.map(service => codeRow(t('sip_' + service.action), service.code)));
     };
     apply();
     form.onsubmit = async event => {
@@ -11386,6 +11397,9 @@ function openSIPVoiceNotifications(tenant) {
       if (ticket !== generation || !serviceCodes.open) return;
       if (codes.time.enabled) {
         list.append(phoneListItem(t('sip_time_service'), codes.time.code + ' · ' + codes.time.time_zone, codes.time.code));
+      }
+      for (const service of codes.services || []) {
+        list.append(phoneListItem(t('sip_' + service.action), service.code, service.code));
       }
       for (const extension of codes.queue_extensions) {
         for (const entry of codes.queue) {

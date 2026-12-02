@@ -282,7 +282,9 @@ func (s *Server) compileDomainProvisioning(out *domainProvisioning, row storage.
 		out.knownIPs[ip] = true
 		if item.Profile == "siemens-openstage" {
 			out.dls[ip] = phone
-			continue
+		}
+		out.files[provisioningFileKey{ip, "service-codes-" + item.MAC + ".vcf"}] = assignedFile{
+			phone: phone, file: provisionFile{device: phone.config, directory: true, codesOnly: true},
 		}
 		for name, file := range phone.files {
 			out.files[provisioningFileKey{ip, name}] = assignedFile{phone, file}
@@ -314,6 +316,9 @@ func domainPhoneFiles(device config.SIPProvisioningDevice) (map[string]provision
 	files := map[string]provisionFile{
 		name:                               {device: device, profile: tpl},
 		"phonebook-" + device.MAC + ".xml": book,
+	}
+	if device.Profile == "grandstream" {
+		files["phonebook.xml"] = book
 	}
 	if device.Profile == "poly-uc" {
 		master := device.MAC + ".cfg"
@@ -373,6 +378,9 @@ func (s *Server) phonePackage(ctx context.Context, user *storage.User, phone *ph
 		}
 		manual := fmt.Sprintf("Registrar: %s\nTransport: %s\nExtension: %s\nAuthentication user: %s\nSIP password: %s\n",
 			values.Registrar, transport, values.Extension, values.User, values.Password)
+		if values.VoicemailNumber != "" {
+			manual += "Voice mail number: " + values.VoicemailNumber + "\n"
+		}
 		if err := write("SIP.txt", []byte(manual)); err != nil {
 			return nil, err
 		}
@@ -390,6 +398,43 @@ func (s *Server) phonePackage(ctx context.Context, user *storage.User, phone *ph
 		}
 		if err := write(name, data); err != nil {
 			return nil, err
+		}
+	}
+	codes := s.provisionServiceContacts(user.TenantID)
+	if len(codes) != 0 {
+		contacts, err := encodePhonebook("vcard", codes)
+		if err != nil {
+			return nil, err
+		}
+		if err := write("service-codes.vcf", contacts); err != nil {
+			return nil, err
+		}
+		var list strings.Builder
+		for _, code := range codes {
+			fmt.Fprintf(&list, "%s  %s\n", code.Extension, code.Name)
+		}
+		if err := write("service-codes.txt", []byte(list.String())); err != nil {
+			return nil, err
+		}
+		message += "See service-codes.txt for the available service codes. Import service-codes.vcf on phones that support vCard.\n"
+		if phone.Profile != "siemens-openstage" {
+			name := "service-codes.xml"
+			format := provisionPhonebookFormat(phone.Profile)
+			switch phone.Profile {
+			case "yealink":
+				format = "yealink-local"
+			case "grandstream":
+				name = "phonebook.xml"
+			case "poly-uc":
+				name = phone.MAC + "-directory.xml"
+			}
+			contacts, err := encodePhonebook(format, codes)
+			if err != nil {
+				return nil, err
+			}
+			if err := write(name, contacts); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := write("README.txt", []byte(message)); err != nil {
