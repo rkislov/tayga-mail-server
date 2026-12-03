@@ -552,6 +552,7 @@ function sipCallCardRenderer(label, text, date) {
     call_forward_busy: label('Переадресация по занятости', 'Forwarding when busy'), call_forward_no_answer: label('Переадресация по неответу', 'Forwarding on no answer'),
     forward_busy_enable: t('sip_forward_busy_enable'), forward_busy_disable: t('sip_forward_busy_disable'),
     forward_no_answer_enable: t('sip_forward_no_answer_enable'), forward_no_answer_disable: t('sip_forward_no_answer_disable'),
+    call_waiting_enable: t('sip_call_waiting_enable'), call_waiting_disable: t('sip_call_waiting_disable'),
     dnd_enable: t('sip_dnd_enable'), dnd_disable: t('sip_dnd_disable'),
   };
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};

@@ -51,6 +51,8 @@ const I18N = {
     sip_diagnostics:"Диагностика телефонии",
     sip_directory:"Телефонный справочник", sip_directory_search:"Имя, почта или добавочный", sip_voicemail:"Голосовая почта", sip_dtmf:"Клавиша меню", sip_voicemail_empty:"Голосовых сообщений пока нет",
     sip_service_codes:"Сервисные коды", sip_builtin_codes:"Встроенные сервисы", sip_echo_test:"Эхо-тест", sip_my_extension:"Мой добавочный", sip_my_voicemail:"Моя голосовая почта",
+    sip_call_waiting_enable:"Включить ожидание второго вызова", sip_call_waiting_disable:"Выключить ожидание второго вызова",
+    sip_waiting:"Второй вызов", sip_switch_call:"Переключиться", sip_decline_call:"Отклонить",
     sip_forward_enable:"Включить переадресацию", sip_forward_disable:"Отключить переадресацию", sip_dnd_enable:"Включить «Не беспокоить»", sip_dnd_disable:"Отключить «Не беспокоить»", sip_forward_dial_hint:"После ответа наберите добавочный и нажмите #",
     sip_forward_busy_enable:"Включить переадресацию по занятости", sip_forward_busy_disable:"Отключить переадресацию по занятости", sip_forward_no_answer_enable:"Включить переадресацию по неответу", sip_forward_no_answer_disable:"Отключить переадресацию по неответу", sip_time_service:"Дата и точное время", sip_service_codes_empty:"Нет доступных сервисных кодов",
     sip_queues:"Мои очереди", sip_queue_number:"Очередь", sip_queue_joined:"В очереди", sip_queue_left:"Вне очереди", sip_queue_join:"Войти", sip_queue_leave:"Выйти", sip_queue_error:"Не удалось обновить участие в очередях",
@@ -695,6 +697,8 @@ contacts_search: "Поиск контактов…",
     sip_diagnostics:"Telephony diagnostics",
     sip_directory:"Phone directory", sip_directory_search:"Name, email or extension", sip_voicemail:"Voicemail", sip_dtmf:"Menu digit", sip_voicemail_empty:"No voicemail messages yet",
     sip_service_codes:"Service codes", sip_builtin_codes:"Built-in services", sip_echo_test:"Echo test", sip_my_extension:"My extension", sip_my_voicemail:"My voicemail",
+    sip_call_waiting_enable:"Enable call waiting", sip_call_waiting_disable:"Disable call waiting",
+    sip_waiting:"Second call", sip_switch_call:"Switch call", sip_decline_call:"Decline",
     sip_forward_enable:"Enable call forwarding", sip_forward_disable:"Disable call forwarding", sip_dnd_enable:"Enable Do Not Disturb", sip_dnd_disable:"Disable Do Not Disturb", sip_forward_dial_hint:"After the answer, enter the extension and press #",
     sip_forward_busy_enable:"Enable forwarding when busy", sip_forward_busy_disable:"Disable forwarding when busy", sip_forward_no_answer_enable:"Enable forwarding on no answer", sip_forward_no_answer_disable:"Disable forwarding on no answer", sip_time_service:"Date and time", sip_service_codes_empty:"No service codes available",
     sip_queues:"My queues", sip_queue_number:"Queue", sip_queue_joined:"Joined", sip_queue_left:"Not joined", sip_queue_join:"Join", sip_queue_leave:"Leave", sip_queue_error:"Could not update queue participation",
@@ -10002,6 +10006,7 @@ function sipCallCardRenderer(label, text, date) {
     call_forward_busy: label('Переадресация по занятости', 'Forwarding when busy'), call_forward_no_answer: label('Переадресация по неответу', 'Forwarding on no answer'),
     forward_busy_enable: t('sip_forward_busy_enable'), forward_busy_disable: t('sip_forward_busy_disable'),
     forward_no_answer_enable: t('sip_forward_no_answer_enable'), forward_no_answer_disable: t('sip_forward_no_answer_disable'),
+    call_waiting_enable: t('sip_call_waiting_enable'), call_waiting_disable: t('sip_call_waiting_disable'),
     dnd_enable: t('sip_dnd_enable'), dnd_disable: t('sip_dnd_disable'),
   };
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
@@ -11093,17 +11098,35 @@ function openSIPVoiceNotifications(tenant) {
   let generation = 0;
   let actionRevision = 0;
   let timer;
-  let pc;
-  let microphone;
+  let otherCall = null;
+  const callMedia = new Map();
   const browserSupportsWebRTC = () => !!(window.RTCPeerConnection && navigator.mediaDevices?.getUserMedia);
 
-  function closeMedia() {
-    pc?.close();
-    microphone?.getTracks().forEach(track => track.stop());
-    pc = microphone = null;
+  function disposeMedia(media) {
+    media.peer?.close();
+    media.stream.getTracks().forEach(track => track.stop());
+  }
+
+  function closeCallMedia(id) {
+    const media = callMedia.get(id);
+    if (!media) return;
+    callMedia.delete(id);
+    disposeMedia(media);
+  }
+
+  function syncAudio() {
+    const current = callMedia.get(call?.id);
+    for (const media of callMedia.values()) {
+      if (media === current) continue;
+      for (const track of media.stream.getAudioTracks()) track.enabled = false;
+    }
+    for (const track of current?.stream.getAudioTracks() || []) track.enabled = !current.muted;
     const audio = $("sip-phone-audio");
-    audio.srcObject = null;
-    audio.classList.add("hidden");
+    const remote = current?.remote || null;
+    if (audio.srcObject === remote) return;
+    audio.srcObject = remote;
+    audio.classList.toggle("hidden", !remote);
+    if (remote) audio.play().catch(() => {});
   }
 
   function render() {
@@ -11131,11 +11154,20 @@ function openSIPVoiceNotifications(tenant) {
     $("sip-phone-answer").classList.toggle("hidden", !ringing);
     $("sip-phone-hangup").classList.toggle("hidden", !live);
     const mute = $("sip-phone-mute");
-    const microphoneMuted = microphone?.getAudioTracks().some(track => !track.enabled) || false;
-    mute.classList.toggle("hidden", call?.state !== "active" || !microphone);
+    const media = callMedia.get(call?.id);
+    const microphoneMuted = !!media?.muted;
+    mute.classList.toggle("hidden", call?.state !== "active" || !media);
     mute.setAttribute("aria-pressed", String(microphoneMuted));
     mute.dataset.i18n = microphoneMuted ? "sip_unmute" : "sip_mute";
     mute.textContent = t(mute.dataset.i18n);
+    $("sip-phone-other").classList.toggle("hidden", !otherCall);
+    $("sip-phone-other-status").textContent = otherCall
+      ? [t("sip_waiting"), otherCall.name, otherCall.number].filter(Boolean).join(" · ") : "";
+    $("sip-phone-other-answer").classList.toggle("hidden", otherCall?.state !== "ringing");
+    $("sip-phone-other-switch").classList.toggle("hidden", otherCall?.state !== "active");
+    const otherEnd = $("sip-phone-other-end");
+    otherEnd.dataset.i18n = otherCall?.state === "ringing" ? "sip_decline_call" : "sip_hangup";
+    otherEnd.textContent = t(otherEnd.dataset.i18n);
     dialog.querySelector(".sip-phone-layout").classList.toggle("is-tools-only", !session && !webAvailable);
     $("sip-phone-dtmf-wrap")?.classList.toggle("hidden", call?.state !== "active" || call?.direction !== "outbound");
     dialog.querySelectorAll("button:not(#sip-phone-close), input").forEach(control => {
@@ -11143,18 +11175,25 @@ function openSIPVoiceNotifications(tenant) {
     });
   }
 
-  function apply(result) {
+  function apply(result, selectedID = call?.id) {
     if (!result?.available) {
       disconnect();
       refreshQueues();
       return;
     }
-    const incoming = result.call?.direction === "inbound" && result.call.state === "ringing" && call?.id !== result.call.id;
+    const previous = [call, otherCall].filter(item => item && item.state !== "ended");
+    const next = [result.call, result.waiting].filter(item => item && item.state !== "ended");
+    const incoming = next.some(item => item.direction === "inbound" && item.state === "ringing"
+      && !previous.some(old => old.id === item.id));
+    const ended = previous.some(item => !next.some(live => live.id === item.id));
     session = result.session || session;
     extension = result.extension || extension;
-    const ended = result.call?.state === "ended" && (result.call.id !== call?.id || call?.state !== "ended");
-    call = result.call || null;
-    if (call?.state === "ended") closeMedia();
+    call = next.find(item => item.id === selectedID) || next[0] || result.call || null;
+    otherCall = next.find(item => item.id !== call?.id) || null;
+    for (const id of callMedia.keys()) {
+      if (!next.some(item => item.id === id)) closeCallMedia(id);
+    }
+    syncAudio();
     if (ended && $("sip-phone-history").open) loadHistory();
     if (incoming && !dialog.open) dialog.showModal();
     render();
@@ -11189,10 +11228,11 @@ function openSIPVoiceNotifications(tenant) {
     $("sip-phone-queues-status").textContent = "";
     session = "";
     extension = "";
-    call = null;
+    call = otherCall = null;
     error = "";
     pending = false;
-    closeMedia();
+    for (const id of callMedia.keys()) closeCallMedia(id);
+    syncAudio();
     if (dialog.open) dialog.close();
     render();
   }
@@ -11236,24 +11276,7 @@ function openSIPVoiceNotifications(tenant) {
     if (session && ticket === generation) timer = setTimeout(() => poll(ticket), 1000);
   }
 
-  async function offer(ticket) {
-    closeMedia();
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (ticket !== generation) {
-      stream.getTracks().forEach(track => track.stop());
-      throw new Error(t("sip_error"));
-    }
-    microphone = stream;
-    const peer = new RTCPeerConnection();
-    pc = peer;
-    peer.ontrack = event => {
-      if (peer !== pc) return;
-      const audio = $("sip-phone-audio");
-      audio.srcObject = event.streams[0] || new MediaStream([event.track]);
-      audio.classList.remove("hidden");
-      audio.play().catch(() => {});
-    };
-    stream.getAudioTracks().forEach(track => peer.addTrack(track, stream));
+  async function offer(peer) {
     await peer.setLocalDescription(await peer.createOffer());
     if (peer.iceGatheringState !== "complete") {
       await new Promise(resolve => {
@@ -11268,7 +11291,6 @@ function openSIPVoiceNotifications(tenant) {
         change();
       });
     }
-    if (ticket !== generation || pc !== peer) throw new Error(t("sip_error"));
     return peer.localDescription.sdp;
   }
 
@@ -11283,7 +11305,6 @@ function openSIPVoiceNotifications(tenant) {
       await work(ticket);
     } catch (failure) {
       if (ticket !== generation) return;
-      closeMedia();
       error = failure.name === "NotAllowedError" || failure.name === "NotFoundError"
         ? t("sip_microphone") : failure.message || t("sip_error");
     } finally {
@@ -11296,17 +11317,38 @@ function openSIPVoiceNotifications(tenant) {
   }
 
   async function connect(ticket, action, fields) {
-    const sdp = await offer(ticket);
-    const peer = pc;
-    const result = await command(action, { ...fields, offer: sdp });
-    if (ticket !== generation || peer !== pc) return;
+    const existing = callMedia.get(call?.id)?.stream;
+    const stream = existing ? existing.clone() : await navigator.mediaDevices.getUserMedia({ audio: true });
+    const media = { stream, peer: null, remote: null, muted: false };
+    let id;
+    let connected = false;
     try {
+      if (ticket !== generation) return;
+      const peer = media.peer = new RTCPeerConnection();
+      peer.ontrack = event => {
+        media.remote = event.streams[0] || new MediaStream([event.track]);
+        if (callMedia.get(id) === media && call?.id === id) syncAudio();
+      };
+      for (const track of stream.getAudioTracks()) {
+        track.enabled = false;
+        peer.addTrack(track, stream);
+      }
+      const sdp = await offer(peer);
+      if (ticket !== generation) return;
+      const result = await command(action, { ...fields, offer: sdp });
+      if (ticket !== generation) return;
+      id = fields.call_id || result.call?.id;
       await peer.setRemoteDescription({ type: "answer", sdp: result.answer });
+      if (ticket !== generation) return;
+      callMedia.set(id, media);
+      connected = true;
+      apply(result, id);
     } catch (failure) {
-      if (result.call?.id) command("hangup", { call_id: result.call.id }).catch(() => {});
+      if (id && ticket === generation) command("hangup", { call_id: id }).catch(() => {});
       throw failure;
+    } finally {
+      if (!connected) disposeMedia(media);
     }
-    apply(result);
   }
 
   function setNumber(value) {
@@ -11334,14 +11376,29 @@ function openSIPVoiceNotifications(tenant) {
     run(ticket => connect(ticket, "dial", { number }));
   });
   $("sip-phone-answer").addEventListener("click", () => run(ticket => connect(ticket, "answer", { call_id: call?.id })));
-  $("sip-phone-hangup").addEventListener("click", () => run(async ticket => {
-    const result = await command("hangup", { call_id: call?.id });
-    if (ticket === generation) { closeMedia(); apply(result); }
-  }));
+  function hangup(id) {
+    run(async ticket => {
+      const result = await command("hangup", { call_id: id });
+      if (ticket !== generation) return;
+      closeCallMedia(id);
+      apply(result);
+    });
+  }
+
+  $("sip-phone-hangup").addEventListener("click", () => hangup(call?.id));
+  $("sip-phone-other-answer").addEventListener("click", () => run(ticket => connect(ticket, "answer", { call_id: otherCall?.id })));
+  $("sip-phone-other-end").addEventListener("click", () => hangup(otherCall?.id));
+  $("sip-phone-other-switch").addEventListener("click", () => {
+    if (otherCall?.state !== "active") return;
+    [call, otherCall] = [otherCall, call];
+    syncAudio();
+    render();
+  });
   $("sip-phone-mute").addEventListener("click", () => {
-    const tracks = microphone?.getAudioTracks() || [];
-    const enable = tracks.some(track => !track.enabled);
-    for (const track of tracks) track.enabled = enable;
+    const media = callMedia.get(call?.id);
+    if (!media) return;
+    media.muted = !media.muted;
+    syncAudio();
     render();
   });
   $("sip-phone-keys").addEventListener("click", event => {

@@ -109,7 +109,8 @@ func (p *webPhone) incoming(req *sip.Request, tx sip.ServerTransaction) {
 	p.jobs.Add(1)
 	p.mu.Unlock()
 	defer p.jobs.Done()
-	c, err := p.newCall("inbound", req.From().Address.User, req.From().DisplayName, "ringing")
+	waiting := req.GetHeader(webCallWaitingHeader) != nil
+	c, err := p.newCall("inbound", req.From().Address.User, req.From().DisplayName, "ringing", waiting)
 	if err != nil {
 		respond(req, tx, 486, "Busy Here")
 		return
@@ -178,10 +179,12 @@ func (p *webPhone) ack(req *sip.Request, tx sip.ServerTransaction) {
 		return
 	}
 	p.mu.Lock()
-	c := p.call
 	var dlg *sipgo.DialogServerSession
-	if c != nil && c.in != nil && c.in.ID == id {
-		dlg = c.in
+	for _, c := range []*webCall{p.call, p.waiting} {
+		if c != nil && c.in != nil && c.in.ID == id {
+			dlg = c.in
+			break
+		}
 	}
 	p.mu.Unlock()
 	if dlg != nil {
@@ -201,14 +204,19 @@ func (p *webPhone) bye(req *sip.Request, tx sip.ServerTransaction) {
 	inID, _ := sip.DialogIDFromRequestUAS(req)
 	outID, _ := sip.DialogIDFromRequestUAC(req)
 	p.mu.Lock()
-	c := p.call
+	var c *webCall
 	var handle func(*sip.Request, sip.ServerTransaction) error
-	if c != nil {
-		if c.in != nil && c.in.ID == inID {
-			handle = c.in.ReadBye
+	for _, candidate := range []*webCall{p.call, p.waiting} {
+		if candidate == nil {
+			continue
 		}
-		if c.out != nil && c.out.ID == outID {
-			handle = c.out.ReadBye
+		if candidate.in != nil && candidate.in.ID == inID {
+			c, handle = candidate, candidate.in.ReadBye
+			break
+		}
+		if candidate.out != nil && candidate.out.ID == outID {
+			c, handle = candidate, candidate.out.ReadBye
+			break
 		}
 	}
 	p.mu.Unlock()

@@ -40,6 +40,7 @@ type callPeer struct {
 	dnd       bool
 	trunk     *trunk
 	webKey    string
+	waiting   bool
 	voice     *tenantVoice
 	line      *storage.SIPExtension
 }
@@ -313,17 +314,40 @@ func (s *Server) offerCall(req *sip.Request, tx sip.ServerTransaction, record *s
 		return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
 	}
 	if record.CalleeID != "" {
-		if record.CallerID == record.CalleeID || !s.reserve("", record.CalleeID) {
+		reserved, waiting := s.reserveIncoming(record.CallerID, to.line, true)
+		if !reserved {
 			traceProblem(tx, "line_busy")
 			return callFailure{486, "Busy Here", storage.SIPForwardBusy}
 		}
 		defer s.releaseUser(record.CalleeID)
+		to.waiting = waiting
 	}
 	return s.connectPeer(req, tx, record, identity, to, in, callerURI)
 }
 
 func (to callPeer) canVoicemail(record *storage.SIPCall) bool {
 	return to.voice != nil && to.voice.voicemail && record.CalleeID != ""
+}
+
+func (s *Server) reserveIncoming(caller string, line *storage.SIPExtension, allowWaiting bool) (reserved, waiting bool) {
+	if line == nil || caller == line.UserID {
+		return false, false
+	}
+	if !allowWaiting || !line.CallWaiting {
+		return s.reserve("", line.UserID), false
+	}
+
+	// Keep admission and the count of established conversations consistent.
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	busy := s.busy[line.UserID]
+	if busy >= 2 || (busy == 1 && s.talking[line.UserID] == 0) {
+		return false, false
+	}
+	s.busy[line.UserID]++
+	return true, busy == 1
 }
 
 func (s *Server) reserve(caller, callee string) bool {
@@ -409,9 +433,7 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 	outReq.AppendHeader(&sip.ToHeader{Address: to.identity})
 	outReq.From().Params.Add("tag", storage.NewID())
 	outReq.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
-	if to.webKey != "" {
-		outReq.AppendHeader(sip.NewHeader(webSIPHeader, to.webKey))
-	}
+	to.addWebHeaders(outReq)
 	outReq.SetBody(offer)
 	if secureOut {
 		outReq.SetTransport("TLS")

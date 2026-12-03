@@ -16,6 +16,18 @@ import (
 )
 
 const webSIPHeader = "X-Tayga-Internal-Phone"
+const webCallWaitingHeader = "X-Tayga-Call-Waiting"
+
+func (peer callPeer) addWebHeaders(req *sip.Request) {
+	if peer.webKey == "" {
+		return
+	}
+	req.AppendHeader(sip.NewHeader(webSIPHeader, peer.webKey))
+	if peer.waiting {
+		req.AppendHeader(sip.NewHeader(webCallWaitingHeader, "1"))
+	}
+}
+
 const webLease = 75 * time.Second
 
 var (
@@ -39,6 +51,7 @@ type WebState struct {
 	Extension string        `json:"extension,omitempty"`
 	Answer    string        `json:"answer,omitempty"`
 	Call      *WebCallState `json:"call,omitempty"`
+	Waiting   *WebCallState `json:"waiting,omitempty"`
 }
 
 type WebCallState struct {
@@ -65,7 +78,7 @@ type webPhone struct {
 	key, session, source                      string
 	expires                                   atomic.Int64
 	mu                                        sync.Mutex
-	call                                      *webCall
+	call, waiting                             *webCall
 	closing                                   bool
 	jobs                                      sync.WaitGroup
 }
@@ -224,6 +237,10 @@ func (p *webPhone) state() WebState {
 		call := p.call.WebCallState
 		state.Call = &call
 	}
+	if p.waiting != nil {
+		call := p.waiting.WebCallState
+		state.Waiting = &call
+	}
 	return state
 }
 
@@ -261,26 +278,39 @@ func (s *Server) webCaller(req *sip.Request) (*storage.SIPExtension, bool) {
 	return a, true
 }
 
-func (p *webPhone) newCall(direction, number, name, state string) (*webCall, error) {
+func (p *webPhone) newCall(direction, number, name, state string, allowWaiting bool) (*webCall, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closing || !p.online() {
 		return nil, ErrWebUnavailable
 	}
-	if p.call != nil && p.call.State != "ended" {
+	occupied := p.call != nil && p.call.State != "ended"
+	if occupied && (!allowWaiting || p.call.State != "active" || p.waiting != nil) {
 		return nil, ErrWebConflict
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	c := &webCall{WebCallState: WebCallState{ID: storage.NewID(), Direction: direction, Number: number, Name: name, State: state}, ctx: ctx, cancel: cancel, accept: make(chan *webMedia)}
-	p.call = c
+	if occupied {
+		p.waiting = c
+	} else {
+		p.call = c
+	}
 	return c, nil
 }
 
 func (p *webPhone) update(c *webCall, state string, status int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.call == c {
-		c.State, c.Status = state, status
+	if p.call != c && p.waiting != c {
+		return
+	}
+	c.State, c.Status = state, status
+	if state == "ended" {
+		if p.call == c && p.waiting != nil {
+			p.call, p.waiting = p.waiting, nil
+		} else if p.waiting == c {
+			p.waiting = nil
+		}
 	}
 }
 
@@ -288,7 +318,7 @@ func (p *webPhone) dial(ctx context.Context, req WebRequest) (WebState, error) {
 	if !webDialNumber(req.Number) {
 		return WebState{}, ErrWebRequest
 	}
-	c, err := p.newCall("outbound", req.Number, p.s.phoneName(p.tenantID, p.userID, "", req.Number), "dialing")
+	c, err := p.newCall("outbound", req.Number, p.s.phoneName(p.tenantID, p.userID, "", req.Number), "dialing", false)
 	if err != nil {
 		return WebState{}, err
 	}
@@ -327,6 +357,9 @@ func webDialNumber(n string) bool {
 func (p *webPhone) control(ctx context.Context, req WebRequest) (WebState, error) {
 	p.mu.Lock()
 	c := p.call
+	if p.waiting != nil && p.waiting.ID == req.CallID {
+		c = p.waiting
+	}
 	if c == nil || c.ID != req.CallID {
 		p.mu.Unlock()
 		return WebState{}, ErrWebConflict

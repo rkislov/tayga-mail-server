@@ -24,6 +24,8 @@ var builtinDialServices = []DialServiceCode{
 	{Action: "forward_no_answer_enable", Code: "*52", ru: "Включить переадресацию по неответу", en: "Enable forwarding on no answer"},
 	{Action: "forward_no_answer_disable", Code: "*53", ru: "Отключить переадресацию по неответу", en: "Disable forwarding on no answer"},
 	{Action: "my_extension", Code: "*65", ru: "Мой добавочный", en: "My extension"},
+	{Action: "call_waiting_enable", Code: "*70", ru: "Включить ожидание второго вызова", en: "Enable call waiting"},
+	{Action: "call_waiting_disable", Code: "*71", ru: "Выключить ожидание второго вызова", en: "Disable call waiting"},
 	{Action: "forward_enable", Code: "*72", ru: "Включить переадресацию", en: "Enable call forwarding"},
 	{Action: "forward_disable", Code: "*73", ru: "Отключить переадресацию", en: "Disable call forwarding"},
 	{Action: "dnd_enable", Code: "*78", ru: "Включить «Не беспокоить»", en: "Enable Do Not Disturb"},
@@ -86,6 +88,17 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 			words = append(words, caller.Number[i:i+1])
 		}
 		v.play(v.ctx, v.serviceSpeech(pack, words...))
+	case "call_waiting_enable", "call_waiting_disable":
+		ctx, cancel := context.WithTimeout(v.ctx, 3*time.Second)
+		err := v.s.store.SetSIPCallWaiting(ctx, caller, service.Action == "call_waiting_enable")
+		cancel()
+		if err != nil {
+			traceProblem(tx, "call_preference_write_failed")
+			v.s.log.Warn("cannot update SIP call waiting", "error", err)
+			v.play(v.ctx, v.serviceSpeech(pack, "call_preference_failed"))
+		} else {
+			v.play(v.ctx, tone(950, 250))
+		}
 	case "my_voicemail":
 		v.playMailbox(caller, pack)
 	case "forward_enable", "forward_disable", "dnd_enable", "dnd_disable",

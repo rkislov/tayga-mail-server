@@ -105,6 +105,14 @@ func (s *Store) SetSIPDoNotDisturb(ctx context.Context, line *SIPExtension, acti
 	return sipPreferencesResult(result, err)
 }
 
+func (s *Store) SetSIPCallWaiting(ctx context.Context, line *SIPExtension, active bool) error {
+	result, err := s.db.ExecContext(ctx, s.rebind(`INSERT INTO sip_call_preferences(user_id,call_waiting)
+		SELECT user_id,? FROM sip_extensions WHERE user_id=? AND tenant_id=? AND credential_id=?
+		ON CONFLICT(user_id) DO UPDATE SET call_waiting=excluded.call_waiting`),
+		active, line.UserID, line.TenantID, line.CredentialID)
+	return sipPreferencesResult(result, err)
+}
+
 func sipPreferencesResult(result sql.Result, err error) error {
 	if err != nil {
 		return mapErr(err)

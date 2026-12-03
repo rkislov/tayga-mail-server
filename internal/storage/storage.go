@@ -50,6 +50,7 @@ type Driver interface {
 	SaveSIPExtension(context.Context, *User, *SIPExtension) error
 	DeleteSIPExtension(context.Context, string) error
 	SetSIPCallForward(context.Context, *SIPExtension, SIPForwardCondition, string) error
+	SetSIPCallWaiting(context.Context, *SIPExtension, bool) error
 	SetSIPDoNotDisturb(context.Context, *SIPExtension, bool) error
 	SaveSIPCall(context.Context, SIPCall) error
 	ListSIPCalls(context.Context, string, string) ([]SIPCall, error)

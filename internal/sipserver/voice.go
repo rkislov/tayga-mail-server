@@ -531,14 +531,16 @@ func (v *voiceSession) dialAgent(ctx context.Context, record *storage.SIPCall, v
 }
 
 func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCall, voice *tenantVoice, visit *queueVisit, callee *storage.SIPExtension, connect func() bool) (bool, storage.SIPForwardCondition) {
-	if !v.s.reserve("", callee.UserID) {
-		return false, storage.SIPForwardBusy
-	}
-	defer v.s.releaseUser(callee.UserID)
 	peer := v.s.phonePeer(callee)
 	if peer.dnd {
 		return false, storage.SIPForwardBusy
 	}
+	reserved, waiting := v.s.reserveIncoming(record.CallerID, callee, visit == nil)
+	if !reserved {
+		return false, storage.SIPForwardBusy
+	}
+	defer v.s.releaseUser(callee.UserID)
+	peer.waiting = waiting
 	if peer.source == "" {
 		return false, storage.SIPForwardNoAnswer
 	}
@@ -568,9 +570,7 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	request.AppendHeader(from)
 	request.AppendHeader(&sip.ToHeader{Address: peer.identity})
 	request.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
-	if peer.webKey != "" {
-		request.AppendHeader(sip.NewHeader(webSIPHeader, peer.webKey))
-	}
+	peer.addWebHeaders(request)
 	request.SetBody(v.sdp(1, false))
 	request.SetDestination(peer.source)
 	if peer.transport == "TLS" {
