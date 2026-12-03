@@ -333,7 +333,7 @@ textarea {
   max-width:100%;
   overflow:auto
 }
-/* Shell: one forest frame, the sidebar joins the transparent header. */
+/* One wallpaper spans the workspace behind the header and navigation. */
 #view-account.workspace-shell {
   display:grid;
   grid-template-columns:var(--workspace-nav-width) minmax(0,1fr);
@@ -342,7 +342,7 @@ textarea {
   min-height:0;
   padding:0 6px 6px 0;
   overflow:hidden;
-  background:linear-gradient(#10261633,#10261644),var(--tayga-bg-image) center/cover no-repeat
+  background:linear-gradient(#10261666,#10261699),#173021 var(--tayga-bg-image,none) center/cover no-repeat
 }
 .workspace-header {
   grid-area:1/1/2/-1;
@@ -351,7 +351,6 @@ textarea {
   gap:22px;
   padding:12px 18px;
   color:#fff;
-  background:linear-gradient(#10261633,#10261633),var(--tayga-bg-image) center 42%/cover no-repeat;
   min-width:0
 }
 .workspace-brand {
@@ -564,8 +563,7 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
   padding:6px 12px 8px;
   color:#f4f6ee;
   min-height:0;
-  overflow:hidden;
-  background:linear-gradient(#10271888,#102718b8),var(--tayga-bg-image) left center/auto 100% no-repeat
+  overflow:hidden
 }
 .nav-user {
   display:flex;
@@ -3259,8 +3257,7 @@ dialog>header strong,dialog>header h2 {
   .workspace-header {
     grid-area:1/1/2/2;
     padding:10px 4px;
-    gap:10px;
-    background:transparent
+    gap:10px
   }
   .workspace-brand {
     width:auto;
@@ -3305,7 +3302,7 @@ dialog>header strong,dialog>header h2 {
     width:255px;
     height:calc(100dvh - 16px);
     border-radius:16px;
-    background:linear-gradient(#10271899,#102718bb),var(--tayga-bg-image) left center/auto 100%;
+    background:#14271e;
     padding:15px 12px 10px;
     transform:translateX(calc(-100% - 16px));
     transition:transform .18s
