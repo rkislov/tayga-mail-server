@@ -26,6 +26,13 @@ function fixture(t) {
   async emit(message){await this.onmessage?.({data:JSON.stringify(message)});}
  }
  Object.assign(w,{$:id=>w.document.getElementById(id),state:{email:'alice@example.test',tokens:{access_token:'secret-session-token'}},lang:'ru',WebSocket:Socket,isMobilePane:()=>false,setMobilePane:()=>{},setMsg:(node,text)=>{if(node)node.textContent=text;}});
+ // The SIP action uses the same shared icon and translation helpers as the
+ // assembled application. Load the real icon functions without mounting the shell.
+ w.t=key=>key==='sip_phone'?'Телефон':key;
+ const design=fs.readFileSync(path.join(root,'frontend/src/design-pack.js'),'utf8');
+ w.eval(design.match(/^function designIcon\(name\) \{[\s\S]*?^\}/m)[0]);
+ const workspace=fs.readFileSync(path.join(root,'frontend/src/personal-space.js'),'utf8');
+ w.eval(workspace.slice(0,workspace.indexOf('(() => {')));
  w.setInterval=()=>1;w.clearInterval=()=>{};w.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};w.clearTimeout=()=>{};
  w.api=async function(route,options={}) {
   options._guard?.();requests.push({route,options});

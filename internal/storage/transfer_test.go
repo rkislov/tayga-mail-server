@@ -22,6 +22,9 @@ func TestFullSQLitePostgresTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := sourceDriver.(*Store)
+	if _, err = source.DB().ExecContext(ctx, `UPDATE sip_routing_lock SET generation=7 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
 	tenant, err := source.CreateTenant(ctx, "transfer-test")
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +88,10 @@ func TestFullSQLitePostgresTransfer(t *testing.T) {
 	if err = target.DB().QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&untouched); err != nil || untouched != 0 {
 		t.Fatal("preflight copied application data", err)
 	}
+	var routingGeneration int64
+	if err = target.DB().QueryRowContext(ctx, `SELECT generation FROM sip_routing_lock WHERE id=1`).Scan(&routingGeneration); err != nil || routingGeneration != 0 {
+		t.Fatal("preflight changed the routing mutex", err)
+	}
 	if err = source.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +105,9 @@ func TestFullSQLitePostgresTransfer(t *testing.T) {
 	}
 	if !report.Verified || len(report.Tables) < 80 {
 		t.Fatalf("incomplete coverage: %d tables", len(report.Tables))
+	}
+	if err = target.DB().QueryRowContext(ctx, `SELECT generation FROM sip_routing_lock WHERE id=1`).Scan(&routingGeneration); err != nil || routingGeneration != 7 {
+		t.Fatal("source routing generation was not preserved", err)
 	}
 	var duplicates int64
 	for _, table := range report.Tables {
@@ -176,6 +186,53 @@ func TestFullSQLitePostgresTransfer(t *testing.T) {
 	}
 	if _, err = TransferSQLiteToPostgres(ctx, path, target, nil); err == nil {
 		t.Fatal("overwrote a populated destination")
+	}
+}
+
+func TestTransferPreSIPRoutingMutex(t *testing.T) {
+	cfg := bookingPostgresConfig(t)
+	if cfg == nil {
+		t.Skip("set TAYGA_TEST_BOOKING_POSTGRES_DSN for isolated PostgreSQL schema")
+	}
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "pre-sip.sqlite")
+	source, err := Open(ctx, config.StorageConfig{Driver: "sqlite", SQLite: config.SQLiteConfig{Path: path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{`DROP TABLE sip_routing`, `DROP TABLE sip_routing_lock`} {
+		if _, err = source.DB().ExecContext(ctx, query); err != nil {
+			source.Close()
+			t.Fatal(err)
+		}
+	}
+	if err = source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	targetDriver, err := Open(ctx, *cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer targetDriver.Close()
+	target := targetDriver.(*Store)
+	// An already-used target mutex must not be overwritten, even if its other
+	// application tables are empty.
+	if _, err = target.DB().ExecContext(ctx, `UPDATE sip_routing_lock SET generation=1 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = TransferSQLiteToPostgres(ctx, path, target, nil); err == nil {
+		t.Fatal("accepted a destination with a used SIP routing generation")
+	}
+	if _, err = target.DB().ExecContext(ctx, `UPDATE sip_routing_lock SET generation=0 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := TransferSQLiteToPostgres(ctx, path, target, nil)
+	if err != nil || !report.Verified {
+		t.Fatal("pre-SIP transfer failed", err)
+	}
+	var generation int64
+	if err = target.DB().QueryRowContext(ctx, `SELECT generation FROM sip_routing_lock WHERE id=1`).Scan(&generation); err != nil || generation != 0 {
+		t.Fatal("pre-SIP transfer removed the fresh target mutex", err)
 	}
 }
 

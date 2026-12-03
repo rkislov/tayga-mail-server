@@ -74,6 +74,7 @@ archives:
       - docs/screenshots/v1.0.2/*
       - docs/screenshots/v1.0.4/*
       - docs/screenshots/v1.0.5/*
+      - docs/screenshots/platform-2026-12-03/*
       - frontend/LICENSE
       - frontend/README.md
       - frontend/package*.json
@@ -113,8 +114,8 @@ nfpms:
     homepage: https://github.com/rkislov/tayga-mail-server
     maintainer: Tayga Mail maintainers <rkislov@users.noreply.github.com>
     description: |
-      Self-hosted mail and collaboration server / Почтовый сервер для своей инфраструктуры.
-      Webmail, calendars, contacts, files, chat, administration and mail security integrations.
+      Universal communications platform / Платформа универсальных коммуникаций «Тайга».
+      Email, calendars, files, chat, SIP telephony and administration; optional Tayga SFU media nodes.
     license: GPL-3.0-only
     formats: [deb, rpm]
     bindir: /usr/bin
@@ -264,13 +265,23 @@ nfpms:
     bindir: /usr/bin
     section: net
     priority: optional
-    dependencies: [ca-certificates]
+    dependencies: [ca-certificates, systemd]
+    overrides:
+      rpm:
+        dependencies: [ca-certificates, systemd, /usr/sbin/useradd, /usr/sbin/groupadd]
     deb:
       compression: gzip
+      predepends: [passwd]
     rpm:
       compression: gzip
       group: System/Servers
     contents:
+      - dst: /etc/tayga-media
+        type: dir
+        file_info:
+          mode: 0750
+          owner: root
+          group: tayga-media
       - src: LICENSE
         dst: /usr/share/licenses/tayga-media/LICENSE
       - src: NOTICE
@@ -281,6 +292,11 @@ nfpms:
         dst: /usr/share/doc/tayga-media/examples/tayga.example.yaml
       - src: deploy/systemd/tayga-media.service
         dst: /usr/lib/systemd/system/tayga-media.service
+    scripts:
+      preinstall: deploy/packages/scripts/media-preinstall.sh
+      postinstall: deploy/packages/scripts/media-postinstall.sh
+      preremove: deploy/packages/scripts/media-preremove.sh
+      postremove: deploy/packages/scripts/media-postremove.sh
 
 checksum:
   name_template: checksums.txt
@@ -293,5 +309,10 @@ changelog:
       - "^test:"
 
 release:
-  draft: false
+  draft: true
   prerelease: auto
+
+source:
+  enabled: true
+  name_template: "{{ .ProjectName }}_{{ .Version }}_source"
+  format: tar.gz

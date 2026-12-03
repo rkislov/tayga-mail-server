@@ -112,6 +112,9 @@ func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provide
 	var seed [4]byte
 	rand.Read(seed[:])
 	v := &voiceSession{s: s, in: in, relay: relay, bridge: bridge, trace: tx, ctx: ctx, cancel: cancel, digits: digits, payload: audio.payload, event: telephoneEvent(req.Body()), ssrc: binary.LittleEndian.Uint32(seed[:])}
+	// A caller may transmit DTMF as soon as the SDP answer arrives. Arm the
+	// receiver before answering, and keep it across prompts and queue setup.
+	v.listenForRTPDigits()
 	s.mu.Lock()
 	s.legs[in.ID] = callLeg{source: req.Source(), transport: req.Transport(), bridge: bridge, incoming: in, digits: digits}
 	s.mu.Unlock()
@@ -135,6 +138,7 @@ func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provide
 }
 
 func (v *voiceSession) detach() {
+	v.relay.ends[0].streams[0].tap.Store(nil)
 	v.cancel()
 	v.s.mu.Lock()
 	delete(v.s.legs, v.in.ID)
@@ -283,7 +287,7 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 	return true
 }
 
-func (v *voiceSession) listenForRTPDigits() func() {
+func (v *voiceSession) listenForRTPDigits() {
 	stream := &v.relay.ends[0].streams[0]
 	stream.tap.Store(&rtpObserver{receive: func(data []byte) {
 		var pkt rtp.Packet
@@ -300,7 +304,6 @@ func (v *voiceSession) listenForRTPDigits() func() {
 		default:
 		}
 	}})
-	return func() { stream.tap.Store(nil) }
 }
 
 func (v *voiceSession) chooseLanguage(prompt []byte) {
@@ -377,7 +380,6 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 	var choice *callbackChoice
 	if acceptsCallback(queue, record) {
 		choice = &callbackChoice{}
-		defer v.listenForRTPDigits()()
 	}
 	initialChoice := choice
 	stopLeaving := context.AfterFunc(ctx, func() {

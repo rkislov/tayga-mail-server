@@ -70,7 +70,6 @@ func (v *voiceSession) chooseIVRDestination(menu voiceMenu, voice *tenantVoice, 
 }
 
 func (v *voiceSession) startIVRPrompt(prompt []byte) (<-chan time.Time, func()) {
-	stopDigits := v.listenForRTPDigits()
 	ctx, cancel := context.WithCancel(v.ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); v.play(ctx, prompt) }()
@@ -79,7 +78,6 @@ func (v *voiceSession) startIVRPrompt(prompt []byte) (<-chan time.Time, func()) 
 		deadline.Stop()
 		cancel()
 		<-done
-		stopDigits()
 	}
 }
 

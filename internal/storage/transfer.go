@@ -237,7 +237,7 @@ func planTransfer(ctx context.Context, source *sql.Tx, target *sql.Tx) ([]transf
 	if err != nil {
 		return nil, nil, err
 	}
-	// Fresh schemas contain exactly one bootstrap mutex row. Nothing else may be
+	// Fresh schemas contain bootstrap mutex rows. Nothing else may be
 	// overwritten, including account/settings rows added by another process.
 	for table := range columns {
 		if table == "schema_migrations" {
@@ -254,6 +254,21 @@ func planTransfer(ctx context.Context, source *sql.Tx, target *sql.Tx) ([]transf
 			}
 			if _, err = target.ExecContext(ctx, `DELETE FROM chat_file_write_lock`); err != nil {
 				return nil, nil, err
+			}
+			continue
+		}
+		if table == "sip_routing_lock" && count == 1 {
+			var id int
+			var generation int64
+			if err = target.QueryRowContext(ctx, `SELECT id,generation FROM sip_routing_lock`).Scan(&id, &generation); err != nil || id != 1 || generation != 0 {
+				return nil, nil, errors.New("unexpected destination SIP routing mutex row")
+			}
+			// Preserve the bootstrap row for pre-SIP sources. Otherwise replace it
+			// transactionally with the source generation, which is verified below.
+			if _, present := tables[table]; present {
+				if _, err = target.ExecContext(ctx, `DELETE FROM sip_routing_lock`); err != nil {
+					return nil, nil, err
+				}
 			}
 			continue
 		}

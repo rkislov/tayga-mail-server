@@ -1,22 +1,24 @@
-# Tayga Mail Server
+# Tayga — universal communications platform
 
-**Mail and teamwork on your own server.**
+**Email, chat, SIP telephony, video meetings and teamwork on your own infrastructure.**
 
 [Русский](README.md) · **English**
 [Download latest release](https://github.com/rkislov/tayga-mail-server/releases/latest) · [Setup](docs/setup.md) · [User guide](docs/user-guide.md) · [Administrator guide](docs/admin-guide.md) · [Screenshots](docs/screenshots/README.md)
 
-Tayga Mail Server is an open-source mail and collaboration server. It brings email, calendars, contacts, tasks, notes, files and chat into one web workspace. Organizations run it on their own infrastructure and manage their domains, accounts, permissions and data storage.
+**Tayga** is an open-source universal communications platform for organizations. One workspace connects email, calendars, contacts, tasks, notes, files and team conversations with voice calls and video meetings. Organizations run it on their own infrastructure and manage domains, accounts, permissions and data storage.
 
-![Tayga Mail — inbox and message reader](docs/screenshots/v1.0.1/mail.png)
+The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-media` SFU for WebRTC meetings and screen sharing.
 
-## Release 1.3.13
+**Stable release: [1.3.13](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.13).** It includes built-in SIP telephony and the native Tayga SFU media server. [Release notes](docs/release-1.3.13.md) · [Installation and upgrade](docs/distribution-1.3.13.md). Screenshots were captured on an isolated demonstration instance of the 1.3.13 line.
 
-Built-in SIP telephony and a separate Tayga SFU for video meetings. [Release notes](docs/release-1.3.13.md) · [Installation and upgrade](docs/distribution-1.3.13.md).
+[Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/meetings.md)
+
+![Tayga workspace — inbox and message reader](docs/screenshots/platform-2026-12-03/mail.jpg)
 
 ## Why Tayga
 
 - **Control over your data.** Choose where the server runs, how data is stored, who can access it and how it is backed up.
-- **A shared workspace for everyday work.** Move between email, meetings, documents and conversations from one navigation menu.
+- **A shared workspace for everyday work.** Move between email, meetings, documents and conversations from one navigation menu. The platform also includes a browser phone and native video meetings.
 - **A calm interface without advertising.** Light panels, soft green accents, artwork by Alisa Kislova, appearance settings and a sidebar that collapses to icons. The interface supports Russian and English.
 - **Familiar email clients.** Standard SMTP, IMAP, POP3 and DAV protocols, with FlowSync for supported ActiveSync and EWS workflows.
 - **Multiple organizations in one installation.** Central management of organizations, domains, users, quotas and administrative roles.
@@ -36,7 +38,7 @@ Server features include SMTP/Submission/SMTPS, IMAP/IMAPS, POP3/POP3S, ManageSie
 
 Day, week and month views, invitations, recurring meetings and external calendar subscriptions. Contacts and the organization directory help people find colleagues. Tasks and notes keep plans, text and attachments alongside email. CalDAV and CardDAV connect compatible applications.
 
-![Tayga Mail weekly calendar](docs/screenshots/v1.0.1/calendar-week.png)
+![Tayga weekly calendar](docs/screenshots/platform-2026-12-03/calendar.jpg)
 
 [Scheduling and invitations](docs/calendar-scheduling.md) · [Organization directory](docs/organization-directory.md)
 
@@ -46,13 +48,33 @@ Personal files and shared spaces, folders, search, version history, trash, permi
 
 [Files and office integrations](docs/files-and-office.md)
 
-### Chat and meetings
+### Team chat
 
-A built-in Mattermost-compatible service provides direct messages, public and private channels, search and attachments. Web chat includes avatars, presence statuses, image previews and file-format icons. Jitsi connects conversations to video meetings and requires a separately configured Jitsi Meet service.
+A built-in Mattermost-compatible service provides direct messages, public and private channels, search and attachments. Web chat includes avatars, presence statuses, image previews and file-format icons. Conversations can be connected to meetings and shared working materials.
 
-![Tayga Mail chat — avatars, statuses and attachments](docs/screenshots/v1.0.1/chat.png)
+![Tayga team channel](docs/screenshots/platform-2026-12-03/chat.jpg)
 
 [Mattermost compatibility](docs/mattermost-compatibility.md) · [Bot setup](docs/mattermost-bots.md) · [Video meetings](docs/vks.md)
+
+### SIP telephony
+
+The built-in SIP server connects IP phones, a browser WebRTC phone and carrier trunks. Organizations assign extensions and route inbound and outbound calls. Voicemail, IVR, queues, callbacks, agent statuses and a supervisor panel support call handling.
+
+External calling requires a configured carrier trunk. IP phones and media paths depend on network rules, NAT and TLS. See the [SIP guide](docs/sip.md) for deployment modes and limitations.
+
+![Tayga browser phone with a connected extension](docs/screenshots/platform-2026-12-03/sip-phone.jpg)
+
+### Native SFU and video meetings
+
+**Tayga SFU** runs in a separate `tayga-media` process. The application server controls rooms and access; media nodes negotiate WebRTC connections and forward audio, video and shared screens. Features include meetings, webinars, invitations and a guest waiting room. Administrators can inspect media-node health and capacity and configure meeting policies by organization and domain.
+
+![Tayga SFU meeting with two demonstration participants](docs/screenshots/platform-2026-12-03/meeting-room.jpg)
+
+![Tayga SFU media-node administration](docs/screenshots/platform-2026-12-03/sfu.jpg)
+
+SFU deployments require media nodes with private HTTPS control and reachable WebRTC transport, with TURN configured where needed. Separately deployed Jitsi Meet with Videobridge and Kontur Talk spaces remain alternative video providers.
+
+[Deploy Tayga SFU](docs/meetings.md) · [Video providers](docs/vks.md)
 
 ### Agents and DeepSeek API
 
@@ -82,7 +104,7 @@ The web console brings together organizations, domains, users, classes of servic
 
 Operational features include Prometheus metrics, data migration and encrypted full backups with verification and restore. High-availability guides describe one active Tayga instance, failover management and shared or replicated state.
 
-![Tayga Mail server monitoring](docs/screenshots/v1.0.0/monitor.png)
+![Tayga platform monitoring](docs/screenshots/platform-2026-12-03/monitor.jpg)
 
 [Delivery logs](docs/mail-delivery-logs.md) · [Migration](docs/migration.md) · [Full backups](docs/backup-full.md) · [High availability](docs/ha.md)
 
@@ -92,6 +114,8 @@ Operational features include Prometheus metrics, data migration and encrypted fu
 - **Calendars, contacts and files:** CalDAV, CardDAV and WebDAV.
 - **FlowSync:** an original implementation of a subset of ActiveSync and EWS. See the [compatibility document](docs/flowsync-compatibility.md) for supported operations and limitations; full Microsoft Exchange compatibility is not claimed.
 - **Thunderbird:** the Tayga extension is included in the [release](https://github.com/rkislov/tayga-mail-server/releases/latest), with a separate [guide](extensions/thunderbird-tayga/README.md).
+- **Telephony:** SIP phones and carrier trunks, with a WebRTC browser phone.
+- **Video:** native Tayga SFU, with separately configured Jitsi Meet and Kontur Talk as alternative providers.
 - **Infrastructure:** LDAP/OIDC, Prometheus, optional S3/MinIO storage and external spam, antivirus, office-editing and video services.
 
 Available integrations depend on configuration. Mattermost API and plugin support have [documented compatibility boundaries](docs/mattermost-plugins.md).
@@ -109,12 +133,15 @@ The example configuration is intended for initial setup. If you use the demonstr
 
 ### Build from source
 
-Use the Go version specified in [go.mod](go.mod). Prebuilt web assets are already included in the repository.
+The following commands build the published stable version. Use the Go version specified in that version's `go.mod`; prebuilt web assets are included.
 
 ```bash
 git clone https://github.com/rkislov/tayga-mail-server.git
 cd tayga-mail-server
+git checkout v1.3.13
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
+# Separate media node for video meetings:
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-media ./cmd/tayga-media
 ./tayga-mail version
 ./tayga-mail menu -config /path/to/tayga.yaml
 ```
@@ -126,7 +153,8 @@ To modify the interface, run `npm --prefix frontend ci` and `npm --prefix fronte
 - [User guide](docs/user-guide.md) — everyday workflows with screenshots.
 - [Administrator guide](docs/admin-guide.md) — configuration and operation.
 - [Interface gallery](docs/screenshots/README.md) — personal workspace and administration.
-- [Release 1.3.12 notes](docs/release-1.3.12.md) and [roadmap](docs/roadmap.md).
+- [Platform components](docs/platform.md), [SIP](docs/sip.md) and [Tayga SFU](docs/meetings.md) — architecture and release components.
+- [Stable release 1.3.13](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.13) and [roadmap](docs/roadmap.md).
 - [Product comparison](docs/product-comparison.md) — a separate review with dates and sources.
 
 Most detailed guides are currently in Russian; the [architecture overview](docs/architecture.md) is in English. Screenshots show the running application with demonstration data. Roadmap items describe planned work, not features included in the current release.

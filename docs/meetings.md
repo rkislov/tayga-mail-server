@@ -21,7 +21,7 @@
 
 HTTPS-порт управления открывается только для Tayga и других медиаузлов. Сертификат должен соответствовать имени или IP из `meetings.nodes[].url`. Если сертификаты выдал внутренний УЦ, используйте его PEM в `-peer-ca` и `meetings.media_ca_file`. UDP-порт WebRTC должен быть доступен браузерам или TURN. Для узла за NAT укажите `-media-public-ip` и пробросьте WebRTC-порт.
 
-Пакеты DEB/RPM устанавливают `/usr/bin/tayga-media` и службу `tayga-media.service`. Для запуска под systemd разместите TLS-цепочку и закрытый ключ в `/etc/tayga-media/tls.crt` и `/etc/tayga-media/tls.key`. В защищённом файле `/etc/tayga-media/media.env` задайте `TAYGA_MEDIA_TOKEN`. При необходимости добавьте `TAYGA_MEDIA_CONTROL_LISTEN`, `TAYGA_MEDIA_WEBRTC_LISTEN`, `TAYGA_MEDIA_PUBLIC_IP` и `TAYGA_MEDIA_CAPACITY`. После настройки запустите службу командой `systemctl enable --now tayga-media`.
+Пакеты DEB/RPM устанавливают `/usr/bin/tayga-media` и службу `tayga-media.service`. Служба работает от отдельной учётной записи `tayga-media`. Каталог `/etc/tayga-media` создаётся с правами `0750`, владелец `root`, группа `tayga-media`. Для файлов TLS и `media.env` установите владельца `root:tayga-media` и права `0640`. Для запуска под systemd разместите TLS-цепочку и закрытый ключ в `/etc/tayga-media/tls.crt` и `/etc/tayga-media/tls.key`. В защищённом файле `/etc/tayga-media/media.env` задайте `TAYGA_MEDIA_TOKEN`. При необходимости добавьте `TAYGA_MEDIA_CONTROL_LISTEN`, `TAYGA_MEDIA_WEBRTC_LISTEN`, `TAYGA_MEDIA_PUBLIC_IP` и `TAYGA_MEDIA_CAPACITY`. После настройки запустите службу командой `systemctl enable --now tayga-media`.
 
 Опишите узлы в YAML Tayga и установите ту же ёмкость, что и в `-capacity`.
 
