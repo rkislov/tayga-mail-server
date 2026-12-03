@@ -117,8 +117,8 @@ jobs:
           test -n "$(find . -maxdepth 1 -name 'tayga-thunderbird-v*.xpi' -print -quit)"
           sha256sum --check checksums.txt
           case "$version" in
-            *-*) gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false ;;
-            *) gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest ;;
+            *-*) gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false ;;
+            *) gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest ;;
           esac
 
   test:
