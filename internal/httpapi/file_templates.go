@@ -180,7 +180,7 @@ func (s *Server) handleFileTemplates(w http.ResponseWriter, r *http.Request) {
 		fileError(w, err)
 		return
 	}
-	defer os.Remove(temp)
+	defer s.removeFileStage(temp)
 	s.fileMu.Lock()
 	defer s.fileMu.Unlock()
 	if r.Context().Err() != nil {
@@ -189,8 +189,7 @@ func (s *Server) handleFileTemplates(w http.ResponseWriter, r *http.Request) {
 	}
 	// Both source and destination permissions are checked again after staging.
 	for _, id := range []string{au.ID, owner, sourceOwner} {
-		u, e := s.store.GetUserByID(r.Context(), id)
-		if e != nil || u == nil || !u.Enabled {
+		if !s.fileOwnerActive(r.Context(), id) {
 			writeJSON(w, 403, map[string]string{"error": "account unavailable"})
 			return
 		}
@@ -233,7 +232,7 @@ func (s *Server) handleFileTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	etag, err := s.commitFile(owner, target, temp, "")
+	etag, err := s.commitFile(owner, target, temp, "", s.requestFileActor(r))
 	if err != nil {
 		fileError(w, err)
 		return

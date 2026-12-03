@@ -17,9 +17,10 @@ import (
 
 // Store manages Maildir++ layouts on disk, optionally mirrored to an object store.
 type Store struct {
-	Root string
-	blob Blob
-	log  *slog.Logger
+	Root   string
+	blob   Blob
+	log    *slog.Logger
+	router Router
 }
 
 func New(root string) *Store {
@@ -56,6 +57,9 @@ func (s *Store) Abs(relPath string) string {
 
 // EnsureUser creates Maildir++ INBOX (cur/new/tmp) for the user.
 func (s *Store) EnsureUser(email string) (string, error) {
+	if r, done, err := s.route(Operation{Kind: "ensure-user", Email: email}); done || err != nil {
+		return r.Path, err
+	}
 	root := s.UserRoot(email)
 	for _, sub := range []string{"cur", "new", "tmp"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o750); err != nil {
@@ -67,6 +71,9 @@ func (s *Store) EnsureUser(email string) (string, error) {
 
 // EnsureFolder creates a Maildir++ folder (.Sent, .Drafts, …) under the user root.
 func (s *Store) EnsureFolder(email, folder string) (string, error) {
+	if r, done, err := s.route(Operation{Kind: "ensure-folder", Email: email, Folder: folder}); done || err != nil {
+		return r.Path, err
+	}
 	root, err := s.EnsureUser(email)
 	if err != nil {
 		return "", err
@@ -91,6 +98,9 @@ func (s *Store) EnsureFolder(email, folder string) (string, error) {
 // Deliver writes a message into the new/ subdirectory and returns the relative file path.
 // When folder is Archive, the body is stored gzip-compressed (*.gz).
 func (s *Store) Deliver(email, folder string, data []byte) (relPath string, size int64, err error) {
+	if r, done, err := s.route(Operation{Kind: "deliver", Email: email, Folder: folder, Data: data}); done || err != nil {
+		return r.Path, r.Size, err
+	}
 	if strings.EqualFold(strings.TrimSpace(folder), "Archive") {
 		return s.DeliverGzip(email, "Archive", data)
 	}
@@ -122,6 +132,9 @@ func (s *Store) Deliver(email, folder string, data []byte) (relPath string, size
 
 // DeliverGzip writes a gzip-compressed RFC822 message into folder/cur/.
 func (s *Store) DeliverGzip(email, folder string, data []byte) (relPath string, size int64, err error) {
+	if r, done, err := s.route(Operation{Kind: "deliver-gzip", Email: email, Folder: folder, Data: data}); done || err != nil {
+		return r.Path, r.Size, err
+	}
 	folderPath, err := s.EnsureFolder(email, folder)
 	if err != nil {
 		return "", 0, err
@@ -152,6 +165,9 @@ func (s *Store) DeliverGzip(email, folder string, data []byte) (relPath string, 
 // MoveToArchive relocates an on-disk message into .Archive/ as gzip and deletes the source.
 // Returns the new relative path, compressed size, and uncompressed RFC822 bytes.
 func (s *Store) MoveToArchive(email, srcRel string) (newRel string, size int64, raw []byte, err error) {
+	if r, done, err := s.route(Operation{Kind: "archive", Email: email, Path: srcRel}); done || err != nil {
+		return r.Path, r.Size, r.Data, err
+	}
 	raw, err = s.Read(srcRel)
 	if err != nil {
 		return "", 0, nil, err
@@ -168,6 +184,9 @@ func (s *Store) MoveToArchive(email, srcRel string) (newRel string, size int64, 
 
 // UnarchiveToFolder gunzips an archived message into folder/new/ and deletes the .gz source.
 func (s *Store) UnarchiveToFolder(email, srcRel, folder string) (newRel string, size int64, raw []byte, err error) {
+	if r, done, err := s.route(Operation{Kind: "unarchive", Email: email, Path: srcRel, Folder: folder}); done || err != nil {
+		return r.Path, r.Size, r.Data, err
+	}
 	raw, err = s.Read(srcRel)
 	if err != nil {
 		return "", 0, nil, err
@@ -200,6 +219,12 @@ func (s *Store) Read(relPath string) ([]byte, error) {
 // Open streams an uncompressed message, so header readers need not load the
 // body or attachments. A cold object-store read still populates the local cache.
 func (s *Store) Open(relPath string) (io.ReadCloser, error) {
+	if result, done, err := s.route(Operation{Kind: "read", Path: relPath}); done || err != nil {
+		if err != nil {
+			return nil, err
+		}
+		return io.NopCloser(bytes.NewReader(result.Data)), nil
+	}
 	r, err := s.openStored(relPath)
 	if err != nil {
 		return nil, err
@@ -291,6 +316,9 @@ func looksGzipped(data []byte, relPath string) bool {
 
 // Delete removes a message file. Missing files are ignored.
 func (s *Store) Delete(relPath string) error {
+	if _, done, err := s.route(Operation{Kind: "delete", Path: relPath}); done || err != nil {
+		return err
+	}
 	err := os.Remove(s.Abs(relPath))
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -301,6 +329,9 @@ func (s *Store) Delete(relPath string) error {
 
 // MoveToCur moves a message from new/ to cur/ with Maildir flag suffix.
 func (s *Store) MoveToCur(relPath string, imapFlags []string) (string, error) {
+	if r, done, err := s.route(Operation{Kind: "flags", Path: relPath, Flags: imapFlags}); done || err != nil {
+		return r.Path, err
+	}
 	abs := s.Abs(relPath)
 	dir, name := filepath.Split(abs)
 	cleanDir := filepath.Clean(dir)
@@ -382,6 +413,9 @@ func (s *Store) blobDelete(relPath string) {
 
 // ListFolders returns IMAP mailbox names under a user (INBOX + .Folder → Folder).
 func (s *Store) ListFolders(email string) ([]string, error) {
+	if r, done, err := s.route(Operation{Kind: "list-folders", Email: email}); done || err != nil {
+		return r.Folders, err
+	}
 	root := s.UserRoot(email)
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -402,6 +436,9 @@ func (s *Store) ListFolders(email string) ([]string, error) {
 
 // RenameFolder renames a Maildir++ folder on disk (not INBOX).
 func (s *Store) RenameFolder(email, oldName, newName string) error {
+	if _, done, err := s.route(Operation{Kind: "rename-folder", Email: email, Folder: oldName, Other: newName}); done || err != nil {
+		return err
+	}
 	if strings.EqualFold(oldName, "INBOX") || strings.EqualFold(newName, "INBOX") {
 		return fmt.Errorf("cannot rename INBOX")
 	}
@@ -411,6 +448,9 @@ func (s *Store) RenameFolder(email, oldName, newName string) error {
 
 // RemoveFolder deletes a Maildir++ folder (not INBOX).
 func (s *Store) RemoveFolder(email, name string) error {
+	if _, done, err := s.route(Operation{Kind: "remove-folder", Email: email, Folder: name}); done || err != nil {
+		return err
+	}
 	if strings.EqualFold(name, "INBOX") {
 		return fmt.Errorf("cannot delete INBOX")
 	}

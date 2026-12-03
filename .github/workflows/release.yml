@@ -34,8 +34,19 @@ jobs:
             echo "published=true" >> "$GITHUB_OUTPUT"
             gh release download "$RELEASE_TAG" --dir /tmp/tayga-release-check
             cd /tmp/tayga-release-check
-            test "$(find . -maxdepth 1 -name 'tayga-mail_*.tar.gz' -o -name 'tayga-mail_*.zip' | wc -l)" -eq 7
-            test "$(find . -maxdepth 1 -name 'tayga-mail_*.deb' -o -name 'tayga-mail_*.rpm' | wc -l)" -eq 4
+            version="${RELEASE_TAG#v}"
+            for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64 freebsd_amd64; do
+              ext=tar.gz
+              case "$target" in windows_*) ext=zip;; esac
+              test -s "tayga-mail_${version}_${target}.${ext}"
+              test -s "tayga-media_${version}_${target}.${ext}"
+            done
+            for arch in amd64 arm64; do
+              for format in deb rpm; do
+                test -s "tayga-mail_${version}_${arch}.${format}"
+                test -s "tayga-media_${version}_${arch}.${format}"
+              done
+            done
             sha256sum --check checksums.txt
           else
             echo "published=false" >> "$GITHUB_OUTPUT"
@@ -79,6 +90,36 @@ jobs:
           cd dist
           sha256sum tayga-thunderbird-v*.xpi >> checksums.txt
           gh release upload "$RELEASE_TAG" tayga-thunderbird-v*.xpi checksums.txt --clobber
+
+      - name: Verify the complete draft and publish
+        if: steps.existing.outputs.published != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          directory=$(mktemp -d)
+          gh release download "$RELEASE_TAG" --dir "$directory"
+          cd "$directory"
+          version="${RELEASE_TAG#v}"
+          for component in tayga-mail tayga-media; do
+            for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64 freebsd_amd64; do
+              ext=tar.gz
+              case "$target" in windows_*) ext=zip;; esac
+              test -s "${component}_${version}_${target}.${ext}"
+            done
+            for arch in amd64 arm64; do
+              for format in deb rpm; do
+                test -s "${component}_${version}_${arch}.${format}"
+              done
+            done
+          done
+          test -s "tayga-mail_${version}_source.tar.gz"
+          test -n "$(find . -maxdepth 1 -name 'tayga-thunderbird-v*.xpi' -print -quit)"
+          sha256sum --check checksums.txt
+          case "$version" in
+            *-*) gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false ;;
+            *) gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest ;;
+          esac
 
   test:
     runs-on: ubuntu-latest

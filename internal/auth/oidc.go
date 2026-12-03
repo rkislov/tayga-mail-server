@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tayga/tms/internal/config"
@@ -25,13 +23,6 @@ type OIDCClient struct {
 	store  storage.Driver
 	tokens *TokenService
 	http   *http.Client
-	mu     sync.Mutex
-	states map[string]oidcState
-}
-
-type oidcState struct {
-	Domain    string
-	ExpiresAt time.Time
 }
 
 type oidcDiscovery struct {
@@ -60,7 +51,6 @@ func NewOIDCClient(store storage.Driver, tokens *TokenService, cfg config.OIDCCo
 		store:  store,
 		tokens: tokens,
 		http:   &http.Client{Timeout: 15 * time.Second},
-		states: make(map[string]oidcState),
 	}
 }
 
@@ -84,9 +74,9 @@ func (c *OIDCClient) AuthURL(ctx context.Context, domain string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	c.mu.Lock()
-	c.states[state] = oidcState{Domain: strings.ToLower(domain), ExpiresAt: time.Now().Add(10 * time.Minute)}
-	c.mu.Unlock()
+	if err := c.store.CreateOIDCState(ctx, state, strings.ToLower(domain), time.Now().UTC().Add(10*time.Minute)); err != nil {
+		return "", err
+	}
 
 	scopes := dc.Scopes
 	if len(scopes) == 0 {
@@ -103,16 +93,14 @@ func (c *OIDCClient) AuthURL(ctx context.Context, domain string) (string, error)
 
 // HandleCallback exchanges the code, JIT-provisions the user, and issues tokens.
 func (c *OIDCClient) HandleCallback(ctx context.Context, state, code string) (*TokenPair, *storage.User, error) {
-	c.mu.Lock()
-	st, ok := c.states[state]
-	if ok {
-		delete(c.states, state)
+	domain, err := c.store.ConsumeOIDCState(ctx, state)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, nil, ErrInvalidCredentials
+		}
+		return nil, nil, err
 	}
-	c.mu.Unlock()
-	if !ok || time.Now().After(st.ExpiresAt) {
-		return nil, nil, ErrInvalidCredentials
-	}
-	dc, ok := c.cfg.Domains[st.Domain]
+	dc, ok := c.cfg.Domains[domain]
 	if !ok || !dc.Enabled {
 		return nil, nil, ErrOIDCNotConfigured
 	}
@@ -126,15 +114,11 @@ func (c *OIDCClient) HandleCallback(ctx context.Context, state, code string) (*T
 	}
 	info, err := c.fetchUserInfo(ctx, disc.UserinfoEndpoint, tr.AccessToken)
 	if err != nil {
-		// Fallback: decode email from id_token payload without signature verify
-		// when userinfo is unavailable (MVP; production should verify JWT).
-		info, err = emailFromIDToken(tr.IDToken)
-		if err != nil {
-			return nil, nil, err
-		}
+		return nil, nil, err
 	}
+
 	email := strings.ToLower(strings.TrimSpace(info.Email))
-	if email == "" || !strings.HasSuffix(email, "@"+st.Domain) {
+	if email == "" || !strings.HasSuffix(email, "@"+domain) {
 		return nil, nil, ErrInvalidCredentials
 	}
 	u, err := c.ensureOIDCUser(ctx, email, info.Name)
@@ -222,29 +206,6 @@ func (c *OIDCClient) fetchUserInfo(ctx context.Context, endpoint, accessToken st
 		return nil, err
 	}
 	return &info, nil
-}
-
-func emailFromIDToken(idToken string) (*oidcUserInfo, error) {
-	parts := strings.Split(idToken, ".")
-	if len(parts) < 2 {
-		return nil, errors.New("invalid id_token")
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		payload, err = base64.URLEncoding.DecodeString(parts[1])
-		if err != nil {
-			return nil, err
-		}
-	}
-	var claims struct {
-		Email string `json:"email"`
-		Name  string `json:"name"`
-		Sub   string `json:"sub"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return nil, err
-	}
-	return &oidcUserInfo{Sub: claims.Sub, Email: claims.Email, Name: claims.Name}, nil
 }
 
 func (c *OIDCClient) ensureOIDCUser(ctx context.Context, email, displayName string) (*storage.User, error) {

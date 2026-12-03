@@ -84,6 +84,7 @@ func (s *Server) listOutbound(w http.ResponseWriter, r *http.Request) {
 			"attempts":      it.Attempts,
 			"max_attempts":  it.MaxAttempts,
 			"next_attempt":  it.NextAttempt.UTC().Format(time.RFC3339),
+			"lease_until":   it.LeaseUntil,
 			"last_error":    it.LastError,
 			"size":          len(it.Data),
 			"created_at":    it.CreatedAt.UTC().Format(time.RFC3339),
@@ -107,6 +108,10 @@ func (s *Server) deleteOutbound(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	if err := s.store.DeleteOutbound(r.Context(), id); err != nil {
+		if errors.Is(err, storage.ErrOutboundBusy) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -127,6 +132,10 @@ func (s *Server) retryOutbound(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	if err := s.store.RescheduleOutbound(r.Context(), it.ID, it.Attempts, time.Now().UTC(), it.LastError); err != nil {
+		if errors.Is(err, storage.ErrOutboundBusy) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}

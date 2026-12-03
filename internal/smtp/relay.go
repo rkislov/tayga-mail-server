@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -41,7 +42,10 @@ func newOutboundRelay(cfg config.SMTPRelayConfig, timeout time.Duration) *outbou
 func (r *outboundRelay) Send(from string, to []string, data []byte) error {
 	return r.SendTrace(from, to, data, nil)
 }
-func (r *outboundRelay) SendTrace(from string, to []string, data []byte, trace *deliveryTrace) (result error) {
+func (r *outboundRelay) SendTrace(from string, to []string, data []byte, trace *deliveryTrace) error {
+	return r.SendTraceContext(context.Background(), from, to, data, trace)
+}
+func (r *outboundRelay) SendTraceContext(ctx context.Context, from string, to []string, data []byte, trace *deliveryTrace) (result error) {
 	if r == nil {
 		return fmt.Errorf("outbound relay not configured")
 	}
@@ -57,12 +61,12 @@ func (r *outboundRelay) SendTrace(from string, to []string, data []byte, trace *
 	if err != nil {
 		host = r.host
 	}
-	conn, err := net.DialTimeout("tcp", r.host, r.timeout)
+	conn, err := (&net.Dialer{Timeout: r.timeout}).DialContext(ctx, "tcp", r.host)
 	if err != nil {
 		return fmt.Errorf("relay dial: %w", err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(r.timeout))
+	defer bindSMTPContext(ctx, conn, r.timeout)()
 
 	c, err := newTracedClient(conn, host, trace)
 	if err != nil {

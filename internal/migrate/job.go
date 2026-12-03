@@ -48,6 +48,7 @@ type Job struct {
 	UpdatedAt          time.Time  `json:"updated_at"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
 	FinishedAt         *time.Time `json:"finished_at,omitempty"`
+	LeaseToken         string     `json:"-"`
 }
 
 // CreateRequest is the API body for starting a job.
@@ -144,7 +145,27 @@ func (s *Service) CreateJob(ctx context.Context, userID string, req CreateReques
 	if j.TLS {
 		tlsInt = 1
 	}
-	_, err = s.db.ExecContext(ctx, s.rebind(`
+	exec := s.db.ExecContext
+	var tx *sql.Tx
+	if s.postgres {
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(1414353748,hashtext($1))`, userID+":"+kind); err != nil {
+			return nil, err
+		}
+		var active bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM migration_jobs WHERE user_id=$1 AND kind=$2 AND status IN ('pending','running','paused'))`, userID, kind).Scan(&active); err != nil {
+			return nil, err
+		}
+		if active {
+			return nil, fmt.Errorf("an active %s migration already exists", kind)
+		}
+		exec = tx.ExecContext
+	}
+	_, err = exec(ctx, s.rebind(`
 		INSERT INTO migration_jobs(
 			id, user_id, kind, status, host, url, port, tls, username, password_ciphertext,
 			options, copied, skipped, errors, last_error, cursor_json, schedule, created_at, updated_at
@@ -154,6 +175,11 @@ func (s *Service) CreateJob(ctx context.Context, userID string, req CreateReques
 	)
 	if err != nil {
 		return nil, err
+	}
+	if tx != nil {
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
 	}
 	return j, nil
 }
@@ -236,7 +262,7 @@ func (s *Service) getJobInternal(ctx context.Context, id string) (*Job, error) {
 
 func (s *Service) CancelJob(ctx context.Context, userID, id string) error {
 	res, err := s.db.ExecContext(ctx, s.rebind(`
-		UPDATE migration_jobs SET status = ?, updated_at = ?, finished_at = ?, password_ciphertext = NULL
+		UPDATE migration_jobs SET status = ?, updated_at = ?, finished_at = ?, password_ciphertext = NULL,lease_token='',lease_until=0
 		WHERE id = ? AND user_id = ? AND status IN ('pending','running','paused')`),
 		StatusCancelled, time.Now().UTC(), time.Now().UTC(), id, userID)
 	if err != nil {
@@ -250,6 +276,9 @@ func (s *Service) CancelJob(ctx context.Context, userID, id string) error {
 }
 
 func (s *Service) claimPending(ctx context.Context) (*Job, error) {
+	if s.clusterOwner != nil {
+		return s.claimImport(ctx)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -260,6 +289,9 @@ func (s *Service) claimPending(ctx context.Context) (*Job, error) {
 	q := `SELECT id FROM migration_jobs WHERE status = 'pending' ORDER BY created_at LIMIT 1`
 	if s.postgres {
 		q = `SELECT id FROM migration_jobs WHERE status = 'pending' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`
+	}
+	if s.cfg != nil && s.cfg.Cluster.MailSharding {
+		return nil, nil // all supported imports run on resource owners
 	}
 	err = tx.QueryRowContext(ctx, q).Scan(&id)
 	if err == sql.ErrNoRows {
@@ -281,18 +313,35 @@ func (s *Service) claimPending(ctx context.Context) (*Job, error) {
 	return s.getJobInternal(ctx, id)
 }
 
-func (s *Service) bumpProgress(ctx context.Context, id string, copied, skipped, errors int64, lastErr, cursor string) error {
+func (s *Service) bumpProgress(ctx context.Context, j *Job, copied, skipped, errors int64, lastErr, cursor string) error {
+	id := j.ID
+	lastErr = s.safeImportError(j, lastErr)
+	if j.LeaseToken != "" {
+		if err := s.checkImportLease(ctx, j); err != nil {
+			return err
+		}
+		r, err := s.db.ExecContext(ctx, `UPDATE migration_jobs SET errors=$1,last_error=$2,cursor_json=$3,updated_at=clock_timestamp() WHERE id=$4 AND lease_token=$5 AND status='running' AND lease_until>extract(epoch FROM clock_timestamp())`, errors, lastErr, cursor, id, j.LeaseToken)
+		return importLeaseResult(r, err)
+	}
 	_, err := s.db.ExecContext(ctx, s.rebind(`
 		UPDATE migration_jobs SET copied = ?, skipped = ?, errors = ?, last_error = ?, cursor_json = ?, updated_at = ?
 		WHERE id = ?`), copied, skipped, errors, lastErr, cursor, time.Now().UTC(), id)
 	return err
 }
 
-func (s *Service) finishJob(ctx context.Context, id, status, lastErr string) error {
+func (s *Service) finishJob(ctx context.Context, j *Job, status, lastErr string) error {
+	id := j.ID
+	if j.LeaseToken != "" {
+		if err := s.checkImportLease(ctx, j); err != nil {
+			return err
+		}
+		r, err := s.db.ExecContext(ctx, `UPDATE migration_jobs SET status=$1,last_error=$2,updated_at=clock_timestamp(),finished_at=clock_timestamp(),lease_token='',lease_until=0 WHERE id=$3 AND lease_token=$4 AND status='running' AND lease_until>extract(epoch FROM clock_timestamp())`, status, lastErr, id, j.LeaseToken)
+		return importLeaseResult(r, err)
+	}
 	now := time.Now().UTC()
 	_, err := s.db.ExecContext(ctx, s.rebind(`
 		UPDATE migration_jobs SET status = ?, last_error = ?, updated_at = ?, finished_at = ?
-		WHERE id = ?`), status, lastErr, now, now, id)
+		WHERE id = ? AND status<>'cancelled'`), status, lastErr, now, now, id)
 	return err
 }
 

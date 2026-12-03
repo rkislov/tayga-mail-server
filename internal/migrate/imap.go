@@ -5,13 +5,16 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"time"
 
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap/client"
+	imapwire "github.com/tayga/tms/internal/imaplimit"
 	"github.com/tayga/tms/internal/mailsearch"
 	"github.com/tayga/tms/internal/storage"
 )
@@ -21,7 +24,25 @@ type imapOptions struct {
 	Folders       []string `json:"folders"` // empty = all
 }
 
+// A folder FETCH may stream for much longer than a command timeout. Bound
+// network inactivity while allowing continuous imports of large mailboxes.
+type importIdleConn struct{ net.Conn }
+
+func (c importIdleConn) Read(p []byte) (int, error) {
+	c.Conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	return c.Conn.Read(p)
+}
+func (c importIdleConn) Write(p []byte) (int, error) {
+	c.Conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	return c.Conn.Write(p)
+}
+
 func (s *Service) runIMAP(ctx context.Context, job *Job) error {
+	if err := s.checkImportLease(ctx, job); err != nil {
+		return err
+	}
+	if job.LeaseToken != "" {
+	}
 	password, err := decryptPassword(s.key, job.PasswordCiphertext)
 	if err != nil {
 		return err
@@ -33,19 +54,34 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 	if _, err := s.ms.EnsureUser(user.Email); err != nil {
 		return err
 	}
+	if !user.Enabled {
+		return errors.New("local account unavailable")
+	}
 
 	var opts imapOptions
 	_ = json.Unmarshal([]byte(job.Options), &opts)
-	addr := fmt.Sprintf("%s:%d", job.Host, job.Port)
-	var c *client.Client
-	if job.TLS {
-		c, err = client.DialTLS(addr, &tls.Config{ServerName: job.Host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: opts.SkipTLSVerify})
-	} else {
-		c, err = client.Dial(addr)
-	}
+	addr := net.JoinHostPort(job.Host, fmt.Sprint(job.Port))
+	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
+	defer conn.Close()
+	original := conn
+	stopConnection := context.AfterFunc(ctx, func() { original.Close() })
+	defer stopConnection()
+	conn.SetDeadline(time.Now().Add(15 * time.Second))
+	if job.TLS {
+		secure := tls.Client(conn, &tls.Config{ServerName: job.Host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: opts.SkipTLSVerify})
+		if err = secure.HandshakeContext(ctx); err != nil {
+			return fmt.Errorf("TLS: %w", err)
+		}
+		conn = secure
+	}
+	c, err := client.New(imapwire.Limit(importIdleConn{conn}, 64<<20))
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	c.Timeout = 30 * time.Second
 	defer func() { _ = c.Logout() }()
 
 	if err := c.Login(job.Username, password); err != nil {
@@ -83,15 +119,24 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 
 	copied, skipped, errs := job.Copied, job.Skipped, job.Errors
 	for _, box := range boxes {
+		if err := s.checkImportLease(ctx, job); err != nil {
+			return err
+		}
 		if ctx.Err() != nil || s.isCancelled(ctx, job.ID) {
 			job.Copied, job.Skipped, job.Errors = copied, skipped, errs
-			return ctx.Err()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return context.Canceled
 		}
 		localName := mapIMAPFolder(box)
+		if job.LeaseToken != "" {
+			localName = strings.ReplaceAll(localName, "/", ".")
+		}
 		root, err := s.ms.EnsureFolder(user.Email, localName)
 		if err != nil {
 			errs++
-			_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, err.Error(), `{"folder":`+jsonString(box)+`}`)
+			_ = s.bumpProgress(ctx, job, copied, skipped, errs, err.Error(), `{"folder":`+jsonString(box)+`}`)
 			continue
 		}
 		mb, err := s.store.EnsureMailbox(ctx, user.ID, localName, root)
@@ -127,11 +172,15 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 		}
 		if _, err := c.Select(box, true); err != nil {
 			errs++
-			_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, err.Error(), `{"folder":`+jsonString(box)+`}`)
+			_ = s.bumpProgress(ctx, job, copied, skipped, errs, err.Error(), `{"folder":`+jsonString(box)+`}`)
 			continue
 		}
 		if c.Mailbox() == nil || c.Mailbox().Messages == 0 {
 			continue
+		}
+		validity := c.Mailbox().UidValidity
+		if job.LeaseToken != "" && validity == 0 {
+			return errors.New("source IMAP omitted UIDVALIDITY")
 		}
 		seqset := new(imap.SeqSet)
 		seqset.AddRange(1, c.Mailbox().Messages)
@@ -139,13 +188,29 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 		items := []imap.FetchItem{section.FetchItem(), imap.FetchFlags, imap.FetchInternalDate, imap.FetchUid, imap.FetchRFC822Size}
 		messages := make(chan *imap.Message, 16)
 		fetchDone := make(chan error, 1)
+		c.Timeout = 0 // inactivity is bounded by importIdleConn instead
 		go func() {
 			fetchDone <- c.Fetch(seqset, items, messages)
 		}()
+		completed := false
+		defer func() {
+			if !completed {
+				c.Terminate()
+				for range messages {
+				}
+				<-fetchDone
+			}
+		}()
 		for msg := range messages {
+			if err := s.checkImportLease(ctx, job); err != nil {
+				return err
+			}
 			if ctx.Err() != nil || s.isCancelled(ctx, job.ID) {
 				job.Copied, job.Skipped, job.Errors = copied, skipped, errs
-				return ctx.Err()
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return context.Canceled
 			}
 			if msg == nil {
 				continue
@@ -155,10 +220,27 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 				errs++
 				continue
 			}
-			raw, err := io.ReadAll(r)
+			raw, err := io.ReadAll(io.LimitReader(r, 64<<20+1))
 			if err != nil {
 				errs++
 				continue
+			}
+			if len(raw) > 64<<20 {
+				return errors.New("source message exceeds 64 MiB import limit")
+			}
+			key := ""
+			if job.LeaseToken != "" {
+				if msg.Uid == 0 {
+					return errors.New("source IMAP omitted message UID")
+				}
+				key = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d", box, validity, msg.Uid))))
+				seen, e := s.store.(*storage.Store).HasIMAPImportReceipt(ctx, job.ID, key)
+				if e != nil {
+					return e
+				}
+				if seen {
+					continue
+				}
 			}
 			tmp := &storage.Message{}
 			mailsearch.ApplyHeaders(tmp, raw)
@@ -170,13 +252,24 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 				return fmt.Errorf("duplicate lookup: %w", err)
 			}
 			if exists || archiveSizes[tmp.MessageID][int64(len(raw))] {
+				if job.LeaseToken != "" {
+					if err = s.store.(*storage.Store).CommitIMAPImport(ctx, nil, job.ID, job.LeaseToken, key); err != nil {
+						if errors.Is(err, storage.ErrImportReceipt) {
+							continue
+						}
+						return err
+					}
+				}
 				skipped++
 				continue
 			}
 			if qerr := storage.EnsureQuota(ctx, s.store, user, int64(len(raw))); qerr != nil {
 				errs++
-				_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, qerr.Error(), `{"folder":`+jsonString(box)+`}`)
+				_ = s.bumpProgress(ctx, job, copied, skipped, errs, qerr.Error(), `{"folder":`+jsonString(box)+`}`)
 				continue
+			}
+			if err = s.checkImportLease(ctx, job); err != nil {
+				return err
 			}
 			rel, size, err := s.ms.Deliver(user.Email, localName, raw)
 			if err != nil {
@@ -201,12 +294,24 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 				DateHdr:      tmp.DateHdr,
 				Archived:     strings.EqualFold(localName, "Archive"),
 			}
-			inserted, err := s.store.InsertMessage(ctx, ins)
+			var inserted *storage.Message
+			if job.LeaseToken != "" {
+				err = s.store.(*storage.Store).CommitIMAPImport(ctx, ins, job.ID, job.LeaseToken, key)
+				inserted = ins
+			} else {
+				inserted, err = s.store.InsertMessage(ctx, ins)
+			}
 			if err != nil {
 				errs++
 				_ = s.ms.Delete(rel)
+				if job.LeaseToken != "" {
+					if errors.Is(err, storage.ErrImportReceipt) {
+						continue
+					}
+					return err
+				}
 				job.LastError = "index imported message: " + err.Error()
-				_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, job.LastError, `{"folder":`+jsonString(box)+`}`)
+				_ = s.bumpProgress(ctx, job, copied, skipped, errs, job.LastError, `{"folder":`+jsonString(box)+`}`)
 				continue
 			}
 			if strings.EqualFold(localName, "Archive") && tmp.MessageID != "" {
@@ -218,17 +323,19 @@ func (s *Service) runIMAP(ctx context.Context, job *Job) error {
 			_ = mailsearch.Index(ctx, s.store, inserted.ID, raw)
 			copied++
 			if (copied+skipped+errs)%25 == 0 {
-				_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, "", `{"folder":`+jsonString(box)+`}`)
+				_ = s.bumpProgress(ctx, job, copied, skipped, errs, "", `{"folder":`+jsonString(box)+`}`)
 			}
 		}
 		if err := <-fetchDone; err != nil {
 			errs++
-			_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, err.Error(), `{"folder":`+jsonString(box)+`}`)
+			_ = s.bumpProgress(ctx, job, copied, skipped, errs, err.Error(), `{"folder":`+jsonString(box)+`}`)
 		}
-		_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, "", `{"folder":`+jsonString(box)+`}`)
+		c.Timeout = 30 * time.Second
+		completed = true
+		_ = s.bumpProgress(ctx, job, copied, skipped, errs, "", `{"folder":`+jsonString(box)+`}`)
 	}
 	job.Copied, job.Skipped, job.Errors = copied, skipped, errs
-	_ = s.bumpProgress(ctx, job.ID, copied, skipped, errs, "", "{}")
+	_ = s.bumpProgress(ctx, job, copied, skipped, errs, "", "{}")
 	return nil
 }
 

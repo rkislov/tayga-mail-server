@@ -22,18 +22,20 @@ import (
 	"github.com/tayga/tms/internal/logging"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/managesieve"
+	"github.com/tayga/tms/internal/meetings"
 	"github.com/tayga/tms/internal/metrics"
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/notify"
 	"github.com/tayga/tms/internal/pop3"
 	"github.com/tayga/tms/internal/seed"
 	"github.com/tayga/tms/internal/settings"
-	"github.com/tayga/tms/internal/siem"
 	"github.com/tayga/tms/internal/sieve"
+	"github.com/tayga/tms/internal/sipserver"
 	"github.com/tayga/tms/internal/smtp"
 	"github.com/tayga/tms/internal/spam"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/tlsutil"
+	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/version"
 	"github.com/tayga/tms/internal/webpush"
 	"github.com/tayga/tms/internal/xmpp"
@@ -42,9 +44,9 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "backup-full", "restore-full", "verify-full", "backup-keygen":
-			if err := runFullBackup(os.Args[1], os.Args[2:]); err != nil {
-				fmt.Fprintf(os.Stderr, "tayga %s: %v\n", os.Args[1], err)
+		case "cluster":
+			if err := runClusterControl(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "tayga cluster: %v\n", err)
 				os.Exit(1)
 			}
 			return
@@ -321,7 +323,15 @@ func run(cfgPath string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if cfg.Cluster.Role != "" {
+		return runDynamicCluster(ctx, cfg)
+	}
+	return runServer(ctx, cfg, nil)
+}
 
+func runServer(ctx context.Context, cfg *config.Config, configure func(*config.Config)) error {
+	ctx, stopRuntime := context.WithCancel(ctx)
+	defer stopRuntime()
 	if cfg.Storage.Driver == "sqlite" {
 		if err := os.MkdirAll(filepath.Dir(cfg.Storage.SQLite.Path), 0o750); err != nil {
 			return fmt.Errorf("create data dir: %w", err)
@@ -331,17 +341,24 @@ func run(cfgPath string) error {
 		return fmt.Errorf("create mailstore: %w", err)
 	}
 
-	store, err := storage.Open(ctx, cfg.Storage)
+	openStore := storage.Open
+	if cfg.Cluster.Role == "backend" {
+		openStore = storage.OpenExisting
+	}
+	store, err := openStore(ctx, cfg.Storage)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() { stopRuntime(); store.Close() }()
 
 	hub := settings.NewHub(store, cfg)
 	if err := hub.Load(ctx); err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
 	cfg = hub.Config()
+	if configure != nil {
+		configure(cfg)
+	}
 
 	log, closeLog, err := logging.New(cfg.Log.Level, cfg.Log.Format, cfg.Log.File)
 	if err != nil {
@@ -350,19 +367,7 @@ func run(cfgPath string) error {
 	defer closeLog()
 	log.Info("file logging enabled", "file", cfg.Log.File, "level", cfg.Log.Level, "format", cfg.Log.Format)
 
-	siemExp, err := siem.New(siem.Config{
-		Enabled:       cfg.SIEM.Enabled,
-		Protocol:      cfg.SIEM.Protocol,
-		Address:       cfg.SIEM.Address,
-		Facility:      cfg.SIEM.Facility,
-		Format:        cfg.SIEM.Format,
-		Vendor:        cfg.SIEM.Vendor,
-		Product:       cfg.SIEM.Product,
-		Version:       firstNonEmpty(cfg.SIEM.Version, version.Version),
-		Hostname:      firstNonEmpty(cfg.SIEM.Hostname, cfg.Server.Hostname),
-		TLSSkipVerify: cfg.SIEM.TLSSkipVerify,
-		QueueSize:     cfg.SIEM.QueueSize,
-	}, log)
+	siemExp, err := newSIEMExporter(cfg, log)
 	if err != nil {
 		return fmt.Errorf("siem: %w", err)
 	}
@@ -371,11 +376,18 @@ func run(cfgPath string) error {
 		log.Info("siem syslog CEF enabled", "protocol", cfg.SIEM.Protocol, "address", cfg.SIEM.Address)
 	}
 
+	deployment, _ := ctx.Value(deploymentRuntimeKey{}).(*topology.Provider)
+	if deployment == nil {
+		deployment = topology.New(cfg, store.DB(), "")
+	}
+	if cfg.Cluster.Role == "" {
+		deployment.Start(ctx)
+	}
 	metrics.Register(store)
 	historyCtx, stopHistory := context.WithCancel(ctx)
 	historyDone := make(chan struct{})
-	go func() { defer close(historyDone); metrics.RunHistory(historyCtx, store, log) }()
-	defer func() { stopHistory(); <-historyDone }()
+	go func() { defer close(historyDone); metrics.RunHistory(historyCtx, store, log, deployment) }()
+	defer func() { stopRuntime(); stopHistory(); <-historyDone }()
 
 	authn := auth.NewLayer(store, cfg.LDAP, cfg.MFA, cfg.OIDC)
 	if dir, ok := authn.LDAP.(*auth.Directory); ok {
@@ -398,6 +410,10 @@ func run(cfgPath string) error {
 			"bucket", cfg.Mailstore.ObjectStore.Bucket,
 		)
 	}
+	mailServices, _ := ctx.Value(mailRuntimeKey{}).(*mailRuntime)
+	if mailServices != nil {
+		mailServices.bind(ms)
+	}
 	if sqlStore, ok := store.(*storage.Store); ok {
 		if cfg.HTTP.PublicURL != "" {
 			key, err := migrate.ResolveKey(cfg.Server.SecretsKey, filepath.Dir(cfg.Mailstore.Root))
@@ -409,11 +425,13 @@ func run(cfgPath string) error {
 			}
 		}
 		sqlStore.SetSpamLearningPolicy(func() (bool, string) { c := hub.Config().Spam; return spam.LearningEnabled(c), c.Folder })
-		learning := &spam.LearningWorker{Store: sqlStore, Mailstore: ms, Config: func() config.SpamConfig { return hub.Config().Spam }, Log: log}
-		learningCtx, stopLearning := context.WithCancel(ctx)
-		learningDone := make(chan struct{})
-		go func() { defer close(learningDone); learning.Run(learningCtx) }()
-		defer func() { stopLearning(); <-learningDone }()
+		if mailServices == nil {
+			learning := &spam.LearningWorker{Store: sqlStore, Mailstore: ms, Config: func() config.SpamConfig { return hub.Config().Spam }, Log: log}
+			learningCtx, stopLearning := context.WithCancel(ctx)
+			learningDone := make(chan struct{})
+			go func() { defer close(learningDone); learning.Run(learningCtx) }()
+			defer func() { stopRuntime(); stopLearning(); <-learningDone }()
+		}
 	}
 	tlsMgr, err := tlsutil.NewManager(cfg)
 	if err != nil {
@@ -421,20 +439,29 @@ func run(cfgPath string) error {
 	}
 	imapHub := imapserver.NewHub(store)
 	notifyHub := notify.NewHub()
+
 	var pushService *webpush.Service
 	if sqlStore, ok := store.(*storage.Store); ok {
 		pushService, err = webpush.New(ctx, sqlStore, cfg.Server.Hostname)
 		if err != nil {
 			return fmt.Errorf("initialize web push: %w", err)
 		}
-		notifyHub.SetSink(func(user string, event notify.Event) error {
-			err := pushService.Enqueue(user, event)
-			if err != nil {
-				log.Warn("queue web push", "error", err)
-			}
-			return err
-		})
-		pushService.Start(ctx)
+		if mailServices == nil {
+			notifyHub.SetSink(func(user string, event notify.Event) error {
+				err := pushService.Enqueue(user, event)
+				if err != nil {
+					log.Warn("queue web push", "error", err)
+				}
+				return err
+			})
+			pushService.Start(ctx)
+		} else {
+			notifyHub.SetSink(func(user string, ev notify.Event) error {
+				deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				return mailServices.journal.Publish(deadline, user, ev)
+			})
+		}
 	}
 	sieveEng := sieve.New(store, ms, log)
 	sieveEng.Notifier = notify.Fanout{
@@ -452,8 +479,10 @@ func run(cfgPath string) error {
 	if pushService != nil {
 		reminders.AdditionalUsers = pushService.UserIDs
 	}
-	reminders.Start(ctx)
-	(&notify.TaskLoop{Store: store, Hub: notifyHub, Log: log}).Start(ctx)
+	if mailServices == nil {
+		reminders.Start(ctx)
+		(&notify.TaskLoop{Store: store, Hub: notifyHub, Log: log}).Start(ctx)
+	}
 
 	if cfg.Storage.Driver == "postgres" {
 		if sqlStore, ok := store.(*storage.Store); ok {
@@ -528,25 +557,32 @@ func run(cfgPath string) error {
 	}
 
 	smtpSrv := smtp.New(cfg, log, store, authn, ms, sieveEng, tlsMgr, gate, writers)
+	if mailServices != nil {
+		smtpSrv.SetSubmissionRouter(mailServices.submit)
+	}
 	smtpSrv.SetSIEM(siemExp)
 	if err := smtpSrv.Start(ctx); err != nil {
 		return fmt.Errorf("smtp: %w", err)
 	}
+	defer func() { stopRuntime(); _ = smtpSrv.Shutdown(context.Background()) }()
 
 	imapSrv := imapserver.New(cfg, log, store, authn, ms, imapHub, tlsMgr, writers)
 	if err := imapSrv.Start(ctx); err != nil {
 		return fmt.Errorf("imap: %w", err)
 	}
+	defer func() { stopRuntime(); _ = imapSrv.Shutdown(context.Background()) }()
 
 	pop3Srv := pop3.New(cfg, log, store, authn, ms, tlsMgr, writers)
 	if err := pop3Srv.Start(ctx); err != nil {
 		return fmt.Errorf("pop3: %w", err)
 	}
+	defer func() { stopRuntime(); _ = pop3Srv.Shutdown(context.Background()) }()
 
 	msieveSrv := managesieve.New(cfg, log, store, authn, tlsMgr)
 	if err := msieveSrv.Start(ctx); err != nil {
 		return fmt.Errorf("managesieve: %w", err)
 	}
+	defer func() { stopRuntime(); _ = msieveSrv.Shutdown(context.Background()) }()
 
 	xmppSrv := xmpp.New(cfg, log, store, authn, tlsMgr)
 	xmppSrv.SetNotificationSink(func(recipient string, event xmpp.ChatEvent) {
@@ -567,24 +603,56 @@ func run(cfgPath string) error {
 		return fmt.Errorf("xmpp: %w", err)
 	}
 
-	migSvc, err := migrate.New(cfg, log, store, ms)
-	if err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	if migSvc != nil {
-		migSvc.Start(ctx)
+	var migSvc *migrate.Service
+	if mailServices != nil {
+		migSvc = mailServices.importer
+	} else {
+		migSvc, err = migrate.New(cfg, log, store, ms)
+		if err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+		if migSvc != nil {
+			migSvc.Start(ctx)
+		}
 	}
 
-	collector, err := fetchmail.New(cfg, log, store, ms)
-	if err != nil {
-		return fmt.Errorf("mail collector: %w", err)
+	var collector *fetchmail.Service
+	if mailServices != nil {
+		collector = mailServices.collector
+	} else {
+		collector, err = fetchmail.New(cfg, log, store, ms)
+		if err != nil {
+			return fmt.Errorf("mail collector: %w", err)
+		}
+		if collector != nil {
+			collector.Notifier = sieveEng.Notifier
+			collector.Writers = writers
+			collector.Start(ctx)
+		}
 	}
-	if collector != nil {
-		collector.Notifier = sieveEng.Notifier
-		collector.Writers = writers
-		collector.Start(ctx)
+	var sipSrv *sipserver.Server
+	if cfg.SIP.Enabled {
+		sipKey, keyErr := migrate.ResolveKey(cfg.Server.SecretsKey, filepath.Dir(cfg.Mailstore.Root))
+		if keyErr != nil {
+			return fmt.Errorf("sip secrets: %w", keyErr)
+		}
+		sipSrv, err = sipserver.StartWithCertificates(ctx, cfg.SIP, cfg.Server.Hostname, store, log, tlsMgr, sipKey)
+		if err != nil {
+			return fmt.Errorf("sip: %w", err)
+		}
+		defer sipSrv.Close()
 	}
 	httpSrv := httpapi.New(cfg, log, store, authn, ms, tlsMgr, hub)
+	if len(cfg.Meetings.Nodes) > 0 {
+		service, err := meetings.Start(ctx, cfg.Meetings)
+		if err != nil {
+			return fmt.Errorf("meetings: %w", err)
+		}
+		defer service.Close()
+		httpSrv.SetMeetings(service)
+	}
+	httpSrv.SetSIP(sipSrv)
+	httpSrv.SetDeploymentProvider(deployment)
 	httpSrv.SetMailCollector(collector)
 	httpSrv.SetFlowSyncSubmit(smtpSrv.SubmitAuthenticated)
 	httpSrv.SetXMPP(xmppSrv)

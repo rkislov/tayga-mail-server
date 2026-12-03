@@ -27,12 +27,14 @@ import (
 const CompatibilityVersion = mmplugins.Version
 
 type API struct {
+	restRequests        chan struct{}
 	attachmentOffice    AttachmentOffice
 	agentMailTool       func(context.Context, *storage.User, string, map[string]string) (any, error)
 	agentsMu            sync.Mutex
 	agentsRequests      chan struct{}
 	federation          *mmfederation.Service
 	botMu               sync.Mutex
+	sipAvailable        func() bool
 	startChannelCall    ChannelCallStarter
 	canStartChannelCall func(context.Context, *storage.User) (bool, error)
 	fileRequests        chan struct{}
@@ -66,7 +68,13 @@ func New(store storage.Driver, layer *auth.Layer, log *slog.Logger, siteURL stri
 	if log == nil {
 		log = slog.Default()
 	}
-	return &API{fileRequests: make(chan struct{}, 4), fileUploads: make(chan struct{}, 2), store: store, auth: layer, chat: chat.New(store), log: log, siteURL: siteURL, policy: &mmsettings.Service{Store: store, Defaults: mmsettings.Defaults{Enabled: true, SiteName: "Tayga Chat"}}, pushTests: map[string]time.Time{}, pluginScopes: map[string]scopedRuntime{}}
+	service := chat.New(store)
+	service.RegisterPostEncoding("mattermost.post.quoted.v4", encodeQuotedSocketPost)
+	var restRequests chan struct{}
+	if limit := service.ConcurrentRESTLimit(); limit > 0 {
+		restRequests = make(chan struct{}, limit)
+	}
+	return &API{restRequests: restRequests, fileRequests: make(chan struct{}, 4), fileUploads: make(chan struct{}, 2), store: store, auth: layer, chat: service, log: log, siteURL: siteURL, policy: &mmsettings.Service{Store: store, Defaults: mmsettings.Defaults{Enabled: true, SiteName: "Tayga Chat"}}, pushTests: map[string]time.Time{}, pluginScopes: map[string]scopedRuntime{}}
 }
 func (s *API) SetAttachmentDirectory(dir string) error { return s.chat.SetAttachmentDirectory(dir) }
 
@@ -87,6 +95,9 @@ func (s *API) RepairAttachmentImageDimensions(ctx context.Context) {
 }
 
 func write(w http.ResponseWriter, status int, v any) {
+	if writeProfileJSON(w, status, v) {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
@@ -133,6 +144,24 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Version-ID", CompatibilityVersion+".tms-prototype")
 	w.Header().Set("Cache-Control", "no-store")
 	path := strings.TrimPrefix(r.URL.Path, "/api/v4")
+	w = profileHTTPWriter(w, path)
+	// Long-lived sockets and external/file work have their own bounds and must
+	// not pin this short REST lane. Admission precedes all authentication SQL.
+	if s.restRequests != nil && !restLaneBypass(path) {
+		select {
+		case s.restRequests <- struct{}{}:
+			defer func() { <-s.restRequests }()
+			if r.Context().Err() != nil {
+				fail(w, http.StatusServiceUnavailable, "api.request.cancelled", "Request cancelled while waiting for capacity")
+				return
+			}
+		case <-r.Context().Done():
+			fail(w, http.StatusServiceUnavailable, "api.request.cancelled", "Request cancelled while waiting for capacity")
+			return
+		}
+	}
+
+	profileHTTPStage(w, "admission")
 	if strings.HasPrefix(path, "/remotecluster/") && s.federation != nil {
 		s.federation.ServeNative(w, r)
 		return
@@ -210,17 +239,19 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.authenticate(r.Context(), token)
+	profileHTTPStage(w, "auth")
 	if err != nil {
 		s.log.Warn("mattermost authentication rejected", "stage", "session", "method", r.Method, "path", r.URL.Path, "user_agent", r.UserAgent())
 		fail(w, 401, "api.context.session_expired.app_error", "Invalid or expired session")
 		return
 	}
 	resolved, e := s.policy.Resolve(r.Context(), userScope(u))
+	profileHTTPStage(w, "policy")
 	if e != nil {
 		s.failure(w, e)
 		return
 	}
-	if !resolved.Enabled {
+	if !resolved.Enabled || !storage.ServiceAllowed(r.Context(), s.store, u, "mattermost") {
 		fail(w, 403, "tms.mattermost.scope_disabled", "Mattermost is disabled for this tenant or domain")
 		return
 	}
@@ -372,7 +403,7 @@ func (s *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolved, e := s.policy.Resolve(r.Context(), userScope(u))
-	if e != nil || !resolved.Enabled {
+	if e != nil || !resolved.Enabled || !storage.ServiceAllowed(r.Context(), s.store, u, "mattermost") {
 		_ = s.auth.Tokens.RevokeAccess(r.Context(), pair.AccessToken)
 		if e != nil {
 			s.failure(w, e)
@@ -482,4 +513,18 @@ func (s *API) roles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	write(w, 200, out)
+}
+
+func (s *API) StartCluster(ctx context.Context, dsn string) error {
+	return s.chat.StartCluster(ctx, dsn)
+}
+func (s *API) ClusterReady() bool { return s.chat.ClusterReady() }
+
+func restLaneBypass(path string) bool {
+	for _, prefix := range []string{"/websocket", "/files", "/tms/agents", "/plugins", "/remotecluster", "/commands"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }

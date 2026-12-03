@@ -15,11 +15,13 @@ import (
 	"github.com/emersion/go-imap/backend"
 	"github.com/emersion/go-sasl"
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/ha"
 	imapserv "github.com/tayga/tms/internal/imapwire"
 	"github.com/tayga/tms/internal/mailsearch"
 	"github.com/tayga/tms/internal/mailstore"
+	"github.com/tayga/tms/internal/netlife"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/tlsutil"
 )
@@ -28,6 +30,7 @@ const Delimiter = "/"
 
 // Server wraps go-imap listeners.
 type Server struct {
+	life      netlife.Group
 	cfg       *config.Config
 	log       *slog.Logger
 	store     storage.Driver
@@ -37,6 +40,7 @@ type Server struct {
 	tls       *tlsutil.Manager
 	writers   ha.WriterGate
 	servers   []*imapserv.Server
+	listeners []net.Listener
 }
 
 func New(cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth.Layer, ms *mailstore.Store, hub *Hub, tlsMgr *tlsutil.Manager, writers ha.WriterGate) *Server {
@@ -52,10 +56,21 @@ func New(cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth
 // Hub returns the update hub used for IDLE/EXISTS notifications.
 func (s *Server) Hub() *Hub { return s.hub }
 
-func (s *Server) Start(ctx context.Context) error {
+func (s *Server) Start(ctx context.Context) (result error) {
+	if err := s.life.Start(ctx); err != nil {
+		return err
+	}
+	ctx = s.life.Context()
+	defer func() {
+		if result != nil {
+			_ = s.life.Close()
+		}
+	}()
+
 	tlsCfg := s.tlsConfig()
 
 	be := &Backend{
+		ctx: ctx,
 		log: s.log, store: s.store, authn: s.authn, ms: s.mailstore, hub: s.hub,
 		writers: s.writers,
 	}
@@ -77,7 +92,7 @@ func (s *Server) Start(ctx context.Context) error {
 		srv := imapserv.New(be)
 		srv.Enable(charsetSearchExtension{})
 		srv.Addr = sp.addr
-		srv.AllowInsecureAuth = tlsCfg == nil
+		srv.AllowInsecureAuth = tlsCfg == nil || s.cfg.Cluster.RuntimeMailWorker
 		if tlsCfg != nil {
 			srv.TLSConfig = tlsCfg
 		}
@@ -91,14 +106,24 @@ func (s *Server) Start(ctx context.Context) error {
 				s.log.Warn("imaps configured but TLS certs missing; skipping", "addr", sp.addr)
 				continue
 			}
-			ln, err = tls.Listen("tcp", sp.addr, tlsCfg)
+			ln, err = cluster.ListenNative(sp.addr, tlsCfg, false, s.cfg.Cluster.Role == "backend")
 		} else {
-			ln, err = net.Listen("tcp", sp.addr)
+			ln, err = cluster.ListenNative(sp.addr, tlsCfg, false, s.cfg.Cluster.Role == "backend")
+		}
+		if err == nil {
+			ln, err = s.life.Track(ln)
 		}
 		if err != nil {
 			_ = s.Shutdown(context.Background())
 			return err
 		}
+		ln = &updateListener{Listener: ln, hub: s.hub}
+		// Keep *tls.Conn outermost: go-imap detects implicit TLS by concrete type.
+		// Tracking the raw transport also aborts handshakes without close_notify.
+		if sp.implicit {
+			ln = tls.NewListener(ln, tlsCfg)
+		}
+		s.listeners = append(s.listeners, ln)
 		s.servers = append(s.servers, srv)
 		s.log.Info("imap listening", "name", sp.name, "addr", sp.addr)
 		go func(name string, srv *imapserv.Server, ln net.Listener) {
@@ -115,22 +140,9 @@ func (s *Server) Start(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) Shutdown(ctx context.Context) error {
-	var first error
-	for _, srv := range s.servers {
-		done := make(chan error, 1)
-		go func(srv *imapserv.Server) { done <- srv.Close() }(srv)
-		select {
-		case err := <-done:
-			if err != nil && first == nil {
-				first = err
-			}
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return first
-}
+// Close transports without touching concurrently changing protocol session
+// state. The command goroutine performs its own Logout after I/O is interrupted.
+func (s *Server) Shutdown(context.Context) error { return s.life.Close() }
 
 func (s *Server) tlsConfig() *tls.Config {
 	if s.tls != nil {
@@ -142,6 +154,7 @@ func (s *Server) tlsConfig() *tls.Config {
 
 // Backend implements backend.Backend and backend.BackendUpdater.
 type Backend struct {
+	ctx         context.Context
 	connections sync.Map
 	log         *slog.Logger
 	store       storage.Driver
@@ -155,7 +168,7 @@ func (b *Backend) requireWriter(userID string) error {
 	if b.writers == nil {
 		return nil
 	}
-	return b.writers.AllowWrite(context.Background(), userID)
+	return b.writers.AllowWrite(b.context(), userID)
 }
 
 func (b *Backend) Updates() <-chan backend.Update {
@@ -165,7 +178,7 @@ func (b *Backend) Updates() <-chan backend.Update {
 func (s *Server) enableOAuth(srv *imapserv.Server, be *Backend) {
 	srv.EnableAuth(sasl.OAuthBearer, func(conn imapserv.Conn) sasl.Server {
 		return sasl.NewOAuthBearerServer(func(opts sasl.OAuthBearerOptions) *sasl.OAuthBearerError {
-			u, err := be.authn.AuthenticateToken(context.Background(), opts.Username, opts.Token)
+			u, err := be.authn.AuthenticateToken(be.context(), opts.Username, opts.Token)
 			if err != nil {
 				return &sasl.OAuthBearerError{Status: "invalid_token", Schemes: "bearer"}
 			}
@@ -183,7 +196,7 @@ func (s *Server) enableOAuth(srv *imapserv.Server, be *Backend) {
 	})
 	srv.EnableAuth(auth.XOAuth2, func(conn imapserv.Conn) sasl.Server {
 		return auth.NewXOAuth2Server(func(username, token string) error {
-			u, err := be.authn.AuthenticateToken(context.Background(), username, token)
+			u, err := be.authn.AuthenticateToken(be.context(), username, token)
 			if err != nil {
 				return err
 			}
@@ -202,7 +215,7 @@ func (s *Server) enableOAuth(srv *imapserv.Server, be *Backend) {
 }
 
 func (b *Backend) Login(info *imap.ConnInfo, username, password string) (backend.User, error) {
-	u, err := b.authn.Authenticate(context.Background(), username, password)
+	u, err := b.authn.Authenticate(b.context(), username, password)
 	if err != nil {
 		return nil, backend.ErrInvalidCredentials
 	}
@@ -221,11 +234,14 @@ func (b *Backend) Login(info *imap.ConnInfo, username, password string) (backend
 }
 
 func (b *Backend) userFromStorage(u *storage.User) (backend.User, error) {
+	if err := b.requireWriter(u.ID); err != nil {
+		return nil, err
+	}
 	if _, err := b.ms.EnsureUser(u.Email); err != nil {
 		return nil, err
 	}
 	root := b.ms.UserRoot(u.Email)
-	if _, err := b.store.EnsureMailbox(context.Background(), u.ID, "INBOX", root); err != nil {
+	if _, err := b.store.EnsureMailbox(b.context(), u.ID, "INBOX", root); err != nil {
 		return nil, err
 	}
 	return &User{backend: b, user: u}, nil
@@ -241,7 +257,7 @@ func (u *User) Username() string { return u.user.Email }
 
 func (u *User) ListMailboxes(subscribed bool) ([]backend.Mailbox, error) {
 	_ = subscribed
-	ctx := context.Background()
+	ctx := u.backend.context()
 	mbs, err := u.backend.store.ListMailboxes(ctx, u.user.ID)
 	if err != nil {
 		return nil, err
@@ -254,7 +270,7 @@ func (u *User) ListMailboxes(subscribed bool) ([]backend.Mailbox, error) {
 }
 
 func (u *User) GetMailbox(name string) (backend.Mailbox, error) {
-	mb, err := u.backend.store.GetMailbox(context.Background(), u.user.ID, name)
+	mb, err := u.backend.store.GetMailbox(u.backend.context(), u.user.ID, name)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, backend.ErrNoSuchMailbox
@@ -272,7 +288,7 @@ func (u *User) CreateMailbox(name string) error {
 	if name == "" {
 		return backend.ErrMailboxAlreadyExists
 	}
-	ctx := context.Background()
+	ctx := u.backend.context()
 	if _, err := u.backend.store.GetMailbox(ctx, u.user.ID, name); err == nil {
 		return backend.ErrMailboxAlreadyExists
 	}
@@ -291,7 +307,7 @@ func (u *User) DeleteMailbox(name string) error {
 	if storage.SystemMailboxRole(name) != "" {
 		return errors.New("cannot delete system mailbox")
 	}
-	ctx := context.Background()
+	ctx := u.backend.context()
 	mb, err := u.backend.store.GetMailbox(ctx, u.user.ID, name)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -320,7 +336,7 @@ func (u *User) RenameMailbox(existingName, newName string) error {
 		return err
 	}
 	newName = strings.TrimSuffix(newName, Delimiter)
-	ctx := context.Background()
+	ctx := u.backend.context()
 	if _, err := u.backend.store.GetMailbox(ctx, u.user.ID, existingName); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return backend.ErrNoSuchMailbox
@@ -357,7 +373,7 @@ func (m *Mailbox) Info() (*imap.MailboxInfo, error) {
 }
 
 func (m *Mailbox) reload() error {
-	mb, err := m.user.backend.store.GetMailbox(context.Background(), m.user.user.ID, m.mb.Name)
+	mb, err := m.user.backend.store.GetMailbox(m.user.backend.context(), m.user.user.ID, m.mb.Name)
 	if err != nil {
 		return err
 	}
@@ -366,7 +382,7 @@ func (m *Mailbox) reload() error {
 }
 
 func (m *Mailbox) messages() ([]*storage.Message, error) {
-	return m.user.backend.store.ListMessages(context.Background(), m.mb.ID)
+	return m.user.backend.store.ListMessages(m.user.backend.context(), m.mb.ID)
 }
 
 func (m *Mailbox) Status(items []imap.StatusItem) (*imap.MailboxStatus, error) {
@@ -525,7 +541,7 @@ func (m *Mailbox) CreateMessage(flags []string, date time.Time, body imap.Litera
 	if date.IsZero() {
 		date = time.Now().UTC()
 	}
-	ctx := context.Background()
+	ctx := m.user.backend.context()
 	if err := storage.EnsureQuota(ctx, m.user.backend.store, m.user.user, int64(len(data))); err != nil {
 		return err
 	}
@@ -560,7 +576,7 @@ func (m *Mailbox) UpdateMessagesFlags(uid bool, seqset *imap.SeqSet, op imap.Fla
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx := m.user.backend.context()
 	for i, msg := range msgs {
 		id := uint32(i + 1)
 		if uid {
@@ -630,7 +646,7 @@ func (m *Mailbox) CopyMessages(uid bool, seqset *imap.SeqSet, dest string) error
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx := m.user.backend.context()
 	for i, msg := range msgs {
 		id := uint32(i + 1)
 		if uid {
@@ -674,7 +690,7 @@ func (m *Mailbox) Expunge() error {
 	if err := m.user.backend.requireWriter(m.user.user.ID); err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx := m.user.backend.context()
 	deleted, err := m.user.backend.store.ExpungeMailbox(ctx, m.mb.ID)
 	if err != nil {
 		return err
@@ -705,4 +721,11 @@ type trackedConnection struct {
 func (c *trackedConnection) Close() error {
 	c.backend.connections.Delete(c.address)
 	return c.Conn.Close()
+}
+
+func (b *Backend) context() context.Context {
+	if b.ctx != nil {
+		return b.ctx
+	}
+	return context.Background()
 }

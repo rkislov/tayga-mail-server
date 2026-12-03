@@ -73,4 +73,13 @@ func TestAdminStatusAndBackup(t *testing.T) {
 	if w2.Body.Len() < 50 {
 		t.Fatalf("backup too small")
 	}
+	cfg.Cluster.Role = "backend"
+	restore := httptest.NewRequest(http.MethodPost, "/api/v1/admin/backup/restore", nil)
+	restore.Header.Set("Authorization", "Bearer "+token)
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, restore)
+	if rw.Code != http.StatusConflict {
+		t.Fatalf("online clustered restore: %d %s", rw.Code, rw.Body.String())
+	}
+
 }

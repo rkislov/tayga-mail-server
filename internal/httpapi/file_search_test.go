@@ -229,11 +229,25 @@ func TestFileContentSearchRevalidatesInFlight(t *testing.T) {
 			response := httptest.NewRecorder()
 			done := make(chan struct{})
 			go func() { f.s.Handler().ServeHTTP(response, req); close(done) }()
-			defer os.WriteFile(release, []byte("done"), 0600)
-			deadline := time.Now().Add(2 * time.Second)
+			defer func() {
+				_ = os.WriteFile(release, []byte("done"), 0600)
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Error("search handler did not stop")
+				}
+			}()
+			// Allow instrumented storage/ACL preparation to reach the extractor under
+			// load. The actual extraction still has its production three-second limit.
+			deadline := time.Now().Add(10 * time.Second)
 			for {
 				if _, err := os.Stat(started); err == nil {
 					break
+				}
+				select {
+				case <-done:
+					t.Fatalf("search completed before extractor started: %d %s", response.Code, response.Body.String())
+				default:
 				}
 				if time.Now().After(deadline) {
 					t.Fatal("extractor did not start")

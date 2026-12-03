@@ -74,7 +74,11 @@ func (h *ewsHandler) calendarItemXML(ctx context.Context, u *storage.User, o *st
 	fmt.Fprintf(&b, `<t:CalendarItem><t:ItemId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Appointment</t:ItemClass><t:Subject>%s</t:Subject>`, xmlEscape(o.ID), xmlEscape(ewsCalendarChangeKey(o, files)), xmlEscape(o.CalendarID), xmlEscape(subject))
 	canModify := h.calendarObjectWrite(ctx, u.ID, o) == nil
 	if includeBody {
-		links, err := h.store.CalendarAttachmentLinks(ctx, o.ID, u.ID)
+		cal, err := h.ewsCalendarObject(ctx, u.ID, o, false)
+		if err != nil {
+			return "", err
+		}
+		links, err := h.store.CalendarAttachmentLinks(ctx, o.ID, cal.UserID)
 		if err != nil {
 			return "", err
 		}

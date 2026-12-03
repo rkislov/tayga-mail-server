@@ -168,3 +168,6 @@ if [ "$family" = deb ]; then dpkg --purge tayga-mail; fi
 test -f /var/lib/tayga/maildir/package-test-marker
 trap - EXIT
 printf '%s\n' 'PASS: native install, ownership, service syntax, process readiness, live log rotation, config preservation, removal and retained data.'
+media_package="$(dirname "$package")/$(basename "$package" | sed 's/^tayga-mail_/tayga-media_/')"
+test -f "$media_package"
+sh "$(dirname "$0")/check-linux-media-package.sh" "$media_package" "$family"

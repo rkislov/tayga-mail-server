@@ -144,6 +144,9 @@ func (s *WebAuthnService) loadSession(ctx context.Context, sessionID, kind, user
 		_ = s.Store.DeleteWebAuthnSession(ctx, sessionID)
 		return nil, ErrTokenExpired
 	}
+	if err := s.Store.ConsumeWebAuthnSession(ctx, sessionID, kind, userID); err != nil {
+		return nil, ErrWebAuthnSession
+	}
 	var sd webauthn.SessionData
 	if err := json.Unmarshal([]byte(sess.SessionJSON), &sd); err != nil {
 		return nil, err
@@ -272,7 +275,12 @@ func (s *WebAuthnService) FinishLogin(ctx context.Context, challenge, sessionID 
 		return nil, err
 	}
 	_ = s.Store.DeleteWebAuthnSession(ctx, sessionID)
-	_ = s.Store.DeleteMFAChallenge(ctx, challenge)
+	if err := s.Store.ConsumeMFAChallenge(ctx, challenge, u.ID); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, ErrWebAuthnSession
+		}
+		return nil, err
+	}
 	return s.Tokens.IssueTokens(ctx, u.ID)
 }
 
@@ -290,7 +298,13 @@ func (s *WebAuthnService) persistCredentialUpdate(ctx context.Context, userID st
 	}
 	row.CredentialJSON = string(raw)
 	row.SignCount = cred.Authenticator.SignCount
-	return s.Store.UpdateWebAuthnCredential(ctx, row)
+	if err := s.Store.UpdateWebAuthnCredential(ctx, row); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return ErrWebAuthnSession
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *WebAuthnService) userFromMFAChallenge(ctx context.Context, challenge string) (*storage.User, error) {
@@ -305,7 +319,14 @@ func (s *WebAuthnService) userFromMFAChallenge(ctx context.Context, challenge st
 		_ = s.Store.DeleteMFAChallenge(ctx, challenge)
 		return nil, ErrTokenExpired
 	}
-	return s.Store.GetUserByID(ctx, ch.UserID)
+	u, err := s.Store.GetUserByID(ctx, ch.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if !u.Enabled {
+		return nil, ErrUserDisabled
+	}
+	return u, nil
 }
 
 // ListCredentials returns UUID-keyed credential metadata for the user.

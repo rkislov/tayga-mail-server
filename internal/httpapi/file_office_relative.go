@@ -159,7 +159,7 @@ func (s *Server) handleWOPIPutRelative(w http.ResponseWriter, r *http.Request, t
 		fileError(w, err)
 		return
 	}
-	defer os.Remove(temp)
+	defer s.removeFileStage(temp)
 	if declared >= 0 && declared != size {
 		fileError(w, errFileIncomplete)
 		return
@@ -178,8 +178,7 @@ func (s *Server) handleWOPIPutRelative(w http.ResponseWriter, r *http.Request, t
 		return
 	}
 	for _, id := range []string{session.Owner, session.User} {
-		user, e := s.store.GetUserByID(r.Context(), id)
-		if e != nil || !user.Enabled {
+		if !s.fileOwnerActive(r.Context(), id) {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
@@ -281,7 +280,7 @@ func (s *Server) handleWOPIPutRelative(w http.ResponseWriter, r *http.Request, t
 		fileError(w, r.Context().Err())
 		return
 	}
-	etag, err := s.commitFile(session.Owner, target, temp, fileETag(info))
+	etag, err := s.commitFile(session.Owner, target, temp, fileETag(info), fileActor{ID: session.User, Source: "collabora"})
 	if err != nil {
 		fileError(w, err)
 		return

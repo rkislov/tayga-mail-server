@@ -14,7 +14,9 @@ import (
 	"sync"
 
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/config"
+	"github.com/tayga/tms/internal/netlife"
 	"github.com/tayga/tms/internal/sieve"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/tlsutil"
@@ -22,6 +24,7 @@ import (
 
 // Server implements a minimal ManageSieve (RFC 5804) listener.
 type Server struct {
+	life  netlife.Group
 	cfg   *config.Config
 	log   *slog.Logger
 	store storage.Driver
@@ -37,13 +40,26 @@ func New(cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth
 	return &Server{cfg: cfg, log: log, store: store, authn: authn, tls: tlsMgr}
 }
 
-func (s *Server) Start(ctx context.Context) error {
+func (s *Server) Start(ctx context.Context) (result error) {
+	if err := s.life.Start(ctx); err != nil {
+		return err
+	}
+	ctx = s.life.Context()
+	defer func() {
+		if result != nil {
+			_ = s.life.Close()
+		}
+	}()
+
 	if s.cfg.ManageSieve.Listen == "" {
 		return nil
 	}
 	tlsCfg := s.tlsConfig()
 
-	ln, err := net.Listen("tcp", s.cfg.ManageSieve.Listen)
+	ln, err := cluster.ListenNative(s.cfg.ManageSieve.Listen, nil, false, s.cfg.Cluster.Role == "backend")
+	if err == nil {
+		ln, err = s.life.Track(ln)
+	}
 	if err != nil {
 		return err
 	}
@@ -66,7 +82,7 @@ func (s *Server) serve(ln net.Listener, tlsCfg *tls.Config) {
 		c, err := ln.Accept()
 		if err != nil {
 			s.mu.Lock()
-			closed := s.closed
+			closed := s.closed || s.life.Context().Err() != nil
 			s.mu.Unlock()
 			if closed {
 				return
@@ -79,17 +95,12 @@ func (s *Server) serve(ln net.Listener, tlsCfg *tls.Config) {
 }
 
 func (s *Server) Shutdown(context.Context) error {
+	err := s.life.Close()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
-	var first error
-	for _, ln := range s.ln {
-		if err := ln.Close(); err != nil && first == nil {
-			first = err
-		}
-	}
 	s.ln = nil
-	return first
+	s.mu.Unlock()
+	return err
 }
 
 func (s *Server) tlsConfig() *tls.Config {
@@ -114,7 +125,9 @@ func (s *Server) handle(c net.Conn, tlsCfg *tls.Config) {
 	sess := &session{s: s, rw: rw, conn: c, tlsCfg: tlsCfg}
 	_ = sess.greeting()
 	for {
-		line, err := rw.ReadString('\n')
+		// STARTTLS replaces sess.rw; continuing to read the original plaintext
+		// buffer leaves every subsequent command waiting on the wrong stream.
+		line, err := sess.rw.ReadString('\n')
 		if err != nil {
 			return
 		}
@@ -257,7 +270,7 @@ func (sess *session) cmdAuthenticate(arg string) error {
 		return sess.no("\"Invalid PLAIN\"")
 	}
 	username, password := parts[1], parts[2]
-	u, err := sess.s.authn.Authenticate(context.Background(), username, password)
+	u, err := sess.s.authn.Authenticate(sess.s.life.Context(), username, password)
 	if err != nil {
 		return sess.no("\"Authentication failed\"")
 	}
@@ -304,7 +317,7 @@ func (sess *session) cmdPutScript(arg string) error {
 	if err := sieve.CheckScript(string(body)); err != nil {
 		return sess.no(fmt.Sprintf("%q", err.Error()))
 	}
-	if _, err := sess.s.store.PutSieveScript(context.Background(), sess.user.ID, name, string(body)); err != nil {
+	if _, err := sess.s.store.PutSieveScript(sess.s.life.Context(), sess.user.ID, name, string(body)); err != nil {
 		return sess.no(fmt.Sprintf("%q", err.Error()))
 	}
 	return sess.ok("\"Script saved\"")
@@ -323,7 +336,7 @@ func (sess *session) cmdCheckScript(arg string) error {
 }
 
 func (sess *session) cmdListScripts() error {
-	list, err := sess.s.store.ListSieveScripts(context.Background(), sess.user.ID)
+	list, err := sess.s.store.ListSieveScripts(sess.s.life.Context(), sess.user.ID)
 	if err != nil {
 		return sess.no(fmt.Sprintf("%q", err.Error()))
 	}
@@ -342,14 +355,14 @@ func (sess *session) cmdSetActive(arg string) error {
 	if !ok {
 		// SETACTIVE "" deactivates
 		if strings.TrimSpace(arg) == `""` || strings.TrimSpace(arg) == "" {
-			if err := sess.s.store.SetActiveSieveScript(context.Background(), sess.user.ID, ""); err != nil {
+			if err := sess.s.store.SetActiveSieveScript(sess.s.life.Context(), sess.user.ID, ""); err != nil {
 				return sess.no(fmt.Sprintf("%q", err.Error()))
 			}
 			return sess.ok("\"Active script cleared\"")
 		}
 		return sess.no("\"Invalid arguments\"")
 	}
-	if err := sess.s.store.SetActiveSieveScript(context.Background(), sess.user.ID, name); err != nil {
+	if err := sess.s.store.SetActiveSieveScript(sess.s.life.Context(), sess.user.ID, name); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return sess.no("\"Script not found\"")
 		}
@@ -363,7 +376,7 @@ func (sess *session) cmdGetScript(arg string) error {
 	if !ok {
 		return sess.no("\"Invalid arguments\"")
 	}
-	sc, err := sess.s.store.GetSieveScript(context.Background(), sess.user.ID, name)
+	sc, err := sess.s.store.GetSieveScript(sess.s.life.Context(), sess.user.ID, name)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return sess.no("\"Script not found\"")
@@ -382,7 +395,7 @@ func (sess *session) cmdDeleteScript(arg string) error {
 	if !ok {
 		return sess.no("\"Invalid arguments\"")
 	}
-	if err := sess.s.store.DeleteSieveScript(context.Background(), sess.user.ID, name); err != nil {
+	if err := sess.s.store.DeleteSieveScript(sess.s.life.Context(), sess.user.ID, name); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return sess.no("\"Script not found\"")
 		}
@@ -400,20 +413,20 @@ func (sess *session) cmdRenameScript(arg string) error {
 	if !ok {
 		return sess.no("\"Invalid arguments\"")
 	}
-	sc, err := sess.s.store.GetSieveScript(context.Background(), sess.user.ID, oldName)
+	sc, err := sess.s.store.GetSieveScript(sess.s.life.Context(), sess.user.ID, oldName)
 	if err != nil {
 		return sess.no("\"Script not found\"")
 	}
-	if _, err := sess.s.store.GetSieveScript(context.Background(), sess.user.ID, newName); err == nil {
+	if _, err := sess.s.store.GetSieveScript(sess.s.life.Context(), sess.user.ID, newName); err == nil {
 		return sess.no("\"Already exists\"")
 	}
-	if _, err := sess.s.store.PutSieveScript(context.Background(), sess.user.ID, newName, sc.Script); err != nil {
+	if _, err := sess.s.store.PutSieveScript(sess.s.life.Context(), sess.user.ID, newName, sc.Script); err != nil {
 		return sess.no(fmt.Sprintf("%q", err.Error()))
 	}
 	if sc.Active {
-		_ = sess.s.store.SetActiveSieveScript(context.Background(), sess.user.ID, newName)
+		_ = sess.s.store.SetActiveSieveScript(sess.s.life.Context(), sess.user.ID, newName)
 	}
-	_ = sess.s.store.DeleteSieveScript(context.Background(), sess.user.ID, oldName)
+	_ = sess.s.store.DeleteSieveScript(sess.s.life.Context(), sess.user.ID, oldName)
 	return sess.ok("\"Script renamed\"")
 }
 

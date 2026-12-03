@@ -26,6 +26,14 @@ func (h *easHandler) calendarAttachmentsXML(ctx context.Context, objectID string
 	if err != nil {
 		return "", err
 	}
+	var metadata []storage.CalendarAttachmentMetadata
+	for _, file := range files {
+		metadata = append(metadata, storage.CalendarAttachmentMetadata{ID: file.ID, Filename: file.Filename, Size: file.Size})
+	}
+	return renderCalendarAttachmentsXML(objectID, metadata, links), nil
+}
+
+func renderCalendarAttachmentsXML(objectID string, files []storage.CalendarAttachmentMetadata, links []storage.CalendarAttachmentLink) string {
 	var b strings.Builder
 	b.WriteString(`<Attachments xmlns="AirSyncBase:">`)
 	refs := map[string]string{}
@@ -40,7 +48,7 @@ func (h *easHandler) calendarAttachmentsXML(ctx context.Context, objectID string
 		fmt.Fprintf(&b, `<Attachment><DisplayName>%s</DisplayName><FileReference>%s</FileReference><Method>1</Method><EstimatedDataSize>%d</EstimatedDataSize><IsInline>0</IsInline></Attachment>`, xmlEscape(file.Filename), xmlEscape(ref), file.Size)
 	}
 	b.WriteString(`</Attachments>`)
-	return b.String(), nil
+	return b.String()
 }
 
 func (h *easHandler) calendarAttachment(ctx context.Context, u *storage.User, reference string) (messageAttachment, error) {

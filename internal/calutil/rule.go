@@ -162,8 +162,18 @@ func buildRule(rule RecurrenceRule, master *ical.Component) (string, error) {
 // ReadRecurrence refuses to approximate complex imported rules. They continue
 // to round-trip unchanged through ordinary event edits.
 func ReadRecurrence(data string) RecurrenceInfo {
+	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
+	if err != nil {
+		return RecurrenceInfo{Rule: RecurrenceRule{Interval: 1}, Reason: err.Error()}
+	}
+	return ReadRecurrenceCalendar(cal)
+}
+
+// ReadRecurrenceCalendar reuses an owned decoded calendar, applying exactly
+// the same validation and projection defaults as ReadRecurrence.
+func ReadRecurrenceCalendar(calendar *ical.Calendar) RecurrenceInfo {
 	info := RecurrenceInfo{Rule: RecurrenceRule{Interval: 1}, Editable: false}
-	cal, master, err := recurrenceCalendar(data)
+	cal, master, err := validateRecurrenceCalendar(calendar)
 	if err != nil {
 		info.Reason = err.Error()
 		return info

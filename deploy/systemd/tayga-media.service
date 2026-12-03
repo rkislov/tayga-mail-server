@@ -1,0 +1,29 @@
+[Unit]
+Description=Tayga Pion WebRTC media node
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=tayga-media
+Group=tayga-media
+Environment=TAYGA_MEDIA_CONTROL_LISTEN=127.0.0.1:9444
+Environment=TAYGA_MEDIA_WEBRTC_LISTEN=0.0.0.0:10001
+Environment=TAYGA_MEDIA_CAPACITY=128
+Environment=TAYGA_MEDIA_PUBLIC_IP=
+EnvironmentFile=/etc/tayga-media/media.env
+ExecStart=/usr/bin/tayga-media -control-listen ${TAYGA_MEDIA_CONTROL_LISTEN} -media-listen ${TAYGA_MEDIA_WEBRTC_LISTEN} -media-public-ip ${TAYGA_MEDIA_PUBLIC_IP} -capacity ${TAYGA_MEDIA_CAPACITY} -cert /etc/tayga-media/tls.crt -key /etc/tayga-media/tls.key
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

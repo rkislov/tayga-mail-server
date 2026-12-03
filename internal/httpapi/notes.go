@@ -20,6 +20,9 @@ import (
 const maxNoteAttachmentBytes = 32 << 20
 
 func (s *Server) notesRoot() (string, error) {
+	if err := s.checkSharedStorage(); err != nil {
+		return "", err
+	}
 	if s.ms == nil {
 		return "", errString("mailstore unavailable")
 	}

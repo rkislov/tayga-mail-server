@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tayga/tms/internal/config"
+	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/storage"
 )
@@ -110,6 +111,9 @@ type LearningWorker struct {
 	Mailstore *mailstore.Store
 	Config    func() config.SpamConfig
 	Log       *slog.Logger
+	Writers   ha.WriterGate
+	Jobs      func(context.Context) ([]storage.SpamLearningJob, error)
+	Refresh   func(context.Context) error
 }
 
 func (w *LearningWorker) Run(ctx context.Context) {
@@ -130,6 +134,15 @@ func (w *LearningWorker) Run(ctx context.Context) {
 	}
 }
 func (w *LearningWorker) Process(ctx context.Context) {
+	if w.Refresh != nil {
+		deadline, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := w.Refresh(deadline)
+		cancel()
+		if err != nil {
+			w.Log.Warn("rspamd learning settings unavailable")
+			return
+		}
+	}
 	cfg := w.Config()
 	if !LearningEnabled(cfg) {
 		return
@@ -139,7 +152,11 @@ func (w *LearningWorker) Process(ctx context.Context) {
 		w.Log.Warn("rspamd learning configuration invalid")
 		return
 	}
-	jobs, err := w.Store.DueSpamLearning(ctx)
+	selectJobs := w.Store.DueSpamLearning
+	if w.Jobs != nil {
+		selectJobs = w.Jobs
+	}
+	jobs, err := selectJobs(ctx)
 	if err != nil {
 		w.Log.Warn("rspamd learning queue unavailable")
 		return
@@ -148,39 +165,67 @@ func (w *LearningWorker) Process(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		claimed, claimErr := w.Store.ClaimSpamLearning(ctx, job)
-		if claimErr != nil || !claimed {
-			continue
-		}
-		outcome := ""
-		detail := ""
-		msg, e := w.Store.GetMessageByID(ctx, job.MessageID)
-		user, ue := w.Store.GetUserByID(ctx, job.UserID)
-		if e != nil || ue != nil {
-			continue
-		}
-		if !user.Enabled || msg.Size > 64<<20 {
-			outcome = "skipped"
-			detail = "disabled account or message exceeds 64 MiB"
-		} else {
-			raw, re := w.Mailstore.Read(msg.FilePath)
-			if re != nil {
-				e = fmt.Errorf("message content unavailable")
-			} else {
-				outcome, e = client.Learn(ctx, user.Email, job.Class, raw)
-			}
-			if e != nil {
-				outcome = "error"
-				detail = e.Error()
-			}
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if e = w.Store.FinishSpamLearning(ctx, job, outcome, detail); e != nil {
-			w.Log.Warn("rspamd learning result not saved", "message_id", job.MessageID)
-			continue
-		}
-		w.Log.Info("rspamd learning", "message_id", job.MessageID, "classification", job.Class, "result", outcome, "attempt", job.Attempts+1, "detail", detail)
+		w.processJob(ctx, client, job)
 	}
+}
+
+func (w *LearningWorker) processJob(ctx context.Context, client *Rspamd, job storage.SpamLearningJob) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if w.Writers != nil && w.Writers.AllowWrite(ctx, job.UserID) != nil {
+		return
+	}
+	claimed, claimErr := w.Store.ClaimSpamLearning(ctx, &job)
+	if claimErr != nil {
+		w.Log.Warn("rspamd learning claim failed", "message_id", job.MessageID, "error", claimErr)
+	}
+	if claimErr != nil || !claimed {
+		return
+	}
+	outcome := ""
+	detail := ""
+	msg, e := w.Store.GetMessageByID(ctx, job.MessageID)
+	user, ue := w.Store.GetUserByID(ctx, job.UserID)
+	if e != nil || ue != nil {
+		return
+	}
+	box, be := w.Store.GetMailboxByID(ctx, msg.MailboxID)
+	if be != nil {
+		return
+	}
+	if box.UserID != user.ID || user.DomainID != job.DomainID {
+		outcome = "skipped"
+		detail = "mailbox ownership or account domain changed"
+	} else if !user.Enabled || msg.Size > 64<<20 {
+		outcome = "skipped"
+		detail = "disabled account or message exceeds 64 MiB"
+	} else {
+		raw, re := w.Mailstore.Read(msg.FilePath)
+		if re != nil {
+			e = fmt.Errorf("message content unavailable")
+		} else {
+			if ctx.Err() != nil || (w.Writers != nil && w.Writers.AllowWrite(ctx, job.UserID) != nil) {
+				return
+			}
+			if w.Store.CheckSpamLearningLease(ctx, job) != nil {
+				return
+			}
+			outcome, e = client.Learn(ctx, user.Email, job.Class, raw)
+		}
+		if e != nil {
+			outcome = "error"
+			detail = e.Error()
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if w.Writers != nil && w.Writers.AllowWrite(ctx, job.UserID) != nil {
+		return
+	}
+	if e = w.Store.FinishSpamLearning(ctx, job, outcome, detail); e != nil {
+		w.Log.Warn("rspamd learning result not saved", "message_id", job.MessageID)
+		return
+	}
+	w.Log.Info("rspamd learning", "message_id", job.MessageID, "classification", job.Class, "result", outcome, "attempt", job.Attempts+1, "detail", detail)
 }

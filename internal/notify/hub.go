@@ -66,12 +66,14 @@ func (h *Hub) Subscribe(userID string) (<-chan Event, func()) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if set := h.subs[userID]; set != nil {
-				delete(set, s)
+				if _, ok := set[s]; ok {
+					close(s.ch)
+					delete(set, s)
+				}
 				if len(set) == 0 {
 					delete(h.subs, userID)
 				}
 			}
-			close(s.ch)
 		})
 	}
 }
@@ -186,3 +188,28 @@ func Marshal(ev Event) []byte {
 
 // SetSink connects durable delivery. The sink runs outside the hub lock.
 func (h *Hub) SetSink(sink func(string, Event) error) { h.mu.Lock(); h.sink = sink; h.mu.Unlock() }
+
+// Pulse wakes journal readers without adding a synthetic event to history.
+func (h *Hub) Pulse(user string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.subs[user] {
+		select {
+		case sub.ch <- Event{}:
+		default:
+		}
+	}
+}
+
+// Reset closes live streams after a bus gap; EventSource reconnects with its
+// committed SQL cursor. unsubscribe remains safe after reset.
+func (h *Hub) Reset() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for user, set := range h.subs {
+		for sub := range set {
+			close(sub.ch)
+		}
+		delete(h.subs, user)
+	}
+}

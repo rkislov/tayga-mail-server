@@ -34,6 +34,11 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	return setupStore(t, st)
+}
+func setupStore(t *testing.T, st storage.Driver) *fixture {
+	t.Helper()
+	ctx := context.Background()
 	cfg := config.Default()
 	layer := auth.NewLayer(st, config.LDAPConfig{}, cfg.MFA, config.OIDCConfig{})
 	// Fast test-only password hashing; production keeps Layer's default hasher.
@@ -249,6 +254,9 @@ func TestWebsocketChallengeDeliveryAndIsolation(t *testing.T) {
 	alice := connect(f.tokens[0])
 	bob := connect(f.tokens[1])
 	outsider := connect(f.tokens[3])
+	if count := f.api.auth.ProtocolConnections(ConnectionProtocol); count != 3 {
+		t.Fatalf("active Mattermost connections: %d, want 3", count)
+	}
 	// Private post must be skipped for Bob; the following visible post must be
 	// his first received event, proving the skipped post did not leak.
 	private := f.call(t, "POST", "/channels", f.tokens[0], map[string]string{"team_id": chat.ID(f.users[0].TenantID), "name": "socket-private", "display_name": "Private", "type": "P"}, 201)
@@ -279,6 +287,13 @@ func TestWebsocketChallengeDeliveryAndIsolation(t *testing.T) {
 	var value any
 	if err := websocket.JSON.Receive(bob, &value); err == nil {
 		t.Fatalf("revoked session still active: %v", value)
+	}
+	deadline := time.Now().Add(time.Second)
+	for count := f.api.auth.ProtocolConnections(ConnectionProtocol); count != 2; count = f.api.auth.ProtocolConnections(ConnectionProtocol) {
+		if time.Now().After(deadline) {
+			t.Fatalf("active Mattermost connections after logout: %d, want 2", count)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	// Browser origins must match this server or the configured public URL.
 	_, err := websocket.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/api/v4/websocket", "", "https://evil.test")

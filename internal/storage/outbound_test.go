@@ -44,7 +44,7 @@ func TestOutboundQueueRoundTrip(t *testing.T) {
 		t.Fatalf("%+v", claimed)
 	}
 	next := time.Now().UTC().Add(time.Hour)
-	if err := store.RescheduleOutbound(ctx, it.ID, 1, next, "temp fail"); err != nil {
+	if err := store.RetryOutbound(ctx, claimed[0], 1, next, "temp fail"); err != nil {
 		t.Fatal(err)
 	}
 	claimed, err = store.ClaimOutboundDue(ctx, 5)

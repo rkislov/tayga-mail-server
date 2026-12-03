@@ -166,10 +166,14 @@ func (s *Store) readCompactSyncState(ctx context.Context, user, client, collecti
 		return "", err
 	}
 	if touch && strings.HasPrefix(client, "ews:") {
-		now := time.Now().UTC()
-		_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE flowsync_states SET seen_at=? WHERE user_id=? AND client_id=? AND collection_id=? AND (seen_at IS NULL OR seen_at<?)`), now, user, client, collection, now.Add(-time.Hour))
+		s.touchSyncStateActivity(ctx, user, client, collection)
 	}
 	return decoded, nil
+}
+
+func (s *Store) touchSyncStateActivity(ctx context.Context, user, client, collection string) {
+	now := time.Now().UTC()
+	_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE flowsync_states SET seen_at=? WHERE user_id=? AND client_id=? AND collection_id=? AND (seen_at IS NULL OR seen_at<?)`), now, user, client, collection, now.Add(-time.Hour))
 }
 
 // Only EWS synchronization contexts expire. Submission and task idempotency

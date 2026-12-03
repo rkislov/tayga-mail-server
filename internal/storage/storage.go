@@ -21,6 +21,44 @@ var (
 
 // Driver is the storage abstraction shared by protocol handlers.
 type Driver interface {
+	SIPQueueMemberships(context.Context, string, string) (map[string]SIPQueueMembership, error)
+	SIPQueueMembership(context.Context, string, string, string, bool) (SIPQueueMembership, error)
+	SetSIPQueueMembership(context.Context, string, string, string, SIPQueueMembership) error
+	SIPQueueAgents(context.Context, string) (map[string]SIPQueueAgent, error)
+	SIPWrapupActive(context.Context, string, string, int64) (bool, error)
+	ActiveSIPWrapups(context.Context, string, int64) (map[string]bool, error)
+	ListSIPWrapups(context.Context, string, string) ([]SIPQueueWrapUp, error)
+	CompleteSIPWrapup(context.Context, string, string, string, string, string, int64) error
+	SaveSIPQueueCall(context.Context, SIPQueueCall, map[string]SIPQueueCallAgent) error
+	SIPQueueStats(context.Context, string, int64, int64) (SIPQueueStats, error)
+	SaveSIPQueueCallback(context.Context, SIPQueueCallback) error
+	BeginSIPQueueCallback(context.Context, string, string, int64) (bool, error)
+	EndSIPQueueCallback(context.Context, SIPQueueCall, map[string]SIPQueueCallAgent, string, string, string, int64) error
+	RestoreSIPQueueCallbacks(context.Context, int64) ([]SIPQueueCallback, error)
+	ListSIPQueueCallbacks(context.Context, string) ([]SIPQueueCallback, error)
+	ListSIPExtensions(context.Context, string) ([]SIPDirectoryEntry, error)
+	SaveSIPMedia(context.Context, SIPMedia, []byte) error
+	ListSIPMedia(context.Context, string, string, string) ([]SIPMedia, error)
+	ReadSIPMedia(context.Context, string, string, string, string) ([]byte, error)
+	ListSIPRouting(context.Context) ([]SIPRoutingRecord, error)
+	ChangeSIPRouting(context.Context, string, string, int64, func([]SIPRoutingRecord) (string, error)) ([]SIPRoutingRecord, error)
+	SaveSIPCallLog(context.Context, SIPCallLogRecord) error
+	ListSIPCallLog(context.Context, SIPCallLogFilter) ([]string, error)
+	PruneSIPCallLog(context.Context, int64) error
+	GetSIPExtension(context.Context, string) (*SIPExtension, error)
+	FindSIPExtension(context.Context, string, string) (*SIPExtension, error)
+	SaveSIPExtension(context.Context, *User, *SIPExtension) error
+	DeleteSIPExtension(context.Context, string) error
+	SetSIPCallForward(context.Context, *SIPExtension, SIPForwardCondition, string) error
+	SetSIPCallWaiting(context.Context, *SIPExtension, bool) error
+	SetSIPDoNotDisturb(context.Context, *SIPExtension, bool) error
+	SaveSIPCall(context.Context, SIPCall) error
+	ListSIPCalls(context.Context, string, string) ([]SIPCall, error)
+	PendingCalendarDeliveriesForNode(context.Context, BackgroundOwner) ([]CalendarDelivery, error)
+	ClaimCalendarDeliveryByID(context.Context, string, *BackgroundOwner) (*CalendarDelivery, error)
+	CommitLocalCalendarDelivery(context.Context, *CalendarDelivery, func() (*Message, error)) error
+	PendingTravelJobsForNode(context.Context, BackgroundOwner) ([]TravelJob, error)
+	ClaimTravelJobByID(context.Context, string, *BackgroundOwner) (*TravelJob, error)
 	CommitWelcomeDelivery(context.Context, *CalendarDelivery, func() (*Message, error)) error
 	WelcomeDeliveryStats(context.Context, string, string) (WelcomeDeliveryStats, error)
 	GetWelcomeTemplate(context.Context, string, string) (*WelcomeTemplate, error)
@@ -240,6 +278,14 @@ type Driver interface {
 
 	GetUserMFA(ctx context.Context, userID string) (*UserMFA, error)
 	UpsertUserMFA(ctx context.Context, m *UserMFA) error
+	AppendUserNotification(ctx context.Context, user string, event *UserNotification, pushPayload string) error
+	ListUserNotifications(ctx context.Context, user string, after int64, limit int) ([]UserNotification, error)
+	CreateOIDCState(ctx context.Context, token, domain string, expires time.Time) error
+	ConsumeOIDCState(ctx context.Context, token string) (string, error)
+	RotateOAuthToken(ctx context.Context, previous string, next *OAuthToken) error
+	ConsumeMFAChallenge(ctx context.Context, token, userID string) error
+	ConsumeWebAuthnSession(ctx context.Context, id, kind, userID string) error
+	ConsumeMFABackupCode(ctx context.Context, previous *UserMFA, remaining string) error
 	CreateOAuthToken(ctx context.Context, t *OAuthToken) (*OAuthToken, error)
 	GetOAuthTokenByAccess(ctx context.Context, accessToken string) (*OAuthToken, error)
 	GetOAuthTokenByRefresh(ctx context.Context, refreshToken string) (*OAuthToken, error)
@@ -267,6 +313,8 @@ type Driver interface {
 	UpsertCalendarObject(ctx context.Context, o *CalendarObject) (*CalendarObject, error)
 	SaveCalendarObjectWithMail(ctx context.Context, o *CalendarObject, mails []CalendarMail) (*CalendarObject, error)
 	SaveCalendarMeeting(ctx context.Context, actorID string, o *CalendarObject) (*CalendarObject, error)
+	GetCalendarVideoMeeting(context.Context, string) (CalendarVideoMeeting, error)
+	ListCalendarVideoMeetings(context.Context, *User) ([]CalendarVideoMeeting, error)
 	SaveCalendarClientObject(ctx context.Context, actorID string, o *CalendarObject) (*CalendarObject, error)
 	DeleteCalendarMeeting(ctx context.Context, actorID string, o *CalendarObject) error
 	DeleteCalendarObjectWithMail(ctx context.Context, o *CalendarObject, mails []CalendarMail) error
@@ -372,6 +420,10 @@ type Driver interface {
 
 	EnqueueOutbound(ctx context.Context, item *OutboundItem) (*OutboundItem, error)
 	ClaimOutboundDue(ctx context.Context, limit int) ([]*OutboundItem, error)
+	RenewOutboundLease(context.Context, *OutboundItem) error
+	AckOutbound(context.Context, *OutboundItem) error
+	RetryOutbound(context.Context, *OutboundItem, int, time.Time, string) error
+	FailOutbound(context.Context, *OutboundItem, []byte, string) error
 	ListOutbound(ctx context.Context, limit int) ([]*OutboundItem, error)
 	ListOutboundScoped(ctx context.Context, domains []string, limit, offset int) ([]*OutboundItem, int64, error)
 	GetOutbound(ctx context.Context, id string) (*OutboundItem, error)
@@ -379,6 +431,10 @@ type Driver interface {
 	DeleteOutbound(ctx context.Context, id string) error
 	CountOutbound(ctx context.Context) (int, error)
 
+	AppendMailReportEvent(context.Context, string, string, string, int64) error
+	ImportLegacyMailReports(context.Context) error
+	ClaimMailReport(context.Context, string) (*MailReportJob, error)
+	CommitMailReport(context.Context, *MailReportJob, string, []string, []byte) error
 	UpsertDMARCAgg(ctx context.Context, row *DMARCAggRow) error
 	ListDMARCAggByDay(ctx context.Context, day string) ([]*DMARCAggRow, error)
 	DeleteDMARCAggByDay(ctx context.Context, day string) error
@@ -551,6 +607,8 @@ type SieveScript struct {
 
 // OutboundItem is one queued remote delivery (one recipient).
 type OutboundItem struct {
+	LeaseToken   string `json:"-"`
+	LeaseUntil   int64
 	ID           string
 	EnvelopeFrom string
 	EnvelopeTo   string

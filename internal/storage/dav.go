@@ -30,11 +30,12 @@ type Calendar struct {
 // CalendarObject is an iCalendar resource inside a calendar.
 type CalendarObject struct {
 	// Optional write preconditions; not persisted or returned to clients.
-	ExpectedETag        string `json:"-"`
-	ExpectedScheduleTag string `json:"-"`
-	StrictETag          bool   `json:"-"`
-	ScheduleTag         string `json:"-"`
-	CreateOnly          bool   `json:"-"`
+	ExpectedETag        string                `json:"-"`
+	ExpectedScheduleTag string                `json:"-"`
+	StrictETag          bool                  `json:"-"`
+	ScheduleTag         string                `json:"-"`
+	CreateOnly          bool                  `json:"-"`
+	VideoMeeting        *CalendarVideoMeeting `json:"-"`
 	ID                  string
 	CalendarID          string
 	UID                 string
@@ -327,6 +328,19 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 		return nil, err
 	}
 	defer tx.Rollback()
+	if lease, importing := ctx.Value(davImportKey{}).(davImport); importing {
+		skip, e := s.prepareDAVImportTx(ctx, tx, lease, o.CalendarID, o.UID, o.HrefName)
+		if e != nil {
+			return nil, e
+		}
+		if skip {
+			if e = tx.Commit(); e != nil {
+				return nil, e
+			}
+			return nil, errDAVImportSkipped
+		}
+		o.CreateOnly = true
+	}
 	if len(files)+len(removed) > 0 {
 		var owner string
 		if err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id FROM calendars WHERE id=?`), o.CalendarID).Scan(&owner); err != nil {
@@ -458,6 +472,19 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 	}
 	if err = s.saveCalendarObjectTx(ctx, tx, o); err != nil {
 		return nil, err
+	}
+	if o.VideoMeeting != nil {
+		if actorID == "" || clientWrite {
+			return nil, ErrUnauthorized
+		}
+		if o.CreateOnly {
+			err = s.createCalendarVideoMeeting(ctx, tx, o)
+		} else {
+			err = s.updateCalendarVideoGuests(ctx, tx, o)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, file := range files {
 		if file == nil || file.ID == "" || file.CalendarObjectID != o.ID || file.UserID != attachmentActorID {

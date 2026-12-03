@@ -3,6 +3,9 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"github.com/google/uuid"
 	"strings"
 	"time"
 )
@@ -37,32 +40,28 @@ func (s *Store) EnqueueOutbound(ctx context.Context, item *OutboundItem) (*Outbo
 	return item, nil
 }
 
+// Claim each message with a unique, renewable lease. Scheduling and ownership
+// are separate so a disconnected worker cannot acknowledge a successor's send.
 func (s *Store) ClaimOutboundDue(ctx context.Context, limit int) ([]*OutboundItem, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	now := time.Now().UTC()
+	if limit > 100 {
+		limit = 100
+	}
+	tx, err := s.beginJobWrite(ctx, "outbound_queue")
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	q := `SELECT id,envelope_from,envelope_to,message_id,data,attempts,max_attempts,next_attempt_at,last_error,created_at,updated_at,lease_until FROM outbound_queue WHERE next_attempt_at<=? AND lease_until<=` + s.jobClock() + ` ORDER BY next_attempt_at,id LIMIT ?`
+	args := []any{time.Now().UTC(), limit}
 	if s.dialect == DialectPostgres {
-		return s.claimOutboundPG(ctx, now, limit)
+		q = strings.Replace(q, "next_attempt_at<=?", "next_attempt_at<=clock_timestamp()", 1)
+		q += ` FOR UPDATE SKIP LOCKED`
+		args = []any{limit}
 	}
-	return s.claimOutboundSQLite(ctx, now, limit)
-}
-
-func (s *Store) claimOutboundPG(ctx context.Context, now time.Time, limit int) ([]*OutboundItem, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, envelope_from, envelope_to, message_id, data, attempts, max_attempts,
-			next_attempt_at, last_error, created_at, updated_at
-		FROM outbound_queue
-		WHERE next_attempt_at <= $1
-		ORDER BY next_attempt_at
-		LIMIT $2
-		FOR UPDATE SKIP LOCKED`, now, limit)
+	rows, err := tx.QueryContext(ctx, s.rebind(q), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -70,53 +69,74 @@ func (s *Store) claimOutboundPG(ctx context.Context, now time.Time, limit int) (
 	if err != nil {
 		return nil, err
 	}
-	// Bump next_attempt slightly so concurrent pollers skip these until Reschedule/Delete.
-	hold := now.Add(2 * time.Minute)
 	for _, it := range items {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE outbound_queue SET next_attempt_at = $1, updated_at = $1 WHERE id = $2`, hold, it.ID); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-func (s *Store) claimOutboundSQLite(ctx context.Context, now time.Time, limit int) ([]*OutboundItem, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, envelope_from, envelope_to, message_id, data, attempts, max_attempts,
-			next_attempt_at, last_error, created_at, updated_at
-		FROM outbound_queue
-		WHERE next_attempt_at <= ?
-		ORDER BY next_attempt_at
-		LIMIT ?`, now, limit)
-	if err != nil {
-		return nil, err
-	}
-	items, err := scanOutboundRows(rows)
-	if err != nil {
-		return nil, err
-	}
-	hold := now.Add(2 * time.Minute)
-	for _, it := range items {
-		res, err := s.db.ExecContext(ctx, `
-			UPDATE outbound_queue SET next_attempt_at = ?, updated_at = ?
-			WHERE id = ? AND attempts = ?`, hold, hold, it.ID, it.Attempts)
+		it.LeaseToken = NewID()
+		err = tx.QueryRowContext(ctx, s.rebind(`UPDATE outbound_queue SET lease_token=?,lease_until=`+s.jobClock()+`+120000 WHERE id=? RETURNING lease_until`), it.LeaseToken, it.ID).Scan(&it.LeaseUntil)
 		if err != nil {
 			return nil, err
 		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			// Lost race; drop from claim set.
-			continue
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (s *Store) RenewOutboundLease(ctx context.Context, it *OutboundItem) error {
+	return jobLeaseResult(s.db.ExecContext(ctx, s.rebind(`UPDATE outbound_queue SET lease_until=`+s.jobClock()+`+120000 WHERE id=? AND lease_token=? AND lease_token<>'' AND lease_until>`+s.jobClock()), it.ID, it.LeaseToken))
+}
+func (s *Store) AckOutbound(ctx context.Context, it *OutboundItem) error {
+	return jobLeaseResult(s.db.ExecContext(ctx, s.rebind(`DELETE FROM outbound_queue WHERE id=? AND lease_token=? AND lease_token<>'' AND lease_until>`+s.jobClock()), it.ID, it.LeaseToken))
+}
+func (s *Store) RetryOutbound(ctx context.Context, it *OutboundItem, attempts int, next time.Time, cause string) error {
+	return jobLeaseResult(s.db.ExecContext(ctx, s.rebind(`UPDATE outbound_queue SET attempts=?,next_attempt_at=?,last_error=?,updated_at=?,lease_token='',lease_until=0 WHERE id=? AND lease_token=? AND lease_token<>'' AND lease_until>`+s.jobClock()), attempts, next.UTC(), cause, time.Now().UTC(), it.ID, it.LeaseToken))
+}
+
+// OutboundDSNOrigin is written only by the durable SMTP failure handoff.
+const OutboundDSNOrigin = `{"source":"outbound_dsn"}`
+
+// FailOutbound atomically hands a local DSN to the mailbox owner's durable
+// delivery queue and removes the failed send. Database errors retain the send.
+func (s *Store) FailOutbound(ctx context.Context, it *OutboundItem, data []byte, sender string) error {
+	tx, err := s.beginJobWrite(ctx, "outbound_queue")
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var from string
+	q := `SELECT envelope_from FROM outbound_queue WHERE id=? AND lease_token=? AND lease_token<>'' AND lease_until>` + s.jobClock()
+	if s.dialect == DialectPostgres {
+		q += ` FOR UPDATE`
+	}
+	err = tx.QueryRowContext(ctx, s.rebind(q), it.ID, it.LeaseToken).Scan(&from)
+	if err == sql.ErrNoRows {
+		return ErrJobLease
+	}
+	if err != nil {
+		return err
+	}
+	from = strings.TrimSpace(strings.Trim(from, "<>"))
+	if from != "" {
+		user, err := s.calendarRecipientTx(ctx, tx, from)
+		if err != nil {
+			return err
+		}
+		if user != "" {
+			if len(data) == 0 {
+				return fmt.Errorf("missing delivery status notification")
+			}
+			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("outbound-dsn:"+it.ID)).String()
+			now := time.Now().UTC()
+			_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO calendar_deliveries(id,sender,recipient,recipient_user_id,subject,data,next_attempt,created_at,origin_json) VALUES(?,?,?,?,?,?,`+s.jobClock()+`,?,?) ON CONFLICT(id) DO NOTHING`), id, sender, from, user, "Undelivered Mail Returned to Sender", data, now.UnixNano(), OutboundDSNOrigin)
+			if err != nil {
+				return err
+			}
 		}
 	}
-	// Filter to those we successfully held — re-check by matching hold window is hard;
-	// re-query claimed ids that still have our hold is overkill. Return items; workers
-	// tolerate rare double-send on SQLite.
-	return items, nil
+	if err = jobLeaseResult(tx.ExecContext(ctx, s.rebind(`DELETE FROM outbound_queue WHERE id=? AND lease_token=? AND lease_until>`+s.jobClock()), it.ID, it.LeaseToken)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func scanOutboundRows(rows *sql.Rows) ([]*OutboundItem, error) {
@@ -127,7 +147,7 @@ func scanOutboundRows(rows *sql.Rows) ([]*OutboundItem, error) {
 		if err := rows.Scan(
 			&it.ID, &it.EnvelopeFrom, &it.EnvelopeTo, &it.MessageID, &it.Data,
 			&it.Attempts, &it.MaxAttempts, &it.NextAttempt, &it.LastError,
-			&it.CreatedAt, &it.UpdatedAt,
+			&it.CreatedAt, &it.UpdatedAt, &it.LeaseUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -144,7 +164,7 @@ func (s *Store) ListOutbound(ctx context.Context, limit int) ([]*OutboundItem, e
 		limit = 200
 	}
 	q := s.rebind(`SELECT id, envelope_from, envelope_to, message_id, data, attempts, max_attempts,
-		next_attempt_at, last_error, created_at, updated_at
+		next_attempt_at, last_error, created_at, updated_at, lease_until
 		FROM outbound_queue ORDER BY next_attempt_at LIMIT ?`)
 	rows, err := s.db.QueryContext(ctx, q, limit)
 	if err != nil {
@@ -155,14 +175,14 @@ func (s *Store) ListOutbound(ctx context.Context, limit int) ([]*OutboundItem, e
 
 func (s *Store) GetOutbound(ctx context.Context, id string) (*OutboundItem, error) {
 	q := s.rebind(`SELECT id, envelope_from, envelope_to, message_id, data, attempts, max_attempts,
-		next_attempt_at, last_error, created_at, updated_at
+		next_attempt_at, last_error, created_at, updated_at, lease_until
 		FROM outbound_queue WHERE id = ?`)
 	row := s.db.QueryRowContext(ctx, q, id)
 	it := &OutboundItem{}
 	err := row.Scan(
 		&it.ID, &it.EnvelopeFrom, &it.EnvelopeTo, &it.MessageID, &it.Data,
 		&it.Attempts, &it.MaxAttempts, &it.NextAttempt, &it.LastError,
-		&it.CreatedAt, &it.UpdatedAt,
+		&it.CreatedAt, &it.UpdatedAt, &it.LeaseUntil,
 	)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
@@ -175,15 +195,15 @@ func (s *Store) GetOutbound(ctx context.Context, id string) (*OutboundItem, erro
 
 func (s *Store) RescheduleOutbound(ctx context.Context, id string, attempts int, nextAttempt time.Time, lastError string) error {
 	now := time.Now().UTC()
-	q := s.rebind(`UPDATE outbound_queue SET attempts = ?, next_attempt_at = ?, last_error = ?, updated_at = ? WHERE id = ?`)
-	_, err := s.db.ExecContext(ctx, q, attempts, nextAttempt, lastError, now, id)
-	return err
+	q := s.rebind(`UPDATE outbound_queue SET attempts = ?, next_attempt_at = ?, last_error = ?, updated_at = ?,lease_token='',lease_until=0 WHERE id = ? AND lease_until<=` + s.jobClock())
+	result, err := s.db.ExecContext(ctx, q, attempts, nextAttempt.UTC(), lastError, now, id)
+	return outboundAdminResult(result, err)
 }
 
 func (s *Store) DeleteOutbound(ctx context.Context, id string) error {
-	q := s.rebind(`DELETE FROM outbound_queue WHERE id = ?`)
-	_, err := s.db.ExecContext(ctx, q, id)
-	return err
+	q := s.rebind(`DELETE FROM outbound_queue WHERE id = ? AND lease_until<=` + s.jobClock())
+	result, err := s.db.ExecContext(ctx, q, id)
+	return outboundAdminResult(result, err)
 }
 
 func (s *Store) CountOutbound(ctx context.Context) (int, error) {
@@ -219,10 +239,26 @@ func (s *Store) ListOutboundScoped(ctx context.Context, domains []string, limit,
 		offset = 0
 	}
 	args = append(args, limit, offset)
-	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id,envelope_from,envelope_to,message_id,data,attempts,max_attempts,next_attempt_at,last_error,created_at,updated_at FROM outbound_queue`+where+` ORDER BY next_attempt_at,id LIMIT ? OFFSET ?`), args...)
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id,envelope_from,envelope_to,message_id,data,attempts,max_attempts,next_attempt_at,last_error,created_at,updated_at,lease_until FROM outbound_queue`+where+` ORDER BY next_attempt_at,id LIMIT ? OFFSET ?`), args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	items, err := scanOutboundRows(rows)
 	return items, total, err
+}
+
+var ErrOutboundBusy = errors.New("outbound message is being delivered or no longer exists")
+
+func outboundAdminResult(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrOutboundBusy
+	}
+	return nil
 }

@@ -85,6 +85,8 @@ func (s *Store) UpsertUserMFA(ctx context.Context, m *UserMFA) error {
 func (s *Store) CreateOAuthToken(ctx context.Context, t *OAuthToken) (*OAuthToken, error) {
 	now := time.Now().UTC()
 	t.CreatedAt = now
+	t.ExpiresAt = t.ExpiresAt.UTC()
+	t.RefreshExpiresAt = t.RefreshExpiresAt.UTC()
 	if t.ID == "" {
 		t.ID = NewID()
 	}
@@ -132,6 +134,7 @@ func (s *Store) scanOAuthToken(row interface{ Scan(dest ...any) error }) (*OAuth
 
 func (s *Store) CreateMFAChallenge(ctx context.Context, c *MFAChallenge) error {
 	c.CreatedAt = time.Now().UTC()
+	c.ExpiresAt = c.ExpiresAt.UTC()
 	q := s.rebind(`INSERT INTO mfa_challenges (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`)
 	_, err := s.db.ExecContext(ctx, q, c.Token, c.UserID, c.ExpiresAt, c.CreatedAt)
 	return err

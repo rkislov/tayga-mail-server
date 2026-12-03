@@ -1,0 +1,145 @@
+package meetings
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/tayga/tms/internal/config"
+)
+
+func TestRoomCapacityAndLease(t *testing.T) {
+	s := testService(t)
+	owner := Account{TenantID: "tenant", UserID: "owner"}
+	room, err := s.Create(owner, CreateOptions{Title: "  Test room  "})
+	if err != nil || room.Title != "Test room" || room.Capacity != 20 || room.StageSize != 20 {
+		t.Fatalf("create room: %+v %v", room, err)
+	}
+	if _, err := s.Room(Account{TenantID: "other", UserID: owner.UserID}, room.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign tenant accessed meeting: %v", err)
+	}
+	type result struct {
+		account Account
+		joined  Join
+		err     error
+	}
+	var workers sync.WaitGroup
+	results := make(chan result, Capacity+1)
+	for id := range Capacity + 1 {
+		workers.Go(func() {
+			account := Account{TenantID: owner.TenantID, UserID: fmt.Sprint(id)}
+			joined, err := s.Join(account, room.ID)
+			results <- result{account, joined, err}
+		})
+	}
+	workers.Wait()
+	close(results)
+	slots := map[int]result{}
+	var waiting Account
+	for r := range results {
+		if errors.Is(r.err, ErrFull) {
+			waiting = r.account
+			continue
+		}
+		if r.err != nil || r.joined.Slot < 0 || r.joined.Slot >= Capacity || slots[r.joined.Slot].joined.Session != "" {
+			t.Fatalf("unexpected join result: %+v", r)
+		}
+		slots[r.joined.Slot] = r
+	}
+	if len(slots) != Capacity || waiting.UserID == "" {
+		t.Fatalf("expected %d slots and one rejected join: %+v %+v", Capacity, slots, waiting)
+	}
+	first := slots[0]
+	if _, err := s.Join(first.account, room.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("account joined twice: %v", err)
+	}
+	if err := s.Leave(waiting, room.ID, first.joined.Session); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another user removed a member: %v", err)
+	}
+	if err := s.Leave(first.account, room.ID, first.joined.Session); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := s.Join(waiting, room.ID); err != nil || joined.Slot != 0 {
+		t.Fatalf("left slot was not reused: %+v %v", joined, err)
+	}
+	s.reap(time.Now().Add(memberLease+time.Second), false)
+	if _, err := s.Join(owner, room.ID); err != nil {
+		t.Fatalf("expired members held their places: %v", err)
+	}
+	s.reap(room.Expires, false)
+	if _, err := s.Room(owner, room.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired room remained accessible: %v", err)
+	}
+}
+
+func testService(t *testing.T) *Service {
+	t.Helper()
+	t.Setenv("TAYGA_MEETINGS_TEST_TOKEN", "test-token-with-at-least-thirty-two-characters")
+	s, err := Start(t.Context(), config.MeetingsConfig{MediaTokenEnv: "TAYGA_MEETINGS_TEST_TOKEN", Nodes: []config.MeetingNodeConfig{
+		{URL: "https://stage.test", Capacity: 350}, {URL: "https://edge-a.test", Capacity: 350}, {URL: "https://edge-b.test", Capacity: 350},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestWebinarPlacementAtRoomLimit(t *testing.T) {
+	s := testService(t)
+	owner := Account{TenantID: "same", UserID: "owner", Email: "owner@example.test"}
+	room, err := s.Create(owner, CreateOptions{Title: "Webinar", Webinar: true, Speakers: []string{"speaker@example.test"}})
+	if err != nil || room.Capacity != 1000 || room.StageSize != 6 {
+		t.Fatalf("webinar: %+v %v", room, err)
+	}
+	other := Account{TenantID: "same", UserID: "speaker", Email: "speaker@example.test"}
+	host, err := s.Join(owner, room.ID)
+	if err != nil || host.Slot != 0 {
+		t.Fatalf("host: %+v %v", host, err)
+	}
+	speaker, err := s.Join(other, room.ID)
+	if err != nil || speaker.Slot != 1 {
+		t.Fatalf("presenter: %+v %v", speaker, err)
+	}
+	for id := range 998 {
+		viewer := Account{TenantID: "same", UserID: fmt.Sprint(id)}
+		joined, err := s.Join(viewer, room.ID)
+		if err != nil || joined.Slot != -1 {
+			t.Fatalf("viewer %d: %+v %v", id, joined, err)
+		}
+	}
+	if _, err := s.Join(Account{TenantID: "same", UserID: "overflow"}, room.ID); !errors.Is(err, ErrFull) {
+		t.Fatalf("overflow should be rejected: %v", err)
+	}
+	for _, node := range s.nodes {
+		if node.used < 300 || node.used+node.reserved > node.capacity {
+			t.Fatalf("unbalanced worker: %+v", node)
+		}
+	}
+}
+
+func TestPlacesThousandParticipantsAcrossRooms(t *testing.T) {
+	s := testService(t)
+	for id := 0; id < 1000; {
+		account := Account{TenantID: "same", UserID: fmt.Sprint(id)}
+		room, err := s.Create(account, CreateOptions{Title: "Meeting"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for slot := 0; slot < Capacity && id < 1000; slot++ {
+			account.UserID = fmt.Sprint(id)
+			joined, err := s.Join(account, room.ID)
+			if err != nil || joined.Slot != slot {
+				t.Fatalf("room %s contains %+v, %v", room.ID, joined, err)
+			}
+			id++
+		}
+	}
+	for _, node := range s.nodes {
+		if node.reserved < 300 || node.reserved > node.capacity {
+			t.Fatalf("unbalanced room placement: %+v", node)
+		}
+	}
+}

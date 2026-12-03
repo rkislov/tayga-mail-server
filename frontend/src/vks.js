@@ -8,22 +8,104 @@ async function refreshVKS() {
  const epoch=++vksEpoch, account=state.me?.id, guard=vksGuard(epoch,account);
  try {
   const out=await api('/api/v1/vks/meetings',{_guard:guard});
+  const native=out.provider==='tayga_sfu';
+  $('vks-webinar-field').classList.toggle('hidden',!native);
+  if(!native) $('vks-webinar').checked=false;
+  updateVKSSpeakers();
   $('vks-meetings').replaceChildren();
   for(const meeting of out.meetings||[]) {
-   const item=document.createElement('div');item.className='flex items-center gap-3 py-2';
-   const title=document.createElement('span');title.className='flex-1';title.textContent=meeting.title;
-   const join=document.createElement('button');join.className='btn-spray';join.textContent='Войти';join.onclick=()=>joinVKS(meeting.room);
-   const share=document.createElement('button');share.className='btn-secondary';share.textContent='Ссылка';share.onclick=async()=>{const link=new URL('/',location.origin);link.searchParams.set('app','vks');link.searchParams.set('room',meeting.room);await navigator.clipboard.writeText(link.href);setMsg($('vks-msg'),'Ссылка скопирована. Доступ получат приглашённые участники.','ok');};
-   item.append(title,join,share);$('vks-meetings').append(item);
+   const item=document.createElement('article');item.className='vks-room-item';
+   const title=document.createElement('strong');title.textContent=meeting.title;
+   const actions=document.createElement('div');actions.className='communications-actions';
+   const join=directoryButton(mailImageText('Войти', 'Join'),()=>joinVKS(meeting.room),true);
+   const share=directoryButton(mailImageText('Скопировать ссылку', 'Copy link'),async()=>{
+    const link=new URL('/',location.origin);link.searchParams.set('app','vks');link.searchParams.set('room',meeting.room);
+    try { await navigator.clipboard.writeText(link.href);setMsg($('vks-msg'),mailImageText('Ссылка скопирована','Link copied'),'ok'); }
+    catch { setMsg($('vks-msg'),mailImageText('Не удалось скопировать ссылку','Could not copy the link'),'err'); }
+   });
+   actions.append(join,share);item.append(title,actions);$('vks-meetings').append(item);
   }
-  setMsg($('vks-msg'),out.meetings?.length?'':'Создайте встречу и пригласите пользователей своего домена.');
+  if (!out.meetings?.length) {
+   const empty=document.createElement('p');empty.className='meta';
+   empty.textContent=mailImageText('Доступных встреч пока нет.','No meetings are available yet.');
+   $('vks-meetings').append(empty);
+  }
+  setMsg($('vks-msg'),'');
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
- const admin=document.querySelector('#nav-admin');$('vks-admin').classList.toggle('hidden',!!admin?.classList.contains('hidden'));
- if(!admin?.classList.contains('hidden')) {
-  try {const out=await api('/api/v1/admin/mattermost/scopes',{_guard:guard});vksScopes=out.scopes||[];$('vks-scope').innerHTML=vksScopes.map((s,i)=>`<option value="${i}">${escapeHtml(s.label)}</option>`).join('');await loadVKSScope();}catch(e){if(epoch===vksEpoch)setMsg($('vks-policy-msg'),e.message,'err');}
- }
  const room=new URL(location.href).searchParams.get('room');if(room&&epoch===vksEpoch) await joinVKS(room);
 }
+let vksAdminRequest = 0;
+async function refreshVKSAdmin() {
+ const request = ++vksAdminRequest;
+ const account = state.me;
+ $('sfu-node-overview').hidden = !account?.is_global_admin;
+ if (account?.is_global_admin) refreshSFUNodes();
+ $('vks-scope').disabled = true;
+ $('vks-policy-form').inert = true;
+ if (!account?.is_admin) return;
+ try {
+  const {scopes} = await api('/api/v1/admin/mattermost/scopes');
+  if (request !== vksAdminRequest || state.me?.id !== account.id) return;
+  const select = $('vks-scope');
+  const previous = select.value;
+  vksScopes = scopes || [];
+  select.replaceChildren(...vksScopes.map((scope, index) => new Option(scope.label, index)));
+  if (previous !== '' && vksScopes[Number(previous)]) select.value = previous;
+  select.disabled = vksScopes.length < 2;
+  await loadVKSScope();
+ } catch (error) {
+  if (request === vksAdminRequest && state.me?.id === account.id) setMsg($('vks-policy-msg'), error.message, 'err');
+ }
+}
+$('sfu-admin-bootstrap').addEventListener('click', () => openCommunicationBootstrap('meetings', $('vks-policy-msg')));
+
+let sfuNodeRequest = 0;
+async function refreshSFUNodes() {
+ const request=++sfuNodeRequest, account=state.me?.id;
+ const button=$('sfu-nodes-refresh'), host=$('sfu-node-list'), status=$('sfu-nodes-status');
+ button.disabled=true;
+ host.replaceChildren();
+ setMsg(status,mailImageText('Проверка медиаузлов…','Checking media nodes…'));
+ try {
+  const {nodes}=await api('/api/v1/admin/vks/nodes');
+  if (request!==sfuNodeRequest || state.me?.id!==account) return;
+  for (const {url,health,configured_capacity:configured} of nodes) {
+   const card=document.createElement('article');card.className='sfu-node';
+   const head=document.createElement('header');head.className='communications-section-head';
+   const title=document.createElement('strong');title.textContent=url;
+   const ready=document.createElement('span');ready.className='badge';
+   ready.textContent=health?.ready ? mailImageText('Готов','Ready') : mailImageText('Недоступен','Unavailable');
+   head.append(title,ready);
+   const metrics=document.createElement('dl');
+   for (const [label,value] of [
+    [mailImageText('Комнаты','Rooms'),health?.rooms],
+    [mailImageText('Участники','Participants'),health?.peers],
+    [mailImageText('Ёмкость','Capacity'),health?.capacity || configured],
+    [mailImageText('Потери каскада','Cascade drops'),health?.cascade_packets_dropped],
+   ]) {
+    const item=document.createElement('div'), term=document.createElement('dt'), data=document.createElement('dd');
+    term.textContent=label;data.textContent=value == null ? '—' : Number(value).toLocaleString(lang);
+    item.append(term,data);metrics.append(item);
+   }
+   card.append(head,metrics);host.append(card);
+  }
+  setMsg(status,nodes.length?'':mailImageText('Медиаузлы не подключены.','No media nodes are connected.'));
+ } catch (error) {
+  if (request===sfuNodeRequest && state.me?.id===account) setMsg(status,error.message,'err');
+ } finally { if(request===sfuNodeRequest) button.disabled=false; }
+}
+$('sfu-nodes-refresh').addEventListener('click',refreshSFUNodes);
+
+let vksPolicyProvider = '';
+function syncSfuPolicyFields() {
+ const provider=$('vks-provider').value;
+ $('vks-kontur-fields').hidden=(provider==='inherit'?vksPolicyProvider:provider)!=='kontur_talk';
+ for(const kind of ['kontur','stun','turn']) {
+  const field=kind==='kontur'?'vks-kontur-url':'vks-'+kind;
+  $(field).disabled=$('vks-'+kind+'-inherit').checked;
+ }
+}
+
 async function loadVKSScope(){
  const item=vksScopes[Number($('vks-scope').value)];if(!item)return;const epoch=++vksScopeEpoch,account=state.me?.id;
  const guard=()=>{if(epoch!==vksScopeEpoch||account!==state.me?.id)throw new Error('Область изменилась');};
@@ -31,26 +113,34 @@ async function loadVKSScope(){
  try {
   const value=await api('/api/v1/admin/vks'+mmQuery(item.scope),{_guard:guard});
   const own=value.overrides||{},effective=value.effective;
+  vksPolicyProvider=effective.provider;
+  const jitsi=$('vks-provider').querySelector('[value="jitsi"]');
+  jitsi.hidden=jitsi.disabled=!value.jitsi_configured;
   $('vks-enabled').value=mmBool(own.enabled);
   $('vks-provider').value=own.provider||'inherit';
   $('vks-kontur-inherit').checked=own.kontur_url===undefined;
-  $('vks-kontur-url').disabled=own.kontur_url===undefined;
   $('vks-kontur-url').value=own.kontur_url??effective.kontur_url??'';
   for(const kind of ['stun','turn']){
    const urls=own[kind+'_urls'];
-   $('vks-'+kind).value=urls?.join('\n')||'';
+   $('vks-'+kind).value=(urls ?? effective[kind+'_urls'] ?? []).join('\n');
    $('vks-'+kind+'-inherit').checked=urls===undefined;
   }
-  const status=value.available?'доступна':effective.enabled?'требует настройки':'выключена';
-  const provider=effective.provider==='kontur_talk'?'Контур.Толк':'Jitsi Meet';
-  $('vks-policy-status').textContent=`ВКС ${status} · ${provider}`;
+  syncSfuPolicyFields();
+  const status=value.available?mailImageText('ВКС доступна','Video meetings available'):
+   effective.enabled?mailImageText('Требуется настройка','Setup required'):mailImageText('ВКС выключена','Video meetings disabled');
+  const provider={tayga_sfu:'Tayga SFU',kontur_talk:'Контур.Толк',jitsi:'Jitsi Meet'}[effective.provider]||effective.provider;
+  $('vks-policy-status').textContent=[status,provider].filter(Boolean).join(' · ');
   setMsg($('vks-policy-msg'),'');
  }catch(e){if(epoch===vksScopeEpoch)setMsg($('vks-policy-msg'),e.message,'err');}finally{if(epoch===vksScopeEpoch)$('vks-policy-form').inert=false;}
 }
 $('vks-scope')?.addEventListener('change',loadVKSScope);
-$('vks-kontur-inherit')?.addEventListener('change',event=>{
- $('vks-kontur-url').disabled=event.currentTarget.checked;
-});
+function updateVKSSpeakers(){
+ const label=$('vks-participants-label');
+ label.dataset.i18n=$('vks-webinar').checked?'meetings_speakers':'vks_invite';
+ label.textContent=t(label.dataset.i18n);
+}
+$('vks-webinar')?.addEventListener('change',updateVKSSpeakers);
+for(const id of ['vks-provider','vks-kontur-inherit','vks-stun-inherit','vks-turn-inherit']) $(id)?.addEventListener('change',syncSfuPolicyFields);
 $('vks-policy-form')?.addEventListener('submit',async event=>{
  event.preventDefault();const item=vksScopes[Number($('vks-scope').value)];if(!item)return;const epoch=vksScopeEpoch,account=state.me?.id,guard=()=>{if(epoch!==vksScopeEpoch||account!==state.me?.id)throw new Error('Область изменилась');};
  const body={};if($('vks-enabled').value!=='inherit')body.enabled=$('vks-enabled').value==='on';
@@ -63,13 +153,22 @@ $('vks-policy-form')?.addEventListener('submit',async event=>{
 $('vks-create')?.addEventListener('submit',async event=>{
  event.preventDefault();const epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
  try{const resolved=$('vks-participants').value.split(/[\s,]+/).filter(Boolean);
- const meeting=await api('/api/v1/vks/meetings',{method:'POST',body:JSON.stringify({title:$('vks-title').value,participants:resolved}),_guard:guard});await refreshVKS();await joinVKS(meeting.room);
+ const meeting=await api('/api/v1/vks/meetings',{method:'POST',body:JSON.stringify({title:$('vks-title').value,participants:resolved,webinar:$('vks-webinar').checked}),_guard:guard});await refreshVKS();await joinVKS(meeting.room);
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
 });
 async function joinVKS(room){
  const epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
  try{
   const out=await api('/api/v1/vks/join/'+encodeURIComponent(room),{method:'POST',_guard:guard});
+  if(out.provider==='tayga_sfu'){
+   guard();
+   vksMeetingAPI?.dispose();vksMeetingAPI=null;
+   $('vks-conference-title').textContent='';
+   $('vks-conference').replaceChildren();
+   $('vks-leave').classList.add('hidden');
+   await window.TaygaMeetings.open(out.room);
+   return;
+  }
   if(out.provider==='kontur_talk'){
    const destination=new URL(out.join_url);
    if(destination.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
@@ -90,4 +189,4 @@ async function joinVKS(room){
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
 }
 $('vks-leave')?.addEventListener('click',()=>{vksMeetingAPI?.dispose();vksMeetingAPI=null;$('vks-conference').replaceChildren();$('vks-leave').classList.add('hidden');});
-$('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMeetingAPI?.dispose();vksMeetingAPI=null;});
+$('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMeetingAPI?.dispose();vksMeetingAPI=null;window.TaygaMeetings?.close();});

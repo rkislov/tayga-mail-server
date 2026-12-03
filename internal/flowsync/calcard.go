@@ -211,22 +211,66 @@ func (h *easHandler) syncMailCollection(ctx context.Context, u *storage.User, co
 }
 
 func (h *easHandler) syncCalendar(ctx context.Context, u *storage.User, collectionID, next string, wbxml bool, wb []writebackResult) (string, []byte, error) {
-	objs, err := h.store.ListCalendarObjects(ctx, collectionID)
+	objects, err := h.store.ListCalendarObjects(ctx, collectionID)
 	if err != nil {
 		return "", nil, err
 	}
-	adds := make([]calendarAdd, 0, len(objs))
+	adds := make([]calendarAdd, 0, len(objects))
+	if err := h.visitCalendarObjects(ctx, u, objects, func(a calendarAdd) error { adds = append(adds, a); return nil }); err != nil {
+		return "", nil, err
+	}
+	if wbxml {
+		binary, err := encodeWire(renderCalendarSyncXML(next, collectionID, adds, wb))
+		return "", binary, err
+	}
+	return renderCalendarSyncXML(next, collectionID, adds, wb), nil, nil
+}
+
+// Both wire Sync and Ping use identical event projection and access checks.
+// A visitor lets Ping hash one event at a time without retaining a full XML tree.
+func (h *easHandler) visitCalendarObjects(ctx context.Context, u *storage.User, objs []*storage.CalendarObject, visit func(calendarAdd) error) error {
 	cutoff := filterCutoff(contextPreferences(ctx).Filter, time.Now().UTC())
+	// Bound prefetched file metadata while retaining the same time cutoff.
+	for start := 0; start < len(objs); start += 500 {
+		if err := h.visitCalendarObjectBatch(ctx, u, objs[start:min(start+500, len(objs))], cutoff, visit); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func (h *easHandler) visitCalendarObjectBatch(ctx context.Context, u *storage.User, objs []*storage.CalendarObject, cutoff time.Time, visit func(calendarAdd) error) error {
+	version, _ := ctx.Value(easVersionKey{}).(string)
+	includeFiles := version == "16.0" || version == "16.1"
+	var batches map[string]storage.CalendarAttachmentBatch
+	if reader, ok := h.store.(storage.CalendarAttachmentBatchReader); ok {
+		ids := make([]string, len(objs))
+		for i, o := range objs {
+			ids[i] = o.ID
+		}
+		var err error
+		batches, err = reader.ReadCalendarAttachmentBatch(ctx, u.ID, ids, includeFiles)
+		if err != nil {
+			return err
+		}
+	}
 	for _, o := range objs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Retain the RSVP record for safe retries/reacceptance, but expose a
 		// deletion to ActiveSync as required for a declined meeting.
-		if calutil.DeclinedBy(o.Data, u.Email) && !isRecurringCalendar(o.Data) {
+		calendar, parsed, decodeErr := calutil.DecodeICS(o.Data)
+		if parsed.DeclinedBy(u.Email) && !isRecurringCalendar(o.Data) {
 			continue
 		}
 		if !cutoff.IsZero() && o.DTEnd != nil && o.DTEnd.Before(cutoff) && !strings.Contains(strings.ToUpper(o.Data), "RRULE:") {
 			continue
 		}
-		ev := parseICalEvent(o.Data)
+		if window, ok := ctx.Value(calendarPingWindowKey{}).(*calendarPingWindow); ok {
+			window.event(o, contextPreferences(ctx))
+		}
+		ev := parsedICalEvent(parsed)
 		start, end := formatASTime(o.DTStart), formatASTime(o.DTEnd)
 		if start == "" {
 			start = ev.Start
@@ -238,37 +282,55 @@ func (h *easHandler) syncCalendar(ctx context.Context, u *storage.User, collecti
 		if subject == "" {
 			subject = o.UID
 		}
-		links, err := h.store.CalendarAttachmentLinks(ctx, o.ID, u.ID)
-		if err != nil {
-			return "", nil, err
+		var links []storage.CalendarAttachmentLink
+		var attachments string
+		batch, found := batches[o.ID]
+		if batches != nil && !found {
+			return storage.ErrNotFound
 		}
-		attachments, err := h.calendarAttachmentsXML(ctx, o.ID, links...)
-		if err != nil {
-			return "", nil, err
+		if batches != nil && !batch.Individual {
+			if includeFiles {
+				attachments = renderCalendarAttachmentsXML(o.ID, batch.Files, nil)
+			}
+		} else {
+			var err error
+			links, err = h.store.CalendarAttachmentLinks(ctx, o.ID, u.ID)
+			if err != nil {
+				return err
+			}
+			attachments, err = h.calendarAttachmentsXML(ctx, o.ID, links...)
+			if err != nil {
+				return err
+			}
 		}
-		recurrence, err := calendarRecurrenceXML(ctx, o.Data, u.Email)
-		if err != nil {
-			return "", nil, err
+		if window, ok := ctx.Value(calendarPingWindowKey{}).(*calendarPingWindow); ok {
+			window.links(links)
 		}
-		adds = append(adds, calendarAdd{
+		locationXML := ""
+		if includeFiles {
+			locationXML = calendarLocationParsedXML(parsed)
+		}
+		recurrence, err := calendarDecodedRecurrenceXML(ctx, calendar, decodeErr, u.Email)
+		if err != nil {
+			return err
+		}
+		if err := visit(calendarAdd{
 			ServerID:       o.ID, // calendar object UUID
 			Subject:        subject,
 			Location:       ev.Location,
-			LocationXML:    calendarLocationXML(ctx, o.Data),
+			LocationXML:    locationXML,
 			StartTime:      start,
 			EndTime:        end,
 			UID:            o.UID,
 			AllDay:         ev.AllDay,
-			MeetingXML:     calendarMeetingXML(o.Data, u.Email) + recurrence,
+			MeetingXML:     calendarMeetingParsedXML(o.Data, u.Email, parsed) + recurrence,
 			AttachmentsXML: attachments,
 			Body:           calendarDownloadDescription(ev.Description, links),
-		})
+		}); err != nil {
+			return err
+		}
 	}
-	if wbxml {
-		binary, err := encodeWire(renderCalendarSyncXML(next, collectionID, adds, wb))
-		return "", binary, err
-	}
-	return renderCalendarSyncXML(next, collectionID, adds, wb), nil, nil
+	return nil
 }
 
 func (h *easHandler) syncContacts(ctx context.Context, collectionID, next string, wbxml bool, wb []writebackResult) (string, []byte, error) {
@@ -437,6 +499,10 @@ type icalEvent struct {
 
 func parseICalEvent(data string) icalEvent {
 	parsed, _ := calutil.ParseICS(data)
+	return parsedICalEvent(parsed)
+}
+
+func parsedICalEvent(parsed calutil.ParseResult) icalEvent {
 	ev := icalEvent{Description: parsed.Description, Summary: parsed.Summary, Location: parsed.Location, AllDay: parsed.AllDay}
 	if parsed.Start != nil {
 		ev.Start = parsed.Start.UTC().Format("20060102T150405Z")

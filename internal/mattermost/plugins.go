@@ -22,7 +22,9 @@ func (s *API) EnablePlugins(directory string, admins []string) error {
 	s.pluginDatabases = bindings
 	s.plugins = runtime
 	s.pluginDirectory = directory
-	s.policy.Defaults.PluginsEnabled = true
+	if !s.policy.Defaults.PluginsEnabled {
+		s.policy.Defaults.PluginsEnabled = true
+	}
 	s.pluginAdmins = append([]string{}, admins...)
 	return nil
 }
@@ -247,6 +249,9 @@ func (s *API) commands(w http.ResponseWriter, r *http.Request, u *storage.User, 
 			return
 		}
 		commands := s.nativeProductCommands(u)
+		if s.sipCommandAvailable(r, u) {
+			commands = append(commands, &model.Command{Trigger: "call", AutoComplete: true, AutoCompleteHint: "[extension]", AutoCompleteDesc: "Открыть SIP-аудиозвонок", DisplayName: "Tayga SIP", TeamId: chat.ID(u.TenantID)})
+		}
 		rows, err := s.botCommands(r.Context(), u)
 		if err != nil {
 			s.failure(w, err)
@@ -322,6 +327,10 @@ func (s *API) commands(w http.ResponseWriter, r *http.Request, u *storage.User, 
 	args.UserId = chat.ID(u.ID)
 	args.TeamId = chat.ID(u.TenantID)
 	args.SiteURL = s.siteURL
+	if fields := strings.Fields(args.Command); len(fields) > 0 && fields[0] == "/call" && s.sipAvailable != nil && s.sipAvailable() {
+		s.sipCommand(w, r, u, fields)
+		return
+	}
 	if s.nativeProductCommand(w, r, u, args) {
 		return
 	}
@@ -378,3 +387,6 @@ func (s *API) commands(w http.ResponseWriter, r *http.Request, u *storage.User, 
 	}
 	write(w, 200, result)
 }
+
+// SetPluginHostDefault is bootstrap-only, before concurrent API requests.
+func (s *API) SetPluginHostDefault(enabled bool) { s.policy.Defaults.PluginsEnabled = enabled }

@@ -37,6 +37,10 @@ func (s *Server) userFromBearerOrQuery(r *http.Request) (*authUser, error) {
 
 func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
 	au, err := s.userFromBearerOrQuery(r)
 	if err != nil || au == nil {
 		writeAuthError(w, err)
@@ -57,6 +61,10 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	if limit > 100 {
 		limit = 100
+	}
+	if s.notificationJournal != nil {
+		s.recentJournalNotifications(w, r, au.ID, limit)
+		return
 	}
 	evs := []notify.Event{}
 	if s.notify != nil {
@@ -107,6 +115,10 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNotificationStream(w http.ResponseWriter, r *http.Request, au *authUser) {
+	if s.notificationJournal != nil {
+		s.journalNotificationStream(w, r, au)
+		return
+	}
 	if s.notify == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifications unavailable"})
 		return

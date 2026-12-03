@@ -205,6 +205,27 @@ func TestAdminOutboundQueue(t *testing.T) {
 		t.Fatalf("retry %d %s", w2.Code, w2.Body.String())
 	}
 
+	claimed, err := store.ClaimOutboundDue(ctx, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatal(err, len(claimed))
+	}
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		path := "/api/v1/admin/outbound/" + it.ID
+		if method == http.MethodPost {
+			path += "/retry"
+		}
+		request := httptest.NewRequest(method, path, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, request)
+		if response.Code != http.StatusConflict {
+			t.Fatalf("active send mutation: %d %s", response.Code, response.Body.String())
+		}
+	}
+	if err = store.RetryOutbound(ctx, claimed[0], 0, time.Now().Add(time.Hour), ""); err != nil {
+		t.Fatal(err)
+	}
+
 	req3 := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/outbound/"+it.ID, nil)
 	req3.Header.Set("Authorization", "Bearer "+token)
 	w3 := httptest.NewRecorder()

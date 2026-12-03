@@ -7,7 +7,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.3.4-agent-images" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.3.13-vks.13" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -169,7 +169,69 @@
             <option value="en">English</option>
           </select></div></details>
       <button type="button" class="btn-secondary btn-sm btn-ico topbar-notify" id="btn-notify-perm" data-i18n-title="notify_enable" title="Уведомления" aria-label="Уведомления"><span class="ico" data-ico="chat" aria-hidden="true"></span></button>
+      <button type="button" class="btn-secondary btn-sm hidden" id="sip-phone-open" data-i18n="sip_phone">Телефон</button>
+      <button type="button" class="btn-secondary btn-sm hidden" id="sip-supervisor-open" data-i18n="sip_supervisor">Панель супервизора</button>
     </header>
+
+    <dialog class="migration-dialog sip-phone" id="sip-phone-dialog" aria-labelledby="sip-phone-title">
+      <header class="sip-phone-header">
+        <div>
+          <h3 class="heading" id="sip-phone-title" data-i18n="sip_phone">Телефон</h3>
+          <p class="meta" id="sip-phone-extension"></p>
+        </div>
+        <button type="button" class="btn-secondary" id="sip-phone-close" data-i18n="close">Закрыть</button>
+      </header>
+      <p class="sip-phone-status" id="sip-phone-status" role="status" aria-live="polite"></p>
+      <div class="sip-phone-layout">
+        <div class="sip-phone-controls">
+          <button type="button" class="btn-primary" id="sip-phone-enable" data-i18n="sip_enable">Включить телефон</button>
+          <form class="sip-phone-dial hidden" id="sip-phone-dial">
+            <label class="field-label" for="sip-phone-number" data-i18n="sip_number">Добавочный или городской номер</label>
+            <div class="sip-phone-number-row">
+              <input class="field-input" type="tel" id="sip-phone-number" maxlength="25" autocomplete="off" required />
+              <button type="button" class="btn-secondary" id="sip-phone-erase" data-i18n-title="sip_erase" aria-label="Удалить символ">⌫</button>
+            </div>
+            <div class="sip-phone-keys" id="sip-phone-keys" role="group" data-i18n-title="sip_keypad" aria-label="Клавиатура">
+              <button type="button" data-digit="1">1</button><button type="button" data-digit="2">2</button><button type="button" data-digit="3">3</button>
+              <button type="button" data-digit="4">4</button><button type="button" data-digit="5">5</button><button type="button" data-digit="6">6</button>
+              <button type="button" data-digit="7">7</button><button type="button" data-digit="8">8</button><button type="button" data-digit="9">9</button>
+              <button type="button" data-digit="*">*</button><button type="button" data-digit="0">0</button><button type="button" data-digit="#">#</button>
+            </div>
+            <button type="submit" class="btn-primary" data-i18n="sip_dial">Позвонить</button>
+          </form>
+          <div class="sip-phone-actions">
+            <button type="button" class="btn-primary hidden" id="sip-phone-answer" data-i18n="sip_answer">Ответить</button>
+            <button type="button" class="btn-secondary hidden" id="sip-phone-hangup" data-i18n="sip_hangup">Завершить</button>
+            <button type="button" class="btn-secondary hidden" id="sip-phone-mute" data-i18n="sip_mute" aria-pressed="false">Выключить микрофон</button>
+            <button type="button" class="btn-secondary hidden" id="sip-phone-disable" data-i18n="sip_disable">Выключить телефон</button>
+          </div>
+          <div class="sip-phone-controls hidden" id="sip-phone-other">
+            <div class="sip-phone-status" id="sip-phone-other-status" role="status"></div>
+            <div class="sip-phone-actions">
+              <button type="button" class="btn-primary hidden" id="sip-phone-other-answer" data-i18n="sip_answer">Ответить</button>
+              <button type="button" class="btn-primary hidden" id="sip-phone-other-switch" data-i18n="sip_switch_call">Переключиться</button>
+              <button type="button" class="btn-secondary" id="sip-phone-other-end" data-i18n="sip_decline_call">Отклонить</button>
+            </div>
+          </div>
+          <audio id="sip-phone-audio" class="hidden" autoplay></audio>
+          <label id="sip-phone-dtmf-wrap" class="field hidden"><span data-i18n="sip_dtmf">Клавиша меню</span><select id="sip-phone-dtmf" class="field-input"><option value="">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>0</option><option>*</option><option>#</option></select></label>
+        </div>
+        <div class="sip-phone-tools">
+          <details id="sip-phone-directory"><summary data-i18n="sip_directory">Телефонный справочник</summary>
+            <div class="sip-phone-tool-content">
+              <input class="field-input" id="sip-phone-search" type="search" data-i18n-placeholder="sip_directory_search" data-i18n-title="sip_directory_search" aria-label="Поиск"/>
+              <ul id="sip-phone-directory-list" class="sip-phone-list"></ul>
+              <button type="button" class="btn-secondary" id="sip-phone-download-book" data-i18n="sip_book_download">Скачать справочник</button>
+            </div>
+          </details>
+          <details id="sip-phone-history"><summary data-i18n="sip_history">Недавние звонки</summary><ul id="sip-phone-history-list" class="sip-phone-tool-content sip-phone-list"></ul></details>
+          <details id="sip-phone-service-codes"><summary data-i18n="sip_service_codes">Сервисные коды</summary><ul id="sip-phone-service-code-list" class="sip-phone-tool-content sip-phone-list" aria-live="polite"></ul></details>
+          <details id="sip-phone-voicemail"><summary data-i18n="sip_voicemail">Голосовая почта</summary><div id="sip-phone-voicemail-list" class="sip-phone-tool-content"></div></details>
+          <details class="hidden" id="sip-phone-queues"><summary data-i18n="sip_queues">Мои очереди</summary><div id="sip-phone-queues-list" class="sip-phone-tool-content"></div><p id="sip-phone-queues-status" class="meta" role="status"></p></details>
+          <details class="hidden" id="sip-phone-wrapups"><summary data-i18n="sip_wrap_title">Постобработка</summary><div id="sip-phone-wrapups-form" class="sip-phone-tool-content"></div><p class="meta" role="status" id="sip-phone-wrapups-status"></p></details>
+        </div>
+      </div>
+    </dialog>
 
     <div class="nav-backdrop" id="nav-backdrop" hidden></div>
     <aside class="app-nav" id="app-nav" aria-hidden="true">
@@ -205,6 +267,8 @@
           <button type="button" class="nav-btn" data-app="migration"><span class="nav-ico" data-ico="filter" aria-hidden="true"></span><span data-i18n="nav_migration">Миграция IMAP/DAV</span></button>
           <button type="button" class="nav-btn" data-app="tenants"><span class="nav-ico" data-ico="domains" aria-hidden="true"></span><span data-i18n="nav_tenants">Домены и пользователи</span></button>
           <button type="button" class="nav-btn" data-app="tls"><span class="nav-ico" data-ico="tls" aria-hidden="true"></span><span data-i18n="nav_tls">УЦ</span></button>
+          <button type="button" class="nav-btn" data-app="telephony" hidden><span class="nav-ico" data-ico="phone" aria-hidden="true"></span><span data-i18n="nav_telephony">Телефония</span></button>
+          <button type="button" class="nav-btn" data-app="sfu"><span class="nav-ico" data-ico="server" aria-hidden="true"></span><span data-i18n="nav_sfu">Tayga SFU</span></button>
           <button type="button" class="nav-btn" data-app="mattermost"><span class="nav-ico" data-ico="chat" aria-hidden="true"></span><span data-i18n="nav_mattermost">Mattermost</span></button>
           <button type="button" class="nav-btn" data-app="server"><span class="nav-ico" data-ico="server" aria-hidden="true"></span><span data-i18n="nav_server">Сервер</span></button>
           <button type="button" class="nav-btn" data-app="cos"><span class="nav-ico" data-ico="filter" aria-hidden="true"></span><span data-i18n="nav_cos">CoS</span></button>
@@ -351,6 +415,10 @@
               <div><dt data-i18n="col_start">Начало</dt><dd id="cal-read-start"></dd></div>
               <div><dt data-i18n="col_end">Конец</dt><dd id="cal-read-end"></dd></div>
               <div><dt data-i18n="col_location">Место</dt><dd id="cal-read-location"></dd></div>
+              <div id="cal-read-video-row" class="hidden"><dt data-i18n="cal_video_meeting">Видеовстреча</dt><dd class="cal-video-links">
+                <a id="cal-read-video-link" target="_blank" rel="noopener noreferrer" data-i18n="cal_video_join">Войти в Tayga</a>
+                <a id="cal-read-guest-link" target="_blank" rel="noopener noreferrer" data-i18n="cal_video_guest_link" hidden>Гостевая ссылка</a>
+              </dd></div>
               <div id="cal-read-attendees-row" class="hidden"><dt data-i18n="cal_attendees">Участники</dt><dd id="cal-read-attendees"></dd></div>
               <div id="cal-read-attach-row" class="hidden"><dt data-i18n="cal_attachments">Вложения</dt><dd id="cal-read-attachments"></dd></div>
             </dl>
@@ -371,6 +439,18 @@
             <input class="field-input" id="cal-summary" required />
             <label class="field-label" data-i18n="col_location">Место</label>
             <input class="field-input" id="cal-location" />
+            <label id="cal-video-option" class="cal-video-option" hidden>
+              <input id="cal-create-video" type="checkbox" aria-describedby="cal-video-hint" />
+              <span><span data-i18n="cal_video_create">Создать видеовстречу в Tayga</span>
+                <small id="cal-video-hint" data-i18n="cal_video_hint">Ссылка попадёт в событие и приглашения. Войти смогут приглашённые пользователи этого домена.</small>
+              </span>
+            </label>
+            <label id="cal-video-guest-option" class="cal-video-option" hidden>
+              <input id="cal-video-guests" type="checkbox" aria-describedby="cal-video-guest-hint" />
+              <span><span data-i18n="cal_video_allow_guests">Разрешить гостям вход по ссылке</span>
+                <small id="cal-video-guest-hint" data-i18n="cal_video_guest_hint">Участники смогут войти без учётной записи Tayga. Ссылка действует с 15 минут до начала встречи до часа после её окончания.</small>
+              </span>
+            </label>
             <label class="field-label" data-i18n="col_start">Начало</label>
             <input class="field-input" id="cal-start" type="datetime-local" />
             <label class="field-label" data-i18n="col_end">Конец</label>
@@ -645,7 +725,7 @@
         <section class="mail-read panel-pane chat-thread-pane">
           <div id="mm-chat-empty" class="empty-state">Выберите канал или начните личный диалог</div>
           <div id="mm-chat-thread" class="hidden chat-thread">
-            <div class="reader-actions chat-thread-head"><button type="button" class="btn-secondary btn-sm mobile-only" data-pane-back>К списку</button><h2 id="mm-chat-title" class="heading reader-subject"></h2><button type="button" class="btn-secondary btn-sm" id="mm-chat-members">Участники</button><button type="button" class="btn-secondary btn-sm" id="mm-chat-call">Звонок Jitsi</button></div>
+            <div class="reader-actions chat-thread-head"><button type="button" class="btn-secondary btn-sm mobile-only" data-pane-back>К списку</button><h2 id="mm-chat-title" class="heading reader-subject"></h2><button type="button" class="btn-secondary btn-sm" id="mm-chat-members">Участники</button><button type="button" class="btn-secondary btn-sm" id="mm-chat-call">Видеозвонок</button><button type="button" class="btn-secondary btn-sm hidden" id="mm-chat-sip">Телефон</button></div>
             <div id="mm-chat-posts" class="chat-messages" aria-label="Сообщения" role="log" aria-live="polite"></div>
             <div id="mm-chat-reply" class="hidden mm-chat-reply"><span id="mm-chat-reply-label"></span><button type="button" class="btn-secondary btn-sm" id="mm-chat-reply-cancel">Отменить ответ</button></div>
             <form id="mm-chat-send" class="chat-compose"><label class="sr-only" for="mm-chat-body">Сообщение</label><textarea class="field-input" id="mm-chat-body" placeholder="Сообщение…" rows="2" maxlength="16000"></textarea><button type="submit" class="btn-spray btn-ico" title="Отправить" aria-label="Отправить"><span class="ico" data-ico="send" aria-hidden="true"></span></button></form>
@@ -687,6 +767,11 @@
           </div>
         </div>
 <section class="card" id="travel-profile" aria-live="polite"></section>
+<section class="card communications-card" id="sip-profile-devices" hidden>
+  <h3 class="heading" data-i18n="sip_profile_devices">Мои телефоны</h3>
+  <ul id="sip-profile-device-list" class="sip-phone-list"></ul>
+  <p id="sip-profile-device-status" class="msg" role="status"></p>
+</section>
 <section class="card"><h3 class="heading" data-i18n="signature_title"></h3><p class="field-hint" data-i18n="signature_hint"></p><form id="signature-form"><label class="field-label" for="profile-signature" data-i18n="signature_title"></label><textarea class="field-input" id="profile-signature" rows="5" maxlength="10000"></textarea><label class="field-check"><input type="checkbox" id="signature-new"/><span data-i18n="signature_new"></span></label><label class="field-check"><input type="checkbox" id="signature-reply"/><span data-i18n="signature_reply"></span></label><p class="field-label" data-i18n="signature_preview"></p><div id="signature-preview" class="signature-preview"></div><div class="actions"><button type="submit" class="btn-spray" data-i18n="save"></button></div><p class="msg" id="signature-msg" role="status"></p></form></section><h3 class="heading" data-i18n="nav_security"></h3>      <!-- SECURITY -->
       <div id="profile-security" class="profile-security">
         <section class="card stack-gap" id="mm-session-card" aria-labelledby="mm-session-title">
@@ -867,6 +952,7 @@ keep;</textarea>
           <h3 class="heading" data-i18n="nav_monitor">Мониторинг</h3>
           <p class="meta">Prometheus: <code>/metrics</code> · история сохраняется сервером каждую минуту, даже когда страница закрыта. Пропуски означают отсутствие наблюдений.</p>
           <label class="field-label" for="monitor-period">Период графиков</label><select id="monitor-period" class="field-input"><option value="hour">Последний час</option><option value="day">Последние 24 часа</option></select>
+          <div id="monitor-deployment" aria-live="polite" hidden></div>
           <div id="monitor-grid" class="meta monitor-grid"></div>
           <div class="monitor-charts" id="monitor-charts">
             <div class="chart-card">
@@ -994,6 +1080,17 @@ keep;</textarea>
             </form></details>
             <label class="field admin-user-search-field" for="admin-user-search">Поиск пользователей<input type="search" id="admin-user-search" class="field-input" placeholder="Имя или email" autocomplete="off" /></label><p id="admin-user-search-status" class="meta" role="status"></p>
             <div class="admin-table-scroll"><table class="admin-users-table"><thead><tr><th data-i18n="users_name"></th><th data-i18n="email"></th><th data-i18n="users_status"></th><th data-i18n="users_storage"></th><th data-i18n="nav_cos"></th><th data-i18n="mig_policy"></th><th data-i18n="users_actions"></th></tr></thead><tbody id="admin-user-list"></tbody></table></div>
+            <nav class="admin-users-pagination" data-i18n-aria-label="users_pagination" aria-label="Страницы пользователей">
+              <label for="admin-user-page-size"><span data-i18n="users_page_size">На странице</span>
+                <select id="admin-user-page-size" class="field-input">
+                  <option value="10">10</option><option value="25" selected>25</option>
+                  <option value="50">50</option><option value="100">100</option>
+                </select>
+              </label>
+              <button type="button" class="btn-secondary" id="admin-user-page-prev" data-i18n="users_page_prev" disabled>Назад</button>
+              <span class="meta" id="admin-user-page-status" role="status"></span>
+              <button type="button" class="btn-secondary" id="admin-user-page-next" data-i18n="users_page_next" disabled>Далее</button>
+            </nav>
 
             <h4 class="heading" style="font-size:1rem;margin-top:1.25rem" data-i18n="resources_title">Ресурсы календаря</h4>
             <p class="meta" data-i18n="resources_lede">Комнаты и оборудование с free/busy (room-201@domain, projector@domain…).</p>
@@ -1034,9 +1131,23 @@ keep;</textarea>
           <p id="tls-msg" class="msg"></p>
 
           <h4 class="heading" style="font-size:1rem;margin-top:1rem" data-i18n="ca_list">Сертификаты</h4>
+          <div class="actions hidden" id="ca-sip-current">
+            <span class="meta" id="ca-sip-status"></span>
+            <button type="button" class="btn-secondary btn-sm" id="ca-sip-download" data-i18n="ca_sip_download">Скачать SIP-сертификат</button>
+          </div>
           <ul class="creds" id="ca-cert-list"></ul>
 
-<div class="migration-options"><button type="button" class="migration-option" data-ca-open="ss"><strong data-i18n="ca_self_signed"></strong><span class="field-hint" data-i18n="ca_self_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="upload"><strong data-i18n="ca_upload"></strong><span class="field-hint" data-i18n="ca_pem_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="acme"><strong data-i18n="ca_acme"></strong><span class="field-hint" data-i18n="ca_acme_hint"></span><span data-i18n="ca_configure"></span></button></div><dialog class="migration-dialog ca-dialog" id="ca-dialog-ss" aria-labelledby="ca-title-ss"><div class="pane-head"><h3 class="heading" id="ca-title-ss" data-i18n="ca_self_signed"></h3><button type="button" class="btn-secondary" data-ca-close data-i18n-title="close">×</button></div><p class="field-hint" data-i18n="ca_self_hint"></p>
+<div class="migration-options"><button type="button" class="migration-option" data-ca-open="ss"><strong data-i18n="ca_self_signed"></strong><span class="field-hint" data-i18n="ca_self_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="upload"><strong data-i18n="ca_upload"></strong><span class="field-hint" data-i18n="ca_pem_hint"></span><span data-i18n="ca_configure"></span></button><button type="button" class="migration-option" data-ca-open="acme"><strong data-i18n="ca_acme"></strong><span class="field-hint" data-i18n="ca_acme_hint"></span><span data-i18n="ca_configure"></span></button></div><button type="button" class="migration-option" data-ca-open="sip"><strong data-i18n="ca_sip_issue">Выпустить сертификат SIP</strong></button><dialog class="migration-dialog ca-dialog" id="ca-dialog-sip" aria-labelledby="ca-title-sip">
+  <div class="pane-head"><h3 class="heading" id="ca-title-sip" data-i18n="ca_sip_issue">Выпустить сертификат SIP</h3><button type="button" class="btn-secondary" data-ca-close data-i18n-title="close">×</button></div>
+  <p class="meta" id="ca-sip-host"></p>
+  <p class="field-hint" data-i18n="ca_sip_hint"></p>
+  <form id="ca-sip-form" class="migration-form">
+    <label class="field-label" for="ca-sip-days" data-i18n="ca_days">Срок (дней)</label>
+    <input class="field-input" id="ca-sip-days" type="number" value="365" min="1" max="3650" required />
+    <div class="actions"><button type="button" class="btn-secondary" data-ca-close data-i18n="cancel"></button><button type="submit" class="btn-spray" id="btn-ca-sip" data-i18n="ca_issue" disabled>Выпустить</button></div>
+  </form>
+  <p class="msg" id="ca-msg-sip" role="status"></p>
+</dialog><dialog class="migration-dialog ca-dialog" id="ca-dialog-ss" aria-labelledby="ca-title-ss"><div class="pane-head"><h3 class="heading" id="ca-title-ss" data-i18n="ca_self_signed"></h3><button type="button" class="btn-secondary" data-ca-close data-i18n-title="close">×</button></div><p class="field-hint" data-i18n="ca_self_hint"></p>
 
               <label class="field-label" for="ca-ss-name" data-i18n="ca_name">Имя</label>
               <input class="field-input" id="ca-ss-name" type="text" />
@@ -1093,25 +1204,100 @@ keep;</textarea>
       </div>
 
       <div id="app-vks" class="app-page hidden panel-page panel-page-wide">
- <div class="card"><h3 class="heading" data-i18n="nav_vks">Видеоконференции</h3>
- <form id="vks-create" class="grid gap-3 mb-4">
- <label class="field-label">Название встречи<input id="vks-title" class="field-input" required maxlength="120"></label>
- <label class="field-label">Email участников своего домена (через пробел)<input id="vks-participants" class="field-input"></label>
- <button class="btn-spray" type="submit">Создать встречу</button></form>
- <p class="msg" id="vks-msg" role="status"></p><div id="vks-meetings"></div>
- <h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden">Завершить участие</button><div id="vks-conference"></div>
- <details id="vks-admin" class="hidden mt-6"><summary>Настройки ВКС и STUN/TURN</summary>
- <label class="field-label">Область<select id="vks-scope" class="field-input"></select></label><p class="field-hint" id="vks-policy-status"></p>
- <form id="vks-policy-form" class="grid gap-3">
- <label class="field-label">Доступ к ВКС<select id="vks-enabled" class="field-input"><option value="inherit">Наследовать</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
- <label class="field-label">Видеосервис<select id="vks-provider" class="field-input"><option value="inherit">Наследовать</option><option value="jitsi">Jitsi Meet с Videobridge</option><option value="kontur_talk">Контур.Толк</option></select></label>
- <label class="field-label"><input type="checkbox" id="vks-kontur-inherit" checked> Наследовать адрес Контур.Толка</label>
- <label class="field-label">Адрес пространства Контур.Толка<input id="vks-kontur-url" class="field-input" type="url" placeholder="https://team.ktalk.ru"></label>
- <label class="field-label"><input type="checkbox" id="vks-stun-inherit" checked> Наследовать STUN</label><label class="field-label">STUN URL (по одному на строку)<textarea id="vks-stun" class="field-input"></textarea></label>
- <label class="field-label"><input type="checkbox" id="vks-turn-inherit" checked> Наследовать TURN</label><label class="field-label">TURN URL (по одному на строку)<textarea id="vks-turn" class="field-input"></textarea></label>
- <p>TURN и брендирование используются встроенными встречами Jitsi. Контур.Толк открывается в отдельной вкладке по правилам пространства.</p>
- <button class="btn-spray">Сохранить область</button><p class="msg" id="vks-policy-msg" role="status"></p></form></details></div>
- </div>
+        <div class="card communications-page">
+          <h3 class="heading communications-title" data-i18n="nav_vks">Видеоконференции</h3>
+          <p id="vks-msg" class="msg" role="status"></p>
+          <div class="vks-room-layout">
+            <form id="vks-create" class="communications-card vks-create">
+              <h4 data-i18n="vks_new_meeting">Новая встреча</h4>
+              <label class="field-label"><span data-i18n="vks_meeting_name">Название встречи</span><input id="vks-title" class="field-input" required maxlength="120"></label>
+              <label class="field-check hidden" id="vks-webinar-field"><input type="checkbox" id="vks-webinar"><span data-i18n="vks_webinar_type">Вебинар</span></label>
+              <label class="field-label"><span id="vks-participants-label" data-i18n="vks_invite">Участники из вашего домена</span><input id="vks-participants" class="field-input" data-i18n-placeholder="vks_invite_hint" placeholder="Email через пробел или запятую"></label>
+              <button class="btn-spray" type="submit" data-i18n="vks_create">Создать встречу</button>
+            </form>
+            <section class="communications-card vks-room-list" aria-labelledby="vks-meetings-title">
+              <h4 id="vks-meetings-title" data-i18n="vks_available_meetings">Доступные встречи</h4>
+              <div id="vks-meetings"></div>
+            </section>
+          </div>
+          <div class="communications-conference"><h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden" data-i18n="vks_leave">Завершить участие</button><div id="vks-conference"></div></div>
+        </div>
+      </div>
+      <div id="app-telephony" class="app-page hidden panel-page panel-page-wide">
+        <div class="card">
+          <h3 class="heading" data-i18n="nav_telephony">Телефония</h3>
+          <div class="communications-fields">
+            <label class="field-label"><span data-i18n="sip_admin_tenant">Организация</span>
+              <select id="sip-admin-tenant" class="field-input" disabled></select>
+            </label>
+            <label class="field-label"><span data-i18n="sip_admin_domain">Домен</span>
+              <select id="sip-admin-domain" class="field-input" disabled></select>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="button" id="sip-admin-routing" class="btn-spray" data-i18n="sip_routing_admin" disabled>Транки и диалплан</button>
+            <button type="button" id="sip-admin-call-log" class="btn-secondary" data-i18n="sip_call_log" disabled>Журнал звонков</button>
+            <button type="button" id="sip-admin-provisioning" class="btn-secondary" data-i18n="sip_provisioning" disabled>Автонастройка телефонов</button>
+            <button type="button" id="sip-admin-organization" class="btn-secondary" data-i18n="sip_admin_organization" disabled>Голосовые сервисы организации</button>
+            <button type="button" id="sip-admin-service-codes" class="btn-secondary" data-i18n="sip_service_codes" disabled>Сервисные коды</button>
+            <button type="button" id="sip-admin-pickup-groups" class="btn-secondary" data-i18n="sip_pickup_groups" disabled>Группы перехвата</button>
+            <button type="button" id="sip-admin-voice-notifications" class="btn-secondary" data-i18n="sip_voice_notifications" disabled>Голосовые уведомления</button>
+            <button type="button" id="sip-admin-diagnostics" class="btn-secondary" data-i18n="sip_diagnostics" disabled>Диагностика телефонии</button>
+            <button type="button" id="sip-admin-supervisor" class="btn-secondary" data-i18n="sip_supervisor" disabled>Панель супервизора</button>
+            <button type="button" id="sip-admin-bootstrap" class="btn-secondary" data-i18n="sip_admin_bootstrap" hidden>Параметры SIP-сервера</button>
+            <button type="button" id="sip-admin-provisioning-listener" class="btn-secondary" data-i18n="sip_provisioning_listener" hidden>Слушатель TFTP</button>
+          </div>
+          <p class="msg" id="sip-admin-msg" role="status"></p>
+        </div>
+      </div>
+      <div id="app-sfu" class="app-page hidden panel-page panel-page-wide">
+        <div class="card communications-page">
+          <h3 class="heading communications-title">Tayga SFU</h3>
+          <div class="sfu-admin-layout">
+            <section id="sfu-node-overview" class="communications-card sfu-node-overview" hidden>
+              <header class="communications-section-head">
+                <h4 data-i18n="sfu_admin_bootstrap">Медиаузлы</h4>
+                <div class="communications-actions">
+                  <button type="button" id="sfu-nodes-refresh" class="btn-secondary" data-i18n="refresh">Обновить</button>
+                  <button type="button" id="sfu-admin-bootstrap" class="btn-secondary" data-i18n="sfu_node_settings">Параметры подключения</button>
+                </div>
+              </header>
+              <p id="sfu-nodes-status" class="msg" role="status"></p>
+              <div id="sfu-node-list" class="sfu-node-list"></div>
+            </section>
+            <section class="communications-card sfu-policy">
+              <h4 data-i18n="sfu_policy">Политика видеоконференций</h4>
+              <label class="field-label"><span data-i18n="sfu_scope">Область</span><select id="vks-scope" class="field-input"></select></label>
+              <p id="vks-policy-status" class="communications-status" role="status"></p>
+              <form id="vks-policy-form" inert>
+                <div class="communications-fields">
+                  <label class="field-label"><span data-i18n="sfu_access">Доступ к ВКС</span><select id="vks-enabled" class="field-input"><option value="inherit" data-i18n="sfu_inherit">Наследовать</option><option value="on" data-i18n="sfu_allow">Разрешить</option><option value="off" data-i18n="sfu_deny">Запретить</option></select></label>
+                  <label class="field-label"><span data-i18n="sfu_provider">Видеосервис</span><select id="vks-provider" class="field-input"><option value="inherit" data-i18n="sfu_inherit">Наследовать</option><option value="tayga_sfu">Tayga SFU</option><option value="jitsi">Jitsi Meet</option><option value="kontur_talk">Контур.Толк</option></select></label>
+                </div>
+                <div id="vks-kontur-fields" class="sfu-network" hidden>
+                  <label class="field-check"><input type="checkbox" id="vks-kontur-inherit"><span data-i18n="sfu_kontur_inherit">Наследовать адрес Контур.Толка</span></label>
+                  <label class="field-label"><span data-i18n="sfu_kontur_url">Адрес пространства Контур.Толка</span><input id="vks-kontur-url" class="field-input" placeholder="https://team.ktalk.ru"></label>
+                </div>
+                <details class="sfu-network">
+                  <summary data-i18n="sfu_ice">Сеть WebRTC · STUN и TURN</summary>
+                  <div class="communications-fields">
+                    <div class="sfu-network-field">
+                      <label class="field-check"><input type="checkbox" id="vks-stun-inherit"><span data-i18n="sfu_stun_inherit">Наследовать STUN</span></label>
+                      <label class="field-label"><span data-i18n="sfu_stun_urls">STUN URL, по одному на строку</span><textarea rows="3" id="vks-stun" class="field-input"></textarea></label>
+                    </div>
+                    <div class="sfu-network-field">
+                      <label class="field-check"><input type="checkbox" id="vks-turn-inherit"><span data-i18n="sfu_turn_inherit">Наследовать TURN</span></label>
+                      <label class="field-label"><span data-i18n="sfu_turn_urls">TURN URL, по одному на строку</span><textarea rows="3" id="vks-turn" class="field-input"></textarea></label>
+                    </div>
+                  </div>
+                </details>
+                <div class="communications-actions"><button class="btn-spray" data-i18n="sfu_save">Сохранить область</button><p class="msg" id="vks-policy-msg" role="status"></p></div>
+              </form>
+            </section>
+          </div>
+        </div>
+      </div>
+      </div>
       <div id="app-mattermost" class="app-page hidden panel-page panel-page-wide">
         <div class="card">
           <div class="pane-head"><h3 class="heading">Mattermost</h3><button type="button" class="btn-secondary" id="mm-refresh">Обновить</button></div>
@@ -1226,7 +1412,77 @@ keep;</textarea>
             </div>
             <p id="branding-msg" class="msg" role="status"></p>
           </form></template>
+  <main id="meeting-guest-page" class="meeting-guest-page" hidden>
+    <div>
+      <h1 class="heading" data-i18n="meetings_guest_title">Видеовстреча Tayga</h1>
+      <button class="btn-primary" type="button" id="meeting-guest-reopen" data-i18n="meetings_guest_reopen">Открыть приглашение</button>
+    </div>
+  </main>
+  <dialog class="migration-dialog meeting-dialog" id="meeting-dialog" aria-labelledby="meeting-title">
+    <header class="meeting-header">
+      <h2 class="heading" id="meeting-title" data-i18n="meetings_title">Видеовстречи</h2>
+      <button class="btn-secondary btn-sm" type="button" id="meeting-close" data-i18n="close">Закрыть</button>
+    </header>
+    <p class="msg meeting-status" id="meeting-status" role="status" aria-live="polite"></p>
+    <div class="meeting-preview" id="meeting-preview" hidden>
+      <div class="meeting-invite" id="meeting-invite">
+        <label class="field-label" for="meeting-link" data-i18n="meetings_invite">Ссылка для коллег</label>
+        <div class="meeting-form-row">
+          <input class="field-input" type="text" id="meeting-link" readonly />
+          <button class="btn-secondary" type="button" id="meeting-copy" data-i18n="meetings_copy">Скопировать</button>
+        </div>
+      </div>
+      <form class="meeting-join-form" id="meeting-join-form">
+        <div class="meeting-guest-name" id="meeting-guest-name" hidden>
+          <label class="field-label" for="meeting-guest-display-name" data-i18n="meetings_guest_name">Ваше имя</label>
+          <input class="field-input" type="text" id="meeting-guest-display-name" maxlength="60" autocomplete="name" disabled required />
+        </div>
+        <div class="meeting-form-row">
+          <button class="btn-primary" type="submit" id="meeting-join" data-i18n="meetings_join">Войти во встречу</button>
+        </div>
+      </form>
+    </div>
+    <section class="meeting-lobby" id="meeting-lobby" aria-labelledby="meeting-lobby-title" hidden>
+      <h3 id="meeting-lobby-title" data-i18n="meetings_lobby_title">Зал ожидания</h3>
+      <p class="meta" role="status" data-i18n="meetings_lobby_wait">Организатор увидит ваш запрос и сможет впустить вас во встречу.</p>
+      <button class="btn-secondary" type="button" id="meeting-lobby-cancel" data-i18n="meetings_lobby_cancel">Отменить запрос</button>
+    </section>
+    <div class="meeting-room" id="meeting-room" hidden>
+      <p class="meta" id="meeting-role" data-i18n="meetings_viewer" hidden>Вы подключены как зритель</p>
+      <div class="meeting-controls">
+        <button class="btn-secondary meeting-control" type="button" id="meeting-mic" aria-pressed="false" aria-label="Микрофон" title="Микрофон" data-i18n-title="meetings_mic">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-on><rect x="9" y="2.5" width="6" height="13" rx="3"/><path d="M5 10.5v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/></svg>
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-off><path d="m3 3 18 18M9 9v3.5a3 3 0 0 0 5.1 2.1M9.3 4a3 3 0 0 1 5.7 1.5V10m3.9 1.5v1a7 7 0 0 1-.5 2.6M5 10.5v2a7 7 0 0 0 11.6 5.3M12 19.5v3m-3 0h6"/></svg>
+        </button>
+        <button class="btn-secondary meeting-control" type="button" id="meeting-camera" aria-pressed="false" aria-label="Камера" title="Камера" data-i18n-title="meetings_camera">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-on><rect x="2.5" y="6" width="13.5" height="12" rx="2.5"/><path d="m16 10 5.5-3v10L16 14"/></svg>
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-off><path d="m3 3 18 18M6 6h7.5A2.5 2.5 0 0 1 16 8.5v1l5.5-3v10.8M3 8a2.5 2.5 0 0 0-.5 1.5v6A2.5 2.5 0 0 0 5 18h8.5a2.5 2.5 0 0 0 2.3-1.6"/></svg>
+        </button>
+        <button class="btn-secondary meeting-control" type="button" id="meeting-screen" aria-pressed="false" aria-label="Демонстрация экрана" title="Демонстрация экрана" data-i18n-title="meetings_screen">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-off><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3.5m-4 0h8M12 13V7.5m-2.5 2.5L12 7.5l2.5 2.5"/></svg>
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-on><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3.5m-4 0h8"/><rect x="10" y="8.5" width="4" height="4" rx=".5" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="btn-secondary meeting-control" type="button" id="meeting-audio" hidden aria-label="Воспроизвести звук" title="Воспроизвести звук" data-i18n-title="meetings_play_audio">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zm12.5 0a4.25 4.25 0 0 1 0 6m2.8-8.8a8.2 8.2 0 0 1 0 11.6"/></svg>
+        </button>
+        <button class="btn-secondary meeting-control" type="button" id="meeting-copy-live" aria-label="Скопировать ссылку" title="Скопировать ссылку" data-i18n-title="meetings_copy_link">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 14 4-4m-6.5 2.5-2 2a3.5 3.5 0 0 0 5 5l3-3a3.5 3.5 0 0 0 0-5m3 0 2-2a3.5 3.5 0 0 0-5-5l-3 3a3.5 3.5 0 0 0 0 5"/></svg>
+        </button>
+        <button class="btn-secondary meeting-control meeting-leave" type="button" id="meeting-leave">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H11m-2.5-8h12m-4-4 4 4-4 4"/></svg>
+          <span data-i18n="meetings_leave">Выйти из комнаты</span>
+        </button>
+      </div>
+      <section class="meeting-host-lobby" id="meeting-host-lobby" aria-labelledby="meeting-host-lobby-title" hidden>
+        <header><h3 id="meeting-host-lobby-title" data-i18n="meetings_lobby_title">Зал ожидания</h3>
+          <span id="meeting-host-lobby-count" class="meeting-host-lobby-count" role="status"></span></header>
+        <ul id="meeting-host-lobby-list" class="meeting-host-lobby-list"></ul>
+      </section>
+      <div id="meeting-shares" class="meeting-shares" hidden></div>
+      <div id="meeting-tiles" class="meeting-tiles" aria-label="Участники" data-i18n-aria-label="meetings_participants"></div>
+    </div>
+  </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.4-agent-images"></script>
+  <script src="/assets/app.js?v=1.3.13-vks.13"></script>
 </body>
 </html>

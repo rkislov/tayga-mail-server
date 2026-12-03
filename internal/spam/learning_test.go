@@ -86,7 +86,7 @@ func TestLearningMovesCorrectionsRetriesAndIsolation(t *testing.T) {
 	if len(jobs) != 1 {
 		t.Fatal(jobs)
 	}
-	claimed, e := st.ClaimSpamLearning(ctx, jobs[0])
+	claimed, e := st.ClaimSpamLearning(ctx, &jobs[0])
 	if e != nil || !claimed {
 		t.Fatal(claimed, e)
 	}

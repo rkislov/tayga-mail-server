@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/maintenance"
@@ -16,14 +17,15 @@ import (
 
 // Open creates a Driver for the configured backend and runs migrations.
 func Open(ctx context.Context, cfg config.StorageConfig) (Driver, error) {
-	return openStore(ctx, cfg, false)
+	return openDatabase(ctx, cfg, true, false)
 }
-
-// OpenOffline requires exclusive maintenance access until the returned store closes.
 func OpenOffline(ctx context.Context, cfg config.StorageConfig) (Driver, error) {
-	return openStore(ctx, cfg, true)
+	return openDatabase(ctx, cfg, true, true)
 }
-func openStore(ctx context.Context, cfg config.StorageConfig, offline bool) (Driver, error) {
+func OpenExisting(ctx context.Context, cfg config.StorageConfig) (Driver, error) {
+	return openDatabase(ctx, cfg, false, false)
+}
+func openDatabase(ctx context.Context, cfg config.StorageConfig, apply, offline bool) (Driver, error) {
 	var (
 		db       *sql.DB
 		dialect  Dialect
@@ -62,7 +64,11 @@ func openStore(ctx context.Context, cfg config.StorageConfig, offline bool) (Dri
 			return nil, fmt.Errorf("open postgres: %w", err)
 		}
 		db.SetMaxOpenConns(25)
-		db.SetMaxIdleConns(5)
+		// Broadcast authorization and REST arrive in short concurrent waves.
+		// Retain the bounded pool between waves instead of repeatedly closing
+		// PostgreSQL sessions and discarding their prepared statements.
+		db.SetMaxIdleConns(25)
+		db.SetConnMaxIdleTime(5 * time.Minute)
 		dialect = DialectPostgres
 	default:
 		return nil, fmt.Errorf("unknown storage driver %q", cfg.Driver)
@@ -80,7 +86,7 @@ func openStore(ctx context.Context, cfg config.StorageConfig, offline bool) (Dri
 			return nil, err
 		}
 	}
-	if err := migrate(ctx, db, dialect); err != nil {
+	if err := migrationPlan(ctx, db, dialect, apply); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -91,6 +97,16 @@ func openStore(ctx context.Context, cfg config.StorageConfig, offline bool) (Dri
 }
 
 func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
+	return migrationPlan(ctx, db, dialect, true)
+}
+
+// CheckSchema verifies the registered application migrations without changing
+// the database. It is also used by metadata-only cluster frontends.
+func CheckSchema(ctx context.Context, db *sql.DB, dialect Dialect) error {
+	return migrationPlan(ctx, db, dialect, false)
+}
+
+func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool) error {
 	var files []string
 	switch dialect {
 	case DialectSQLite:
@@ -183,6 +199,37 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			"086_message_header_bytes.sqlite.sql",
 			"087_agent_jobs.sqlite.sql",
 			"088_chat_collaboration.sqlite.sql",
+			"089_spam_learning_lease.sqlite.sql",
+			"090_imap_import_lease.sqlite.sql",
+			"091_dav_import_receipts.sqlite.sql",
+			"092_oidc_states.sqlite.sql",
+			"093_notifications.sqlite.sql",
+			"094_background_queues.sqlite.sql",
+			"095_outbound_leases.sqlite.sql",
+			"096_mail_reports.sqlite.sql",
+			"097_runtime_observations.sqlite.sql",
+			"098_chat_cluster_events.sqlite.sql",
+			"099_mail_message_page.sqlite.sql",
+			"100_calendar_ping.sqlite.sql",
+			"101_sync_state_version.sqlite.sql",
+			"102_chat_reply_count.sqlite.sql",
+			"103_sip.sqlite.sql",
+			"104_sip_trunk.sqlite.sql",
+			"105_sip_named_trunk.sqlite.sql",
+			"106_sip_routing.sqlite.sql",
+			"107_sip_media.sqlite.sql",
+			"108_sip_queue_agents.sqlite.sql",
+			"109_sip_queue_pause.sqlite.sql",
+			"110_sip_queue_stats.sqlite.sql",
+			"111_sip_queue_wrapups.sqlite.sql",
+			"112_sip_queue_callbacks.sqlite.sql",
+			"113_sip_domain_routing.sqlite.sql",
+			"114_sip_call_log.sqlite.sql",
+			"115_calendar_video_meetings.sqlite.sql",
+			"116_calendar_video_guests.sqlite.sql",
+			"117_sip_call_preferences.sqlite.sql",
+			"118_sip_conditional_forwarding.sqlite.sql",
+			"119_sip_call_waiting.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -274,11 +321,53 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			"086_message_header_bytes.postgres.sql",
 			"087_agent_jobs.postgres.sql",
 			"088_chat_collaboration.postgres.sql",
+			"089_spam_learning_lease.postgres.sql",
+			"090_imap_import_lease.postgres.sql",
+			"091_dav_import_receipts.postgres.sql",
+			"092_oidc_states.postgres.sql",
+			"093_notifications.postgres.sql",
+			"094_background_queues.postgres.sql",
+			"095_outbound_leases.postgres.sql",
+			"096_mail_reports.postgres.sql",
+			"097_runtime_observations.postgres.sql",
+			"098_chat_cluster_events.postgres.sql",
+			"099_mail_message_page.postgres.sql",
+			"100_calendar_ping.postgres.sql",
+			"101_sync_state_version.postgres.sql",
+			"102_chat_reply_count.postgres.sql",
+			"103_sip.postgres.sql",
+			"104_sip_trunk.postgres.sql",
+			"105_sip_named_trunk.postgres.sql",
+			"106_sip_routing.postgres.sql",
+			"107_sip_media.postgres.sql",
+			"108_sip_queue_agents.postgres.sql",
+			"109_sip_queue_pause.postgres.sql",
+			"110_sip_queue_stats.postgres.sql",
+			"111_sip_queue_wrapups.postgres.sql",
+			"112_sip_queue_callbacks.postgres.sql",
+			"113_sip_domain_routing.postgres.sql",
+			"114_sip_call_log.postgres.sql",
+			"115_calendar_video_meetings.postgres.sql",
+			"116_calendar_video_guests.postgres.sql",
+			"117_sip_call_preferences.postgres.sql",
+			"118_sip_conditional_forwarding.postgres.sql",
+			"119_sip_call_waiting.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")
 	}
 	for _, filename := range files {
+		if !apply {
+			version := strings.TrimSuffix(filename, ".sql")
+			applied, err := isApplied(ctx, db, dialect, version)
+			if err != nil {
+				return err
+			}
+			if !applied {
+				return fmt.Errorf("database schema requires explicit provisioning: missing migration %s", version)
+			}
+			continue
+		}
 		if err := applyMigration(ctx, db, dialect, filename); err != nil {
 			return err
 		}

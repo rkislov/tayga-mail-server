@@ -46,6 +46,10 @@ func observedSessionID(token string) string {
 	return hex.EncodeToString(hash[:])
 }
 func (s *Service) TouchSession(ctx context.Context, id string, now int64) error {
+	if s.postgres && now >= 60000 && batchableSocketInputs(id) {
+		_, err := s.submitSocketBatch(ctx, id, "", true, now)
+		return err
+	}
 	_, e := s.db.ExecContext(ctx, s.q(`UPDATE chat_sessions SET last_activity_at=? WHERE session_id=? AND last_activity_at<? AND expires_at>?`), now, id, now-60000, now)
 	return e
 }

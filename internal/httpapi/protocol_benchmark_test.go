@@ -96,7 +96,9 @@ func BenchmarkProtocols(b *testing.B) {
 			if err = os.MkdirAll(ms.Root, 0750); err != nil {
 				b.Fatal(err)
 			}
-			sample := "From: sender@example.com\r\nTo: bench@example.com\r\nSubject: Benchmark\r\nContent-Type: text/plain\r\n\r\n" + strings.Repeat(strings.Repeat("x", 76)+"\r\n", 132)
+			// Submission enforces the RFC 5322 From identity at DATA as well as
+			// the envelope sender. Use the authenticated user's own identity.
+			sample := "From: bench@example.com\r\nTo: bench@example.com\r\nSubject: Benchmark\r\nContent-Type: text/plain\r\n\r\n" + strings.Repeat(strings.Repeat("x", 76)+"\r\n", 132)
 			if err = os.WriteFile(filepath.Join(ms.Root, "sample"), []byte(sample), 0640); err != nil {
 				b.Fatal(err)
 			}

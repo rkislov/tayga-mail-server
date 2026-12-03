@@ -10,29 +10,39 @@ builds:
   - id: tayga-mail
     main: ./cmd/tayga
     binary: tayga-mail
-    env:
+    env: &go_env
       - CGO_ENABLED=0
-    flags:
+    flags: &go_flags
       - -trimpath
-    ldflags:
+    ldflags: &go_ldflags
       - -s -w
       - -X github.com/tayga/tms/internal/version.Version={{.Version}}
       - -X github.com/tayga/tms/internal/version.Commit={{.ShortCommit}}
       - -X github.com/tayga/tms/internal/version.Date={{.Date}}
-    goos:
+    goos: &go_os
       - linux
       - darwin
       - windows
       - freebsd
-    goarch:
+    goarch: &go_arch
       - amd64
       - arm64
-    ignore:
+    ignore: &go_ignore
       - goos: freebsd
         goarch: arm64
+  - id: tayga-media
+    main: ./cmd/tayga-media
+    binary: tayga-media
+    env: *go_env
+    flags: *go_flags
+    ldflags: *go_ldflags
+    goos: *go_os
+    goarch: *go_arch
+    ignore: *go_ignore
 
 archives:
   - id: default
+    ids: [tayga-mail]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -46,10 +56,12 @@ archives:
       - configs/tayga.example.yaml
       - deploy/systemd/tayga.service
       - deploy/systemd/update-binary.sh
+      - scripts/profile-mattermost-6cpu.sh
       - scripts/install-mattermost-webapp.py
       - scripts/postgres/bootstrap.sh
       - deploy/packages/*
       - deploy/ha/*
+      - deploy/cluster/*
       - docs/*.md
       - scripts/mattermost/*.py
       - scripts/mattermost/*.patch
@@ -62,6 +74,7 @@ archives:
       - docs/screenshots/v1.0.2/*
       - docs/screenshots/v1.0.4/*
       - docs/screenshots/v1.0.5/*
+      - docs/screenshots/platform-2026-12-03/*
       - frontend/LICENSE
       - frontend/README.md
       - frontend/package*.json
@@ -78,6 +91,19 @@ archives:
       - internal/flowsync/LICENSE
       - internal/flowsync/NOTICE
       - internal/flowsync/UNICODE-LICENSE.txt
+  - id: media
+    ids: [tayga-media]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "tayga-media_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - configs/tayga.example.yaml
+      - docs/meetings.md
+      - deploy/systemd/tayga-media.service
 
 nfpms:
   - id: linux
@@ -88,8 +114,8 @@ nfpms:
     homepage: https://github.com/rkislov/tayga-mail-server
     maintainer: Tayga Mail maintainers <rkislov@users.noreply.github.com>
     description: |
-      Self-hosted mail and collaboration server / Почтовый сервер для своей инфраструктуры.
-      Webmail, calendars, contacts, files, chat, administration and mail security integrations.
+      Universal communications platform / Платформа универсальных коммуникаций «Тайга».
+      Email, calendars, files, chat, SIP telephony and administration; optional Tayga SFU media nodes.
     license: GPL-3.0-only
     formats: [deb, rpm]
     bindir: /usr/bin
@@ -169,8 +195,108 @@ nfpms:
         dst: /usr/share/tayga-mail/agents/install-searxng.sh
       - src: scripts/mattermost/restore-product-dbs.py
         dst: /usr/share/tayga-mail/mattermost/restore-product-dbs.py
-      - src: docs/release-1.3.11.md
+      - src: docs/release-1.3.13.md
         dst: /usr/share/doc/tayga-mail/release-notes.md
+      - src: docs/sip.md
+        dst: /usr/share/doc/tayga-mail/sip.md
+      - src: docs/meetings.md
+        dst: /usr/share/doc/tayga-mail/meetings.md
+      - src: deploy/cluster/tayga@.service
+        dst: /usr/lib/systemd/system/tayga@.service
+      - src: deploy/cluster/frontend.yaml
+        dst: /usr/share/doc/tayga-mail/examples/cluster/frontend.yaml
+      - src: deploy/cluster/backend.yaml
+        dst: /usr/share/doc/tayga-mail/examples/cluster/backend.yaml
+      - src: deploy/cluster/backend-mount.conf
+        dst: /usr/share/doc/tayga-mail/examples/cluster/backend-mount.conf
+      - src: docs/dynamic-cluster.md
+        dst: /usr/share/doc/tayga-mail/dynamic-cluster.md
+      - src: docs/distribution-1.3.13.md
+        dst: /usr/share/doc/tayga-mail/distribution-1.3.13.md
+
+      - src: docs/performance-1.3.12.md
+        dst: /usr/share/doc/tayga-mail/performance-1.3.12.md
+      - src: docs/activesync-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/activesync-optimization-2026-12-01.md
+      - src: docs/calendar-batch-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/calendar-batch-optimization-2026-12-01.md
+      - src: docs/calendar-recurrence-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/calendar-recurrence-optimization-2026-12-01.md
+      - src: docs/ews-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/ews-optimization-2026-12-01.md
+      - src: docs/mail-page-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mail-page-optimization-2026-12-01.md
+      - src: docs/mattermost-200-rps-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-200-rps-2026-12-01.md
+      - src: docs/mattermost-6cpu-stability-2026-12-02.md
+        dst: /usr/share/doc/tayga-mail/mattermost-6cpu-stability-2026-12-02.md
+      - src: docs/mattermost-fe-proxy-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-fe-proxy-2026-12-01.md
+      - src: docs/mattermost-http-allocations-2026-12-02.md
+        dst: /usr/share/doc/tayga-mail/mattermost-http-allocations-2026-12-02.md
+      - src: docs/mattermost-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-optimization-2026-12-01.md
+      - src: docs/mattermost-pg-activity-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-pg-activity-2026-12-01.md
+      - src: docs/mattermost-post-encoding-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-post-encoding-2026-12-01.md
+      - src: docs/mattermost-profiling-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/mattermost-profiling-2026-12-01.md
+      - src: docs/profiling-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/profiling-2026-12-01.md
+      - src: docs/quiet-calendar-ping-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/quiet-calendar-ping-2026-12-01.md
+      - src: docs/sizing-8000-after-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/sizing-8000-after-optimization-2026-12-01.md
+      - src: docs/sync-state-version-optimization-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/sync-state-version-optimization-2026-12-01.md
+      - src: docs/ews-notification-batch-2026-12-01.md
+        dst: /usr/share/doc/tayga-mail/ews-notification-batch-2026-12-01.md
+  - id: linux-media
+    ids: [tayga-media]
+    package_name: tayga-media
+    file_name_template: "tayga-media_{{ .Version }}_{{ .Arch }}"
+    vendor: Tayga Mail
+    homepage: https://github.com/rkislov/tayga-mail-server
+    maintainer: Tayga Mail maintainers <rkislov@users.noreply.github.com>
+    description: Optional Pion WebRTC media node for Tayga conferences
+    license: GPL-3.0-only
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    section: net
+    priority: optional
+    dependencies: [ca-certificates, systemd]
+    overrides:
+      rpm:
+        dependencies: [ca-certificates, systemd, /usr/sbin/useradd, /usr/sbin/groupadd]
+    deb:
+      compression: gzip
+      predepends: [passwd]
+    rpm:
+      compression: gzip
+      group: System/Servers
+    contents:
+      - dst: /etc/tayga-media
+        type: dir
+        file_info:
+          mode: 0750
+          owner: root
+          group: tayga-media
+      - src: LICENSE
+        dst: /usr/share/licenses/tayga-media/LICENSE
+      - src: NOTICE
+        dst: /usr/share/doc/tayga-media/NOTICE
+      - src: docs/meetings.md
+        dst: /usr/share/doc/tayga-media/meetings.md
+      - src: configs/tayga.example.yaml
+        dst: /usr/share/doc/tayga-media/examples/tayga.example.yaml
+      - src: deploy/systemd/tayga-media.service
+        dst: /usr/lib/systemd/system/tayga-media.service
+    scripts:
+      preinstall: deploy/packages/scripts/media-preinstall.sh
+      postinstall: deploy/packages/scripts/media-postinstall.sh
+      preremove: deploy/packages/scripts/media-preremove.sh
+      postremove: deploy/packages/scripts/media-postremove.sh
 
 checksum:
   name_template: checksums.txt
@@ -183,5 +309,10 @@ changelog:
       - "^test:"
 
 release:
-  draft: false
+  draft: true
   prerelease: auto
+
+source:
+  enabled: true
+  name_template: "{{ .ProjectName }}_{{ .Version }}_source"
+  format: tar.gz

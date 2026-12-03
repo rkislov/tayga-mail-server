@@ -27,8 +27,15 @@ type calendarPattern struct {
 
 func calendarComponent(data string) (*ical.Calendar, *ical.Component, time.Time, error) {
 	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
+	return decodedCalendarComponent(cal, err)
+}
+
+func decodedCalendarComponent(cal *ical.Calendar, err error) (*ical.Calendar, *ical.Component, time.Time, error) {
 	if err != nil {
 		return nil, nil, time.Time{}, err
+	}
+	if cal == nil {
+		return nil, nil, time.Time{}, fmt.Errorf("VEVENT required")
 	}
 	m := calutil.MasterEvent(cal)
 	if m == nil {
@@ -59,6 +66,11 @@ func readCalendarPattern(data string) (*calendarPattern, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readCalendarComponentPattern(m, start)
+}
+
+func readCalendarComponentPattern(m *ical.Component, start time.Time) (*calendarPattern, error) {
+	var err error
 	if m.Props.Get("RDATE") != nil {
 		return nil, fmt.Errorf("RDATE-only/additional dates have no Exchange recurrence pattern")
 	}

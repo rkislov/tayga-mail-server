@@ -44,6 +44,9 @@ func fileETag(info os.FileInfo) string {
 // Metadata and upload staging stay outside the user-visible tree and all DAV,
 // shared-link and ZIP views. Back up file-state together with files.
 func (s *Server) fileStateRoot(owner, kind string) (string, error) {
+	if err := s.checkSharedStorage(); err != nil {
+		return "", err
+	}
 	if !storage.ValidFileSpaceID(owner) {
 		return "", errPathEscape
 	}

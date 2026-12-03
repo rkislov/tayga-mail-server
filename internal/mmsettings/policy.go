@@ -97,6 +97,12 @@ func (s *Service) Read(ctx context.Context, scope Scope) (Overrides, error) {
 	if err := s.Validate(ctx, scope); err != nil {
 		return Overrides{}, err
 	}
+	return s.readOverrides(ctx, scope)
+}
+
+// Resolve has already validated the complete scope (and therefore its parent
+// tenant). Public Read still validates independently before reaching this helper.
+func (s *Service) readOverrides(ctx context.Context, scope Scope) (Overrides, error) {
 	raw, ok, err := s.Store.GetSetting(ctx, "mattermost.policy:"+scope.Key())
 	if err != nil || !ok {
 		return Overrides{}, err
@@ -119,7 +125,7 @@ func (s *Service) Resolve(ctx context.Context, scope Scope) (Effective, error) {
 	}
 	result.Email = EmailEffective{SubjectPrefix: "[TMS]", UserOptInRequired: true, RecipientPolicy: "own_address"}
 	for _, level := range scopes {
-		override, err := s.Read(ctx, level)
+		override, err := s.readOverrides(ctx, level)
 		if err != nil {
 			return Effective{}, err
 		}

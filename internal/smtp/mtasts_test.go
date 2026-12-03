@@ -116,3 +116,23 @@ func TestTLSReporterLookupRUA(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 }
+
+func TestSTSCanceledLookupDoesNotPoisonSharedCache(t *testing.T) {
+	for _, failOpen := range []bool{false, true} {
+		r := newSTSResolver(time.Second, failOpen, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		// Cancellation during lookup must not cache "no policy" or a failure for
+		// other attempts on this backend, including when fail-open is configured.
+		r.lookupTXT = func(string) ([]string, error) { cancel(); return nil, ctx.Err() }
+		if _, err := r.Policy(ctx, "example.test"); err != context.Canceled {
+			t.Fatal(err)
+		}
+		if len(r.cache) != 0 {
+			t.Fatal("canceled policy lookup poisoned shared cache")
+		}
+		r.lookupTXT = func(string) ([]string, error) { return nil, nil }
+		if p, err := r.Policy(context.Background(), "example.test"); err != nil || p != nil {
+			t.Fatal(p, err)
+		}
+	}
+}

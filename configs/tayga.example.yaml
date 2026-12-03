@@ -81,3 +81,61 @@ log:
 #   upstream: http://127.0.0.1:18088
 #   signing_key_file: /etc/tayga/vks/signing.pem
 #   key_id: tms/vks
+
+# SIP office pilot. Bind to the IP of the LAN or VPN interface. See docs/sip.md.
+# sip:
+#   enabled: false
+#   listen: "192.168.10.5:5060"
+#   trunk:
+#     tenant: default
+#     peer: "203.0.113.20:5060"
+#     domain: sip.operator.example
+#     media_ports: [18000, 18199]
+#     inbound: {"+74951230000": "101"}
+#     caller_id: "+74951230000"
+#     outbound_prefixes: ["+7495"]
+#     outbound_extensions: ["101"]
+#   webrtc:
+#     listen: "192.168.10.5:8443" # UDP for ICE / DTLS / SRTP
+#   tls:
+#     listen: "192.168.10.5:5061"
+#     host: "sip.example.com"
+#     cert_file: "./data/certs/sip.crt" # Omit both PEM paths when issuing from the admin UI.
+#     key_file: "./data/certs/sip.key"
+#     require_phones: true
+#   security:
+#     allowed_networks: ["192.168.10.0/24"] # Optional SIP signaling ACL. SIP trunks use their configured peers.
+#     requests_per_ip: 50 # Initial requests per second, with a burst of 100.
+#     requests_total: 1000 # Initial requests per second across the server.
+#     sha256_only: false # Enable for SIP phones supporting SHA-256 Digest.
+#   provisioning:
+#     listen: "192.168.10.5:69"
+#     allowed_networks: ["192.168.10.0/24"] # Required source IPv4 CIDRs.
+#     registrar: "sip.example.com:5060"
+#     devices:
+#       - mac: "00:11:22:33:44:55"
+#         ip: "192.168.10.20"
+#         user: "operator@example.com"
+#         password_env: "TAYGA_PHONE_101_PASSWORD"
+#         profile: "yealink" # Also supports eltex-vp17 (TFTP) and siemens-openstage (DLS over HTTPS).
+#         secure: true
+#   trunks:
+#     - name: city
+#       tenant: default
+#       peer: "203.0.113.24:5060"
+#       media_ports: [18000, 18199]
+#       inbound: {"+74951230001": "101"}
+#       caller_id: "+74951230001"
+#   dialplan:
+#     - {tenant: default, trunk: city, prefix: "8495", strip: 1, prepend: "+7", extensions: ["101"]}
+log:
+  level: info
+  format: json
+  file: ./data/tayga.log # required — always written (also mirrored to stdout)
+
+# Optional conferencing nodes. See docs/meetings.md.
+# meetings:
+#   media_token_env: TAYGA_MEDIA_TOKEN
+#   media_ca_file: /etc/tayga/media-ca.pem
+#   nodes:
+#     - {url: "https://media-1.internal:9444", capacity: 128}

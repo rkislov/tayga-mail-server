@@ -43,6 +43,23 @@ type TokenService struct {
 
 // IssueTokens creates a new access/refresh pair for userID.
 func (t *TokenService) IssueTokens(ctx context.Context, userID string) (*TokenPair, error) {
+	next, err := t.newTokenPair(userID)
+	if err != nil {
+		return nil, err
+	}
+	_, err = t.Store.CreateOAuthToken(ctx, next)
+	if err != nil {
+		return nil, err
+	}
+	return &TokenPair{
+		AccessToken:  next.AccessToken,
+		RefreshToken: next.RefreshToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    int(t.Cfg.AccessTokenTTL.Seconds()),
+	}, nil
+}
+
+func (t *TokenService) newTokenPair(userID string) (*storage.OAuthToken, error) {
 	access, err := randomToken(32)
 	if err != nil {
 		return nil, err
@@ -52,22 +69,7 @@ func (t *TokenService) IssueTokens(ctx context.Context, userID string) (*TokenPa
 		return nil, err
 	}
 	now := time.Now().UTC()
-	_, err = t.Store.CreateOAuthToken(ctx, &storage.OAuthToken{
-		UserID:           userID,
-		AccessToken:      access,
-		RefreshToken:     refresh,
-		ExpiresAt:        now.Add(t.Cfg.AccessTokenTTL),
-		RefreshExpiresAt: now.Add(t.Cfg.RefreshTokenTTL),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &TokenPair{
-		AccessToken:  access,
-		RefreshToken: refresh,
-		TokenType:    "Bearer",
-		ExpiresIn:    int(t.Cfg.AccessTokenTTL.Seconds()),
-	}, nil
+	return &storage.OAuthToken{UserID: userID, AccessToken: access, RefreshToken: refresh, ExpiresAt: now.Add(t.Cfg.AccessTokenTTL), RefreshExpiresAt: now.Add(t.Cfg.RefreshTokenTTL)}, nil
 }
 
 // ValidateAccessToken implements OIDCProvider for protocol auth.
@@ -105,11 +107,19 @@ func (t *TokenService) Refresh(ctx context.Context, refreshToken string) (*Token
 		return nil, err
 	}
 	if time.Now().UTC().After(ot.RefreshExpiresAt) {
-		_ = t.Store.DeleteOAuthToken(ctx, ot.ID)
 		return nil, ErrTokenExpired
 	}
-	_ = t.Store.DeleteOAuthToken(ctx, ot.ID)
-	return t.IssueTokens(ctx, ot.UserID)
+	next, err := t.newTokenPair(ot.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if err = t.Store.RotateOAuthToken(ctx, refreshToken, next); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, ErrInvalidToken
+		}
+		return nil, err
+	}
+	return &TokenPair{AccessToken: next.AccessToken, RefreshToken: next.RefreshToken, TokenType: "Bearer", ExpiresIn: int(t.Cfg.AccessTokenTTL.Seconds())}, nil
 }
 
 // RevokeAccess deletes the token row for the given access token.

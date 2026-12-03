@@ -32,8 +32,17 @@ func (s *Service) Start(ctx context.Context) {
 	}
 }
 func (s *Service) claim(ctx context.Context) (*Source, error) {
-	now := time.Now().Unix()
-	rows, err := s.db.QueryContext(ctx, s.query(`SELECT `+columns+` FROM mail_sources WHERE enabled=1 AND next_run<=? AND lease_until<=? ORDER BY next_run,created_at LIMIT 100`), now, now)
+	now, err := s.now(ctx)
+	if err != nil {
+		return nil, err
+	}
+	filter := ""
+	args := []any{now, now}
+	if s.clusterOwner != nil {
+		filter = ` AND NOT EXISTS(SELECT 1 FROM dynamic_cluster_accounts a WHERE a.account_id='mail:' || mail_sources.user_id AND (a.node_id<>? OR a.incarnation<>?))`
+		args = append(args, s.clusterOwner.ID, s.clusterOwner.Incarnation)
+	}
+	rows, err := s.db.QueryContext(ctx, s.query(`SELECT `+columns+` FROM mail_sources WHERE enabled=1 AND next_run<=? AND lease_until<=?`+filter+` ORDER BY next_run,created_at,id LIMIT 100`), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -51,27 +60,22 @@ func (s *Service) claim(ctx context.Context) (*Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	var a *Source
-	for _, candidate := range candidates {
-		if s.Writers != nil && s.Writers.AllowWrite(ctx, candidate.UserID) != nil {
+	for _, a := range candidates {
+		if s.Writers != nil && s.Writers.AllowWrite(ctx, a.UserID) != nil {
 			continue
 		}
-		a = candidate
-		break
+		token := storage.NewID()
+		result, err := s.db.ExecContext(ctx, s.query(`UPDATE mail_sources SET lease_until=?,lease_token=? WHERE id=? AND enabled=1 AND next_run<=? AND lease_until<=?`), now+600, token, a.ID, now, now)
+		if err != nil {
+			return nil, err
+		}
+		n, _ := result.RowsAffected()
+		if n == 0 {
+			continue
+		}
+		return scan(s.db.QueryRowContext(ctx, s.query(`SELECT `+columns+` FROM mail_sources WHERE id=? AND lease_token=?`), a.ID, token))
 	}
-	if a == nil {
-		return nil, nil
-	}
-	token := storage.NewID()
-	result, err := s.db.ExecContext(ctx, s.query(`UPDATE mail_sources SET lease_until=?,lease_token=? WHERE id=? AND enabled=1 AND next_run<=? AND lease_until<=?`), now+600, token, a.ID, now, now)
-	if err != nil {
-		return nil, err
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		return nil, nil
-	}
-	return scan(s.db.QueryRowContext(ctx, s.query(`SELECT `+columns+` FROM mail_sources WHERE id=? AND lease_token=?`), a.ID, token))
+	return nil, nil
 }
 func (s *Service) drain(ctx context.Context) {
 	a, err := s.claim(ctx)
@@ -94,16 +98,26 @@ func (s *Service) run(ctx context.Context, a *Source) {
 		detail = s.safeError(a, err)
 		s.log.Warn("mail collection failed", "source_id", a.ID, "user_id", a.UserID, "detail", detail)
 	}
-	next := time.Now().Add(time.Duration(a.Interval) * time.Minute).Unix()
-	if more && err == nil {
-		next = time.Now().Add(time.Minute).Unix()
-	}
 	// Release on shutdown too; the lease still recovers if the process was killed.
 	finishCtx, finishCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer finishCancel()
-	_, finishErr := s.db.ExecContext(finishCtx, s.query(`UPDATE mail_sources SET lease_until=0,lease_token='',last_run=?,last_status=?,last_error=?,next_run=?,copied=copied+? WHERE id=? AND lease_token=?`), time.Now().Unix(), status, detail, next, copied, a.ID, a.LeaseToken)
+	now, finishErr := s.now(finishCtx)
+	if finishErr != nil {
+		s.log.Warn("mail collection state clock failed", "source_id", a.ID, "error", finishErr)
+		return
+	}
+	next := now + int64(a.Interval)*60
+	if more && err == nil {
+		next = now + 60
+	}
+	result, finishErr := s.db.ExecContext(finishCtx, s.query(`UPDATE mail_sources SET lease_until=0,lease_token='',last_run=?,last_status=?,last_error=?,next_run=?,copied=copied+? WHERE id=? AND lease_token=?`), now, status, detail, next, copied, a.ID, a.LeaseToken)
 	if finishErr != nil {
 		s.log.Warn("mail collection state failed", "source_id", a.ID, "error", finishErr)
+		return
+	}
+	if n, e := result.RowsAffected(); e != nil || n != 1 {
+		s.log.Warn("mail collection lease changed before completion", "source_id", a.ID)
+		return
 	}
 	u, e := s.store.GetUserByID(finishCtx, a.UserID)
 	if e == nil {
@@ -178,6 +192,9 @@ func (s *Service) deliver(ctx context.Context, a *Source, key string, raw []byte
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	if err := s.checkLease(ctx, a); err != nil {
+		return false, err
+	}
 	u, err := s.store.GetUserByID(ctx, a.UserID)
 	if err != nil || !u.Enabled {
 		return false, errors.New("local account unavailable")
@@ -205,7 +222,12 @@ func (s *Service) deliver(ctx context.Context, a *Source, key string, raw []byte
 	}
 	msg := &storage.Message{MailboxID: box.ID, FilePath: path, Size: size, Flags: flags, InternalDate: date, Archived: strings.EqualFold(a.TargetFolder, "Archive")}
 	mailsearch.ApplyHeaders(msg, raw)
-	inserted, err := s.store.InsertCollectedMessage(ctx, msg, a.ID, key)
+	var inserted *storage.Message
+	if s.clusterOwner != nil {
+		inserted, err = s.store.InsertCollectedMessageLeased(ctx, msg, a.ID, key, a.LeaseToken)
+	} else {
+		inserted, err = s.store.InsertCollectedMessage(ctx, msg, a.ID, key)
+	}
 	if err != nil {
 		s.ms.Delete(path)
 		if errors.Is(err, storage.ErrCollectedDuplicate) {

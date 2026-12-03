@@ -75,8 +75,7 @@ func (s *Server) comparisonAfterWork(ctx context.Context, sess fileCompareSessio
 	active, ok := s.fileComparisons[token]
 	cfg := s.cfgLive().Files
 	valid := ok && active == sess && time.Now().Before(sess.Expires) && sess.Provider == cfg.OfficeProvider && sess.OfficeURL == strings.TrimRight(cfg.OfficeURL, "/") && sess.SecretHash == sha256.Sum256([]byte(cfg.OfficeJWTSecret))
-	user, e := s.store.GetUserByID(ctx, sess.Owner)
-	valid = valid && e == nil && user != nil && user.Enabled
+	valid = valid && s.fileCanManage(ctx, sess.Owner, sess.Actor)
 	status := 401
 	if valid {
 		for _, side := range []struct{ id, tag string }{{sess.Left, sess.LeftETag}, {sess.Right, sess.RightETag}} {

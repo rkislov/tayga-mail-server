@@ -12,24 +12,31 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"github.com/tayga/tms/internal/chat"
-	"github.com/tayga/tms/internal/storage"
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tayga/tms/internal/calutil"
+	"github.com/tayga/tms/internal/chat"
+	"github.com/tayga/tms/internal/meetingmedia"
+	"github.com/tayga/tms/internal/storage"
 )
 
 type Meeting struct {
-	Provider     Provider  `json:"provider,omitempty"`
-	KonturURL    string    `json:"kontur_url,omitempty"`
-	ChannelID    string    `json:"channel_id,omitempty"`
-	Room         string    `json:"room"`
-	Title        string    `json:"title"`
-	TenantID     string    `json:"tenant_id"`
-	DomainID     string    `json:"domain_id"`
-	OwnerID      string    `json:"owner_id"`
-	Participants []string  `json:"participants"`
-	CreatedAt    time.Time `json:"created_at"`
+	Provider          Provider  `json:"provider,omitempty"`
+	KonturURL         string    `json:"kontur_url,omitempty"`
+	ChannelID         string    `json:"channel_id,omitempty"`
+	Room              string    `json:"room"`
+	Title             string    `json:"title"`
+	TenantID          string    `json:"tenant_id"`
+	DomainID          string    `json:"domain_id"`
+	OwnerID           string    `json:"owner_id"`
+	Participants      []string  `json:"participants"`
+	Webinar           bool      `json:"webinar,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
+	calendarAttendees []calutil.Attendee
 }
 type Meetings struct {
 	Store  storage.Driver
@@ -52,8 +59,12 @@ func (m Meetings) Get(ctx context.Context, room string) (Meeting, error) {
 	if err != nil {
 		return v, err
 	}
-	if !ok {
-		return v, storage.ErrNotFound
+	if !ok || raw == "" {
+		meeting, err := m.Store.GetCalendarVideoMeeting(ctx, room)
+		if err != nil {
+			return v, err
+		}
+		return m.CalendarMeeting(ctx, meeting)
 	}
 	err = json.Unmarshal([]byte(raw), &v)
 	return v, err
@@ -62,7 +73,7 @@ func (v Meeting) Allows(u *storage.User) bool {
 	if v.ChannelID != "" || u == nil || !u.Enabled || u.TenantID != v.TenantID || u.DomainID != v.DomainID {
 		return false
 	}
-	if u.ID == v.OwnerID {
+	if v.Webinar || u.ID == v.OwnerID {
 		return true
 	}
 	for _, id := range v.Participants {
@@ -72,7 +83,54 @@ func (v Meeting) Allows(u *storage.User) bool {
 	}
 	return false
 }
+
+func (m Meetings) CalendarMeeting(ctx context.Context, meeting storage.CalendarVideoMeeting) (Meeting, error) {
+	event, err := m.Store.GetCalendarObjectByID(ctx, meeting.EventID)
+	if err != nil {
+		return Meeting{}, err
+	}
+	return m.CalendarMeetingFromEvent(ctx, meeting, event)
+}
+
+func (m Meetings) CalendarMeetingFromEvent(ctx context.Context, meeting storage.CalendarVideoMeeting, event *storage.CalendarObject) (Meeting, error) {
+	var out Meeting
+	owner, err := m.Store.GetUserByID(ctx, meeting.OrganizerID)
+	if err != nil {
+		return out, err
+	}
+	p, _ := calutil.ParseICS(event.Data)
+	title := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, p.Summary)), " ")
+	if len(title) > 240 {
+		limit := 240
+		for !utf8.RuneStart(title[limit]) {
+			limit--
+		}
+		title = strings.TrimSpace(title[:limit])
+	}
+	if !owner.Enabled || owner.AuthSource == "resource" || !strings.EqualFold(p.Organizer.Email, owner.Email) ||
+		title == "" || strings.EqualFold(p.Status, "CANCELLED") {
+		return out, storage.ErrNotFound
+	}
+	return Meeting{
+		Provider: ProviderSFU, Room: meeting.Room, Title: title, TenantID: owner.TenantID, DomainID: owner.DomainID,
+		OwnerID: owner.ID, CreatedAt: meeting.CreatedAt, Participants: []string{},
+		calendarAttendees: append([]calutil.Attendee{}, p.Attendees...),
+	}, nil
+}
+func (v Meeting) IsCalendar() bool {
+	return v.calendarAttendees != nil
+}
+
 func (m Meetings) Create(ctx context.Context, u *storage.User, title string, participants []string) (Meeting, error) {
+	return m.CreateWithWebinar(ctx, u, title, participants, false)
+}
+
+func (m Meetings) CreateWithWebinar(ctx context.Context, u *storage.User, title string, participants []string, webinar bool) (Meeting, error) {
 	var out Meeting
 	if u == nil || !u.Enabled || u.TenantID == "" || u.DomainID == "" {
 		return out, errors.New("authenticated domain identity required")
@@ -80,6 +138,9 @@ func (m Meetings) Create(ctx context.Context, u *storage.User, title string, par
 	title = strings.TrimSpace(title)
 	if len(title) == 0 || len(title) > 240 || len(participants) > 100 {
 		return out, errors.New("invalid meeting title or participant count")
+	}
+	if webinar && (m.Policy.Provider != ProviderSFU || len(participants) > meetingmedia.WebinarStageSize-1) {
+		return out, errors.New("a Tayga webinar supports up to five invited presenters")
 	}
 	ids := []string{}
 	seen := map[string]bool{u.ID: true}
@@ -100,7 +161,7 @@ func (m Meetings) Create(ctx context.Context, u *storage.User, title string, par
 		seen[p.ID] = true
 		ids = append(ids, p.ID)
 	}
-	return m.save(ctx, Meeting{Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: ids})
+	return m.save(ctx, Meeting{Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: ids, Webinar: webinar})
 }
 
 func (m Meetings) save(ctx context.Context, meeting Meeting) (Meeting, error) {
@@ -141,6 +202,26 @@ func (m Meetings) CreateForChannel(ctx context.Context, u *storage.User, channel
 }
 
 func (m Meetings) CanJoin(ctx context.Context, meeting Meeting, u *storage.User) bool {
+	if meeting.calendarAttendees != nil {
+		if meeting.Allows(u) {
+			return true
+		}
+		if u == nil || !u.Enabled || u.TenantID != meeting.TenantID || u.DomainID != meeting.DomainID {
+			return false
+		}
+		for _, attendee := range meeting.calendarAttendees {
+			if strings.EqualFold(attendee.CUType, "RESOURCE") || strings.EqualFold(attendee.PartStat, "DECLINED") {
+				continue
+			}
+			if strings.EqualFold(attendee.Email, u.Email) {
+				return true
+			}
+			if alias, err := m.Store.ResolveRecipient(ctx, attendee.Email); err == nil && alias.ID == u.ID {
+				return true
+			}
+		}
+		return false
+	}
 	if meeting.ChannelID == "" {
 		return meeting.Allows(u)
 	}

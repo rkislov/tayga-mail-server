@@ -192,7 +192,7 @@ func TestTravelQueueModesLeaseRestartAndPagination(t *testing.T) {
 	if err != nil || next.Token == j.Token {
 		t.Fatal(next, err)
 	}
-	if err = f.s.FinishTravelJob(ctx, j, "", false); err != nil {
+	if err = f.s.FinishTravelJob(ctx, j, "", false); err != ErrJobLease {
 		t.Fatal(err)
 	}
 	var state string

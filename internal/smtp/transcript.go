@@ -2,6 +2,7 @@ package smtp
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -76,6 +77,31 @@ func sendTraced(sender outboundSender, from string, to []string, data []byte, t 
 		return s.SendTrace(from, to, data, t)
 	}
 	return sender.Send(from, to, data)
+}
+
+type contextTracedSender interface {
+	SendTraceContext(context.Context, string, []string, []byte, *deliveryTrace) error
+}
+
+func sendTracedContext(ctx context.Context, sender outboundSender, from string, to []string, data []byte, t *deliveryTrace) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s, ok := sender.(contextTracedSender); ok {
+		return s.SendTraceContext(ctx, from, to, data, t)
+	}
+	return sendTraced(sender, from, to, data, t)
+}
+
+// Cancel an in-flight SMTP exchange immediately when its lease is lost.
+func bindSMTPContext(ctx context.Context, conn net.Conn, timeout time.Duration) func() {
+	deadline := time.Now().Add(timeout)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return func() { stop() }
 }
 
 type smtpReplyReader struct {

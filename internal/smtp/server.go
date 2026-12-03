@@ -18,10 +18,12 @@ import (
 	"github.com/emersion/go-sasl"
 	gosmtp "github.com/emersion/go-smtp"
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/mailsearch"
 	"github.com/tayga/tms/internal/mailstore"
+	"github.com/tayga/tms/internal/netlife"
 	"github.com/tayga/tms/internal/scan"
 	"github.com/tayga/tms/internal/siem"
 	"github.com/tayga/tms/internal/sieve"
@@ -32,34 +34,38 @@ import (
 
 // Server wraps one or more go-smtp listeners (MX / submission / SMTPS).
 type Server struct {
-	submission   *backend
-	cfg          *config.Config
-	log          *slog.Logger
-	store        storage.Driver
-	authn        *auth.Layer
-	mailstore    *mailstore.Store
-	sieve        *sieve.Engine
-	tls          *tlsutil.Manager
-	ha           ha.Gate
-	fenceWriters bool
-	writers      ha.WriterGate
-	scan         *scanPolicy
-	spam         *spamPolicy
-	dkimVerify   *dkimVerifyPolicy
-	spf          *spfPolicy
-	iprev        *iprevPolicy
-	helo         *heloPolicy
-	greylist     *greylistPolicy
-	dmarc        *dmarcPolicy
-	dmarcReport  *dmarcReporter
-	arc          *arcPolicy
-	tlsrpt       *tlsReporter
-	queue        *OutboundQueue
-	siem         *siem.Exporter
-	servers      []*gosmtp.Server
-	shutdownOnce sync.Once
-	shutdownDone chan struct{}
-	shutdownErr  error
+	life             netlife.Group
+	shutdownOnce     sync.Once
+	shutdownDone     chan struct{}
+	shutdownErr      error
+	deliveryRouter   DeliveryRouter
+	submissionRouter SubmissionRouter
+	submission       *backend
+	cfg              *config.Config
+	log              *slog.Logger
+	store            storage.Driver
+	rateLimitCheck   RateLimitCheck
+	authn            *auth.Layer
+	mailstore        *mailstore.Store
+	sieve            *sieve.Engine
+	tls              *tlsutil.Manager
+	ha               ha.Gate
+	fenceWriters     bool
+	writers          ha.WriterGate
+	scan             *scanPolicy
+	spam             *spamPolicy
+	dkimVerify       *dkimVerifyPolicy
+	spf              *spfPolicy
+	iprev            *iprevPolicy
+	helo             *heloPolicy
+	greylist         *greylistPolicy
+	dmarc            *dmarcPolicy
+	dmarcReport      *dmarcReporter
+	arc              *arcPolicy
+	tlsrpt           *tlsReporter
+	queue            *OutboundQueue
+	siem             *siem.Exporter
+	servers          []*gosmtp.Server
 }
 
 // SetSIEM attaches a CEF syslog exporter (optional; call before Start).
@@ -238,6 +244,14 @@ func New(cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth
 	if cfg.SMTP.TLSRPT.Enabled {
 		srv.tlsrpt = newTLSReporter(cfg.SMTP.TLSRPT.OrgName, cfg.SMTP.TLSRPT.Contact, cfg.Server.Hostname, cfg.SMTP.TLSRPT.Interval, log)
 	}
+	if cfg.Cluster.Role == "backend" && cfg.Cluster.MailSharding {
+		if srv.dmarcReport != nil {
+			srv.dmarcReport.clusterStore = store
+		}
+		if srv.tlsrpt != nil {
+			srv.tlsrpt.clusterStore = store
+		}
+	}
 	return srv
 }
 
@@ -271,7 +285,17 @@ func (s *Server) outbound() (outboundSender, *dkimSigner, error) {
 	return nil, sig, nil
 }
 
-func (s *Server) Start(ctx context.Context) error {
+func (s *Server) Start(ctx context.Context) (result error) {
+	if err := s.life.Start(ctx); err != nil {
+		return err
+	}
+	ctx = s.life.Context()
+	defer func() {
+		if result != nil {
+			_ = s.life.Close()
+		}
+	}()
+
 	tlsCfg := s.tlsConfig()
 
 	type listenSpec struct {
@@ -313,54 +337,74 @@ func (s *Server) Start(ctx context.Context) error {
 			MaxAttempts: qc.MaxAttempts, BatchSize: qc.BatchSize,
 		}, s.log)
 		oq.SetHA(s.ha, s.fenceWriters)
-		oq.SetWriters(s.writers)
 		oq.SetSIEM(s.siem)
 		s.queue = oq
 		oq.Start(ctx)
 	}
+	if oq == nil && ((s.dmarcReport != nil && s.dmarcReport.clusterStore != nil && s.dmarcReport.aggregate) || (s.tlsrpt != nil && s.tlsrpt.clusterStore != nil)) {
+		return fmt.Errorf("cluster mail reports require smtp.queue and an outbound relay or direct delivery")
+	}
 	if s.dmarcReport != nil {
 		s.dmarcReport.SetOutbound(oq, out)
-		s.dmarcReport.Start(ctx)
+		if !s.cfg.Cluster.RuntimeMailWorker || s.dmarcReport.clusterStore != nil {
+			s.dmarcReport.Start(ctx)
+		}
 	}
 	if s.tlsrpt != nil {
 		s.tlsrpt.SetOutbound(oq, out)
-		s.tlsrpt.Start(ctx)
+		if !s.cfg.Cluster.RuntimeMailWorker || s.tlsrpt.clusterStore != nil {
+			s.tlsrpt.Start(ctx)
+		}
 	}
 	rl := s.cfg.SMTP.RateLimit
 	ipLim := newRateLimiter(rl.PerIP, rl.Window)
 	userLim := newRateLimiter(rl.PerUser, rl.Window)
+	if s.rateLimitCheck != nil {
+		if ipLim != nil {
+			ipLim.shared = func(ctx context.Context, key string) (bool, error) {
+				return s.rateLimitCheck(ctx, "smtp-ip", key, rl.PerIP, rl.Window)
+			}
+		}
+		if userLim != nil {
+			userLim.shared = func(ctx context.Context, key string) (bool, error) {
+				return s.rateLimitCheck(ctx, "smtp-user", strings.ToLower(key), rl.PerUser, rl.Window)
+			}
+		}
+	}
 	if ipLim != nil || userLim != nil {
 		s.log.Info("smtp rate limits", "per_ip", rl.PerIP, "per_user", rl.PerUser, "window", rl.Window.String())
 	}
 
 	for _, spec := range specs {
 		be := &backend{
-			log:          s.log,
-			store:        s.store,
-			authn:        s.authn,
-			mailstore:    s.mailstore,
-			sieve:        s.sieve,
-			hostname:     s.cfg.Server.Hostname,
-			maxSize:      s.cfg.SMTP.MaxSize,
-			requireAuth:  spec.requireAuth,
-			ha:           s.ha,
-			fenceWriters: s.fenceWriters,
-			writers:      s.writers,
-			scan:         s.scan,
-			spam:         s.spam,
-			dkimVerify:   s.dkimVerify,
-			spf:          s.spf,
-			iprev:        s.iprev,
-			helo:         s.helo,
-			greylist:     s.greylist,
-			dmarc:        s.dmarc,
-			arc:          s.arc,
-			out:          out,
-			dkim:         dkimSig,
-			queue:        oq,
-			siem:         s.siem,
-			ipLimit:      ipLim,
-			userLimit:    userLim,
+			ctx:            ctx,
+			deliveryRouter: s.deliveryRouter,
+			log:            s.log,
+			store:          s.store,
+			authn:          s.authn,
+			mailstore:      s.mailstore,
+			sieve:          s.sieve,
+			hostname:       s.cfg.Server.Hostname,
+			maxSize:        s.cfg.SMTP.MaxSize,
+			requireAuth:    spec.requireAuth,
+			ha:             s.ha,
+			fenceWriters:   s.fenceWriters,
+			writers:        s.writers,
+			scan:           s.scan,
+			spam:           s.spam,
+			dkimVerify:     s.dkimVerify,
+			spf:            s.spf,
+			iprev:          s.iprev,
+			helo:           s.helo,
+			greylist:       s.greylist,
+			dmarc:          s.dmarc,
+			arc:            s.arc,
+			out:            out,
+			dkim:           dkimSig,
+			queue:          oq,
+			siem:           s.siem,
+			ipLimit:        ipLim,
+			userLimit:      userLim,
 		}
 		if s.submission == nil {
 			copy := *be
@@ -385,9 +429,15 @@ func (s *Server) Start(ctx context.Context) error {
 				s.log.Warn("smtps configured but TLS certs missing; skipping", "addr", spec.addr)
 				continue
 			}
-			ln, err = tls.Listen("tcp", spec.addr, tlsCfg)
+			ln, err = cluster.ListenNative(spec.addr, tlsCfg, false, s.cfg.Cluster.Role == "backend")
 		} else {
-			ln, err = net.Listen("tcp", spec.addr)
+			ln, err = cluster.ListenNative(spec.addr, tlsCfg, false, s.cfg.Cluster.Role == "backend")
+		}
+		if err == nil {
+			ln, err = s.life.Track(ln)
+		}
+		if err == nil && spec.implicit {
+			ln = tls.NewListener(ln, tlsCfg)
 		}
 		if err != nil {
 			_ = s.Shutdown(context.Background())
@@ -398,7 +448,7 @@ func (s *Server) Start(ctx context.Context) error {
 		s.log.Info("smtp listening", "name", spec.name, "addr", spec.addr)
 
 		go func(name string, srv *gosmtp.Server, ln net.Listener) {
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, gosmtp.ErrServerClosed) && ctx.Err() == nil {
 				s.log.Error("smtp serve stopped", "name", name, "err", err)
 			}
 		}(spec.name, srv, ln)
@@ -411,7 +461,10 @@ func (s *Server) Start(ctx context.Context) error {
 	return nil
 }
 
+// Close transports without touching concurrently changing protocol session
+// state. The command goroutine performs its own Logout after I/O is interrupted.
 func (s *Server) Shutdown(ctx context.Context) error {
+	_ = s.life.Close()
 	// Start's cancellation watcher and main's bounded shutdown can overlap.
 	// go-smtp Shutdown closes an internal channel without serializing callers.
 	// Run it once, while allowing each waiter to retain its own deadline.
@@ -443,32 +496,34 @@ func (s *Server) tlsConfig() *tls.Config {
 }
 
 type backend struct {
-	log          *slog.Logger
-	store        storage.Driver
-	authn        *auth.Layer
-	mailstore    *mailstore.Store
-	sieve        *sieve.Engine
-	hostname     string
-	maxSize      int64
-	requireAuth  bool
-	ha           ha.Gate
-	fenceWriters bool
-	writers      ha.WriterGate
-	scan         *scanPolicy
-	spam         *spamPolicy
-	dkimVerify   *dkimVerifyPolicy
-	spf          *spfPolicy
-	iprev        *iprevPolicy
-	helo         *heloPolicy
-	greylist     *greylistPolicy
-	dmarc        *dmarcPolicy
-	arc          *arcPolicy
-	out          outboundSender
-	dkim         *dkimSigner
-	queue        *OutboundQueue
-	siem         *siem.Exporter
-	ipLimit      *rateLimiter
-	userLimit    *rateLimiter
+	ctx            context.Context
+	deliveryRouter DeliveryRouter
+	log            *slog.Logger
+	store          storage.Driver
+	authn          *auth.Layer
+	mailstore      *mailstore.Store
+	sieve          *sieve.Engine
+	hostname       string
+	maxSize        int64
+	requireAuth    bool
+	ha             ha.Gate
+	fenceWriters   bool
+	writers        ha.WriterGate
+	scan           *scanPolicy
+	spam           *spamPolicy
+	dkimVerify     *dkimVerifyPolicy
+	spf            *spfPolicy
+	iprev          *iprevPolicy
+	helo           *heloPolicy
+	greylist       *greylistPolicy
+	dmarc          *dmarcPolicy
+	arc            *arcPolicy
+	out            outboundSender
+	dkim           *dkimSigner
+	queue          *OutboundQueue
+	siem           *siem.Exporter
+	ipLimit        *rateLimiter
+	userLimit      *rateLimiter
 }
 
 func (b *backend) NewSession(c *gosmtp.Conn) (gosmtp.Session, error) {
@@ -524,7 +579,7 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 	switch strings.ToUpper(mech) {
 	case sasl.Plain:
 		return sasl.NewPlainServer(func(identity, username, password string) error {
-			u, err := s.backend.authn.Authenticate(context.Background(), username, password)
+			u, err := s.backend.authn.Authenticate(s.backend.context(), username, password)
 			s.emitAuth(err == nil, username, err)
 			if err != nil {
 				return authFailed
@@ -535,7 +590,7 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		}), nil
 	case sasl.Login:
 		return newLoginServer(func(username, password string) error {
-			u, err := s.backend.authn.Authenticate(context.Background(), username, password)
+			u, err := s.backend.authn.Authenticate(s.backend.context(), username, password)
 			s.emitAuth(err == nil, username, err)
 			if err != nil {
 				return authFailed
@@ -546,7 +601,7 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		}), nil
 	case sasl.OAuthBearer:
 		return sasl.NewOAuthBearerServer(func(opts sasl.OAuthBearerOptions) *sasl.OAuthBearerError {
-			u, err := s.backend.authn.AuthenticateToken(context.Background(), opts.Username, opts.Token)
+			u, err := s.backend.authn.AuthenticateToken(s.backend.context(), opts.Username, opts.Token)
 			s.emitAuth(err == nil, opts.Username, err)
 			if err != nil {
 				return &sasl.OAuthBearerError{Status: "invalid_token", Schemes: "bearer"}
@@ -557,7 +612,7 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		}), nil
 	case auth.XOAuth2:
 		return auth.NewXOAuth2Server(func(username, token string) error {
-			u, err := s.backend.authn.AuthenticateToken(context.Background(), username, token)
+			u, err := s.backend.authn.AuthenticateToken(s.backend.context(), username, token)
 			s.emitAuth(err == nil, username, err)
 			if err != nil {
 				return authFailed
@@ -595,7 +650,7 @@ func (s *session) Mail(from string, opts *gosmtp.MailOptions) (result error) {
 		}
 	}
 	if s.user != nil && from != "" {
-		allowed, err := storage.CanSubmitFrom(context.Background(), s.backend.store, s.user.ID, normalizeAddr(from))
+		allowed, err := storage.CanSubmitFrom(s.backend.context(), s.backend.store, s.user.ID, normalizeAddr(from))
 		if err != nil {
 			return &gosmtp.SMTPError{Code: 451, EnhancedCode: gosmtp.EnhancedCode{4, 3, 0}, Message: "Sender lookup unavailable"}
 		}
@@ -619,14 +674,14 @@ func (s *session) Rcpt(to string, _ *gosmtp.RcptOptions) (result error) {
 		}
 	}()
 	to = normalizeAddr(to)
-	users, err := s.backend.store.ResolveRecipients(context.Background(), to)
+	users, err := s.backend.store.ResolveRecipients(s.backend.context(), to)
 	if err == nil {
 		if s.localSeen == nil {
 			s.localSeen = map[string]bool{}
 		}
 		direct := false
 		if len(users) == 1 {
-			_, e := s.backend.store.ResolveRecipient(context.Background(), to)
+			_, e := s.backend.store.ResolveRecipient(s.backend.context(), to)
 			direct = e == nil
 		}
 		for _, user := range users {
@@ -650,7 +705,7 @@ func (s *session) Rcpt(to string, _ *gosmtp.RcptOptions) (result error) {
 		return &gosmtp.SMTPError{Code: 451, EnhancedCode: gosmtp.EnhancedCode{4, 3, 0}, Message: "Temporary failure"}
 	}
 	// Unknown recipients in a hosted domain must not loop through external MX.
-	if _, lookupErr := s.backend.store.ResolveMailDomain(context.Background(), storage.DomainOfEmail(to)); lookupErr == nil {
+	if _, lookupErr := s.backend.store.ResolveMailDomain(s.backend.context(), storage.DomainOfEmail(to)); lookupErr == nil {
 		return &gosmtp.SMTPError{Code: 550, EnhancedCode: gosmtp.EnhancedCode{5, 1, 1}, Message: "User unknown"}
 	} else if !errors.Is(lookupErr, storage.ErrNotFound) {
 		return &gosmtp.SMTPError{Code: 451, EnhancedCode: gosmtp.EnhancedCode{4, 3, 0}, Message: "Temporary failure"}
@@ -668,11 +723,22 @@ func (s *session) Data(r io.Reader) (result error) {
 	if len(s.toLocal) == 0 && len(s.toRemote) == 0 {
 		return &gosmtp.SMTPError{Code: 554, EnhancedCode: gosmtp.EnhancedCode{5, 5, 0}, Message: "No valid recipients"}
 	}
-	if ip := stripPort(s.remote); s.backend.ipLimit != nil && !s.backend.ipLimit.Allow(ip) {
+	ctx := s.backend.context()
+	allowed, limitErr := s.backend.ipLimit.Check(ctx, stripPort(s.remote))
+	if limitErr != nil {
+		return &gosmtp.SMTPError{Code: 451, EnhancedCode: gosmtp.EnhancedCode{4, 3, 0}, Message: "Rate limit service unavailable"}
+	}
+	if !allowed {
 		return &gosmtp.SMTPError{Code: 421, EnhancedCode: gosmtp.EnhancedCode{4, 7, 0}, Message: "Rate limit exceeded"}
 	}
-	if s.user != nil && s.backend.userLimit != nil && !s.backend.userLimit.Allow(s.user.Email) {
-		return &gosmtp.SMTPError{Code: 421, EnhancedCode: gosmtp.EnhancedCode{4, 7, 0}, Message: "User rate limit exceeded"}
+	if s.user != nil {
+		allowed, limitErr = s.backend.userLimit.Check(ctx, s.user.Email)
+		if limitErr != nil {
+			return &gosmtp.SMTPError{Code: 451, EnhancedCode: gosmtp.EnhancedCode{4, 3, 0}, Message: "Rate limit service unavailable"}
+		}
+		if !allowed {
+			return &gosmtp.SMTPError{Code: 421, EnhancedCode: gosmtp.EnhancedCode{4, 7, 0}, Message: "User rate limit exceeded"}
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(r, s.backend.maxSize+1))
 	if err != nil {
@@ -682,7 +748,6 @@ func (s *session) Data(r io.Reader) (result error) {
 		return &gosmtp.SMTPError{Code: 552, EnhancedCode: gosmtp.EnhancedCode{5, 3, 4}, Message: "Message too large"}
 	}
 
-	ctx := context.Background()
 	signingFrom := normalizeAddr(s.from)
 	if s.user != nil {
 		message, e := mail.ReadMessage(bytes.NewReader(data))
@@ -751,7 +816,7 @@ func (s *session) Data(r io.Reader) (result error) {
 			}
 		} else if s.backend.out != nil {
 			trace := &deliveryTrace{log: s.backend.log, queueID: storage.NewID(), messageID: msgid, attempt: 1}
-			err := sendTraced(s.backend.out, from, s.toRemote, outData, trace)
+			err := sendTracedContext(ctx, s.backend.out, from, s.toRemote, outData, trace)
 			for _, rcpt := range s.toRemote {
 				s.logMailEvent("smtp_dialogue", "outbound", rcpt, msgid, int64(len(outData)), trace.summary())
 			}
@@ -795,7 +860,7 @@ func (s *session) logMailEvent(event, direction, rcpt, msgid string, size int64,
 		}
 	}
 	if tenantID == "" && domain != "" {
-		if d, err := s.backend.store.ResolveMailDomain(context.Background(), domain); err == nil && d != nil {
+		if d, err := s.backend.store.ResolveMailDomain(s.backend.context(), domain); err == nil && d != nil {
 			tenantID = d.TenantID
 		}
 	}
@@ -825,6 +890,16 @@ func (s *session) deliver(ctx context.Context, rcpt string, data []byte, msgid s
 	u, err := s.backend.store.ResolveRecipient(ctx, rcpt)
 	if err != nil {
 		return err
+	}
+	if s.backend.deliveryRouter != nil {
+		in := ClusterDelivery{Recipient: rcpt, From: s.from, Peer: s.remote, Helo: s.helo, MessageID: msgid, Data: data}
+		if s.user != nil {
+			in.SenderID = s.user.ID
+		}
+		handled, err := s.backend.deliveryRouter(ctx, u, in)
+		if handled || err != nil {
+			return err
+		}
 	}
 	if s.backend.writers != nil {
 		if err := s.backend.writers.AllowWrite(ctx, u.ID); err != nil {
@@ -1075,4 +1150,11 @@ func extractMessageID(data []byte) string {
 		}
 	}
 	return ""
+}
+
+func (b *backend) context() context.Context {
+	if b.ctx != nil {
+		return b.ctx
+	}
+	return context.Background()
 }

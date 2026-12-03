@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ type CalendarMail struct {
 }
 
 type CalendarDelivery struct {
+	Owner                                                              *BackgroundOwner
 	ID, Sender, Recipient, RecipientUserID, Subject, State, LeaseToken string
 	TargetMailbox                                                      string
 	Kind, OriginJSON                                                   string
@@ -26,7 +28,7 @@ type CalendarDelivery struct {
 }
 
 func CalendarEventMail(from, name string, ev calutil.Event, cancel bool) ([]CalendarMail, error) {
-	method, subject, text := "REQUEST", "Invitation: "+ev.Summary, "Meeting: "+ev.Summary+"\n"+calutil.FormatWhen(ev.Start, ev.End)
+	method, subject, text := "REQUEST", "Invitation: "+ev.Summary, calendarRequestText(ev)
 	var ics string
 	var err error
 	if cancel {
@@ -39,6 +41,14 @@ func CalendarEventMail(from, name string, ev calutil.Event, cancel bool) ([]Cale
 		return nil, err
 	}
 	return calendarAttendeeMail(from, name, ev.Attendees, subject, text, ics, method), nil
+}
+
+func calendarRequestText(ev calutil.Event) string {
+	text := "Meeting: " + ev.Summary + "\n" + calutil.FormatWhen(ev.Start, ev.End)
+	if ev.VideoMeetingURL != "" {
+		text += "\nVideo meeting: " + ev.VideoMeetingURL
+	}
+	return text
 }
 
 func calendarAttendeeMail(from, name string, attendees []calutil.Attendee, subject, text, ics, method string) []CalendarMail {
@@ -151,25 +161,37 @@ func (s *Store) queueCalendarMail(ctx context.Context, tx *sql.Tx, mails []Calen
 // Claim uses a conditional update on both backends. Only the winner returns
 // the job, and an expired worker cannot commit with an old fencing token.
 func (s *Store) ClaimCalendarDelivery(ctx context.Context) (*CalendarDelivery, error) {
-	now := time.Now().UnixMilli()
-	job := &CalendarDelivery{}
-	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT id,sender,recipient,recipient_user_id,subject,data,state,attempts,created_at,target_mailbox,kind,origin_json FROM calendar_deliveries WHERE (kind<>'welcome' OR EXISTS (SELECT 1 FROM users WHERE users.id=calendar_deliveries.welcome_user_id AND users.enabled=TRUE)) AND state<>'done' AND next_attempt<=? AND lease_until<=? ORDER BY created_at,id LIMIT 1`), now, now).Scan(&job.ID, &job.Sender, &job.Recipient, &job.RecipientUserID, &job.Subject, &job.Data, &job.State, &job.Attempts, &job.CreatedAt, &job.TargetMailbox, &job.Kind, &job.OriginJSON)
+	return s.ClaimCalendarDeliveryByID(ctx, "", nil)
+}
+func (s *Store) ClaimCalendarDeliveryByID(ctx context.Context, id string, owner *BackgroundOwner) (*CalendarDelivery, error) {
+	clock := s.jobClock()
+	filter := ""
+	args := []any{}
+	if id != "" {
+		filter = " AND id=?"
+		args = append(args, id)
+	}
+	job := &CalendarDelivery{Owner: owner}
+	tx, err := s.beginJobWrite(ctx, "calendar_deliveries")
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	q := `SELECT id,sender,recipient,recipient_user_id,subject,data,state,attempts,created_at,target_mailbox,kind,origin_json FROM calendar_deliveries WHERE (kind<>'welcome' OR EXISTS(SELECT 1 FROM users WHERE users.id=calendar_deliveries.welcome_user_id AND users.enabled=TRUE)) AND state<>'done' AND next_attempt<=` + clock + ` AND lease_until<=` + clock + filter + ` ORDER BY created_at,id LIMIT 1`
+	if err = tx.QueryRowContext(ctx, s.rebind(q), args...).Scan(&job.ID, &job.Sender, &job.Recipient, &job.RecipientUserID, &job.Subject, &job.Data, &job.State, &job.Attempts, &job.CreatedAt, &job.TargetMailbox, &job.Kind, &job.OriginJSON); err != nil {
+		return nil, mapErr(err)
+	}
+	if err = s.checkJobOwnerTx(ctx, tx, owner, job.RecipientUserID); err != nil {
+		return nil, err
+	}
+	job.LeaseToken = NewID()
+	err = tx.QueryRowContext(ctx, s.rebind(`UPDATE calendar_deliveries SET lease_token=?,lease_until=`+clock+`+120000,attempts=attempts+1 WHERE id=? AND recipient_user_id=? AND state=? AND state<>'done' AND next_attempt<=`+clock+` AND lease_until<=`+clock+` RETURNING attempts`), job.LeaseToken, job.ID, job.RecipientUserID, job.State).Scan(&job.Attempts)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	job.LeaseToken = NewID()
-	res, err := s.db.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET lease_token=?,lease_until=?,attempts=attempts+1 WHERE id=? AND state<>'done' AND next_attempt<=? AND lease_until<=?`), job.LeaseToken, now+int64((2*time.Minute)/time.Millisecond), job.ID, now, now)
-	if err != nil {
+	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if n != 1 {
-		return nil, ErrNotFound
-	}
-	job.Attempts++
 	return job, nil
 }
 
@@ -184,8 +206,19 @@ func (s *Store) RetryCalendarDelivery(ctx context.Context, job *CalendarDelivery
 	if len(cause) > 1024 {
 		cause = cause[:1024]
 	}
-	_, err := s.db.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET lease_until=0,lease_token='',next_attempt=?,last_error=? WHERE id=? AND lease_token=? AND state<>'done'`), time.Now().Add(backoff).UnixMilli(), cause, job.ID, job.LeaseToken)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = s.checkJobOwnerTx(ctx, tx, job.Owner, job.RecipientUserID); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET lease_until=0,lease_token='',next_attempt=`+s.jobClock()+`+?,last_error=? WHERE id=? AND lease_token=? AND state<>'done' AND lease_until>`+s.jobClock()), backoff.Milliseconds(), cause, job.ID, job.LeaseToken)
+	if err = jobLeaseResult(result, err); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // CommitCalendarDelivery atomically hands mail to SMTP or inserts it in the
@@ -206,13 +239,28 @@ func (s *Store) CommitWelcomeDelivery(ctx context.Context, job *CalendarDelivery
 	return s.commitLocalOrRemoteDelivery(ctx, job, nil, build)
 }
 
+// CommitLocalCalendarDelivery validates the lease before executing filesystem
+// publication and atomically records the message receipt for every local kind.
+func (s *Store) CommitLocalCalendarDelivery(ctx context.Context, job *CalendarDelivery, build func() (*Message, error)) error {
+	if job.RecipientUserID == "" || build == nil {
+		return ErrUnauthorized
+	}
+	return s.commitLocalOrRemoteDelivery(ctx, job, nil, build)
+}
+
 func (s *Store) commitLocalOrRemoteDelivery(ctx context.Context, job *CalendarDelivery, message *Message, build func() (*Message, error)) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET state='notifying' WHERE id=? AND lease_token=? AND state='pending' AND lease_until>?`), job.ID, job.LeaseToken, time.Now().UnixMilli())
+	if err = s.boundBackgroundTx(ctx, tx); err != nil {
+		return err
+	}
+	if err = s.checkJobOwnerTx(ctx, tx, job.Owner, job.RecipientUserID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET state='notifying' WHERE id=? AND lease_token=? AND state='pending' AND lease_until>`+s.jobClock()), job.ID, job.LeaseToken)
 	if err != nil {
 		return err
 	}
@@ -234,15 +282,15 @@ func (s *Store) commitLocalOrRemoteDelivery(ctx context.Context, job *CalendarDe
 	if kind == "welcome" && (recipientUserID == "" || job.RecipientUserID == "" || target != "INBOX") {
 		return ErrUnauthorized
 	}
-	if target != jobTarget || recipientUserID != job.RecipientUserID || target == "Sent" && recipientUserID == "" {
+	if kind != job.Kind || target != jobTarget || recipientUserID != job.RecipientUserID || target == "Sent" && recipientUserID == "" {
 		return ErrUnauthorized
 	}
 	if build != nil {
-		if kind != "welcome" {
-			return ErrUnauthorized
-		}
 		message, err = build()
 		if err != nil {
+			return err
+		}
+		if err = s.checkJobOwnerTx(ctx, tx, job.Owner, job.RecipientUserID); err != nil {
 			return err
 		}
 	}
@@ -264,7 +312,9 @@ func (s *Store) commitLocalOrRemoteDelivery(ctx context.Context, job *CalendarDe
 			message.Flags = `\Seen`
 		}
 		message.ID = job.ID
-		message.MessageID = "<" + job.ID + "@tayga>"
+		if job.OriginJSON != OutboundDSNOrigin {
+			message.MessageID = "<" + job.ID + "@tayga>"
+		}
 		if _, err = s.insertMessageTx(ctx, tx, message, ""); err != nil {
 			return err
 		}
@@ -279,18 +329,22 @@ func (s *Store) commitLocalOrRemoteDelivery(ctx context.Context, job *CalendarDe
 }
 
 func (s *Store) CompleteCalendarDelivery(ctx context.Context, job *CalendarDelivery) error {
-	res, err := s.db.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET state='done',data=?,completed_at=?,lease_until=0,lease_token='',last_error='' WHERE id=? AND lease_token=? AND state='notifying' AND lease_until>?`), []byte{}, time.Now().UnixMilli(), job.ID, job.LeaseToken, time.Now().UnixMilli())
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	defer tx.Rollback()
+	if err = s.checkJobOwnerTx(ctx, tx, job.Owner, job.RecipientUserID); err != nil {
 		return err
 	}
-	if n != 1 {
-		return ErrCalendarConflict
+	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET state='done',data=?,completed_at=`+s.jobClock()+`,lease_until=0,lease_token='',last_error='' WHERE id=? AND lease_token=? AND state='notifying' AND lease_until>`+s.jobClock()), []byte{}, job.ID, job.LeaseToken)
+	if err = jobLeaseResult(result, err); err != nil {
+		if errors.Is(err, ErrJobLease) {
+			return ErrCalendarConflict
+		}
+		return err
 	}
-	return nil
+	return tx.Commit()
 }
 
 // DeleteCalendarObjectWithMail prevents stale cancellation and queues CANCEL

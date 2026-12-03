@@ -113,21 +113,15 @@ func TestOutboundQueueDSNOnFinalFailure(t *testing.T) {
 	if n != 0 {
 		t.Fatal("queue should be empty after final failure")
 	}
-	mb, err := store.EnsureMailbox(ctx, u.ID, "INBOX", ms.UserRoot(u.Email))
+	job, err := store.ClaimCalendarDelivery(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := store.ListMessages(ctx, mb.ID)
-	if err != nil {
-		t.Fatal(err)
+	if job.RecipientUserID != u.ID || job.OriginJSON != storage.OutboundDSNOrigin {
+		t.Fatalf("wrong durable DSN recipient: %+v", job)
 	}
-	if len(msgs) != 1 {
-		t.Fatalf("expected DSN in inbox, got %d", len(msgs))
-	}
-	raw, err := ms.Read(msgs[0].FilePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := job.Data
+
 	if !strings.Contains(string(raw), "Undelivered Mail Returned to Sender") {
 		t.Fatalf("DSN missing: %s", raw)
 	}

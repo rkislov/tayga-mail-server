@@ -95,7 +95,7 @@ func (h *ewsHandler) ewsOccurrence(ctx context.Context, u *storage.User, body, o
 	if err != nil {
 		return fail("ErrorItemNotFound", "Series unavailable")
 	}
-	if err = h.ensureCalendarOwned(ctx, u.ID, o.CalendarID); err != nil {
+	if _, err = h.ewsCalendarObject(ctx, u.ID, o, op != "GetItem"); err != nil {
 		return fail("ErrorAccessDenied", "Calendar unavailable")
 	}
 	files, err := h.store.ListCalendarEventAttachments(ctx, o.ID)

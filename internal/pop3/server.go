@@ -15,15 +15,18 @@ import (
 	"sync"
 
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/mailstore"
+	"github.com/tayga/tms/internal/netlife"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/tlsutil"
 )
 
 // Server is a minimal RFC 1939 POP3 server for INBOX.
 type Server struct {
+	life      netlife.Group
 	cfg       *config.Config
 	log       *slog.Logger
 	store     storage.Driver
@@ -45,7 +48,17 @@ func New(cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth
 	}
 }
 
-func (s *Server) Start(ctx context.Context) error {
+func (s *Server) Start(ctx context.Context) (result error) {
+	if err := s.life.Start(ctx); err != nil {
+		return err
+	}
+	ctx = s.life.Context()
+	defer func() {
+		if result != nil {
+			_ = s.life.Close()
+		}
+	}()
+
 	tlsCfg := s.tlsConfig()
 	s.tlsCfg = tlsCfg
 
@@ -70,9 +83,15 @@ func (s *Server) Start(ctx context.Context) error {
 				s.log.Warn("pop3s configured but TLS certs missing; skipping", "addr", sp.addr)
 				continue
 			}
-			ln, err = tls.Listen("tcp", sp.addr, tlsCfg)
+			ln, err = cluster.ListenNative(sp.addr, tlsCfg, false, s.cfg.Cluster.Role == "backend")
 		} else {
-			ln, err = net.Listen("tcp", sp.addr)
+			ln, err = cluster.ListenNative(sp.addr, tlsCfg, false, s.cfg.Cluster.Role == "backend")
+		}
+		if err == nil {
+			ln, err = s.life.Track(ln)
+		}
+		if err == nil && sp.implicit {
+			ln = tls.NewListener(ln, tlsCfg)
 		}
 		if err != nil {
 			_ = s.Shutdown(context.Background())
@@ -97,7 +116,7 @@ func (s *Server) serve(ln net.Listener, alreadyTLS bool) {
 		c, err := ln.Accept()
 		if err != nil {
 			s.mu.Lock()
-			closed := s.closed
+			closed := s.closed || s.life.Context().Err() != nil
 			s.mu.Unlock()
 			if closed {
 				return
@@ -110,17 +129,12 @@ func (s *Server) serve(ln net.Listener, alreadyTLS bool) {
 }
 
 func (s *Server) Shutdown(context.Context) error {
+	err := s.life.Close()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
-	var first error
-	for _, ln := range s.ln {
-		if err := ln.Close(); err != nil && first == nil {
-			first = err
-		}
-	}
 	s.ln = nil
-	return first
+	s.mu.Unlock()
+	return err
 }
 
 func (s *Server) tlsConfig() *tls.Config {
@@ -238,16 +252,21 @@ func (sess *session) cmdPASS(arg string) error {
 	if sess.user == nil || sess.user.Email == "" {
 		return sess.err("USER first")
 	}
-	u, err := sess.s.authn.Authenticate(context.Background(), sess.user.Email, arg)
+	u, err := sess.s.authn.Authenticate(sess.s.life.Context(), sess.user.Email, arg)
 	if err != nil {
 		return sess.err("auth failed")
 	}
+	if sess.s.writers != nil {
+		if err = sess.s.writers.AllowWrite(sess.s.life.Context(), u.ID); err != nil {
+			return sess.err("mailbox owner unavailable")
+		}
+	}
 	sess.user = u
-	mb, err := sess.s.store.EnsureMailbox(context.Background(), u.ID, "INBOX", sess.s.mailstore.UserRoot(u.Email))
+	mb, err := sess.s.store.EnsureMailbox(sess.s.life.Context(), u.ID, "INBOX", sess.s.mailstore.UserRoot(u.Email))
 	if err != nil {
 		return sess.err("mailbox error")
 	}
-	msgs, err := sess.s.store.ListMessages(context.Background(), mb.ID)
+	msgs, err := sess.s.store.ListMessages(sess.s.life.Context(), mb.ID)
 	if err != nil {
 		return sess.err("mailbox error")
 	}
@@ -349,7 +368,7 @@ func (sess *session) cmdDELE(arg string) error {
 		return err
 	}
 	if sess.s.writers != nil && sess.user != nil {
-		if err := sess.s.writers.AllowWrite(context.Background(), sess.user.ID); err != nil {
+		if err := sess.s.writers.AllowWrite(sess.s.life.Context(), sess.user.ID); err != nil {
 			return sess.err("standby; try active node")
 		}
 	}
@@ -434,19 +453,29 @@ func (sess *session) cmdQUIT() error {
 			}
 		}
 		if hasDel && sess.s.writers != nil && sess.user != nil {
-			if err := sess.s.writers.AllowWrite(context.Background(), sess.user.ID); err != nil {
+			if err := sess.s.writers.AllowWrite(sess.s.life.Context(), sess.user.ID); err != nil {
 				_ = sess.err("standby; deletions not committed")
 				return nil
 			}
 		}
-		ctx := context.Background()
+		ctx := sess.s.life.Context()
 		for i := range sess.msgs {
 			if !sess.deleted[i+1] {
 				continue
 			}
 			m := sess.msgs[i]
-			_ = sess.s.mailstore.Delete(m.FilePath)
-			_ = sess.s.store.DeleteMessage(ctx, m.ID)
+			// An interrupted SQL delete must leave the still-visible message intact.
+			// A cleanup failure after SQL commit can leave an orphan file, never a
+			// mailbox row pointing at a file removed by a canceled operation.
+			if err := sess.s.store.DeleteMessage(ctx, m.ID); err != nil {
+				_ = sess.err("deletions not committed")
+				return err
+			}
+			if ctx.Err() == nil {
+				if err := sess.s.mailstore.Delete(m.FilePath); err != nil {
+					sess.s.log.Warn("pop3 deleted message file cleanup failed", "message_id", m.ID, "err", err)
+				}
+			}
 		}
 	}
 	_ = sess.ok("bye")

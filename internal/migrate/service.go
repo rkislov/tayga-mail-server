@@ -5,22 +5,27 @@ import (
 	"database/sql"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/config"
+	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/storage"
 )
 
 // Service runs background migration jobs.
 type Service struct {
-	cfg      *config.Config
-	log      *slog.Logger
-	store    storage.Driver
-	ms       *mailstore.Store
-	db       *sql.DB
-	postgres bool
-	key      []byte
+	cfg          *config.Config
+	log          *slog.Logger
+	store        storage.Driver
+	ms           *mailstore.Store
+	db           *sql.DB
+	postgres     bool
+	key          []byte
+	clusterOwner *cluster.Node
+	writers      ha.WriterGate
 }
 
 // New builds a migration service. Returns nil if store has no SQL backend.
@@ -95,6 +100,12 @@ func (s *Service) drainOnce(ctx context.Context) {
 }
 
 func (s *Service) runJob(ctx context.Context, job *Job) {
+	if job.LeaseToken != "" {
+		leaseCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ctx = leaseCtx
+		go s.maintainImportLease(ctx, cancel, job)
+	}
 	s.log.Info("migration job started", "id", job.ID, "kind", job.Kind, "user", job.UserID)
 	var err error
 	switch job.Kind {
@@ -107,20 +118,39 @@ func (s *Service) runJob(ctx context.Context, job *Job) {
 	default:
 		err = errKind(job.Kind)
 	}
+	if job.LeaseToken != "" {
+		if ctx.Err() != nil || s.checkImportLease(ctx, job) != nil {
+			return
+		}
+	}
 	if s.isCancelled(ctx, job.ID) {
-		_ = s.finishJob(ctx, job.ID, StatusCancelled, "")
+		_ = s.finishJob(ctx, job, StatusCancelled, "")
 		return
 	}
 	if err != nil {
-		s.log.Warn("migration job failed", "id", job.ID, "err", err)
-		_ = s.finishJob(ctx, job.ID, StatusFailed, err.Error())
+		detail := s.safeImportError(job, err.Error())
+		s.log.Warn("migration job failed", "id", job.ID, "err", detail)
+		_ = s.finishJob(ctx, job, StatusFailed, detail)
 		return
 	}
-	_ = s.finishJob(ctx, job.ID, StatusDone, job.LastError)
+	if err = s.finishJob(ctx, job, StatusDone, s.safeImportError(job, job.LastError)); err != nil {
+		s.log.Warn("migration completion not saved", "id", job.ID)
+		return
+	}
 	s.log.Info("migration job done", "id", job.ID, "copied", job.Copied, "skipped", job.Skipped, "errors", job.Errors)
 }
 
 type kindError string
+
+func (s *Service) safeImportError(j *Job, detail string) string {
+	if password, err := decryptPassword(s.key, j.PasswordCiphertext); err == nil && password != "" {
+		detail = strings.ReplaceAll(detail, password, "[redacted]")
+	}
+	if len(detail) > 512 {
+		detail = detail[:512]
+	}
+	return detail
+}
 
 func (e kindError) Error() string { return "unknown migration kind: " + string(e) }
 

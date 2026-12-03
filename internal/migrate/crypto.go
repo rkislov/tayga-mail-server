@@ -94,6 +94,24 @@ func encryptPassword(master []byte, password string) ([]byte, error) {
 	return seal(sum[:], []byte(password))
 }
 
+// SealScopedSecret and OpenScopedSecret isolate credentials by feature and owner.
+func SealScopedSecret(master []byte, scope, plaintext string) ([]byte, error) {
+	if len(master) != 32 {
+		return nil, errors.New("secret key is unavailable")
+	}
+	sum := sha256.Sum256(append(append([]byte{}, master...), []byte(scope)...))
+	return seal(sum[:], []byte(plaintext))
+}
+
+func OpenScopedSecret(master []byte, scope string, ciphertext []byte) (string, error) {
+	if len(master) != 32 {
+		return "", errors.New("secret key is unavailable")
+	}
+	sum := sha256.Sum256(append(append([]byte{}, master...), []byte(scope)...))
+	plain, err := open(sum[:], ciphertext)
+	return string(plain), err
+}
+
 func decryptPassword(master []byte, ciphertext []byte) (string, error) {
 	if len(ciphertext) == 0 {
 		return "", fmt.Errorf("no password")

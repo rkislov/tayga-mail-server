@@ -99,7 +99,7 @@ jobs:
         run: |
           format=rpm
           if [ "$FAMILY" = deb ]; then format=deb; fi
-          package=$(find packages -name "*_amd64.$format" -print -quit)
+          package=$(find packages -name "tayga-mail_*_amd64.$format" -print -quit)
           test -n "$package"
           docker run --rm --network host -e TAYGA_PACKAGE_DATABASE_DSN --platform linux/amd64 \
             -v "$PWD/packages:/packages:ro" -v "$PWD/scripts:/scripts:ro" \
@@ -132,7 +132,7 @@ jobs:
           name: linux-native-packages
           path: packages
       - name: Real systemd service lifecycle and logrotate
-        run: sudo --preserve-env=TAYGA_PACKAGE_DATABASE_DSN sh scripts/check-linux-package.sh "$PWD/$(find packages -name '*_amd64.deb' -print -quit)" deb
+        run: sudo --preserve-env=TAYGA_PACKAGE_DATABASE_DSN sh scripts/check-linux-package.sh "$PWD/$(find packages -name 'tayga-mail_*_amd64.deb' -print -quit)" deb
       - name: Check PostgreSQL metadata after package removal
         run: docker exec '${{ job.services.postgres.id }}' psql -U tayga -d tayga -AtXc 'SELECT COUNT(*) > 0 FROM schema_migrations' | grep -Fx t
   arm64:
@@ -172,7 +172,7 @@ jobs:
           FAMILY: ${{ matrix.family }}
           FORMAT: ${{ matrix.format }}
         run: |
-          package=$(find packages -name "*_arm64.$FORMAT" -print -quit)
+          package=$(find packages -name "tayga-mail_*_arm64.$FORMAT" -print -quit)
           test -n "$package"
           docker run --rm --network host -e TAYGA_PACKAGE_DATABASE_DSN -v "$PWD/packages:/packages:ro" -v "$PWD/scripts:/scripts:ro" \
             "$IMAGE" sh /scripts/check-linux-package.sh "/packages/$(basename "$package")" "$FAMILY"

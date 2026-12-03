@@ -11,7 +11,7 @@ type ReadState struct{ LastViewedAt, Unread, UnreadRoots int64 }
 
 func (s *Service) ReadState(ctx context.Context, u *storage.User, channelID string) (ReadState, error) {
 	var result ReadState
-	if _, e := s.Channel(ctx, u, channelID); e != nil {
+	if e := s.requireChannel(ctx, u, channelID); e != nil {
 		return result, e
 	}
 	e := s.db.QueryRowContext(ctx, s.q(`SELECT last_viewed_at FROM chat_members WHERE channel_id=? AND user_id=?`), channelID, u.ID).Scan(&result.LastViewedAt)
@@ -67,7 +67,7 @@ func (s *Service) PostsCursor(ctx context.Context, u *storage.User, id, cursor s
 	if limit < 1 || limit > 200 || offset < 0 {
 		return nil, ErrInvalid
 	}
-	if _, e := s.Channel(ctx, u, id); e != nil {
+	if e := s.requireChannel(ctx, u, id); e != nil {
 		return nil, e
 	}
 	anchor, e := s.Post(ctx, u, cursor)

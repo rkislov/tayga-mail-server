@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -11,6 +12,19 @@ type rateLimiter struct {
 	window time.Duration
 	limit  int
 	hits   map[string]bucket
+	shared func(context.Context, string) (bool, error)
+}
+
+func (r *rateLimiter) Check(ctx context.Context, key string) (bool, error) {
+	if r == nil || key == "" {
+		return true, nil
+	}
+	if r.shared == nil {
+		return r.Allow(key), nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return r.shared(ctx, key)
 }
 
 type bucket struct {

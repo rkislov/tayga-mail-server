@@ -11,7 +11,7 @@ import (
 
 func (s *Server) mattermostChannelCallsAllowed(ctx context.Context, u *storage.User) (bool, error) {
 	policy, err := s.vksPolicies().Resolve(ctx, vks.Scope{TenantID: u.TenantID, DomainID: u.DomainID})
-	return vksAvailable(policy, s.cfgLive().VKS.Enabled), err
+	return s.vksAvailable(policy), err
 }
 
 func (s *Server) startMattermostChannelCall(ctx context.Context, u *storage.User, channelID string) (string, error) {
@@ -20,7 +20,7 @@ func (s *Server) startMattermostChannelCall(ctx context.Context, u *storage.User
 	if err != nil {
 		return "", err
 	}
-	if !vksAvailable(policy, cfg.VKS.Enabled) {
+	if !s.vksAvailable(policy) {
 		return "", chat.ErrForbidden
 	}
 	if policy.Provider == vks.ProviderJitsi {
@@ -48,10 +48,22 @@ func (s *Server) startMattermostChannelCall(ctx context.Context, u *storage.User
 }
 
 func (s *Server) allowsVKSMeeting(ctx context.Context, meeting vks.Meeting, u *storage.User) bool {
+	return s.vksMeetingProvider(ctx, meeting, u) != ""
+}
+
+func (s *Server) vksMeetingProvider(ctx context.Context, meeting vks.Meeting, u *storage.User) vks.Provider {
 	if !(vks.Meetings{Store: s.store}).CanJoin(ctx, meeting, u) {
-		return false
+		return ""
 	}
 	policy, err := s.vksPolicies().Resolve(ctx, vks.Scope{TenantID: meeting.TenantID, DomainID: meeting.DomainID})
-	return err == nil && vksAvailable(policy, s.cfgLive().VKS.Enabled) && policy.Provider == meeting.Backend() &&
-		(meeting.Backend() != vks.ProviderKontur || policy.KonturURL == meeting.KonturURL)
+	if err != nil || !s.vksAvailable(policy) {
+		return ""
+	}
+	if policy.Provider == vks.ProviderSFU && meeting.Backend() == vks.ProviderJitsi {
+		return vks.ProviderSFU
+	}
+	if policy.Provider != meeting.Backend() || meeting.Backend() == vks.ProviderKontur && policy.KonturURL != meeting.KonturURL {
+		return ""
+	}
+	return policy.Provider
 }

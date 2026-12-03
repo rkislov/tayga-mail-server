@@ -266,12 +266,22 @@ func (h *ewsHandler) writeTask(ctx context.Context, u *storage.User, body string
 }
 
 func (h *ewsHandler) taskFolderXML(ctx context.Context, u *storage.User, name string) (string, error) {
-	tasks, err := h.store.ListTasks(ctx, u.ID)
-	if err != nil {
-		return "", err
+	var count int
+	if counter, ok := h.store.(storage.TaskCountReader); ok {
+		var err error
+		count, err = counter.CountTasks(ctx, u.ID)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		tasks, err := h.store.ListTasks(ctx, u.ID)
+		if err != nil {
+			return "", err
+		}
+		count = len(tasks)
 	}
 	raw := systemFolderXML(u, name)
-	raw = strings.Replace(raw, "<t:TotalCount>0</t:TotalCount>", fmt.Sprintf("<t:TotalCount>%d</t:TotalCount>", len(tasks)), 1)
+	raw = strings.Replace(raw, "<t:TotalCount>0</t:TotalCount>", fmt.Sprintf("<t:TotalCount>%d</t:TotalCount>", count), 1)
 	if name == "tasks" {
 		raw = strings.ReplaceAll(raw, "<t:CreateContents>false</t:CreateContents>", "<t:CreateContents>true</t:CreateContents>")
 		raw = strings.ReplaceAll(raw, "<t:Modify>None</t:Modify>", "<t:Modify>Owned</t:Modify>")

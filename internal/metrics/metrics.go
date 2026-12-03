@@ -81,6 +81,9 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 }
 
 func (c *collector) stats() *storage.ServerStats {
+	if c.store == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cache != nil && time.Since(c.at) < 15*time.Second {

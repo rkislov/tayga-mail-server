@@ -90,6 +90,25 @@ func mergeStoredEvent(ev Event, generated *ical.Calendar, method string) (*ical.
 			target.Props.Add(&p)
 		}
 	}
+	if ev.VideoMeetingURL != before.VideoMeetingURL {
+		updateConference := func(c *ical.Component) {
+			old := c.Props.Values("CONFERENCE")
+			delete(c.Props, "CONFERENCE")
+			for _, prop := range old {
+				if !strings.EqualFold(prop.Params.Get("LABEL"), "Tayga") {
+					c.Props.Add(&prop)
+				}
+			}
+			for _, prop := range fresh.Props.Values("CONFERENCE") {
+				c.Props.Add(&prop)
+			}
+		}
+		for _, child := range cal.Children {
+			if child.Name == "VEVENT" {
+				updateConference(child)
+			}
+		}
+	}
 	if changed["DTEND"] {
 		delete(target.Props, "DURATION")
 	}
@@ -176,7 +195,15 @@ func WithAttendeeStatus(data, email, status string) (string, error) {
 // remains visible even when every guest declines it.
 func DeclinedBy(data, email string) bool {
 	p, err := ParseICS(data)
-	if err != nil || strings.EqualFold(p.Organizer.Email, email) {
+	if err != nil {
+		return false
+	}
+	return p.DeclinedBy(email)
+}
+
+// DeclinedBy reuses the already parsed master event.
+func (p ParseResult) DeclinedBy(email string) bool {
+	if strings.EqualFold(p.Organizer.Email, email) {
 		return false
 	}
 	for _, a := range p.Attendees {

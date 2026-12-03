@@ -405,9 +405,11 @@ func (s *Server) cleanExpiredUploads(ctx context.Context) {
 	}
 }
 func (s *Server) runUploadCleanup(ctx context.Context) {
-	s.cleanExpiredUploads(ctx)
-	s.cleanFileRetention(ctx)
-	s.cleanSpaceRecoveryPlans(ctx)
+	if s.checkSharedStorage() == nil {
+		s.cleanExpiredUploads(ctx)
+		s.cleanFileRetention(ctx)
+		s.cleanSpaceRecoveryPlans(ctx)
+	}
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
@@ -415,9 +417,11 @@ func (s *Server) runUploadCleanup(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.cleanExpiredUploads(ctx)
-			s.cleanFileRetention(ctx)
-			s.cleanSpaceRecoveryPlans(ctx)
+			if s.checkSharedStorage() == nil {
+				s.cleanExpiredUploads(ctx)
+				s.cleanFileRetention(ctx)
+				s.cleanSpaceRecoveryPlans(ctx)
+			}
 		}
 	}
 }

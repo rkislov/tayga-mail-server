@@ -338,7 +338,7 @@ func (s *Store) syncCalendarMeetingTx(ctx context.Context, tx *sql.Tx, actorID s
 		if err != nil {
 			return nil, err
 		}
-		mails = calendarAttendeeMail(email, name, attendees, "Invitation: "+p.Summary, "Meeting: "+p.Summary+"\n"+calutil.FormatWhen(p.Start, p.End), wire, "REQUEST")
+		mails = calendarAttendeeMail(email, name, attendees, "Invitation: "+p.Summary, calendarRequestText(p.Event), wire, "REQUEST")
 	}
 	if previous != "" {
 		removed := before.Event

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -12,27 +13,36 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/dav"
 	"github.com/tayga/tms/internal/fetchmail"
 	"github.com/tayga/tms/internal/flowsync"
 	"github.com/tayga/tms/internal/frontend"
+	"github.com/tayga/tms/internal/ha"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/mattermost"
+	"github.com/tayga/tms/internal/meetings"
+	"github.com/tayga/tms/internal/metrics"
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/notify"
 	"github.com/tayga/tms/internal/settings"
 	"github.com/tayga/tms/internal/siem"
+	"github.com/tayga/tms/internal/sipserver"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/tlsutil"
+	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/webpush"
 	"github.com/tayga/tms/internal/xmpp"
 )
 
 // Server exposes health, metrics, auth API, and the embedded Web UI.
 type Server struct {
+	deployment              *topology.Provider
+	backgroundOnce          sync.Once
+	backgroundOwner         *storage.BackgroundOwner
+	backgroundGate          ha.WriterGate
+	backgroundMailstore     func(context.Context, string) (*mailstore.Store, error)
 	spaceRecoverySuppressed map[string]bool
 	spaceRecoveryBlocked    sync.Map
 	spaceCheckpointErrors   map[string]string
@@ -46,9 +56,12 @@ type Server struct {
 	fileRequestUploads      map[string]int
 	fileActivities          map[string]*fileActivityState
 	mattermostOnce          sync.Once
+	mattermostSingletonOnce sync.Once
 	mattermostAPI           *mattermost.API
 	mailMutationLocks       [128]sync.Mutex
 	fileMu                  sync.Mutex
+	fileWorkerOnce          sync.Once
+	storageCheck            func() error
 	uploadLocks             [64]sync.Mutex
 	fileDAVLocks            map[string]*fileLockSystem
 	officeSessions          map[string]officeSession
@@ -66,8 +79,11 @@ type Server struct {
 	migrate                 *migrate.Service
 	collector               *fetchmail.Service
 	notify                  *notify.Hub
+	notificationJournal     *notify.Journal
 	webpush                 *webpush.Service
 	siem                    *siem.Exporter
+	sip                     *sipserver.Server
+	meetings                *meetings.Service
 	servers                 []*http.Server
 }
 
@@ -75,7 +91,11 @@ func New(cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{cfg: cfg, log: log, store: store, authn: authn, ms: ms, tls: tlsMgr, hub: hub}
+	var db *sql.DB
+	if store != nil {
+		db = store.DB()
+	}
+	return &Server{deployment: topology.New(cfg, db, ""), cfg: cfg, log: log, store: store, authn: authn, ms: ms, tls: tlsMgr, hub: hub}
 }
 
 // SetSIEM attaches a CEF syslog exporter (optional).
@@ -97,46 +117,17 @@ func (s *Server) cfgLive() *config.Config {
 
 // Handler builds the HTTP mux (health, auth, DAV, FlowSync, admin UI).
 func (s *Server) Handler() http.Handler {
-	if err := s.initializeSpaceRecovery(context.Background()); err != nil {
+	if err := s.initializeWorkspaceFiles(context.Background()); err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "Space recovery requires attention", 503) })
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/vks/", s.handleVKS)
+	mux.HandleFunc(calendarGuestPath, s.handleCalendarVideoGuest)
 	mux.HandleFunc("/.well-known/vks/keys/", s.handleVKS)
 	mux.HandleFunc("/api/v1/admin/vks", s.handleVKSSettings)
+	mux.HandleFunc("/api/v1/admin/vks/nodes", s.handleSFUNodes)
 	if s.cfgLive().Mattermost.Enabled {
-		s.mattermostOnce.Do(func() {
-			cfg := s.cfgLive()
-			s.mattermostAPI = mattermost.New(s.store, s.authn, s.log, cfg.HTTP.PublicURL)
-			s.mattermostAPI.SetAttachmentOffice(s)
-			if err := s.mattermostAPI.SetAttachmentDirectory(cfg.MattermostAttachmentsPath()); err != nil {
-				s.log.Error("Mattermost attachment storage unavailable", "error", err)
-			}
-
-			s.mattermostAPI.SetScopeAuthorizer(s.canManageMattermostScope)
-			s.mattermostAPI.SetAgentMailTools(s.agentMailTool)
-			if cfg.Mattermost.Federation.Enabled {
-				key, e := s.federationCipher()
-				if e == nil {
-					e = s.mattermostAPI.EnableFederation(key, cfg.Mattermost.Federation.AllowCIDRs)
-				}
-				if e != nil {
-					s.log.Error("federation initialization failed")
-				}
-			}
-
-			s.mattermostAPI.SetChannelCallStarter(s.startMattermostChannelCall, s.mattermostChannelCallsAllowed)
-
-			if cfg.Mattermost.PluginsEnabled {
-				directory := cfg.Mattermost.PluginDirectory
-				if directory == "" {
-					directory = filepath.Join(cfg.Mailstore.Root, "mattermost-plugins")
-				}
-				if err := s.mattermostAPI.EnablePlugins(directory, cfg.HTTP.Admins); err != nil {
-					s.log.Error("Mattermost plugin host startup failed", "error", err)
-				}
-			}
-		})
+		s.mattermostHandler()
 		mux.Handle("/api/v4/", s.mattermostAPI)
 		mux.Handle("/mattermost/", mattermost.WebApp(s.cfgLive().Mattermost.WebAppDir, s.mattermostAPI))
 		mux.HandleFunc("/mattermost", func(w http.ResponseWriter, r *http.Request) {
@@ -156,21 +147,29 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/readyz", s.handleReadyz)
 	mux.HandleFunc("/xmpp-websocket", s.handleXMPPWebSocket)
 	mux.HandleFunc("/.well-known/mta-sts.txt", s.handleMTASTSPolicy)
-	mux.Handle("/metrics", promhttp.Handler())
+	mux.Handle("/metrics", metrics.Handler(s.store, s.deployment))
 
-	mux.HandleFunc("/api/v1/auth/login", s.handleLogin)
-	mux.HandleFunc("/api/v1/auth/mfa/verify", s.handleMFAVerify)
-	mux.HandleFunc("/api/v1/auth/token", s.handleToken)
-	mux.HandleFunc("/api/v1/auth/mfa/setup", s.handleMFASetup)
-	mux.HandleFunc("/api/v1/auth/mfa/confirm", s.handleMFAConfirm)
-	mux.HandleFunc("/api/v1/auth/mfa/disable", s.handleMFADisable)
-	mux.HandleFunc("/api/v1/auth/webauthn/register/begin", s.handleWebAuthnRegisterBegin)
-	mux.HandleFunc("/api/v1/auth/webauthn/register/finish", s.handleWebAuthnRegisterFinish)
-	mux.HandleFunc("/api/v1/auth/webauthn/login/begin", s.handleWebAuthnLoginBegin)
-	mux.HandleFunc("/api/v1/auth/webauthn/login/finish", s.handleWebAuthnLoginFinish)
-	mux.HandleFunc("/api/v1/auth/webauthn/credentials", s.handleWebAuthnCredentials)
-	mux.HandleFunc("/api/v1/auth/webauthn/credentials/", s.handleWebAuthnCredentials)
-	mux.HandleFunc("/api/v1/auth/oidc/", s.handleOIDCRoutes)
+	s.mountAuthenticationRoutes(mux)
+	mux.HandleFunc("/api/v1/sip/calls", s.handleSIPCalls)
+	mux.HandleFunc("/api/v1/sip/service-codes", s.handleSIPServiceCodes)
+	mux.HandleFunc("/api/v1/admin/sip/calls", s.handleSIPCallLog)
+	mux.HandleFunc("/api/v1/sip/web", s.handleSIPWeb)
+	mux.HandleFunc("/api/v1/sip/provisioning", s.handleUserPhoneProvisioning)
+	mux.HandleFunc("/api/v1/sip/provisioning/", s.handleUserPhoneProvisioning)
+	mux.HandleFunc("/api/v1/sip/directory", s.handleSIPDirectory)
+	mux.HandleFunc("/api/v1/sip/phonebook", s.handleSIPPhonebook)
+	mux.HandleFunc("/api/v1/sip/queues", s.handleSIPQueues)
+	mux.HandleFunc("/api/v1/sip/queues/overview", s.handleSIPQueueOverview)
+	mux.HandleFunc("/api/v1/sip/queues/stats", s.handleSIPQueueStats)
+	mux.HandleFunc("/api/v1/sip/queues/wrapups", s.handleSIPWrapupOverview)
+	mux.HandleFunc("/api/v1/sip/queues/callbacks", s.handleSIPQueueCallbacks)
+	mux.HandleFunc("/api/v1/sip/wrapups", s.handleSIPWrapups)
+	mux.HandleFunc("/api/v1/sip/voicemail", s.handleSIPVoicemail)
+	mux.HandleFunc("/api/v1/sip/voicemail/", s.handleSIPVoicemail)
+	if s.sip != nil {
+		mux.HandleFunc("/provisioningService", s.sip.ServeOpenStageProvisioning)
+		mux.HandleFunc("/DeploymentService/LoginService", s.sip.ServeOpenStageProvisioning)
+	}
 	mux.HandleFunc("/api/v1/me", s.handleMe)
 	mux.HandleFunc("/api/v1/me/avatar", s.handleAvatar)
 	mux.HandleFunc("/api/v1/me/branding", s.handleBranding)
@@ -195,30 +194,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/directory", s.handleDirectory)
 	mux.HandleFunc("/api/v1/admin/directory", s.handleAdminDirectory)
 	mux.HandleFunc("/api/v1/admin/directory/", s.handleAdminDirectory)
-	mux.HandleFunc("/chat-upload/", s.handleChatUploadPut)
-	mux.HandleFunc("/chat-download/", s.handleChatDownload)
-	mux.HandleFunc("/api/v1/chat/upload", s.handleChatUploadSlot)
-	mux.HandleFunc("/api/v1/files/space-recovery/", s.handleSpaceRecoveryGlobal)
-	mux.HandleFunc("/api/v1/files/spaces", s.handleFileSpaces)
-	mux.HandleFunc("/api/v1/files/spaces/", s.handleFileSpaces)
-	mux.HandleFunc("/dav/spaces/", s.handleFileDAV)
-	mux.HandleFunc("/api/v1/files/shares", s.handleFileShares)
-	mux.HandleFunc("/api/v1/files/shares/", s.handleFileShares)
-	mux.HandleFunc("/api/v1/files/", s.handleFiles)
-	mux.HandleFunc("/api/v1/files", s.handleFiles)
-	mux.HandleFunc("/dav/files/", s.handleFileDAV)
-	mux.HandleFunc("/dav/shared/", s.handleFileDAV)
-	mux.HandleFunc("/api/v1/files/library/", s.handleFileLibrary)
-	mux.HandleFunc("/api/v1/files/uploads", s.handleFileUploads)
-	mux.HandleFunc("/api/v1/files/uploads/", s.handleFileUploads)
-	mux.HandleFunc("/api/v1/files/office", s.handleOfficeSession)
-	mux.HandleFunc("/api/v1/files/templates", s.handleFileTemplates)
-	mux.HandleFunc("/wopi/files/", s.handleWOPI)
-	mux.HandleFunc("/office/document/", s.handleDocumentServer)
-	mux.HandleFunc("/office/compare/", s.handleOfficeComparison)
-	mux.HandleFunc("/calendar/public/", s.handlePublicCalendar)
-	mux.HandleFunc("/s/", s.handlePublicShare)
-	mux.HandleFunc("/file-request-assets/", s.handleFileRequestAsset)
+	s.mountFileRoutes(mux)
 	mux.HandleFunc("/api/v1/sieve/scripts", s.handleSieveScripts)
 	mux.HandleFunc("/api/v1/sieve/scripts/", s.handleSieveScripts)
 	mux.HandleFunc("/api/v1/admin/welcome/", s.handleAdminWelcome)
@@ -273,19 +249,69 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/notifications", s.handleNotifications)
 	mux.HandleFunc("/api/v1/notifications/", s.handleNotifications)
 
-	mux.HandleFunc(storage.CalendarDownloadPath, s.handleCalendarDownload)
 	dav.Mount(mux, s.store, s.authn)
 	flowsync.Mount(mux, s.cfg, s.log, s.store, s.authn, s.ms, s.flowSubmit)
 
-	mux.Handle("/", frontend.Handler())
+	web := frontend.Handler()
+	mux.Handle("GET /meeting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Robots-Tag", "noindex")
+		public := r.Clone(r.Context())
+		public.URL.Path = "/"
+		web.ServeHTTP(w, public)
+	}))
+	mux.Handle("/", web)
 	if s.tls != nil {
-		return s.tls.HTTPChallengeHandler(s.withVKSProxy(mux))
+		return s.workspaceIdentity(s.tls.HTTPChallengeHandler(s.withVKSProxy(s.spaceRecoveryReadIsolation(mux))))
 	}
-	return s.withVKSProxy(mux)
+	return s.workspaceIdentity(s.withVKSProxy(s.spaceRecoveryReadIsolation(mux)))
 }
 
-func (s *Server) Start(ctx context.Context) error {
-	if err := s.initializeSpaceRecovery(ctx); err != nil {
+func (s *Server) workspaceIdentity(next http.Handler) http.Handler {
+	if s.cfg.Cluster.RuntimeIncarnation == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Tayga-Workspace-Incarnation", s.cfg.Cluster.RuntimeIncarnation)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) Start(ctx context.Context) (result error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, stopRuntime := context.WithCancel(ctx)
+	var listeners []net.Listener
+	defer func() {
+		if result != nil {
+			stopRuntime()
+			for _, ln := range listeners {
+				_ = ln.Close()
+			}
+			for _, srv := range s.servers {
+				_ = srv.Close()
+			}
+		}
+	}()
+
+	if s.cfgLive().Mattermost.Enabled && s.cfg.Storage.Driver == "postgres" {
+		if err := s.mattermostHandler().StartCluster(ctx, s.cfg.Storage.Postgres.DSN); err != nil {
+			return err
+		}
+	}
+	if s.cfgLive().Mattermost.Enabled {
+		api := s.mattermostHandler()
+		s.deployment.SetProbe("mattermost", func() string {
+			if api.ClusterReady() {
+				return "active"
+			}
+			return "error"
+		})
+	}
+	if err := s.initializeWorkspaceFiles(ctx); err != nil {
 		return err
 	}
 	var tlsCfg *tls.Config
@@ -306,20 +332,34 @@ func (s *Server) Start(ctx context.Context) error {
 		s.mattermostAPI.StartCalendarChatReminders(ctx)
 		s.mattermostAPI.StartAgentBackground(ctx)
 	}
-	go s.runCalendarSubscriptions(ctx)
-	go s.runCalendarDeliveries(ctx)
-	go s.runTravelJobs(ctx)
-	go s.runUploadCleanup(ctx)
+	if !s.cfg.Cluster.RuntimeWorkspace {
+		go s.runCalendarSubscriptions(ctx)
+	}
+	if !s.cfg.Cluster.RuntimeWorkspace {
+		s.StartBackgroundWorkers(ctx)
+	}
+	if !s.cfg.Cluster.RuntimeWorkspace {
+		go s.runUploadCleanup(ctx)
+	}
 
+	// Cancellation can arrive while startup is still appending listeners. The
+	// closed channel publishes the complete immutable server list to shutdown.
+	startupDone := make(chan struct{})
+	defer close(startupDone)
 	go func() {
 		<-ctx.Done()
 		if s.mattermostAPI != nil {
 			s.mattermostAPI.Close()
 		}
+		<-startupDone
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
 		for _, srv := range s.servers {
 			_ = srv.Shutdown(shutdownCtx)
+			_ = srv.Close()
 		}
 	}()
 
@@ -335,12 +375,14 @@ func (s *Server) Start(ctx context.Context) error {
 				Handler:           handler,
 				TLSConfig:         tlsCfg,
 				ReadHeaderTimeout: 5 * time.Second,
+				BaseContext:       func(net.Listener) context.Context { return ctx },
 			}
 			s.servers = append(s.servers, srv)
 			ln, err := net.Listen("tcp", httpsAddr)
 			if err != nil {
 				return err
 			}
+			listeners = append(listeners, ln)
 			s.log.Info("https listening", "addr", httpsAddr)
 			go func() {
 				if err := srv.ServeTLS(ln, "", ""); err != nil && err != http.ErrServerClosed {
@@ -372,20 +414,56 @@ func (s *Server) Start(ctx context.Context) error {
 			Addr:              httpAddr,
 			Handler:           h,
 			ReadHeaderTimeout: 5 * time.Second,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
 		}
 		s.servers = append(s.servers, srv)
+		ln, err := net.Listen("tcp", httpAddr)
+		if err != nil {
+			return err
+		}
+		listeners = append(listeners, ln)
 		s.log.Info("http listening", "addr", httpAddr)
 		go func() {
-			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 				s.log.Error("http serve stopped", "err", err)
 			}
 		}()
 	}
 
-	if len(s.servers) == 0 {
-		return nil
-	}
-	return nil
+	return ctx.Err()
+}
+
+func (s *Server) mattermostHandler() *mattermost.API {
+	s.mattermostOnce.Do(func() {
+		cfg := s.cfgLive()
+		s.mattermostAPI = mattermost.New(s.store, s.authn, s.log, cfg.HTTP.PublicURL)
+		s.mattermostAPI.SetAttachmentOffice(s)
+		s.mattermostAPI.SetPluginHostDefault(cfg.Mattermost.PluginsEnabled)
+		if err := s.mattermostAPI.SetAttachmentDirectory(cfg.MattermostAttachmentsPath()); err != nil {
+			s.log.Error("Mattermost attachment storage unavailable", "error", err)
+		}
+
+		s.mattermostAPI.SetScopeAuthorizer(s.canManageMattermostScope)
+		s.mattermostAPI.SetAgentMailTools(s.agentMailTool)
+		if cfg.Mattermost.Federation.Enabled {
+			key, e := s.federationCipher()
+			if e == nil {
+				e = s.mattermostAPI.EnableFederation(key, cfg.Mattermost.Federation.AllowCIDRs)
+			}
+			if e != nil {
+				s.log.Error("federation initialization failed")
+			}
+		}
+
+		s.mattermostAPI.EnableSIPCalls(func() bool { return s.sip != nil && s.cfgLive().SIP.WebRTC != nil })
+		s.mattermostAPI.SetChannelCallStarter(s.startMattermostChannelCall, s.mattermostChannelCallsAllowed)
+
+		if cfg.Cluster.Role == "" {
+			s.configureMattermostPlugins(cfg)
+		}
+
+	})
+	return s.mattermostAPI
 }
 
 func (s *Server) handleOIDCRoutes(w http.ResponseWriter, r *http.Request) {
@@ -427,3 +505,37 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func (s *Server) SetFlowSyncSubmit(submit flowsync.SubmitFunc) { s.flowSubmit = submit }
+
+func (s *Server) SetDeploymentProvider(p *topology.Provider) { s.deployment = p }
+
+// ClusterMattermost returns the fully configured compatibility API.
+func (s *Server) ClusterMattermost() *mattermost.API { return s.mattermostHandler() }
+
+func (s *Server) configureMattermostPlugins(cfg *config.Config) {
+	if cfg.Mattermost.PluginsEnabled {
+		directory := cfg.Mattermost.PluginDirectory
+		if directory == "" {
+			directory = filepath.Join(cfg.Mailstore.Root, "mattermost-plugins")
+		}
+		if err := s.mattermostAPI.EnablePlugins(directory, cfg.HTTP.Admins); err != nil {
+			s.log.Error("Mattermost plugin host startup failed", "error", err)
+		}
+	}
+}
+
+// StartClusterMattermostSingleton runs process-local integrations only on the
+// fenced Files owner. Mailbox backends retain independent REST/WebSocket APIs.
+func (s *Server) StartClusterMattermostSingleton(ctx context.Context) {
+	s.mattermostSingletonOnce.Do(func() {
+		if !s.cfgLive().Mattermost.Enabled {
+			return
+		}
+		api := s.mattermostHandler()
+		s.configureMattermostPlugins(s.cfgLive())
+		api.RepairAttachmentImageDimensions(ctx)
+		api.StartPush(ctx)
+		api.StartFederation(ctx)
+		api.StartCalendarChatReminders(ctx)
+		api.StartAgentBackground(ctx)
+	})
+}

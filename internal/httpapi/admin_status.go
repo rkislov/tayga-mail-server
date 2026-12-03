@@ -1,17 +1,54 @@
 package httpapi
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"runtime"
 	"time"
 
 	"github.com/tayga/tms/internal/backup"
+	"github.com/tayga/tms/internal/mattermost"
 	"github.com/tayga/tms/internal/metrics"
+	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/version"
 )
 
 var startedAt = time.Now().UTC()
+
+type adminServiceStatus struct {
+	State       string `json:"state"`
+	Address     string `json:"address,omitempty"`
+	Connections *int   `json:"connections,omitempty"`
+}
+
+func (s *Server) adminCommunicationServices(includeConnections bool) map[string]adminServiceStatus {
+	cfg := s.cfgLive()
+	sip := adminServiceStatus{State: "disabled"}
+	if cfg.SIP.Enabled {
+		sip.State = "unavailable"
+		sip.Address = cfg.SIP.Listen
+		if cfg.SIP.TLS != nil {
+			sip.Address = "TLS " + cfg.SIP.TLS.Listen + " · UDP " + cfg.SIP.Listen
+		}
+		if s.sip != nil {
+			sip.State = "running"
+		}
+	}
+	messaging := adminServiceStatus{State: "disabled"}
+	if cfg.Mattermost.Enabled {
+		messaging.State = "unavailable"
+		messaging.Address = "/mattermost/"
+		if s.mattermostAPI != nil {
+			messaging.State = "running"
+		}
+	}
+	if includeConnections {
+		count := s.authn.ProtocolConnections(mattermost.ConnectionProtocol)
+		messaging.Connections = &count
+	}
+	return map[string]adminServiceStatus{"sip": sip, "mattermost": messaging}
+}
 
 func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	admin, ok := s.requireAdmin(w, r)
@@ -32,6 +69,17 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	var deployment any
+	if s.isGlobalAdminUser(admin) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		snap, err := s.deployment.Snapshot(ctx)
+		cancel()
+		if err != nil {
+			snap = topology.Snapshot{Mode: s.deployment.Mode(), Available: false, Nodes: []topology.Node{}}
+		}
+		deployment = snap
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	var tls any
 	if s.tls != nil {
 		tls = s.tls.Status()
@@ -39,6 +87,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	writeJSON(w, http.StatusOK, map[string]any{
+		"deployment": deployment,
 		"hostname":   s.cfg.Server.Hostname,
 		"version":    version.Version,
 		"commit":     version.Commit,
@@ -55,6 +104,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"server":     global,
 		"tenant":     tenant,
 		"tls":        tls,
+		"services":   s.adminCommunicationServices(s.isGlobalAdminUser(admin)),
 		"listeners": map[string]string{
 			"smtp_mx":         s.cfg.SMTP.MX,
 			"smtp_submission": s.cfg.SMTP.Submission,
@@ -104,6 +154,10 @@ func (s *Server) handleAdminBackupRestore(w http.ResponseWriter, r *http.Request
 	}
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if s.cfg.Cluster.Role != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Cluster restore requires all nodes stopped; use the offline restore procedure."})
 		return
 	}
 	if err := r.ParseMultipartForm(512 << 20); err != nil {

@@ -144,6 +144,13 @@ func (l *Layer) CompleteMFA(ctx context.Context, challenge, code string) (*Token
 		_ = l.Store.DeleteMFAChallenge(ctx, challenge)
 		return nil, ErrTokenExpired
 	}
+	user, err := l.Store.GetUserByID(ctx, ch.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if !user.Enabled {
+		return nil, ErrUserDisabled
+	}
 	mfa, err := l.Store.GetUserMFA(ctx, ch.UserID)
 	if err != nil || !mfa.TOTPEnabled {
 		return nil, ErrInvalidMFACode
@@ -151,7 +158,12 @@ func (l *Layer) CompleteMFA(ctx context.Context, challenge, code string) (*Token
 	if l.MFA == nil || !l.MFA.consumeCode(ctx, mfa, code) {
 		return nil, ErrInvalidMFACode
 	}
-	_ = l.Store.DeleteMFAChallenge(ctx, challenge)
+	if err := l.Store.ConsumeMFAChallenge(ctx, challenge, ch.UserID); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, ErrInvalidCredentials
+		}
+		return nil, err
+	}
 	return l.Tokens.IssueTokens(ctx, ch.UserID)
 }
 
@@ -171,8 +183,10 @@ func (m *MFAService) consumeCode(ctx context.Context, mfa *storage.UserMFA, code
 	if err != nil {
 		return false
 	}
+	if err := m.Store.ConsumeMFABackupCode(ctx, mfa, raw); err != nil {
+		return false
+	}
 	mfa.BackupCodes = raw
-	_ = m.Store.UpsertUserMFA(ctx, mfa)
 	return true
 }
 

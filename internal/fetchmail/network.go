@@ -97,6 +97,11 @@ func tlsConfig(a *Source) *tls.Config {
 	return &tls.Config{ServerName: strings.Trim(a.Host, "[]"), MinVersion: tls.VersionTLS12}
 }
 func (s *Service) collect(ctx context.Context, a *Source, test bool) (int64, bool, error) {
+	if !test {
+		if err := s.checkLease(ctx, a); err != nil {
+			return 0, false, err
+		}
+	}
 	u, err := s.store.GetUserByID(ctx, a.UserID)
 	if err != nil || !u.Enabled {
 		return 0, false, errors.New("local account unavailable")

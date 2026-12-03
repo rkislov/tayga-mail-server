@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -28,7 +29,7 @@ func (s *Server) runCalendarDeliveries(ctx context.Context) {
 
 func (s *Server) drainCalendarDeliveries(ctx context.Context) error {
 	for i := 0; i < 32; i++ {
-		job, err := s.store.ClaimCalendarDelivery(ctx)
+		job, err := s.claimCalendarJob(ctx)
 		if err == storage.ErrNotFound {
 			return nil
 		}
@@ -41,7 +42,7 @@ func (s *Server) drainCalendarDeliveries(ctx context.Context) error {
 		cancel()
 		if err != nil {
 			s.log.Warn("mail delivery retry", "kind", job.Kind, "delivery_id", job.ID, "attempt", job.Attempts, "phase", job.State, "error", err)
-			if retryErr := s.store.RetryCalendarDelivery(ctx, job, err.Error()); retryErr != nil {
+			if retryErr := s.store.RetryCalendarDelivery(ctx, job, err.Error()); retryErr != nil && !errors.Is(retryErr, storage.ErrJobLease) {
 				return retryErr
 			}
 		}
@@ -54,7 +55,6 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 		return storage.ErrUnauthorized
 	}
 	if job.State == "pending" {
-		var message *storage.Message
 		if job.RecipientUserID != "" {
 			if s.ms == nil {
 				return fmt.Errorf("mail storage unavailable")
@@ -80,10 +80,14 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 					}
 				}
 			}
-			folder, path := "INBOX", s.ms.UserRoot(user.Email)
+			ms, err := s.jobMailstore(ctx, user.ID)
+			if err != nil {
+				return err
+			}
+			folder, path := "INBOX", ms.UserRoot(user.Email)
 			if job.TargetMailbox == "Sent" {
 				folder = "Sent"
-				path, err = s.ms.EnsureFolder(user.Email, folder)
+				path, err = ms.EnsureFolder(user.Email, folder)
 				if err != nil {
 					return err
 				}
@@ -93,14 +97,7 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 				return err
 			}
 			build := func() (*storage.Message, error) {
-				var rel string
-				var size int64
-				var err error
-				if job.Kind == "welcome" {
-					rel, size, err = s.ms.DeliverOnce(user.Email, folder, job.ID, job.Data)
-				} else {
-					rel, size, err = s.ms.Deliver(user.Email, folder, job.Data)
-				}
+				rel, size, err := ms.DeliverOnce(user.Email, folder, job.ID, job.Data)
 				if err != nil {
 					return nil, err
 				}
@@ -108,19 +105,12 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 				mailsearch.ApplyHeaders(message, job.Data)
 				return message, nil
 			}
-			if job.Kind == "welcome" {
-				if err := s.store.CommitWelcomeDelivery(ctx, job, build); err != nil {
-					return err
-				}
-			} else {
-				message, err = build()
-				if err != nil {
-					return err
-				}
+			if err := s.store.CommitLocalCalendarDelivery(ctx, job, build); err != nil {
+				return err
 			}
 		}
-		if job.Kind != "welcome" {
-			if err := s.store.CommitCalendarDelivery(ctx, job, message); err != nil {
+		if job.RecipientUserID == "" {
+			if err := s.store.CommitCalendarDelivery(ctx, job, nil); err != nil {
 				// The outcome of a disconnected commit can be unknown; retain the file.
 				return err
 			}
@@ -138,7 +128,7 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 		}
 		if s.notify != nil && job.TargetMailbox != "Sent" {
 			ev := notify.Event{ID: job.ID, Kind: notify.KindCalendar, Title: job.Subject, Body: job.Sender, Href: "calendar", Mailbox: "INBOX", CreatedAt: time.Unix(0, job.CreatedAt).UTC()}
-			if job.Kind == "welcome" {
+			if job.Kind == "welcome" || job.OriginJSON == storage.OutboundDSNOrigin {
 				ev.Kind = notify.KindMail
 				ev.Href = "mail"
 			}

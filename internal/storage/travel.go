@@ -13,6 +13,7 @@ import (
 )
 
 type TravelJob struct {
+	Owner                    *BackgroundOwner
 	MessageID, UserID, Token string
 	Attempts                 int
 }
@@ -57,34 +58,61 @@ func (s *Store) queueTravelMessageTx(ctx context.Context, tx *sql.Tx, msg *Messa
 	return err
 }
 func (s *Store) ClaimTravelJob(ctx context.Context) (*TravelJob, error) {
-	j := &TravelJob{}
-	now := time.Now().UnixMilli()
-	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT j.message_id,j.user_id,j.attempts FROM travel_jobs j JOIN users u ON u.id=j.user_id WHERE j.state='pending' AND j.next_attempt<=? AND j.lease_until<=? AND u.enabled=TRUE ORDER BY j.next_attempt,j.message_id LIMIT 1`), now, now).Scan(&j.MessageID, &j.UserID, &j.Attempts)
+	return s.ClaimTravelJobByID(ctx, "", nil)
+}
+func (s *Store) ClaimTravelJobByID(ctx context.Context, id string, owner *BackgroundOwner) (*TravelJob, error) {
+	clock := s.jobClock()
+	filter := ""
+	args := []any{}
+	if id != "" {
+		filter = " AND j.message_id=?"
+		args = append(args, id)
+	}
+	j := &TravelJob{Owner: owner}
+	q := `SELECT j.message_id,j.user_id,j.attempts FROM travel_jobs j JOIN users u ON u.id=j.user_id WHERE j.state='pending' AND j.next_attempt<=` + clock + ` AND j.lease_until<=` + clock + ` AND u.enabled=TRUE` + filter + ` ORDER BY j.next_attempt,j.message_id LIMIT 1`
+	tx, err := s.beginJobWrite(ctx, "travel_jobs")
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, s.rebind(q), args...).Scan(&j.MessageID, &j.UserID, &j.Attempts); err != nil {
+		return nil, mapErr(err)
+	}
+	if err = s.checkJobOwnerTx(ctx, tx, owner, j.UserID); err != nil {
+		return nil, err
+	}
+	j.Token = NewID()
+	err = tx.QueryRowContext(ctx, s.rebind(`UPDATE travel_jobs SET lease_token=?,lease_until=`+clock+`+120000,attempts=attempts+1 WHERE message_id=? AND user_id=? AND state='pending' AND next_attempt<=`+clock+` AND lease_until<=`+clock+` RETURNING attempts`), j.Token, j.MessageID, j.UserID).Scan(&j.Attempts)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	j.Token = NewID()
-	result, err := s.db.ExecContext(ctx, s.rebind(`UPDATE travel_jobs SET lease_token=?,lease_until=?,attempts=attempts+1 WHERE message_id=? AND state='pending' AND next_attempt<=? AND lease_until<=?`), j.Token, now+120000, j.MessageID, now, now)
-	if err != nil {
+	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if n != 1 {
-		return nil, ErrNotFound
-	}
-	j.Attempts++
 	return j, nil
 }
 func (s *Store) FinishTravelJob(ctx context.Context, j *TravelJob, warning string, retry bool) error {
+	ctx = WithTravelJob(ctx, j)
+	tx, err := s.beginJobWrite(ctx, "travel_jobs")
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = s.checkTravelJobTx(ctx, tx, j.UserID, j.MessageID); err != nil {
+		return err
+	}
 	state := "done"
 	if retry && j.Attempts < 5 {
 		state = "pending"
 	}
-	_, err := s.db.ExecContext(ctx, s.rebind(`UPDATE travel_jobs SET state=?,warning=?,lease_token='',lease_until=0,next_attempt=? WHERE message_id=? AND lease_token=?`), state, warning, time.Now().Add(time.Duration(j.Attempts)*time.Minute).UnixMilli(), j.MessageID, j.Token)
-	return err
+	if len(warning) > 1024 {
+		warning = warning[:1024]
+	}
+	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE travel_jobs SET state=?,warning=?,lease_token='',lease_until=0,next_attempt=`+s.jobClock()+`+? WHERE message_id=? AND lease_token=? AND lease_until>`+s.jobClock()), state, warning, int64(j.Attempts)*60000, j.MessageID, j.Token)
+	if err = jobLeaseResult(result, err); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func (s *Store) RecordTravelCandidates(ctx context.Context, user, message string, tickets []*travel.Ticket) ([]TravelCandidate, error) {
 	tx, err := s.beginCalendarWrite(ctx)
@@ -92,6 +120,9 @@ func (s *Store) RecordTravelCandidates(ctx context.Context, user, message string
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err = s.checkTravelJobTx(ctx, tx, user, message); err != nil {
+		return nil, err
+	}
 	var owner string
 	err = tx.QueryRowContext(ctx, s.rebind(`SELECT m.user_id FROM messages x JOIN mailboxes m ON m.id=x.mailbox_id WHERE x.id=?`), message).Scan(&owner)
 	if err != nil {
@@ -116,6 +147,9 @@ func (s *Store) RecordTravelCandidates(ctx context.Context, user, message string
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err = s.checkTravelJobTx(ctx, tx, user, ""); err != nil {
+		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
@@ -211,9 +245,18 @@ func (s *Store) SaveTravelEvent(ctx context.Context, user, id string, start, end
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err = s.checkTravelJobTx(ctx, tx, user, ""); err != nil {
+		return nil, err
+	}
 	c, err := scanTravel(tx.QueryRowContext(ctx, s.rebind(`SELECT `+travelColumns+travelFrom+` WHERE c.user_id=? AND c.id=?`), user, id))
 	if err != nil {
 		return nil, err
+	}
+	if job, ok := ctx.Value(travelJobContextKey{}).(TravelJob); ok {
+		var linked int
+		if err = tx.QueryRowContext(ctx, s.rebind(`SELECT 1 FROM travel_sources WHERE candidate_id=? AND message_id=?`), c.ID, job.MessageID).Scan(&linked); err != nil {
+			return nil, ErrJobLease
+		}
 	}
 	var enabled bool
 	if err = tx.QueryRowContext(ctx, s.rebind(`SELECT enabled FROM users WHERE id=?`), user).Scan(&enabled); err != nil {
@@ -304,6 +347,9 @@ func (s *Store) SaveTravelEvent(ctx context.Context, user, id string, start, end
 	}
 	_, err = tx.ExecContext(ctx, s.rebind(`UPDATE travel_candidates SET state='saved' WHERE user_id=? AND id=?`), user, id)
 	if err != nil {
+		return nil, err
+	}
+	if err = s.checkTravelJobTx(ctx, tx, user, ""); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

@@ -57,6 +57,36 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/admin/tenants")
 	path = strings.Trim(path, "/")
 
+	if tenantID, suffix, found := strings.Cut(path, "/"); found && suffix == "sip" && tenantID != "" {
+		s.handleTenantSIP(w, r, admin, tenantID)
+		return
+	}
+	if tenantID, suffix, found := strings.Cut(path, "/"); found && tenantID != "" && suffix == "sip/pickup-groups" {
+		s.handleSIPPickupGroups(w, r, admin, tenantID)
+		return
+	}
+	if tenantID, suffix, found := strings.Cut(path, "/"); found && tenantID != "" && suffix == "sip/service-codes" {
+		s.handleAdminSIPServiceCodes(w, r, admin, tenantID)
+		return
+	}
+	if tenantID, suffix, found := strings.Cut(path, "/"); found && tenantID != "" &&
+		(suffix == "sip/notifications" || strings.HasPrefix(suffix, "sip/notifications/")) {
+		s.handleSIPVoiceNotifications(w, r, admin, tenantID, strings.TrimPrefix(suffix, "sip/notifications"))
+		return
+	}
+	if tenantID, suffix, found := strings.Cut(path, "/sip/diagnostics"); found && tenantID != "" && (suffix == "" || strings.HasPrefix(suffix, "/")) {
+		s.handleTenantSIPDiagnostics(w, r, admin, tenantID, strings.Trim(suffix, "/"))
+		return
+	}
+	if tenantID, suffix, found := strings.Cut(path, "/sip/media"); found && tenantID != "" && (suffix == "" || strings.HasPrefix(suffix, "/")) {
+		if !s.isGlobalAdminUser(admin) && (admin.TenantID != tenantID || !storage.HasRole(admin.Roles, storage.RoleTenantAdmin)) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "organization admin required"})
+			return
+		}
+		s.serveSIPMedia(w, r, tenantID, "", "recording", strings.Trim(suffix, "/"))
+		return
+	}
+
 	switch {
 	case path != "" && !strings.Contains(path, "/") && r.Method == http.MethodDelete:
 		if !s.isGlobalAdminUser(admin) {
@@ -181,6 +211,16 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 	if len(parts) >= 2 && parts[1] == "aliases" {
 		s.handleDomainAliases(w, r, admin, parts)
 		return
+	}
+	if len(parts) >= 2 && parts[0] != "" && parts[1] == "sip" {
+		switch {
+		case len(parts) == 2:
+			s.handleDomainSIP(w, r, admin, parts[0], false)
+			return
+		case len(parts) == 3 && parts[2] == "provisioning":
+			s.handleDomainSIP(w, r, admin, parts[0], true)
+			return
+		}
 	}
 
 	switch {

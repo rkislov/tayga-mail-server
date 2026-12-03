@@ -2,7 +2,6 @@ package mattermost
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,8 +10,11 @@ import (
 	"time"
 
 	"github.com/tayga/tms/internal/chat"
+	"github.com/tayga/tms/internal/storage"
 	"golang.org/x/net/websocket"
 )
+
+const ConnectionProtocol = "Mattermost WebSocket"
 
 // A fresh hello/connection_id on reconnect requires the client to resync REST
 // history. This prototype does not advertise event replay across connections.
@@ -72,7 +74,7 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 		return
 	}
 	policy, e := s.policy.Resolve(ctx, userScope(u))
-	if e != nil || !policy.Enabled {
+	if e != nil || !policy.Enabled || !storage.ServiceAllowed(ctx, s.store, u, "mattermost") {
 		return
 	}
 
@@ -89,8 +91,8 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 		return websocket.JSON.Send(ws, value)
 	}
 	seq := int64(0)
-	event := func(name string, data map[string]any, channelID string) error {
-		e := map[string]any{"event": name, "data": data, "broadcast": map[string]any{"channel_id": channelID, "team_id": "", "user_id": "", "omit_users": map[string]bool{}}, "seq": seq}
+	event := func(name string, data any, channelID string) error {
+		e := socketEvent{Event: name, Data: data, Broadcast: socketBroadcast{ChannelID: channelID}, Seq: seq}
 		seq++
 		return send(e)
 	}
@@ -99,6 +101,8 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 			return
 		}
 	}
+	connectionID := s.auth.TrackSession(u, ConnectionProtocol, r.RemoteAddr, r.UserAgent(), storage.NewID(), true, ws.Close)
+	defer s.auth.ForgetSession(connectionID)
 	if event("hello", map[string]any{"server_version": CompatibilityVersion, "connection_id": chat.ID(fmt.Sprintf("%s:%d", u.ID, time.Now().UnixNano()))}, "") != nil {
 		return
 	}
@@ -107,16 +111,19 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 	go func() {
 		defer close(done)
 		defer ws.Close()
+		defer cancel()
+		var actionUser storage.User
 		for {
 			var req request
 			if websocket.JSON.Receive(ws, &req) != nil {
 				return
 			}
 			_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
-			if _, err := s.authenticate(ctx, token); err != nil {
+			if _, _, err := s.socketDeliveryInto(ctx, token, "", &actionUser); err != nil {
 				return
 			}
 			if req.Action == "ping" {
+				s.auth.TouchSession(connectionID, "")
 				if send(map[string]any{"status": "OK", "seq_reply": req.Seq, "data": map[string]string{"text": "pong"}}) != nil {
 					return
 				}
@@ -127,6 +134,8 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 			}
 		}
 	}()
+	var recipientUser storage.User
+	var postedPayload []byte
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -136,25 +145,19 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 		case <-done:
 			return
 		case <-ticker.C:
-			current, err := s.authenticate(ctx, token)
-			if err != nil {
-				return
-			}
-			policy, e := s.policy.Resolve(ctx, userScope(current))
-			if e != nil || !policy.Enabled {
+			if _, _, err := s.socketDeliveryInto(ctx, token, "", &recipientUser); err != nil {
 				return
 			}
 		case ev, ok := <-events:
 			if !ok {
 				return
 			}
-			current, err := s.authenticate(ctx, token)
-			if err != nil {
-				return
+			channelID := ev.ChannelID
+			if ev.Type == "" {
+				channelID = ev.Post.ChannelID
 			}
-
-			policy, e := s.policy.Resolve(ctx, userScope(current))
-			if e != nil || !policy.Enabled {
+			current, c, err := s.socketDeliveryInto(ctx, token, channelID, &recipientUser)
+			if err != nil {
 				return
 			}
 			if ev.Type != "" {
@@ -162,27 +165,37 @@ func (s *API) serveSocket(ws *websocket.Conn, r *http.Request) {
 				if (ev.UserID != "" && ev.UserID != id) || (ev.TeamID != "" && ev.TeamID != chat.ID(current.TenantID)) || (ev.DomainID != "" && ev.DomainID != current.DomainID) || ev.OmitUsers[id] {
 					continue
 				}
-				if ev.ChannelID != "" {
-					if _, err := s.chat.Channel(ctx, current, ev.ChannelID); err != nil {
-						continue
-					}
+				if ev.ChannelID != "" && c.ID == "" {
+					continue
 				}
 				if event(ev.Type, ev.Data, ev.ChannelID) != nil {
 					return
 				}
 				continue
 			}
-			c, err := s.chat.Channel(ctx, current, ev.Post.ChannelID)
-			if err != nil {
+			if c.ID == "" {
 				continue
 			}
-			raw, err := json.Marshal(postModel(ev.Post))
+			raw, err := socketQuotedPostJSON(ev)
 			if err != nil {
 				return
 			}
-			if event("posted", map[string]any{"post": string(raw), "channel_type": c.Kind, "channel_name": c.Name, "channel_display_name": c.DisplayName, "sender_name": "", "team_id": chat.ID(c.TenantID), "mentions": "[]"}, c.ID) != nil {
+			postedPayload, err = appendSocketPostedEvent(postedPayload[:0], raw, c, seq)
+			if err != nil {
 				return
 			}
+			seq++
+			writeMu.Lock()
+			_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			err = socketEncodedText.Send(ws, postedPayload)
+			writeMu.Unlock()
+			if err != nil {
+				return
+			}
+			if cap(postedPayload) > 16<<10 {
+				postedPayload = nil
+			}
+
 		}
 	}
 }

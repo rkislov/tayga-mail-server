@@ -145,10 +145,20 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 			if e != nil {
 				return nil, e
 			}
+			batch, err := h.notificationCalendarAttachments(ctx, u.ID, items)
+			if err != nil {
+				return nil, err
+			}
 			for _, v := range items {
-				files, err := h.store.ListCalendarEventAttachments(ctx, v.ID)
-				if err != nil {
-					return nil, err
+				if _, e := h.ewsCalendarObject(ctx, u.ID, v, false); e != nil {
+					continue
+				}
+				files, ok := batch[v.ID]
+				if !ok {
+					files, err = h.store.ListCalendarEventAttachments(ctx, v.ID)
+					if err != nil {
+						return nil, err
+					}
 				}
 				add(v.ID, ewsCalendarChangeKey(v, files))
 			}
@@ -189,10 +199,17 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 			if e != nil {
 				return nil, e
 			}
+			if len(items) == 0 {
+				continue
+			}
+			mailMetadata, e := h.store.EWSMailboxMetadata(ctx, id)
+			if e != nil {
+				return nil, e
+			}
 			for _, v := range items {
-				metadata, e := h.store.EWSMailMetadata(ctx, v.ID)
-				if e != nil {
-					return nil, e
+				metadata, exists := mailMetadata[v.ID]
+				if !exists {
+					metadata = "{}"
 				}
 				add(v.ID, digest(fmt.Sprintf("%s/%d/%s/%s", v.Flags, v.Size, v.FilePath, metadata)))
 			}
@@ -313,4 +330,34 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 		case <-ticker.C:
 		}
 	}
+}
+
+// Batch only owned events with no active invitation. Shared calendars and
+// invitation copies retain their source validation and individual file lookup.
+// This metadata never authorizes access; ewsCalendarObject still checks each item.
+func (h *ewsHandler) notificationCalendarAttachments(ctx context.Context, user string, objects []*storage.CalendarObject) (map[string][]*storage.CalendarAttachment, error) {
+	reader, ok := h.store.(storage.CalendarAttachmentBatchReader)
+	if !ok || len(objects) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(objects))
+	for _, o := range objects {
+		ids = append(ids, o.ID)
+	}
+	batch, err := reader.ReadCalendarAttachmentBatch(ctx, user, ids, true)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string][]*storage.CalendarAttachment, len(batch))
+	for id, item := range batch {
+		if item.Individual {
+			continue
+		}
+		files := make([]*storage.CalendarAttachment, 0, len(item.Files))
+		for _, f := range item.Files {
+			files = append(files, &storage.CalendarAttachment{ID: f.ID, Filename: f.Filename, ContentType: f.ContentType, Size: f.Size})
+		}
+		result[id] = files
+	}
+	return result, nil
 }
