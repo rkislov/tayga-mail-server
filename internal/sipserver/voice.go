@@ -63,7 +63,7 @@ func (s *Server) voiceRelay(req *sip.Request, provider *trunk, destination strin
 	return ports.relay(adv, peers)
 }
 
-func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provider *trunk, existing *sipgo.DialogServerSession, relay *mediaRelay) (*voiceSession, error) {
+func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provider *trunk, existing *sipgo.DialogServerSession, relay *mediaRelay, beforeAnswer ...func(*voiceSession)) (*voiceSession, error) {
 	audio, err := readSIPAudio(req.Body())
 	if err != nil {
 		return nil, err
@@ -115,6 +115,9 @@ func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provide
 	// A caller may transmit DTMF as soon as the SDP answer arrives. Arm the
 	// receiver before answering, and keep it across prompts and queue setup.
 	v.listenForRTPDigits()
+	for _, prepare := range beforeAnswer {
+		prepare(v)
+	}
 	s.mu.Lock()
 	s.legs[in.ID] = callLeg{source: req.Source(), transport: req.Transport(), bridge: bridge, incoming: in, digits: digits}
 	s.mu.Unlock()
