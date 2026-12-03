@@ -23,8 +23,23 @@ if [ -d /run/systemd/system ] && systemctl is-active --quiet tayga-media.service
 fi
 # Use a CA and a server-only leaf rather than trusting a CA certificate as the
 # HTTPS endpoint. New OpenSSL/curl policies enforce certificate purposes.
-openssl req -x509 -newkey rsa:3072 -nodes -days 2 -subj '/CN=Tayga package fixture CA' \
-    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+# Specify every CA extension explicitly: distro openssl.cnf defaults differ,
+# and OpenSSL 1.1 does not synthesize the same key identifiers as OpenSSL 3.
+cat > /tmp/tayga-media-ca.cnf <<EOF
+[req]
+distinguished_name=dn
+x509_extensions=ca
+prompt=no
+[dn]
+CN=Tayga package fixture CA
+[ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid:always
+EOF
+openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 2 \
+    -config /tmp/tayga-media-ca.cnf \
     -keyout /tmp/tayga-media-ca.key -out /tmp/tayga-media-ca.crt
 openssl req -new -newkey rsa:3072 -nodes -subj '/CN=localhost' \
     -keyout /etc/tayga-media/tls.key -out /tmp/tayga-media-leaf.csr
@@ -32,6 +47,8 @@ cat > /tmp/tayga-media-leaf.ext <<EOF
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid:always
 subjectAltName=IP:127.0.0.1
 EOF
 openssl x509 -req -in /tmp/tayga-media-leaf.csr -CA /tmp/tayga-media-ca.crt \
