@@ -552,6 +552,7 @@ function sipCallCardRenderer(label, text, date) {
     call_forward_busy: label('Переадресация по занятости', 'Forwarding when busy'), call_forward_no_answer: label('Переадресация по неответу', 'Forwarding on no answer'),
     forward_busy_enable: t('sip_forward_busy_enable'), forward_busy_disable: t('sip_forward_busy_disable'),
     forward_no_answer_enable: t('sip_forward_no_answer_enable'), forward_no_answer_disable: t('sip_forward_no_answer_disable'),
+    call_pickup: t('sip_call_pickup'),
     call_waiting_enable: t('sip_call_waiting_enable'), call_waiting_disable: t('sip_call_waiting_disable'),
     dnd_enable: t('sip_dnd_enable'), dnd_disable: t('sip_dnd_disable'),
   };
@@ -1181,6 +1182,129 @@ async function openSIPServiceCodes(tenant) {
   }
 }
 
+async function openSIPPickupGroups(tenant) {
+  const account = state.me?.id;
+  const dialog = directoryDialog(t('sip_pickup_groups') + ' · ' + tenant.name);
+  const endpoint = '/api/v1/admin/tenants/' + encodeURIComponent(tenant.id) + '/sip/pickup-groups';
+  const active = () => dialog.open && state.me?.id === account;
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role', 'status');
+  dialog.append(status);
+  try {
+    let settings = await api(endpoint);
+    if (!active()) return;
+
+    const form = document.createElement('form');
+    form.className = 'sip-notification-panel';
+    const groupList = document.createElement('div');
+    groupList.className = 'sip-notification-panel';
+    const empty = document.createElement('p');
+    empty.className = 'meta';
+    empty.textContent = mailImageText('Группы пока не настроены.', 'No pickup groups are configured.');
+    const actions = document.createElement('div');
+    actions.className = 'communications-actions';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'btn-primary';
+    save.textContent = t('save');
+    const editors = new Map();
+
+    function addGroup(group) {
+      const row = document.createElement('section');
+      row.className = 'communications-card sip-notification-panel';
+      const nameLabel = document.createElement('label');
+      nameLabel.className = 'field';
+      const name = document.createElement('input');
+      name.className = 'field-input';
+      name.required = true;
+      name.maxLength = 80;
+      name.value = group.name;
+      nameLabel.append(mailImageText('Название группы', 'Group name'), name);
+
+      const pickerLabel = document.createElement('label');
+      pickerLabel.className = 'field';
+      const picker = document.createElement('select');
+      picker.className = 'field-input';
+      pickerLabel.append(mailImageText('Добавить участника', 'Add member'), picker);
+      const list = document.createElement('ul');
+      list.className = 'sip-phone-list';
+      const members = new Set(group.members);
+
+      function renderMembers() {
+        const labels = new Map(settings.lines.map(line => [line.id, line.extension + ' · ' + line.name]));
+        const available = settings.lines.filter(line => !members.has(line.id));
+        picker.replaceChildren(new Option(mailImageText('Выберите добавочный', 'Select extension'), ''),
+          ...available.map(line => new Option(labels.get(line.id), line.id)));
+        picker.disabled = available.length === 0;
+        list.hidden = members.size === 0;
+        list.replaceChildren(...Array.from(members, id => {
+          const item = document.createElement('li');
+          const label = labels.get(id) || mailImageText('Недоступная линия', 'Unavailable extension');
+          const remove = directoryButton(t('domains_remove'), () => {
+            members.delete(id);
+            renderMembers();
+            picker.focus();
+          });
+          remove.setAttribute('aria-label', t('domains_remove') + ' ' + label);
+          item.append(label, remove);
+          return item;
+        }));
+      }
+
+      picker.onchange = () => {
+        if (!picker.value) return;
+        members.add(picker.value);
+        renderMembers();
+      };
+      const tools = document.createElement('div');
+      tools.className = 'communications-actions';
+      tools.append(directoryButton(mailImageText('Удалить группу', 'Remove group'), () => {
+        editors.delete(row);
+        row.remove();
+        empty.hidden = editors.size !== 0;
+      }));
+      row.append(nameLabel, list, pickerLabel, tools);
+      editors.set(row, {name, members});
+      renderMembers();
+      groupList.append(row);
+      empty.hidden = true;
+      return name;
+    }
+
+    actions.append(directoryButton(mailImageText('Добавить группу', 'Add group'), () =>
+      addGroup({name:'', members:[]}).focus()), save);
+    form.append(empty, groupList, actions);
+    dialog.insertBefore(form, status);
+    settings.groups.forEach(addGroup);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!active() || save.disabled) return;
+      const groups = Array.from(editors.values(), editor => ({
+        name: editor.name.value.trim(), members: Array.from(editor.members),
+      }));
+      if (groups.some(group => group.members.length < 2)) {
+        setMsg(status, mailImageText('Добавьте в каждую группу хотя бы два добавочных.', 'Add at least two extensions to each group.'), 'err');
+        return;
+      }
+      form.inert = true;
+      save.disabled = true;
+      setMsg(status, '');
+      try {
+        settings = await api(endpoint, {method:'PUT', body:JSON.stringify({revision: settings.revision, groups})});
+        if (active()) setMsg(status, mailImageText('Группы сохранены.', 'Pickup groups saved.'), 'ok');
+      } catch (failure) {
+        if (active()) setMsg(status, failure.message, 'err');
+      } finally {
+        form.inert = false;
+        save.disabled = false;
+      }
+    };
+  } catch (failure) {
+    if (active()) setMsg(status, failure.message, 'err');
+  }
+}
+
 let sipAdminTenants = [];
 let sipAdminDomains = [];
 let sipAdminRequest = 0;
@@ -1189,6 +1313,7 @@ const sipAdminDomain = $('sip-admin-domain');
 const sipAdminOrganizationActions = [
   [$('sip-admin-organization'), tenant => openAdminSIP(tenant)],
   [$('sip-admin-service-codes'), tenant => openSIPServiceCodes(tenant)],
+  [$('sip-admin-pickup-groups'), tenant => openSIPPickupGroups(tenant)],
   [$('sip-admin-voice-notifications'), tenant => openSIPVoiceNotifications(tenant)],
   [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
   [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],

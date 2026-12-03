@@ -56,10 +56,13 @@
     let status = t(session ? "sip_ready" : webAvailable ? "sip_offline"
       : phoneEnabled ? (browserSupportsWebRTC() ? "sip_extension_required" : "sip_browser_required") : "sip_offline");
     if (call) {
-      const label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
+      let label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
         : call.state === "connecting" ? "sip_connecting" : call.direction === "inbound" ? "sip_incoming" : "sip_outgoing";
-      status = [t(call.state === "ended" && call.sip_status === 480 ? "sip_unavailable_target" : label),
-        call.name, call.number].filter(Boolean).join(" · ");
+      if (call.state === "ended") {
+        if (call.number === "*8" && call.sip_status === 403) label = "sip_pickup_group_required";
+        if (call.sip_status === 480) label = call.number === "*8" ? "sip_pickup_no_ringing" : "sip_unavailable_target";
+      }
+      status = [t(label), call.name, call.number].filter(Boolean).join(" · ");
       if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` · SIP ${call.sip_status}`;
     }
     $("sip-phone-status").textContent = error || status;
@@ -339,7 +342,7 @@
     subtitle.textContent = detail;
     info.append(name, subtitle);
     row.append(info);
-    if (/^[+*]?[0-9]{2,24}$/.test(number)) {
+    if (number === "*8" || /^[+*]?[0-9]{2,24}$/.test(number)) {
       row.append(directoryButton(mailImageText("Набрать", "Dial"), () => setNumber(number)));
     }
     return row;

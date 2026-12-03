@@ -51,6 +51,8 @@ const I18N = {
     sip_diagnostics:"Диагностика телефонии",
     sip_directory:"Телефонный справочник", sip_directory_search:"Имя, почта или добавочный", sip_voicemail:"Голосовая почта", sip_dtmf:"Клавиша меню", sip_voicemail_empty:"Голосовых сообщений пока нет",
     sip_service_codes:"Сервисные коды", sip_builtin_codes:"Встроенные сервисы", sip_echo_test:"Эхо-тест", sip_my_extension:"Мой добавочный", sip_my_voicemail:"Моя голосовая почта",
+    sip_call_pickup:"Перехват вызова в группе", sip_pickup_groups:"Группы перехвата",
+    sip_pickup_group_required:"Вы не состоите в группе перехвата", sip_pickup_no_ringing:"В вашей группе нет звонящих вызовов",
     sip_call_waiting_enable:"Включить ожидание второго вызова", sip_call_waiting_disable:"Выключить ожидание второго вызова",
     sip_waiting:"Второй вызов", sip_switch_call:"Переключиться", sip_decline_call:"Отклонить",
     sip_forward_enable:"Включить переадресацию", sip_forward_disable:"Отключить переадресацию", sip_dnd_enable:"Включить «Не беспокоить»", sip_dnd_disable:"Отключить «Не беспокоить»", sip_forward_dial_hint:"После ответа наберите добавочный и нажмите #",
@@ -697,6 +699,8 @@ contacts_search: "Поиск контактов…",
     sip_diagnostics:"Telephony diagnostics",
     sip_directory:"Phone directory", sip_directory_search:"Name, email or extension", sip_voicemail:"Voicemail", sip_dtmf:"Menu digit", sip_voicemail_empty:"No voicemail messages yet",
     sip_service_codes:"Service codes", sip_builtin_codes:"Built-in services", sip_echo_test:"Echo test", sip_my_extension:"My extension", sip_my_voicemail:"My voicemail",
+    sip_call_pickup:"Group call pickup", sip_pickup_groups:"Call pickup groups",
+    sip_pickup_group_required:"You are not in a call pickup group", sip_pickup_no_ringing:"No calls are ringing in your group",
     sip_call_waiting_enable:"Enable call waiting", sip_call_waiting_disable:"Disable call waiting",
     sip_waiting:"Second call", sip_switch_call:"Switch call", sip_decline_call:"Decline",
     sip_forward_enable:"Enable call forwarding", sip_forward_disable:"Disable call forwarding", sip_dnd_enable:"Enable Do Not Disturb", sip_dnd_disable:"Disable Do Not Disturb", sip_forward_dial_hint:"After the answer, enter the extension and press #",
@@ -10006,6 +10010,7 @@ function sipCallCardRenderer(label, text, date) {
     call_forward_busy: label('Переадресация по занятости', 'Forwarding when busy'), call_forward_no_answer: label('Переадресация по неответу', 'Forwarding on no answer'),
     forward_busy_enable: t('sip_forward_busy_enable'), forward_busy_disable: t('sip_forward_busy_disable'),
     forward_no_answer_enable: t('sip_forward_no_answer_enable'), forward_no_answer_disable: t('sip_forward_no_answer_disable'),
+    call_pickup: t('sip_call_pickup'),
     call_waiting_enable: t('sip_call_waiting_enable'), call_waiting_disable: t('sip_call_waiting_disable'),
     dnd_enable: t('sip_dnd_enable'), dnd_disable: t('sip_dnd_disable'),
   };
@@ -10635,6 +10640,129 @@ async function openSIPServiceCodes(tenant) {
   }
 }
 
+async function openSIPPickupGroups(tenant) {
+  const account = state.me?.id;
+  const dialog = directoryDialog(t('sip_pickup_groups') + ' · ' + tenant.name);
+  const endpoint = '/api/v1/admin/tenants/' + encodeURIComponent(tenant.id) + '/sip/pickup-groups';
+  const active = () => dialog.open && state.me?.id === account;
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role', 'status');
+  dialog.append(status);
+  try {
+    let settings = await api(endpoint);
+    if (!active()) return;
+
+    const form = document.createElement('form');
+    form.className = 'sip-notification-panel';
+    const groupList = document.createElement('div');
+    groupList.className = 'sip-notification-panel';
+    const empty = document.createElement('p');
+    empty.className = 'meta';
+    empty.textContent = mailImageText('Группы пока не настроены.', 'No pickup groups are configured.');
+    const actions = document.createElement('div');
+    actions.className = 'communications-actions';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'btn-primary';
+    save.textContent = t('save');
+    const editors = new Map();
+
+    function addGroup(group) {
+      const row = document.createElement('section');
+      row.className = 'communications-card sip-notification-panel';
+      const nameLabel = document.createElement('label');
+      nameLabel.className = 'field';
+      const name = document.createElement('input');
+      name.className = 'field-input';
+      name.required = true;
+      name.maxLength = 80;
+      name.value = group.name;
+      nameLabel.append(mailImageText('Название группы', 'Group name'), name);
+
+      const pickerLabel = document.createElement('label');
+      pickerLabel.className = 'field';
+      const picker = document.createElement('select');
+      picker.className = 'field-input';
+      pickerLabel.append(mailImageText('Добавить участника', 'Add member'), picker);
+      const list = document.createElement('ul');
+      list.className = 'sip-phone-list';
+      const members = new Set(group.members);
+
+      function renderMembers() {
+        const labels = new Map(settings.lines.map(line => [line.id, line.extension + ' · ' + line.name]));
+        const available = settings.lines.filter(line => !members.has(line.id));
+        picker.replaceChildren(new Option(mailImageText('Выберите добавочный', 'Select extension'), ''),
+          ...available.map(line => new Option(labels.get(line.id), line.id)));
+        picker.disabled = available.length === 0;
+        list.hidden = members.size === 0;
+        list.replaceChildren(...Array.from(members, id => {
+          const item = document.createElement('li');
+          const label = labels.get(id) || mailImageText('Недоступная линия', 'Unavailable extension');
+          const remove = directoryButton(t('domains_remove'), () => {
+            members.delete(id);
+            renderMembers();
+            picker.focus();
+          });
+          remove.setAttribute('aria-label', t('domains_remove') + ' ' + label);
+          item.append(label, remove);
+          return item;
+        }));
+      }
+
+      picker.onchange = () => {
+        if (!picker.value) return;
+        members.add(picker.value);
+        renderMembers();
+      };
+      const tools = document.createElement('div');
+      tools.className = 'communications-actions';
+      tools.append(directoryButton(mailImageText('Удалить группу', 'Remove group'), () => {
+        editors.delete(row);
+        row.remove();
+        empty.hidden = editors.size !== 0;
+      }));
+      row.append(nameLabel, list, pickerLabel, tools);
+      editors.set(row, {name, members});
+      renderMembers();
+      groupList.append(row);
+      empty.hidden = true;
+      return name;
+    }
+
+    actions.append(directoryButton(mailImageText('Добавить группу', 'Add group'), () =>
+      addGroup({name:'', members:[]}).focus()), save);
+    form.append(empty, groupList, actions);
+    dialog.insertBefore(form, status);
+    settings.groups.forEach(addGroup);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!active() || save.disabled) return;
+      const groups = Array.from(editors.values(), editor => ({
+        name: editor.name.value.trim(), members: Array.from(editor.members),
+      }));
+      if (groups.some(group => group.members.length < 2)) {
+        setMsg(status, mailImageText('Добавьте в каждую группу хотя бы два добавочных.', 'Add at least two extensions to each group.'), 'err');
+        return;
+      }
+      form.inert = true;
+      save.disabled = true;
+      setMsg(status, '');
+      try {
+        settings = await api(endpoint, {method:'PUT', body:JSON.stringify({revision: settings.revision, groups})});
+        if (active()) setMsg(status, mailImageText('Группы сохранены.', 'Pickup groups saved.'), 'ok');
+      } catch (failure) {
+        if (active()) setMsg(status, failure.message, 'err');
+      } finally {
+        form.inert = false;
+        save.disabled = false;
+      }
+    };
+  } catch (failure) {
+    if (active()) setMsg(status, failure.message, 'err');
+  }
+}
+
 let sipAdminTenants = [];
 let sipAdminDomains = [];
 let sipAdminRequest = 0;
@@ -10643,6 +10771,7 @@ const sipAdminDomain = $('sip-admin-domain');
 const sipAdminOrganizationActions = [
   [$('sip-admin-organization'), tenant => openAdminSIP(tenant)],
   [$('sip-admin-service-codes'), tenant => openSIPServiceCodes(tenant)],
+  [$('sip-admin-pickup-groups'), tenant => openSIPPickupGroups(tenant)],
   [$('sip-admin-voice-notifications'), tenant => openSIPVoiceNotifications(tenant)],
   [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
   [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],
@@ -11137,10 +11266,13 @@ function openSIPVoiceNotifications(tenant) {
     let status = t(session ? "sip_ready" : webAvailable ? "sip_offline"
       : phoneEnabled ? (browserSupportsWebRTC() ? "sip_extension_required" : "sip_browser_required") : "sip_offline");
     if (call) {
-      const label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
+      let label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
         : call.state === "connecting" ? "sip_connecting" : call.direction === "inbound" ? "sip_incoming" : "sip_outgoing";
-      status = [t(call.state === "ended" && call.sip_status === 480 ? "sip_unavailable_target" : label),
-        call.name, call.number].filter(Boolean).join(" · ");
+      if (call.state === "ended") {
+        if (call.number === "*8" && call.sip_status === 403) label = "sip_pickup_group_required";
+        if (call.sip_status === 480) label = call.number === "*8" ? "sip_pickup_no_ringing" : "sip_unavailable_target";
+      }
+      status = [t(label), call.name, call.number].filter(Boolean).join(" · ");
       if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` · SIP ${call.sip_status}`;
     }
     $("sip-phone-status").textContent = error || status;
@@ -11420,7 +11552,7 @@ function openSIPVoiceNotifications(tenant) {
     subtitle.textContent = detail;
     info.append(name, subtitle);
     row.append(info);
-    if (/^[+*]?[0-9]{2,24}$/.test(number)) {
+    if (number === "*8" || /^[+*]?[0-9]{2,24}$/.test(number)) {
       row.append(directoryButton(mailImageText("Набрать", "Dial"), () => setNumber(number)));
     }
     return row;

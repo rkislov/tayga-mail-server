@@ -20,6 +20,7 @@ type DialServiceCode struct {
 }
 
 var builtinDialServices = []DialServiceCode{
+	{Action: "call_pickup", Code: pickupCode, ru: "Перехват вызова в группе", en: "Group call pickup"},
 	{Action: "echo_test", Code: "*43", ru: "Эхо-тест", en: "Echo test"},
 	{Action: "forward_no_answer_enable", Code: "*52", ru: "Включить переадресацию по неответу", en: "Enable forwarding on no answer"},
 	{Action: "forward_no_answer_disable", Code: "*53", ru: "Отключить переадресацию по неответу", en: "Disable forwarding on no answer"},
@@ -61,6 +62,10 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 	}
 	service := builtinDialServices[index]
 	traceRoute(tx, service.Action, service.Code, "")
+	if service.Code == pickupCode {
+		s.servePickup(req, tx, caller)
+		return true
+	}
 	if !s.reserve(caller.UserID, "") {
 		respond(req, tx, 486, "Busy Here")
 		return true

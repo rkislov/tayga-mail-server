@@ -213,36 +213,35 @@ func (p mediaPeer) remoteIP(advertised netip.Addr) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
-// rewrite learns the sender's media target and advertises the receiver-facing
-// sockets. Payload types and negotiated codec attributes pass through intact.
-func (r *mediaRelay) rewrite(sender int, body []byte) ([]byte, error) {
-	var session sdp.SessionDescription
+type relayOffer struct {
+	session sdp.SessionDescription
+	audio   *sdp.MediaDescription
+	remote  [2]netip.AddrPort
+}
+
+// Read and validate addresses before committing an offer to a media stream.
+func (r *mediaRelay) readOffer(body []byte, peer mediaPeer) (relayOffer, error) {
+	var offer relayOffer
+	session := &offer.session
 	if err := session.Unmarshal(body); err != nil {
-		return nil, err
+		return relayOffer{}, err
 	}
-	audio, err := trunkAudio(&session)
+	audio, err := trunkAudio(session)
 	if err != nil {
-		return nil, err
+		return relayOffer{}, err
 	}
-	source, target := &r.ends[sender], &r.ends[1-sender]
-	if err := source.acceptSDP(audio, session.Attributes); err != nil {
-		return nil, err
-	}
-	profile, security := target.securitySDP()
-	if target.secure && security == "" {
-		return nil, errors.New("SRTP setup failed")
-	}
+	offer.audio = audio
 	connection := audio.ConnectionInformation
 	if connection == nil {
 		connection = session.ConnectionInformation
 	}
 	if connection == nil || connection.NetworkType != "IN" || connection.AddressType != "IP4" || connection.Address == nil {
-		return nil, errors.New("IPv4 audio connection required")
+		return relayOffer{}, errors.New("IPv4 audio connection required")
 	}
 	advertised, err := netip.ParseAddr(connection.Address.Address)
-	ip, allowed := source.peer.remoteIP(advertised)
+	ip, allowed := peer.remoteIP(advertised)
 	if err != nil || !allowed {
-		return nil, errors.New("invalid or unexpected RTP address")
+		return relayOffer{}, errors.New("invalid or unexpected RTP address")
 	}
 	rtp := audio.MediaName.Port.Value
 	rtcp := rtp + 1
@@ -250,20 +249,50 @@ func (r *mediaRelay) rewrite(sender int, body []byte) ([]byte, error) {
 		port, _, _ := strings.Cut(value, " ")
 		rtcp, err = strconv.Atoi(port)
 		if err != nil || rtcp < 1 || rtcp > 65535 {
-			return nil, errors.New("invalid RTCP port")
+			return relayOffer{}, errors.New("invalid RTCP port")
 		}
 	}
-	for i, port := range [2]int{rtp, rtcp} {
+	ports := [2]int{rtp, rtcp}
+	for i, port := range ports {
 		for j := range r.ends {
 			end := &r.ends[j]
 			for k := range end.streams {
 				local := end.streams[k].conn.LocalAddr().(*net.UDPAddr).AddrPort()
 				if int(local.Port()) == port && (ip == local.Addr() || ip == end.advertise) {
-					return nil, errors.New("RTP target points to the relay")
+					return relayOffer{}, errors.New("RTP target points to the relay")
 				}
 			}
 		}
-		source.streams[i].setRemote(netip.AddrPortFrom(ip, uint16(port)))
+		offer.remote[i] = netip.AddrPortFrom(ip, uint16(port))
+	}
+	return offer, nil
+}
+
+func (e *mediaEnd) applyOffer(offer relayOffer) error {
+	if err := e.acceptSDP(offer.audio, offer.session.Attributes); err != nil {
+		return err
+	}
+	for i, remote := range offer.remote {
+		e.streams[i].setRemote(remote)
+	}
+	return nil
+}
+
+// rewrite learns the sender's media target and advertises the receiver-facing
+// sockets. Payload types and negotiated codec attributes pass through intact.
+func (r *mediaRelay) rewrite(sender int, body []byte) ([]byte, error) {
+	source, target := &r.ends[sender], &r.ends[1-sender]
+	offer, err := r.readOffer(body, source.peer)
+	if err != nil {
+		return nil, err
+	}
+	if err := source.applyOffer(offer); err != nil {
+		return nil, err
+	}
+	session, audio := &offer.session, offer.audio
+	profile, security := target.securitySDP()
+	if target.secure && security == "" {
+		return nil, errors.New("SRTP setup failed")
 	}
 	for _, media := range session.MediaDescriptions {
 		media.ConnectionInformation = nil

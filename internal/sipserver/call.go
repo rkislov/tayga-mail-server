@@ -313,16 +313,19 @@ func (s *Server) offerCall(req *sip.Request, tx sip.ServerTransaction, record *s
 		traceProblem(tx, "destination_unregistered")
 		return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
 	}
+	releasePeer := func() {}
 	if record.CalleeID != "" {
 		reserved, waiting := s.reserveIncoming(record.CallerID, to.line, true)
 		if !reserved {
 			traceProblem(tx, "line_busy")
 			return callFailure{486, "Busy Here", storage.SIPForwardBusy}
 		}
-		defer s.releaseUser(record.CalleeID)
+		calleeID := record.CalleeID
+		releasePeer = sync.OnceFunc(func() { s.releaseUser(calleeID) })
+		defer releasePeer()
 		to.waiting = waiting
 	}
-	return s.connectPeer(req, tx, record, identity, to, in, callerURI)
+	return s.connectPeer(req, tx, record, identity, to, in, callerURI, releasePeer)
 }
 
 func (to callPeer) canVoicemail(record *storage.SIPCall) bool {
@@ -376,7 +379,7 @@ func (s *Server) reserveFor(caller, callee, number string) bool {
 	return true
 }
 
-func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, identity sip.Uri, to callPeer, in *sipgo.DialogServerSession, callerURI sip.Uri) callFailure {
+func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, identity sip.Uri, to callPeer, in *sipgo.DialogServerSession, callerURI sip.Uri, releasePeer func()) callFailure {
 	outUA := s.phoneDialogs(to.transport)
 	var err error
 	secureIn, secureOut := req.Transport() == "TLS", to.transport == "TLS"
@@ -456,9 +459,20 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 	}
 	defer out.Close()
 	tracePeerCallID(tx, out.InviteRequest.CallID())
+	var ringing *ringingPickup
 	err = out.WaitAnswer(setup, sipgo.AnswerOptions{Username: auth.Username, Password: auth.Password, OnResponse: func(res *sip.Response) error {
 		if res.Source() != to.source {
 			return errors.New("unexpected SIP response source")
+		}
+		if !res.IsProvisional() {
+			s.endRingingPickup(ringing)
+		}
+		if res.StatusCode == sip.StatusRinging && ringing == nil && to.line != nil && s.addr.Addr().Is4() {
+			if formats := pickupFormats(req.Body()); len(formats) > 0 {
+				ringing = &ringingPickup{tenantID: record.TenantID, callerID: record.CallerID, calleeID: record.CalleeID,
+					formats: formats, ctx: setup, cancel: cancelSetup, request: req, relay: relay}
+				s.markRingingPickup(ringing)
+			}
 		}
 		tracePeerResponse(tx, res.StatusCode)
 		if res.StatusCode == 180 || res.StatusCode == 183 {
@@ -480,14 +494,16 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		}
 		return nil
 	}})
+	picker := s.endRingingPickup(ringing)
+	if picker != nil || err != nil {
+		s.closeCanceledPeer(out, to)
+	}
+	if picker != nil {
+		releasePeer()
+		s.connectPickup(in.Context(), tx, in, record, to.voice, picker)
+		return callFailure{}
+	}
 	if err != nil {
-		// If a final answer crossed CANCEL, end that dialog before routing to another line.
-		if res := out.InviteResponse; res != nil && res.IsSuccess() && res.Source() == to.source {
-			out.InviteResponse = peerAnswer(res, to)
-			if out.Ack(s.ctx) == nil {
-				s.endLeg(out.Bye)
-			}
-		}
 		if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
 			record.Status = 487
 			return callFailure{}
@@ -567,6 +583,16 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		finishConversation()
 	}
 	return callFailure{}
+}
+
+// A successful final response can cross CANCEL. Close that dialog explicitly.
+func (s *Server) closeCanceledPeer(out *sipgo.DialogClientSession, peer callPeer) {
+	if res := out.InviteResponse; res != nil && res.IsSuccess() && res.Source() == peer.source {
+		out.InviteResponse = peerAnswer(res, peer)
+		if out.Ack(s.ctx) == nil {
+			s.endLeg(out.Bye)
+		}
+	}
 }
 
 func peerAnswer(answer *sip.Response, to callPeer) *sip.Response {

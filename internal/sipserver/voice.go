@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emiago/sipgo"
@@ -539,7 +540,8 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	if !reserved {
 		return false, storage.SIPForwardBusy
 	}
-	defer v.s.releaseUser(callee.UserID)
+	releasePeer := sync.OnceFunc(func() { v.s.releaseUser(callee.UserID) })
+	defer releasePeer()
 	peer.waiting = waiting
 	if peer.source == "" {
 		return false, storage.SIPForwardNoAnswer
@@ -592,9 +594,18 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	defer out.Close()
 	tracePeerCallID(v.trace, out.InviteRequest.CallID())
 	ringing := false
+	var pickup *ringingPickup
 	answerErr := out.WaitAnswer(setup, sipgo.AnswerOptions{OnResponse: func(res *sip.Response) error {
 		if res.Source() != peer.source {
 			return fmt.Errorf("unexpected SIP source")
+		}
+		if !res.IsProvisional() {
+			v.s.endRingingPickup(pickup)
+		}
+		if res.StatusCode == sip.StatusRinging && pickup == nil && visit == nil {
+			pickup = &ringingPickup{tenantID: record.TenantID, callerID: record.CallerID, calleeID: callee.UserID,
+				formats: []string{strconv.Itoa(int(v.payload))}, ctx: setup, cancel: cancel, relay: v.relay}
+			v.s.markRingingPickup(pickup)
 		}
 		tracePeerResponse(v.trace, res.StatusCode)
 		if res.StatusCode == sip.StatusRinging || res.StatusCode == sip.StatusSessionInProgress {
@@ -602,16 +613,23 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 		}
 		return nil
 	}})
+	picker := v.s.endRingingPickup(pickup)
+	if picker != nil || answerErr != nil {
+		v.s.closeCanceledPeer(out, peer)
+	}
+	if picker != nil {
+		releasePeer()
+		record.CalleeExtension = callee.Number
+		if v.s.connectPickup(v.ctx, v.trace, nil, record, voice, picker) {
+			v.s.saveVoiceCall(record)
+			return true, 0
+		}
+		return false, storage.SIPForwardNoAnswer
+	}
 	if visit != nil && missedQueueOffer(ctx, setup, ringing, answerErr) {
 		visit.agents[callee.UserID] = storage.SIPQueueCallAgent{Extension: callee.Number}
 	}
 	if answerErr != nil {
-		if res := out.InviteResponse; res != nil && res.IsSuccess() && res.Source() == peer.source {
-			out.InviteResponse = peerAnswer(res, peer)
-			if out.Ack(v.s.ctx) == nil {
-				v.s.endLeg(out.Bye)
-			}
-		}
 		if errors.Is(setup.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			return false, storage.SIPForwardNoAnswer
 		}

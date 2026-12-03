@@ -83,16 +83,17 @@ type Server struct {
 	talking      map[string]int
 	lastCallEnd  map[queueKey]time.Time
 
-	mu            sync.Mutex
-	registrations map[string]registration
-	nonces        map[string]time.Time
-	legs          map[string]callLeg
-	busy          map[string]int
-	transfers     map[string]transferTicket
-	closing       bool
-	handlers      sync.WaitGroup
-	done          chan struct{}
-	closeOnce     sync.Once
+	mu             sync.Mutex
+	registrations  map[string]registration
+	nonces         map[string]time.Time
+	legs           map[string]callLeg
+	ringingPickups map[string][]*ringingPickup
+	busy           map[string]int
+	transfers      map[string]transferTicket
+	closing        bool
+	handlers       sync.WaitGroup
+	done           chan struct{}
+	closeOnce      sync.Once
 }
 
 // Start binds the UDP socket before returning so an unusable configuration fails startup.
@@ -127,7 +128,7 @@ func StartWithCertificates(ctx context.Context, cfg config.SIPConfig, hostname s
 		admission: admission,
 		log:       log, store: store, ctx: ctx, cancel: cancel, conn: conn, addr: addr, host: hostname, ua: ua,
 		registrations: make(map[string]registration), nonces: make(map[string]time.Time),
-		legs: make(map[string]callLeg), busy: make(map[string]int), transfers: make(map[string]transferTicket), done: make(chan struct{}),
+		legs: make(map[string]callLeg), ringingPickups: make(map[string][]*ringingPickup), busy: make(map[string]int), transfers: make(map[string]transferTicket), done: make(chan struct{}),
 		webPhones: make(map[string]*webPhone), webSources: make(map[string]*webPhone),
 		queueOffers: make(map[queueOfferKey]*queueOffer), queueWaiting: make(map[queueKey][]string),
 		callbacks: make(map[string]*queueCallback),

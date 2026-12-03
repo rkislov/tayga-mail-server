@@ -33,6 +33,7 @@ type RoutingTrunk struct {
 }
 
 type routingDocument struct {
+	PickupGroups  []PickupGroup             `json:"pickup_groups,omitempty"`
 	Trunks        []storedTrunk             `json:"trunks"`
 	Dialplan      []config.SIPDialRule      `json:"dialplan"`
 	Voice         VoiceConfig               `json:"voice"`
@@ -46,6 +47,7 @@ type storedTrunk struct {
 }
 
 type routingSnapshot struct {
+	pickupGroups  map[string]map[string][]int
 	records       []storage.SIPRoutingRecord
 	trunks        []*trunk
 	outboundRules map[routingScope][]outboundRule
@@ -114,16 +116,24 @@ func (s *Server) GetRouting(ctx context.Context, tenantID string) (RoutingPlan, 
 }
 
 func (s *Server) GetDomainRouting(ctx context.Context, tenantID, domainID string) (RoutingPlan, error) {
-	rows, err := s.store.ListSIPRouting(ctx)
+	row, err := s.routingRecord(ctx, tenantID, domainID)
 	if err != nil {
 		return RoutingPlan{}, err
 	}
-	for _, r := range rows {
-		if r.TenantID == tenantID && r.DomainID == domainID {
-			return s.routingView(r)
+	return s.routingView(row)
+}
+
+func (s *Server) routingRecord(ctx context.Context, tenantID, domainID string) (storage.SIPRoutingRecord, error) {
+	rows, err := s.store.ListSIPRouting(ctx)
+	if err != nil {
+		return storage.SIPRoutingRecord{}, err
+	}
+	for _, row := range rows {
+		if row.TenantID == tenantID && row.DomainID == domainID {
+			return row, nil
 		}
 	}
-	return RoutingPlan{}, storage.ErrNotFound
+	return storage.SIPRoutingRecord{}, storage.ErrNotFound
 }
 
 func (s *Server) routingView(row storage.SIPRoutingRecord) (RoutingPlan, error) {
@@ -223,7 +233,7 @@ func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) 
 	for _, t := range old.Trunks {
 		byName[t.Name] = t
 	}
-	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice, Provisioning: old.Provisioning, Notifications: old.Notifications}
+	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice, Provisioning: old.Provisioning, Notifications: old.Notifications, PickupGroups: old.PickupGroups}
 	for _, input := range plan.Trunks {
 		spec := input.SIPTrunkConfig
 		if spec.PasswordEnv != "" {
@@ -258,7 +268,7 @@ func sameCredentialTarget(a, b config.SIPTrunkConfig) bool {
 func secretScope(id, name string) string { return "tayga-sip-trunk-v1\x00" + id + "\x00" + name }
 
 func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapshot, error) {
-	next := &routingSnapshot{records: rows, voice: make(map[string]*tenantVoice), outboundRules: make(map[routingScope][]outboundRule)}
+	next := &routingSnapshot{records: rows, pickupGroups: make(map[string]map[string][]int), voice: make(map[string]*tenantVoice), outboundRules: make(map[routingScope][]outboundRule)}
 	effective := config.SIPConfig{Enabled: true, Listen: s.addr.String()}
 	var inputs []storedTrunk
 	owners := make(map[string]storage.SIPRoutingRecord, len(rows))
@@ -299,6 +309,15 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 				return nil, fmt.Errorf("SIP voice services require an IPv4 listener")
 			}
 			next.voice[row.TenantID] = voice
+			if len(doc.PickupGroups) > 0 {
+				memberships := make(map[string][]int)
+				for group, entry := range doc.PickupGroups {
+					for _, member := range entry.Members {
+						memberships[member] = append(memberships[member], group)
+					}
+				}
+				next.pickupGroups[row.TenantID] = memberships
+			}
 		}
 		for _, item := range doc.Trunks {
 			item.Tenant = group

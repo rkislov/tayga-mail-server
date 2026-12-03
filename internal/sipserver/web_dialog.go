@@ -73,6 +73,17 @@ func (p *webPhone) outgoing(c *webCall, m *webMedia) {
 		return
 	}
 	m.target.Store(&audio)
+	if req.Recipient.User == pickupCode {
+		if identity := out.InviteResponse.GetHeader("P-Asserted-Identity"); identity != nil {
+			var address sip.Uri
+			var params sip.HeaderParams
+			if name, err := sip.ParseAddressValue(identity.Value(), &address, &params); err == nil && address.User != "" {
+				p.mu.Lock()
+				c.Number, c.Name = address.User, name
+				p.mu.Unlock()
+			}
+		}
+	}
 	status = 200
 	p.update(c, "active", 200)
 	p.wait(c, out.Bye)
