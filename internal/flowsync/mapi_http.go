@@ -82,6 +82,10 @@ func mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, a
 		}))
 		secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
+			if trace := traceRequest(r); trace != nil {
+				trace.MAPIEndpoint = path
+				trace.Command = mapiLogOperation(r.Header.Get("X-RequestType"))
+			}
 			if r.TLS == nil {
 				http.NotFound(w, r)
 				return
@@ -113,12 +117,6 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 	operation := r.Header.Get("X-RequestType")
 	respond := func(code int, description string, body []byte) {
 		mapiRespond(w, r, start, code, description, body)
-	}
-	switch operation {
-	case "Connect", "Bind", "PING", "Disconnect", "Unbind", "Execute", "GetMailboxUrl", "GetAddressBookUrl", "DNToMId", "GetProps", "NotificationWait":
-		if trace := traceRequest(r); trace != nil {
-			trace.Command = operation
-		}
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -229,6 +227,19 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 		result = run(session)
 	}
 	respond(0, "", result)
+}
+
+// Request type names are short ASCII tokens. Avoid putting arbitrary headers in logs.
+func mapiLogOperation(operation string) string {
+	if len(operation) > 32 {
+		return "invalid"
+	}
+	for _, c := range operation {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+			return "invalid"
+		}
+	}
+	return operation
 }
 
 func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage.User, endpoint, operation string, body []byte, now time.Time) {

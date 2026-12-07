@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -212,7 +213,20 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 			return mapiWords(mapiCallFailed, 0)
 		}
 		effects := len(batch.effects)
+		op := request.data[0]
 		result, status := batch.operation(ctx, &request, now, batch.maxReply-len(response))
+		if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && len(trace.MAPIOperations) < 16 {
+			switch {
+			case request.bad:
+				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:invalid", op))
+			case status != 0:
+				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:0x%08x", op, status))
+			case len(result) >= 6 && result[0] == op:
+				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:0x%08x", op, binary.LittleEndian.Uint32(result[2:6])))
+			default:
+				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x", op))
+			}
+		}
 		if request.bad {
 			return mapiWords(mapiBadROP, 0)
 		}

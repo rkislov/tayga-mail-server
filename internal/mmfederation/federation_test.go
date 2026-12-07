@@ -404,16 +404,17 @@ func TestNativeSameTimestampRootPrecedesReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply, err := a.service.Chat.Send(a.ctx, a.user, a.channel.ID, root.ID, "reply", "same-reply")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Force the chronological ID ordering to place the reply first.
+	// Fix the root ID before a reply creates a thread membership referencing it.
 	rootID, replyID := strings.Repeat("z", 26), strings.Repeat("a", 26)
 	if _, err = a.store.DB().Exec(`UPDATE chat_posts SET id=?,created_at=100 WHERE id=?`, rootID, root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.store.DB().Exec(`UPDATE chat_posts SET id=?,root_id=?,created_at=100 WHERE id=?`, replyID, rootID, reply.ID); err != nil {
+	reply, err := a.service.Chat.Send(a.ctx, a.user, a.channel.ID, rootID, "reply", "same-reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.store.DB().Exec(`UPDATE chat_posts SET id=?,created_at=100 WHERE id=?`, replyID, reply.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = a.service.Sync(a.ctx, pa, la); err != nil {

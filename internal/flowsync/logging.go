@@ -14,6 +14,8 @@ import (
 type traceKey struct{}
 type requestTrace struct {
 	User, Command, Result, Folders string
+	MAPIEndpoint                   string
+	MAPIOperations                 []string
 	ItemCount                      int
 	RecoveredMIMEItems             int
 	DeleteMode                     string
@@ -98,6 +100,12 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			fields := []any{"request_id", requestID, "protocol", protocol, "method", r.Method, "command", t.Command, "user_id", t.User, "device_id", boundedLog(r.URL.Query().Get("DeviceId")), "client", boundedLog(r.UserAgent()), "peer", r.RemoteAddr, "version", boundedLog(r.Header.Get("MS-ASProtocolVersion")), "status", status, "result", t.Result, "folders", t.Folders, "item_count", t.ItemCount, "delete_mode", t.DeleteMode, "request_content_length", r.ContentLength, "request_bytes", t.RequestBytes, "request_limit_bytes", t.RequestLimit, "response_bytes", rw.bytes, "duration_ms", time.Since(start).Milliseconds()}
 			if t.RecoveredMIMEItems > 0 {
 				fields = append(fields, "recovered_mime_items", t.RecoveredMIMEItems)
+			}
+			if t.MAPIEndpoint != "" {
+				fields = append(fields, "mapi_endpoint", t.MAPIEndpoint)
+			}
+			if len(t.MAPIOperations) > 0 {
+				fields = append(fields, "mapi_operations", t.MAPIOperations)
 			}
 			log.Log(r.Context(), level, "flowsync request", fields...)
 			if debugEnabled {
