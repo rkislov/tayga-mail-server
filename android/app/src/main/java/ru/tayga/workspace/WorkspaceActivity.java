@@ -1,17 +1,14 @@
 package ru.tayga.workspace;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.RestrictionsManager;
-import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
@@ -19,20 +16,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.os.UserManager;
 import android.text.InputType;
-import android.view.ActionMode;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.webkit.CookieManager;
-import android.webkit.PermissionRequest;
-import android.webkit.RenderProcessGoneDetail;
-import android.webkit.ServiceWorkerController;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -40,17 +26,12 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.net.URI;
-import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import org.json.JSONObject;
 
 public final class WorkspaceActivity extends Activity {
     private static final long CHECK_IN_INTERVAL = 15_000;
-    private static final int MEDIA_REQUEST = 1;
-    private static final String COOKIE = "__Host-tayga-android";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService apiWorker = Executors.newSingleThreadExecutor();
@@ -64,13 +45,11 @@ public final class WorkspaceActivity extends Activity {
     private CancellationSignal authentication;
     private Runnable authenticatedAction;
     private NativeWorkspace nativeWorkspace;
-    private WebView workspace;
-    private PermissionRequest mediaRequest;
+    private MediaPermission pendingMedia;
     private long lastInteraction;
     private int generation;
     private boolean started;
     private boolean resumed;
-    private boolean workspaceLoading;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -138,7 +117,7 @@ public final class WorkspaceActivity extends Activity {
     @Override protected void onDestroy() {
         lock();
         worker.shutdownNow();
-        apiWorker.shutdownNow();
+        apiWorker.shutdown();
         super.onDestroy();
     }
 
@@ -151,12 +130,32 @@ public final class WorkspaceActivity extends Activity {
         }
     }
 
-    @Override public ActionMode onWindowStartingActionMode(ActionMode.Callback callback, int type) {
-        if (workspace != null) {
-            return null;
+    void withMediaPermission(boolean camera, Runnable granted, Runnable denied) {
+        if (policy == null || !(camera ? policy.camera() : policy.microphone()) || pendingMedia != null) {
+            denied.run();
+            return;
         }
-        return super.onWindowStartingActionMode(callback, type);
+        String permission = camera ? android.Manifest.permission.CAMERA : android.Manifest.permission.RECORD_AUDIO;
+        if (checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            granted.run();
+            return;
+        }
+        pendingMedia = new MediaPermission(camera, granted, denied);
+        requestPermissions(new String[]{permission}, 1);
     }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != 1 || pendingMedia == null) return;
+        var requested = pendingMedia;
+        pendingMedia = null;
+        if (started && policy != null && (requested.camera() ? policy.camera() : policy.microphone()) &&
+                results.length == 1 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requested.granted().run();
+        } else if (started) requested.denied().run();
+    }
+
+    private record MediaPermission(boolean camera, Runnable granted, Runnable denied) {}
 
     private boolean ready() {
         var users = getSystemService(UserManager.class);
@@ -321,23 +320,26 @@ public final class WorkspaceActivity extends Activity {
         var candidate = enrollment;
         int request = generation;
         network = worker.submit(() -> {
+            var offline = new OfflineWorkspace(this, candidate);
             try {
                 var response = WorkspaceServer.checkIn(candidate);
+                if ("active".equals(response.status())) {
+                    try { offline.allow(response); } catch (Exception ignored) { /* Online access does not require a disk cache. */ }
+                } else offline.revoke();
+                ui.post(() -> { if (current(request)) applyPolicy(response); });
+            } catch (Exception failure) {
+                WorkspaceServer.Policy local = WorkspaceServer.transportUnavailable(failure) ? offline.allowedOffline() : null;
+                if (failure instanceof WorkspaceServer.Rejected || failure instanceof javax.net.ssl.SSLException) offline.revoke();
                 ui.post(() -> {
-                    if (current(request)) {
-                        applyPolicy(response);
+                    if (!current(request)) return;
+                    if (local != null) {
+                        applyPolicy(local);
+                        return;
                     }
-                });
-            } catch (Exception e) {
-                ui.post(() -> {
-                    if (current(request)) {
-                        closeWorkspace();
-                        if (e instanceof WorkspaceServer.Rejected rejected && rejected.status == 401) {
-                            showEnrollment(candidate, "Подключение не подтверждено. Введите действительный код регистрации.");
-                        } else {
-                            showRetry("Сервер недоступен. Для открытия Тайги требуется проверить политику устройства.");
-                        }
-                    }
+                    closeWorkspace();
+                    if (failure instanceof WorkspaceServer.Rejected rejected && rejected.status == 401) {
+                        showEnrollment(candidate, "Подключение не подтверждено. Введите действительный код регистрации.");
+                    } else showRetry("Нужна связь с сервером для подтверждения доступа к Тайге.");
                 });
             }
         });
@@ -346,19 +348,16 @@ public final class WorkspaceActivity extends Activity {
     private void applyPolicy(WorkspaceServer.Policy next) {
         switch (next.status()) {
             case "wipe_sent" -> clearContainer();
-            case "active" -> {
-                boolean mediaRevoked = policy != null && (policy.camera() && !next.camera() ||
-                        policy.microphone() && !next.microphone());
+            case "active", "offline" -> {
+                boolean offline = "offline".equals(next.status());
+                boolean revoked = policy != null && (policy.microphone() && !next.microphone() || policy.camera() && !next.camera());
                 policy = next;
+                if (revoked && nativeWorkspace != null) nativeWorkspace.revokeMedia();
                 if (nativeWorkspace == null) {
                     nativeWorkspace = new NativeWorkspace(this, content, apiWorker, enrollment);
                     lastInteraction = SystemClock.elapsedRealtime();
-                    nativeWorkspace.open();
-                } else if (mediaRevoked && workspace != null) {
-                    closeModule();
-                    nativeWorkspace.restore();
-                    message("Администратор обновил разрешения камеры и микрофона.");
-                }
+                    nativeWorkspace.open(offline);
+                } else nativeWorkspace.setOffline(offline);
                 updateScreenCapture();
                 enforceIdle();
                 if (enrollment != null) {
@@ -399,202 +398,10 @@ public final class WorkspaceActivity extends Activity {
         showLocked("Рабочее пространство заблокировано из-за бездействия.");
     }
 
-    void showModule(String module, String item, JSONObject pair) {
-        if (workspaceLoading || enrollment == null || nativeWorkspace == null) {
-            return;
-        }
-        workspaceLoading = true;
-        var candidate = enrollment;
-        int request = generation;
-        String sessionCookie = COOKIE + "=" + candidate.credential() + "; Path=/; Secure; HttpOnly; SameSite=Lax";
-        CookieManager.getInstance().setCookie(candidate.origin(), sessionCookie, accepted -> {
-            if (!current(request)) {
-                return;
-            }
-            workspaceLoading = false;
-            if (!accepted) {
-                message("Не удалось открыть защищённую сессию.");
-                return;
-            }
-            mountWorkspace(candidate.origin(), module, item, pair);
-        });
-    }
-
-    private void mountWorkspace(String origin, String module, String item, JSONObject pair) {
-        final String bootstrap = origin + "/api/v1/android/module-bootstrap";
-        final String params = "module=" + Uri.encode(module) + "&item=" + Uri.encode(item);
-        final String target = "meetings".equals(module) && !item.isEmpty()
-                ? "/#meeting=" + Uri.encode(item) : "/#android=" + params;
-
-        workspace = new WebView(this);
-        workspace.setSaveEnabled(false);
-        workspace.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        workspace.setHapticFeedbackEnabled(false);
-        workspace.setOnLongClickListener(view -> true);
-        var settings = workspace.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setSupportMultipleWindows(false);
-        settings.setGeolocationEnabled(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " TaygaWorkspace/" + BuildConfig.VERSION_NAME);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(workspace, false);
-        ServiceWorkerController.getInstance().getServiceWorkerWebSettings().setBlockNetworkLoads(true);
-        ServiceWorkerController.getInstance().getServiceWorkerWebSettings().setAllowFileAccess(false);
-        ServiceWorkerController.getInstance().getServiceWorkerWebSettings().setAllowContentAccess(false);
-        workspace.setDownloadListener((url, agent, disposition, mime, size) ->
-                message("Выгрузка за пределы Тайги отключена. Используйте предпросмотр."));
-        workspace.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri url = request.getUrl();
-                if (request.isForMainFrame()) {
-                    boolean blocked = !sameOrigin(origin, url);
-                    if (blocked) {
-                        message("Эта ссылка открывается за пределами рабочего пространства.");
-                    }
-                    return blocked;
-                }
-                return !"https".equals(url.getScheme()) && !"about".equals(url.getScheme())
-                        && !"blob".equals(url.getScheme());
-            }
-
-            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                if (!sameOrigin(origin, Uri.parse(url))) {
-                    view.stopLoading();
-                    lock();
-                    showLocked("Переход за пределы Тайги заблокирован.");
-                }
-            }
-
-            @Override public void onPageFinished(WebView view, String url) {
-                if (view != workspace || !bootstrap.equals(url)) {
-                    return;
-                }
-                view.evaluateJavascript("localStorage.setItem('tayga.tokens'," + JSONObject.quote(pair.toString()) +
-                        ");location.replace(" + JSONObject.quote(target) + ");", null);
-            }
-
-            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (view == workspace && request.isForMainFrame()) {
-                    closeModule();
-                    nativeWorkspace.restore();
-                    message("Не удалось открыть модуль Тайги.");
-                }
-            }
-
-            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
-                    android.webkit.WebResourceResponse response) {
-                if (view == workspace && request.isForMainFrame()) {
-                    closeModule();
-                    nativeWorkspace.restore();
-                    message("Модуль недоступен.");
-                }
-            }
-
-            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                lock();
-                showLocked("Рабочее пространство закрыто.");
-                return true;
-            }
-        });
-        workspace.setWebChromeClient(new WebChromeClient() {
-            @Override public void onPermissionRequest(PermissionRequest request) {
-                requestMedia(origin, request);
-            }
-
-            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
-                if (mediaRequest == request) {
-                    mediaRequest = null;
-                }
-            }
-        });
-        content.removeAllViews();
-        var panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        addButton(panel, "‹  Рабочее пространство", this::goBack);
-        panel.addView(workspace, new LinearLayout.LayoutParams(-1, 0, 1));
-        content.addView(panel, new FrameLayout.LayoutParams(-1, -1));
-        lastInteraction = SystemClock.elapsedRealtime();
-        enforceIdle();
-        workspace.loadUrl(bootstrap);
-    }
-
-    private static boolean sameOrigin(String origin, Uri url) {
-        try {
-            URI uri = URI.create(url.toString());
-            return uri.getHost() != null && uri.getRawUserInfo() == null &&
-                    origin.equals(WorkspaceServer.origin(uri.getScheme() + "://" + uri.getRawAuthority()));
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-    }
-
-    private void requestMedia(String origin, PermissionRequest request) {
-        if (mediaRequest != null || !sameOrigin(origin, request.getOrigin()) || workspace == null) {
-            request.deny();
-            return;
-        }
-        var permissions = new ArrayList<String>();
-        for (String resource : request.getResources()) {
-            String permission = mediaPermission(resource);
-            if (permission != null && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                permissions.add(permission);
-            }
-        }
-        mediaRequest = request;
-        if (permissions.isEmpty()) {
-            completeMediaRequest();
-        } else {
-            requestPermissions(permissions.toArray(new String[0]), MEDIA_REQUEST);
-        }
-    }
-
-    private String mediaPermission(String resource) {
-        if (policy == null) {
-            return null;
-        }
-        return switch (resource) {
-            case PermissionRequest.RESOURCE_AUDIO_CAPTURE -> policy.microphone() ? Manifest.permission.RECORD_AUDIO : null;
-            case PermissionRequest.RESOURCE_VIDEO_CAPTURE -> policy.camera() ? Manifest.permission.CAMERA : null;
-            default -> null;
-        };
-    }
-
-    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
-        if (code == MEDIA_REQUEST) {
-            completeMediaRequest();
-        }
-    }
-
-    private void completeMediaRequest() {
-        var request = mediaRequest;
-        mediaRequest = null;
-        if (request == null) {
-            return;
-        }
-        var granted = new ArrayList<String>();
-        for (String resource : request.getResources()) {
-            String permission = mediaPermission(resource);
-            if (permission != null && checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
-                granted.add(resource);
-            }
-        }
-        if (granted.isEmpty()) {
-            request.deny();
-        } else {
-            request.grant(granted.toArray(new String[0]));
-        }
-    }
-
     private void lock() {
         generation++;
         authenticatedAction = null;
-        workspaceLoading = false;
+        pendingMedia = null;
         ui.removeCallbacks(poll);
         closeWorkspace();
         if (authentication != null) {
@@ -612,25 +419,11 @@ public final class WorkspaceActivity extends Activity {
 
     private void closeWorkspace() {
         ui.removeCallbacks(idle);
-        closeModule();
         if (nativeWorkspace != null) {
             nativeWorkspace.close();
             nativeWorkspace = null;
         }
         updateScreenCapture();
-    }
-
-    private void closeModule() {
-        if (mediaRequest != null) {
-            mediaRequest.deny();
-            mediaRequest = null;
-        }
-        if (workspace != null) {
-            WebView closing = workspace;
-            workspace = null;
-            if (closing.getParent() instanceof android.view.ViewGroup parent) parent.removeView(closing);
-            closing.destroy();
-        }
     }
 
     // Android 12 dispatches back through Activity; Android 13+ uses the registered callback.
@@ -640,14 +433,7 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private void goBack() {
-        if (workspace != null) {
-            closeModule();
-            nativeWorkspace.restore();
-        } else if (nativeWorkspace != null && nativeWorkspace.back()) {
-            return;
-        } else {
-            finish();
-        }
+        if (nativeWorkspace == null || !nativeWorkspace.back()) finish();
     }
 
     void lockFromWorkspace() {

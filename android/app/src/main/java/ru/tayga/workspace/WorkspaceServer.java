@@ -62,24 +62,52 @@ final class WorkspaceServer {
                 .put("model", Build.MODEL);
     }
 
+    record Document(byte[] content, String etag) {}
+
+    static boolean transportUnavailable(Exception error) {
+        return error instanceof java.net.ConnectException || error instanceof java.net.SocketTimeoutException ||
+                error instanceof java.net.UnknownHostException || error instanceof java.net.NoRouteToHostException ||
+                error instanceof java.io.EOFException || error instanceof java.net.SocketException;
+    }
+
     static JSONObject api(EnrollmentVault.Enrollment enrollment, String token, String method,
             String path, JSONObject payload) throws IOException, JSONException {
-        if (!path.startsWith("/api/v1/")) {
-            throw new IllegalArgumentException("Expected Tayga API path");
-        }
+        byte[] body = payload == null ? null : payload.toString().getBytes(StandardCharsets.UTF_8);
+        return json(exchangeAPI(enrollment, token, method, path, body, "application/json", "", 4_194_304, "application/json").content());
+    }
+
+    static Document download(EnrollmentVault.Enrollment enrollment, String token, String path) throws IOException {
+        return exchangeAPI(enrollment, token, "GET", path, null, "", "", 12 * 1024 * 1024, "*/*");
+    }
+
+    static Document upload(EnrollmentVault.Enrollment enrollment, String token, String path, Document doc) throws IOException {
+        var response = exchangeAPI(enrollment, token, "PUT", path, doc.content(), "application/octet-stream",
+                doc.etag().isBlank() ? "__new_file__" : doc.etag(), 4096, "application/json");
+        return new Document(doc.content(), response.etag());
+    }
+
+    private static Document exchangeAPI(EnrollmentVault.Enrollment enrollment, String token, String method,
+            String path, byte[] payload, String contentType, String etag, int maxBytes, String accept) throws IOException {
+        if (!path.startsWith("/api/v1/")) throw new IllegalArgumentException("Expected Tayga API path");
         String authorization = token == null ? null : "Bearer " + token;
         String cookie = "__Host-tayga-android=" + enrollment.credential();
-        return exchange(enrollment.origin() + path, method, authorization, cookie, payload, 4_194_304);
+        return exchange(enrollment.origin() + path, method, authorization, cookie, payload, contentType, etag, maxBytes, accept);
     }
 
     private static JSONObject request(EnrollmentVault.Enrollment enrollment, String action, JSONObject payload)
             throws IOException, JSONException {
         String authorization = "check-in".equals(action) ? "TaygaDevice " + enrollment.credential() : null;
-        return exchange(enrollment.origin() + "/api/v1/android/" + action, "POST", authorization, null, payload, 4096);
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        return json(exchange(enrollment.origin() + "/api/v1/android/" + action, "POST", authorization, null, body,
+                "application/json", "", 4096, "application/json").content());
     }
 
-    private static JSONObject exchange(String url, String method, String authorization, String cookie,
-            JSONObject payload, int maxBytes) throws IOException, JSONException {
+    private static JSONObject json(byte[] response) throws JSONException {
+        return response.length == 0 ? new JSONObject() : new JSONObject(new String(response, StandardCharsets.UTF_8));
+    }
+
+    private static Document exchange(String url, String method, String authorization, String cookie,
+            byte[] payload, String contentType, String etag, int maxBytes, String accept) throws IOException {
         var connection = (HttpsURLConnection) URI.create(url).toURL().openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -87,40 +115,29 @@ final class WorkspaceServer {
             connection.setReadTimeout(6000);
             connection.setUseCaches(false);
             connection.setRequestMethod(method);
-            connection.setRequestProperty("Accept", "application/json");
-            if (authorization != null) {
-                connection.setRequestProperty("Authorization", authorization);
-            }
-            if (cookie != null) {
-                connection.setRequestProperty("Cookie", cookie);
-            }
+            connection.setRequestProperty("Accept", accept);
+            if (authorization != null) connection.setRequestProperty("Authorization", authorization);
+            if (cookie != null) connection.setRequestProperty("Cookie", cookie);
+            if ("__new_file__".equals(etag)) connection.setRequestProperty("If-None-Match", "*");
+            else if (!etag.isBlank()) connection.setRequestProperty("If-Match", etag);
             if (payload != null) {
-                connection.setRequestProperty("Content-Type", "application/json");
-                byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+                connection.setRequestProperty("Content-Type", contentType);
                 connection.setDoOutput(true);
-                connection.setFixedLengthStreamingMode(body.length);
-                try (var stream = connection.getOutputStream()) {
-                    stream.write(body);
-                }
+                connection.setFixedLengthStreamingMode(payload.length);
+                try (var stream = connection.getOutputStream()) { stream.write(payload); }
             }
             int status = connection.getResponseCode();
-            if (status == 204) {
-                return new JSONObject();
-            }
-            if (status < 200 || status >= 300) {
-                throw new Rejected(status);
-            }
+            String revision = connection.getHeaderField("ETag");
+            if (revision == null) revision = "";
+            if (status == 204) return new Document(new byte[0], revision);
+            if (status < 200 || status >= 300) throw new Rejected(status);
             try (var stream = connection.getInputStream()) {
                 var output = new java.io.ByteArrayOutputStream();
                 var buffer = new byte[8192];
                 int count;
-                while (output.size() <= maxBytes && (count = stream.read(buffer)) != -1) {
-                    output.write(buffer, 0, count);
-                }
-                if (output.size() > maxBytes) {
-                    throw new IOException("Response too large");
-                }
-                return new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));
+                while (output.size() <= maxBytes && (count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
+                if (output.size() > maxBytes) throw new IOException("Response too large");
+                return new Document(output.toByteArray(), revision);
             }
         } finally {
             connection.disconnect();

@@ -57,6 +57,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 			"features":                 features,
 			"can_view_sip_queues":      s.sip != nil && s.canViewSIPQueueOverview(r.Context(), su, su.TenantID),
 			"sip_web_enabled":          s.sip != nil && s.cfgLive().SIP.WebRTC != nil && features["sip"] && su.AuthSource != "resource",
+			"android_mail_peek":        true,
 			"can_create_tayga_meeting": s.calendarVideoMeetingBase(r.Context(), su) != nil,
 		})
 	case http.MethodPatch:

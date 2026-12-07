@@ -49,6 +49,7 @@ final class NativeWorkspace {
     private final WorkspaceClient client;
     private final WorkspaceCalendar calendarView;
     private final EnrollmentVault calendarSettings;
+    private final EnrollmentVault drafts;
     private final ArrayDeque<Runnable> backStack = new ArrayDeque<>();
     private final Handler badgeHandler = new Handler(Looper.getMainLooper());
     private final Runnable badgeRefresh = this::refreshBadges;
@@ -58,6 +59,10 @@ final class NativeWorkspace {
     private LinearLayout calendarBar;
     private ScrollView bodyScroll;
     private TextView status;
+    private android.media.MediaPlayer voicePlayer;
+    private MediaPage mediaPage;
+    private PhonePanel phonePanel;
+    private String dialNumber = "";
     private JSONObject profile;
     private Runnable current;
     private Tab activeTab = Tab.MAIL;
@@ -69,6 +74,8 @@ final class NativeWorkspace {
     private ChatFilter chatFilter = ChatFilter.ALL;
     private int revision;
     private boolean closed;
+    private boolean offline;
+    private TextView offlineLabel;
     private boolean badgeLoading;
 
     NativeWorkspace(WorkspaceActivity activity, FrameLayout root, ExecutorService worker,
@@ -79,18 +86,50 @@ final class NativeWorkspace {
         client = new WorkspaceClient(activity, enrollment);
         calendarView = new WorkspaceCalendar(activity);
         calendarSettings = new EnrollmentVault(activity, "calendar-settings", false);
+        drafts = new EnrollmentVault(activity, "mail-draft", false, 131072);
     }
 
-    void open() {
+    void open(boolean offline) {
+        this.offline = offline;
+        client.setOffline(offline);
         screen("Тайга", false);
-        action("Повторить подключение", false, this::open);
+        action("Повторить подключение", false, () -> open(this.offline));
         run(client::resume, account -> {
             if (account == null) signIn();
             else signedIn(account);
         });
     }
 
+    void setOffline(boolean value) {
+        if (offline == value) return;
+        offline = value;
+        client.setOffline(value);
+        showConnection();
+        if (!value) {
+            if (profile == null) open(false);
+            else syncPending(false);
+        }
+    }
+
+    private void showConnection() {
+        if (offlineLabel != null) offlineLabel.setVisibility(offline ? View.VISIBLE : View.GONE);
+    }
+
+    private void syncPending(boolean interactive) {
+        if (offline) return;
+        worker.execute(() -> {
+            try {
+                client.syncChanges();
+                if (interactive) activity.runOnUiThread(() -> { if (!closed) synchronization(); });
+            } catch (Exception error) {
+                if (interactive) activity.runOnUiThread(() -> { if (!closed) notice("Не удалось закончить синхронизацию."); });
+            }
+        });
+    }
+
     void close() {
+        stopVoice();
+        disconnectMedia();
         closed = true;
         badgeHandler.removeCallbacks(badgeRefresh);
         closeDrawer();
@@ -109,10 +148,6 @@ final class NativeWorkspace {
         return true;
     }
 
-    void restore() {
-        if (current != null) current.run();
-    }
-
     boolean authenticated() {
         return profile != null;
     }
@@ -122,6 +157,7 @@ final class NativeWorkspace {
         activity.updateScreenCapture();
         selectTab(Tab.MAIL);
         queueBadgeRefresh(0);
+        syncPending(false);
     }
 
     private void signIn() {
@@ -134,6 +170,7 @@ final class NativeWorkspace {
         visibleCalendars = null;
         bookId = "";
         chatFilter = ChatFilter.ALL;
+        dialNumber = "";
         activity.updateScreenCapture();
         screen("Войти в Тайгу", false);
         EditText email = field("Корпоративная почта", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
@@ -263,8 +300,9 @@ final class NativeWorkspace {
                 new Module("Файлы", "files", () -> files("")),
                 new Module("Поездки", "travel", this::travel)));
         var communications = new java.util.ArrayList<Module>();
-        if (profile.optBoolean("can_use_meetings")) {
-            communications.add(new Module("Встречи", "video", this::meetings));
+        if (profile.optBoolean("can_create_tayga_meeting")) {
+            communications.add(new Module("Видеовызов", "video", () -> newMeeting(true)));
+            communications.add(new Module("Встречи", "calendar", this::meetings));
         }
         var features = profile.optJSONObject("features");
         if (features != null && features.optBoolean("sip")) {
@@ -272,6 +310,7 @@ final class NativeWorkspace {
         }
         if (!communications.isEmpty()) appGroup("Связь", communications);
         appGroup("Аккаунт", java.util.List.of(new Module("Профиль", "profile", this::account),
+                new Module("Синхронизация", "send", this::synchronization),
                 new Module("Блокировка", "lock", activity::lockFromWorkspace)));
     }
 
@@ -359,8 +398,7 @@ final class NativeWorkspace {
             }
         }
         menu.heading("Настройки");
-        menu.entry("mail", "Расширенная почта", "", "", false,
-                () -> choose(() -> moduleSession("mail", "")));
+        menu.entry("mail", "Почтовые фильтры", "", "", false, () -> choose(() -> navigate(this::filters)));
     }
 
     private void mailboxOption(WorkspaceDrawer menu, JSONObject box) {
@@ -410,12 +448,40 @@ final class NativeWorkspace {
 
     private void readMail(JSONObject message) {
         screen(value(message, "subject", "Без темы"), true);
-        load(API + "mail/messages/" + id(message), data -> {
+        String path = API + "mail/messages/" + id(message);
+        run(() -> {
+            JSONObject data = client.get(path);
+            if (offline && data.optBoolean("can_manage", false) && !data.optString("flags").toUpperCase(java.util.Locale.ROOT).contains("\\SEEN")) {
+                client.request("PATCH", path, new JSONObject().put("seen", true));
+                data.put("flags", data.optString("flags") + " \\Seen");
+            }
+            return data;
+        }, data -> {
             queueBadgeRefresh(0);
             paragraph(value(data, "from", ""));
             paragraph(value(data, "text", plain(data.optString("html"))));
-            JSONArray attachments = data.optJSONArray("attachments");
-            if (attachments != null && attachments.length() > 0) module("Вложения и формат письма", "mail", message.optString("id"));
+            action("Переместить письмо", false, () -> navigate(() -> moveMail(message)));
+            for (JSONObject attachment : objects(data, "attachments")) {
+                String name = value(attachment, "filename", "Вложение");
+                String attachmentPath = path + "/attachments/" + id(attachment);
+                item(name, android.text.format.Formatter.formatFileSize(activity, attachment.optLong("size")),
+                        () -> navigate(() -> preview(name, attachmentPath)));
+            }
+        });
+    }
+
+    private void moveMail(JSONObject message) {
+        screen("Переместить письмо", true, false);
+        list(API + "mail/mailboxes", "mailboxes", box -> {
+            if (box.optBoolean("shared")) return;
+            item(mailboxLabel(box), "", () -> {
+                String target = box.optString("id");
+                run(() -> client.request("POST", API + "mail/messages/" + id(message) + "/move",
+                        new JSONObject().put("mailbox_id", target)), moved -> {
+                    selectTab(Tab.MAIL);
+                    if (moved.optBoolean("queued")) Toast.makeText(activity, "Перенос добавлен в очередь.", Toast.LENGTH_SHORT).show();
+                });
+            });
         });
     }
 
@@ -424,6 +490,24 @@ final class NativeWorkspace {
         EditText to = field("Получатели через запятую", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         EditText subject = field("Тема", InputType.TYPE_CLASS_TEXT);
         EditText message = field("Текст письма", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        String owner = profile.optString("id");
+        action("Открыть черновик с устройства", false, () -> run(drafts::readRecord, saved -> {
+            if (saved == null || !owner.equals(saved.optString("owner"))) {
+                notice("На устройстве нет сохранённого черновика.");
+                return;
+            }
+            to.setText(saved.optString("to"));
+            subject.setText(saved.optString("subject"));
+            message.setText(saved.optString("text"));
+        }));
+        action("Сохранить на устройстве", false, () -> {
+            String recipient = content(to), subjectText = content(subject), body = content(message);
+            run(() -> {
+                drafts.writeRecord(new JSONObject().put("owner", owner).put("to", recipient)
+                        .put("subject", subjectText).put("text", body));
+                return true;
+            }, saved -> notice("Черновик сохранён на устройстве."));
+        });
         action("Отправить", true, () -> {
             JSONArray recipients = new JSONArray();
             for (String address : to.getText().toString().split("[,;]")) {
@@ -438,7 +522,7 @@ final class NativeWorkspace {
                     new JSONObject().put("to", recipients).put("subject", subjectText).put("text", messageText)),
                     result -> {
                         back();
-                        Toast.makeText(activity, "Письмо отправлено.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(activity, result.optBoolean("queued") ? "Письмо в очереди отправки." : "Письмо отправлено.", Toast.LENGTH_SHORT).show();
                     });
         });
     }
@@ -458,6 +542,7 @@ final class NativeWorkspace {
                 paragraph(calendars.isEmpty() ? "Календарей пока нет." : "Все календари скрыты.");
                 if (!calendars.isEmpty()) action("Выбрать календари", false, () -> openDrawer(Section.CALENDAR));
             }
+            action("Новое событие", true, () -> navigate(() -> pickEventCalendar(calendars)));
             showCalendarEvents(enabled);
         });
     }
@@ -507,8 +592,8 @@ final class NativeWorkspace {
             }
         }
         menu.heading("Встречи");
-        menu.entry("mail", "Приглашения и редактирование", "", "", false,
-                () -> choose(() -> moduleSession("calendar", "")));
+        menu.entry("calendar", "Новое событие", "", "", false,
+                () -> choose(() -> navigate(() -> pickEventCalendar(calendars))));
     }
 
     private void calendarOption(WorkspaceDrawer menu, JSONObject cal) {
@@ -602,7 +687,7 @@ final class NativeWorkspace {
             paragraph(event.calendar());
             paragraph(event.data().optString("location"));
             paragraph(event.data().optString("description"));
-            module("Открыть календарь с редактированием", "calendar");
+
         });
     }
 
@@ -645,9 +730,7 @@ final class NativeWorkspace {
                         contacts();
                     }));
         }
-        menu.heading("Настройки");
-        menu.entry("contacts", "Оргструктура и редактирование", "", "", false,
-                () -> choose(() -> moduleSession("contacts", "")));
+
     }
 
     private void bookOption(WorkspaceDrawer menu, JSONObject book) {
@@ -663,6 +746,8 @@ final class NativeWorkspace {
     }
 
     private void cards(JSONObject book) {
+        if (!book.optBoolean("readonly")) action("Новый контакт", true,
+                () -> navigate(() -> editContact(book, new JSONObject())));
         list(API + "contacts/books/" + id(book) + "/cards", "cards", contact -> item(
                 value(contact, "fn", value(contact, "email", "Контакт")), contact.optString("email"),
                 () -> navigate(() -> {
@@ -670,10 +755,26 @@ final class NativeWorkspace {
                     load(API + "contacts/cards/" + id(contact), data -> {
                         paragraph(value(data, "email", contact.optString("email")));
                         paragraph(value(data, "tel", contact.optString("tel")));
-                        module(book.optBoolean("readonly") ? "Открыть контакты" : "Редактировать контакт",
-                                "contacts", contact.optString("id"));
+                        paragraph(data.optString("org"));
+                        paragraph(data.optString("note"));
+                        if (!book.optBoolean("readonly") && simpleContact(data.optString("vcard"))) {
+                            action("Редактировать", true, () -> navigate(() -> editContact(book, data)));
+                        }
                     });
                 })));
+    }
+
+    private static boolean simpleContact(String vcard) {
+        if (vcard.isBlank()) return false;
+        var fields = new java.util.HashSet<String>();
+        var supported = Set.of("BEGIN", "VERSION", "UID", "FN", "EMAIL;TYPE=INTERNET", "TEL", "ORG", "NOTE", "END");
+        for (String line : vcard.split("\r?\n")) {
+            int colon = line.indexOf(':');
+            if (colon < 1) return false;
+            String field = line.substring(0, colon);
+            if (!supported.contains(field) || !fields.add(field)) return false;
+        }
+        return fields.containsAll(Set.of("BEGIN", "VERSION", "UID", "FN", "END"));
     }
 
     private void directory() {
@@ -685,9 +786,10 @@ final class NativeWorkspace {
         screen("Задачи", true);
         action("Новая задача", true, () -> navigate(this::newTask));
         list(API + "tasks", "tasks", task -> item(task.optString("title"),
-                (task.optBoolean("completed") ? "Выполнена" : "В работе") + " · " + task.optInt("percent_complete") + "%",
-                () -> navigate(() -> taskDetail(task))));
-        module("Назначения и история задач", "tasks");
+                task.optBoolean("pending") ? "Ожидает синхронизации" :
+                        (task.optBoolean("completed") ? "Выполнена" : "В работе") + " · " + task.optInt("percent_complete") + "%",
+                task.optBoolean("pending") ? null : () -> navigate(() -> taskDetail(task))));
+
     }
 
     private void newTask() {
@@ -715,19 +817,24 @@ final class NativeWorkspace {
                     new JSONObject(task.toString()).put("completed", true).put("status", "Completed")
                             .put("percent_complete", 100)), result -> back()));
         }
-        module("Открыть управление задачами", "tasks", task.optString("id"));
+
     }
 
     private void notes() {
         screen("Заметки", true);
         action("Новая заметка", true, () -> navigate(this::newNote));
-        list(API + "notes", "notes", note -> item(value(note, "title", "Без названия"), date(note.optString("updated_at")),
-                () -> navigate(() -> {
+        list(API + "notes", "notes", note -> item(value(note, "title", "Без названия"),
+                note.optBoolean("pending") ? "Ожидает синхронизации" : date(note.optString("updated_at")),
+                note.optBoolean("pending") ? null : () -> navigate(() -> {
                     screen(value(note, "title", "Заметка"), true);
-                    load(API + "notes/" + id(note), detail -> paragraph(plain(detail.optString("body_html"))));
-                    module("Редактор заметки", "notes", note.optString("id"));
+                    load(API + "notes/" + id(note), detail -> {
+                        paragraph(value(detail, "body_text", plain(detail.optString("body_html"))));
+                        if ("write".equals(detail.optString("rights")) && !detail.optString("etag").isEmpty()) {
+                            action("Изменить название", false, () -> navigate(() -> renameNote(detail)));
+                        }
+                    });
                 })));
-        module("Папки и форматирование заметок", "notes");
+
     }
 
     private void newNote() {
@@ -753,9 +860,16 @@ final class NativeWorkspace {
             String child = path.isEmpty() ? name : path + "/" + name;
             boolean folder = entry.optBoolean("is_dir");
             item(name, folder ? "Папка" : android.text.format.Formatter.formatFileSize(activity, entry.optLong("size")),
-                    folder ? () -> navigate(() -> files(child)) : () -> moduleSession("files", child));
+                    () -> navigate(() -> {
+                        if (folder) files(child);
+                        else {
+                            String filePath = API + "files/content?path=" + Uri.encode(child);
+                            if (OfficeDocument.supports(name)) officeFile(name, filePath);
+                            else preview(name, filePath);
+                        }
+                    }));
         });
-        module("Файловые пространства и офис", "files");
+
     }
 
     private void newFolder(String parent) {
@@ -804,8 +918,8 @@ final class NativeWorkspace {
         chatMenuGroup(menu, contacts, true, "Каналы");
         chatMenuGroup(menu, contacts, false, "Личные");
         menu.heading("Управление");
-        menu.entry("chat", "Каналы и переписки", "", "", false,
-                () -> choose(() -> moduleSession("chat", "")));
+        menu.entry("chat", "Новый канал", "", "", false,
+                () -> choose(() -> navigate(this::newChannel)));
     }
 
     private void chatMenuGroup(WorkspaceDrawer menu, List<JSONObject> contacts, boolean group, String title) {
@@ -828,28 +942,214 @@ final class NativeWorkspace {
     private void conversation(JSONObject contact) {
         String jid = contact.optString("jid");
         screen(value(contact, "name", jid), true);
-        module("Ответить и открыть OMEMO", "chat", jid);
-        list(API + "chat/history?with=" + Uri.encode(jid) + "&limit=40", "messages", message -> {
-            String text = message.optString("body");
-            boolean encrypted = message.optBoolean("encrypted");
-            if (encrypted || !text.isEmpty()) item(message.optString("from"),
-                    encrypted ? "Зашифрованное сообщение" : text, null);
+        boolean group = contact.optBoolean("group");
+        String query = group ? "chat/rooms/history?room=" : "chat/history?with=";
+        load(API + query + Uri.encode(jid) + "&limit=40", data -> {
+            EditText reply = field("Сообщение", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            action("Отправить", true, () -> {
+                String body = content(reply);
+                if (body.isBlank()) return;
+                run(() -> client.request("POST", API + "chat/send", new JSONObject().put("to", jid).put("body", body)),
+                        done -> conversation(contact));
+            });
+            action("Обновить", false, () -> conversation(contact));
+            each(data, "messages", message -> {
+                String body = message.optString("body");
+                if (message.optBoolean("encrypted") || !body.isEmpty()) item(message.optString("from"),
+                        message.optBoolean("encrypted") ? "Зашифрованное сообщение" : body, null);
+            });
         });
     }
 
     private void meetings() {
         screen("Встречи и вебинары", true);
-        module("Создать или открыть встречу", "meetings");
-        list(API + "meetings", "rooms", room -> item(value(room, "title", "Встреча"), "",
-                () -> moduleSession("meetings", room.optString("id"))));
+        action("Создать встречу", true, () -> navigate(() -> newMeeting(false)));
+        list(API + "vks/meetings", "meetings", room -> item(value(room, "title", "Встреча"), "",
+                () -> navigate(() -> meeting(room))));
     }
 
     private void phone() {
-        screen("Телефон", true);
-        module("Открыть рабочий телефон", "phone");
-        list(API + "sip/directory", "entries", entry -> item(
-                value(entry, "display_name", value(entry, "name", entry.optString("extension"))),
-                entry.optString("extension"), null));
+        screen("Телефон", true, false);
+        var dialer = new PhonePanel();
+        phonePanel = dialer;
+        dialer.state = text("Подключение к телефонии…", 14, MUTED);
+        dialer.state.setGravity(Gravity.CENTER);
+        body.addView(dialer.state);
+        dialer.number = field("Номер или добавочный", InputType.TYPE_CLASS_PHONE);
+        dialer.number.setText(dialNumber);
+        dialer.number.setGravity(Gravity.CENTER);
+        dialer.number.setTextSize(27);
+        dialer.number.setShowSoftInputOnFocus(false);
+        dialer.number.setFilters(new android.text.InputFilter[]{ new android.text.InputFilter.LengthFilter(25) });
+        var keys = new LinearLayout(activity);
+        keys.setOrientation(LinearLayout.VERTICAL);
+        body.addView(keys);
+        String[] letters = {"", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "", "+", ""};
+        String digits = "123456789*0#";
+        for (int first = 0; first < 12; first += 3) {
+            var row = new LinearLayout(activity);
+            keys.addView(row);
+            for (int col = 0; col < 3; col++) {
+                int index = first + col;
+                String digit = digits.substring(index, index + 1);
+                Button key = dialButton(letters[index].isEmpty() ? digit : digit + "\n" + letters[index]);
+                key.setContentDescription(digit);
+                key.setTextSize(18);
+                row.addView(key, dialCell(56));
+                key.setOnClickListener(v -> dialDigit(dialer, digit));
+                if ("0".equals(digit)) key.setOnLongClickListener(v -> {
+                    if (mediaPage == null || mediaPage.callId.isEmpty()) dialer.number.append("+");
+                    return true;
+                });
+            }
+        }
+        var commands = new LinearLayout(activity);
+        body.addView(commands);
+        dialer.call = dialButton("Подключить");
+        dialer.call.setTextColor(Color.WHITE);
+        dialer.call.setBackground(clickableSurface(GREEN, 16));
+        dialer.call.setEnabled(false);
+        commands.addView(dialer.call, dialCell(54));
+        var erase = dialButton("⌫");
+        erase.setContentDescription("Удалить последний символ");
+        commands.addView(erase, dialCell(54));
+        erase.setOnClickListener(v -> {
+            var text = dialer.number.getText();
+            if (text.length() > 0) text.delete(text.length() - 1, text.length());
+        });
+        dialer.hangup = dialButton("Завершить");
+        dialer.hangup.setTextColor(Color.WHITE);
+        dialer.hangup.setBackground(clickableSurface(0xffa63841, 16));
+        commands.addView(dialer.hangup, dialCell(54));
+        dialer.hangup.setVisibility(View.GONE);
+        dialer.hangup.setOnClickListener(v -> {
+            var media = mediaPage;
+            if (media == null || media.callId.isEmpty()) return;
+            String id = media.callId;
+            run(() -> media.phoneCommand("hangup", new JSONObject().put("call_id", id)),
+                    data -> applyPhoneStatus(media, dialer.state, data));
+        });
+        dialer.mute = dialButton("Микрофон");
+        dialer.mute.setVisibility(View.GONE);
+        commands.addView(dialer.mute, dialCell(54));
+        dialer.mute.setOnClickListener(v -> {
+            var media = mediaPage;
+            if (media == null || !media.active) return;
+            boolean muted = !media.muted;
+            media.muted = muted;
+            dialer.mute.setText(muted ? "Включить звук" : "Микрофон");
+            worker.execute(() -> { if (!media.detached && media.rtc != null) media.rtc.microphone(!muted); });
+        });
+        var shortcuts = new LinearLayout(activity);
+        body.addView(shortcuts);
+        dialShortcut(shortcuts, "Контакты", () -> phoneNumbers(dialer, false));
+        dialShortcut(shortcuts, "Недавние", () -> phoneNumbers(dialer, true));
+        dialShortcut(shortcuts, "Голосовая почта", () -> {
+            if (phoneCanNavigate()) navigate(this::voicemail);
+        });
+        dialer.call.setOnClickListener(v -> {
+            var media = mediaPage;
+            if (media == null) {
+                startPhone(dialer);
+            } else {
+                phoneCall(media, content(dialer.number).replaceAll("[\\s()-]", ""), media.ringing);
+            }
+        });
+        load(API + "sip/web", info -> {
+            dialer.call.setEnabled(info.optBoolean("available"));
+            dialer.state.setText(info.optBoolean("available") ? "Добавочный " + info.optString("extension") : "Рабочий телефон недоступен.");
+        });
+    }
+
+    private void dialDigit(PhonePanel panel, String digit) {
+        var media = mediaPage;
+        if (media != null && media.active) {
+            String id = media.callId;
+            run(() -> media.phoneCommand("dtmf", new JSONObject().put("call_id", id).put("digit", digit)), done -> {});
+        } else if (media == null || media.callId.isEmpty()) {
+            panel.number.append(digit);
+        }
+    }
+
+    private Button dialButton(String title) {
+        var button = new Button(activity);
+        button.setAllCaps(false);
+        button.setText(title);
+        button.setTextColor(INK);
+        button.setBackground(clickableSurface(SELECTED, 16));
+        return button;
+    }
+
+    private LinearLayout.LayoutParams dialCell(int height) {
+        var size = new LinearLayout.LayoutParams(0, dp(height), 1);
+        size.setMargins(dp(4), dp(4), dp(4), dp(4));
+        return size;
+    }
+
+    private void dialShortcut(LinearLayout row, String title, Runnable open) {
+        var button = dialButton(title);
+        button.setTextSize(11);
+        row.addView(button, dialCell(55));
+        button.setOnClickListener(v -> open.run());
+    }
+
+    private boolean phoneCanNavigate() {
+        if (mediaPage == null || mediaPage.callId.isEmpty()) return true;
+        notice("Завершите текущий вызов, чтобы открыть этот раздел.");
+        return false;
+    }
+
+    private void phoneNumbers(PhonePanel panel, boolean history) {
+        if (!phoneCanNavigate()) return;
+        dialNumber = content(panel.number);
+        navigate(() -> {
+            screen(history ? "Недавние звонки" : "Телефонный справочник", true, false);
+            if (history) {
+                list(API + "sip/calls", "calls", call -> {
+                    boolean incoming = "inbound".equals(call.optString("direction")) ||
+                            (call.optString("direction").isEmpty() && profile.optString("id").equals(call.optString("callee_id")));
+                    String number = call.optString(incoming ? "caller_extension" : "callee_extension");
+                    String started = Instant.ofEpochSecond(call.optLong("started_at")).toString();
+                    item(number, (incoming ? "Входящий · " : "Исходящий · ") + date(started),
+                            number.isBlank() ? null : () -> { dialNumber = number; back(); });
+                });
+            } else {
+                EditText search = field("Имя, почта или добавочный", InputType.TYPE_CLASS_TEXT);
+                load(API + "sip/directory", data -> {
+                    var results = new LinearLayout(activity);
+                    results.setOrientation(LinearLayout.VERTICAL);
+                    body.addView(results);
+                    var contacts = objects(data, "entries");
+                    Consumer<String> filter = term -> {
+                        results.removeAllViews();
+                        String needle = term.strip().toLowerCase(java.util.Locale.ROOT);
+                        for (JSONObject entry : contacts) {
+                            String number = entry.optString("extension");
+                            String name = value(entry, "name", value(entry, "display_name", entry.optString("email")));
+                            String searchable = name + " " + entry.optString("email") + " " + number;
+                            if (!searchable.toLowerCase(java.util.Locale.ROOT).contains(needle)) continue;
+                            Button result = dialButton(name + "  ·  " + number);
+                            result.setOnClickListener(v -> { dialNumber = number; back(); });
+                            results.addView(result, new LinearLayout.LayoutParams(-1, dp(52)));
+                        }
+                    };
+                    search.addTextChangedListener(new android.text.TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                        @Override public void onTextChanged(CharSequence s, int start, int before, int count) { filter.accept(s.toString()); }
+                        @Override public void afterTextChanged(android.text.Editable s) {}
+                    });
+                    filter.accept(content(search));
+                });
+            }
+        });
+    }
+
+    private static final class PhonePanel {
+        TextView state;
+        EditText number;
+        Button call;
+        Button hangup;
+        Button mute;
     }
 
     private void travel() {
@@ -860,7 +1160,7 @@ final class NativeWorkspace {
             String route = value(ticket, "origin", "—") + " → " + value(ticket, "destination", "—");
             item(route, ticket.optString("number") + " · " + ticket.optString("departure"), null);
         });
-        module("Открыть настройки поездок", "profile");
+
     }
 
     private void account() {
@@ -868,10 +1168,11 @@ final class NativeWorkspace {
         paragraph(profile.optString("display_name"));
         paragraph(profile.optString("email"));
         action("Заблокировать Тайгу", false, activity::lockFromWorkspace);
-        module("Настройки аккаунта", "profile");
-        module("Почтовые фильтры", "filters");
+        action("Изменить имя", false, () -> navigate(this::editDisplayName));
+        action("Почтовые фильтры", false, () -> navigate(this::filters));
         action("Выйти из аккаунта", false, () -> run(() -> {
             client.logout();
+            drafts.deleteRecord();
             return new JSONObject();
         }, ignored -> {
             backStack.clear();
@@ -881,17 +1182,708 @@ final class NativeWorkspace {
         }));
     }
 
-    private void module(String caption, String name) {
-        module(caption, name, "");
+    private void synchronization() {
+        screen("Синхронизация", true);
+        if (!offline) {
+            action("Синхронизировать", true, () -> syncPending(true));
+            action("Подготовить данные для работы без сети", false, () -> run(client::prepareOffline,
+                    count -> notice("Локальные данные обновлены. Загружено писем из входящих: " + count + ".")));
+        }
+        run(client::pendingChanges, entries -> {
+            if (entries.length() == 0) paragraph("Локальные изменения синхронизированы.");
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject change = entries.optJSONObject(i);
+                if (change == null) continue;
+                String status = switch (change.optString("state")) {
+                    case "queued" -> "В очереди";
+                    case "conflict" -> "Файл или запись изменились на сервере";
+                    case "failed" -> "Сервер отклонил изменение";
+                    default -> "Результат отправки требует проверки";
+                };
+                item(changeName(change), status, () -> navigate(() -> localChange(change)));
+            }
+        });
     }
 
-    private void module(String caption, String name, String item) {
-        action(caption, false, () -> moduleSession(name, item));
+    private static String changeName(JSONObject change) {
+        String path = change.optString("path");
+        if ("file".equals(change.optString("kind"))) {
+            String file = Uri.parse(path).getQueryParameter("path");
+            if (file != null) return file.substring(file.lastIndexOf('/') + 1);
+        }
+        JSONObject body = change.optJSONObject("body");
+        if (body != null) return value(body, "title", value(body, "summary", value(body, "subject",
+                value(body, "fn", value(body, "to", "Изменение")))));
+        return "Локальное изменение";
     }
 
-    private void moduleSession(String name, String item) {
-        run(() -> client.request("POST", API + "android/module-session", new JSONObject()),
-                pair -> activity.showModule(name, item, pair));
+    private void localChange(JSONObject change) {
+        screen(changeName(change), true, false);
+        JSONObject payload = change.optJSONObject("body");
+        if ("file".equals(change.optString("kind")) && OfficeDocument.supports(changeName(change))) {
+            action("Открыть локальную версию", true, () -> navigate(() -> officeFileLocal(changeName(change), change.optString("path"))));
+        }
+        if (payload != null) paragraph(value(payload, "text", value(payload, "body", payload.optString("body_text"))));
+        action("Удалить из очереди", false, () -> new android.app.AlertDialog.Builder(activity)
+                .setMessage("Удалить локальную копию этого изменения?")
+                .setNegativeButton("Отмена", null).setPositiveButton("Удалить", (dialog, button) -> run(() -> {
+                    client.discardChange(change.optString("id"));
+                    return true;
+                }, ignored -> back())).show());
+    }
+
+    private void editDisplayName() {
+        screen("Имя в профиле", true, false);
+        EditText name = field("Отображаемое имя", InputType.TYPE_CLASS_TEXT);
+        name.setText(profile.optString("display_name"));
+        action("Сохранить", true, () -> {
+            String display = content(name).trim();
+            run(() -> {
+                client.request("PATCH", API + "me", new JSONObject().put("display_name", display));
+                return client.get(API + "me");
+            }, updated -> {
+                profile = updated;
+                back();
+            });
+        });
+    }
+
+    private void pickEventCalendar(List<JSONObject> calendars) {
+        screen("Календарь события", true, false);
+        boolean available = false;
+        for (JSONObject calendar : calendars) {
+            if (!calendar.optBoolean("writable") || calendar.optBoolean("busy_only")) continue;
+            available = true;
+            item(calendarName(calendar), "", () -> navigate(() -> newEvent(calendar)));
+        }
+        if (!available) paragraph("Нет доступных календарей для создания события.");
+    }
+
+    private void newEvent(JSONObject calendar) {
+        screen("Новое событие", true, false);
+        EditText title = field("Название", InputType.TYPE_CLASS_TEXT);
+        EditText start = field("Начало (дд.мм.гггг чч:мм)", InputType.TYPE_CLASS_TEXT);
+        EditText end = field("Окончание (дд.мм.гггг чч:мм)", InputType.TYPE_CLASS_TEXT);
+        EditText location = field("Место", InputType.TYPE_CLASS_TEXT);
+        EditText description = field("Описание", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        var formatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm", java.util.Locale.ROOT)
+                .withResolverStyle(java.time.format.ResolverStyle.STRICT);
+        var now = java.time.LocalDateTime.now().withSecond(0).withNano(0);
+        start.setText(now.format(formatter));
+        end.setText(now.plusHours(1).format(formatter));
+        var video = new android.widget.CheckBox(activity);
+        video.setText("Создать видеовстречу Тайга");
+        if (profile.optBoolean("can_create_tayga_meeting")) body.addView(video);
+        action("Сохранить", true, () -> {
+            var zone = ZoneId.systemDefault();
+            Instant from;
+            Instant to;
+            try {
+                from = java.time.LocalDateTime.parse(content(start).trim(), formatter).atZone(zone).toInstant();
+                to = java.time.LocalDateTime.parse(content(end).trim(), formatter).atZone(zone).toInstant();
+            } catch (DateTimeParseException e) {
+                notice("Введите дату и время в формате дд.мм.гггг чч:мм.");
+                return;
+            }
+            String name = content(title).trim(), place = content(location), details = content(description);
+            boolean createVideo = video.isChecked();
+            if (name.isEmpty() || !to.isAfter(from)) {
+                notice("Укажите название и время окончания позже начала.");
+                return;
+            }
+            run(() -> client.request("POST", API + "calendar/calendars/" + id(calendar) + "/events",
+                    new JSONObject().put("summary", name).put("start", from.toString()).put("end", to.toString())
+                            .put("timezone", zone.getId()).put("location", place).put("description", details)
+                            .put("create_video_meeting", createVideo)), done -> selectTab(Tab.CALENDAR));
+        });
+    }
+
+    private void editContact(JSONObject book, JSONObject contact) {
+        screen(contact.has("id") ? "Редактировать контакт" : "Новый контакт", true, false);
+        EditText name = field("Имя", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText email = field("Электронная почта", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        EditText tel = field("Телефон", InputType.TYPE_CLASS_PHONE);
+        EditText org = field("Организация", InputType.TYPE_CLASS_TEXT);
+        EditText note = field("Заметка", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        name.setText(contact.optString("fn"));
+        email.setText(contact.optString("email"));
+        tel.setText(contact.optString("tel"));
+        org.setText(contact.optString("org"));
+        note.setText(contact.optString("note"));
+        action("Сохранить", true, () -> {
+            String fullName = content(name).trim(), address = content(email).trim(), phone = content(tel).trim();
+            String organization = content(org).trim(), details = content(note);
+            if (fullName.isEmpty()) {
+                notice("Укажите имя контакта.");
+                return;
+            }
+            run(() -> client.request(contact.has("id") ? "PUT" : "POST", API + "contacts/books/" + id(book) + "/cards",
+                    new JSONObject().put("id", contact.optString("id")).put("fn", fullName).put("email", address)
+                            .put("tel", phone).put("org", organization).put("note", details)), done -> back());
+        });
+    }
+
+    private void renameNote(JSONObject note) {
+        screen("Изменить название", true, false);
+        EditText name = field("Название", InputType.TYPE_CLASS_TEXT);
+        name.setText(note.optString("title"));
+        action("Сохранить", true, () -> {
+            String title = content(name).trim();
+            if (title.isEmpty()) return;
+            run(() -> client.request("PATCH", API + "notes/" + id(note),
+                    new JSONObject().put("title", title).put("etag", note.optString("etag"))), done -> back());
+        });
+    }
+
+    private void newChannel() {
+        screen("Новый канал", true, false);
+        EditText title = field("Название", InputType.TYPE_CLASS_TEXT);
+        EditText members = field("Участники через запятую", InputType.TYPE_CLASS_TEXT);
+        action("Создать", true, () -> {
+            String name = content(title).trim();
+            JSONArray users = addresses(content(members));
+            if (name.isEmpty()) return;
+            run(() -> client.request("POST", API + "chat/rooms", new JSONObject().put("name", name).put("members", users)),
+                    done -> selectTab(Tab.CHAT));
+        });
+    }
+
+    private void newMeeting(boolean videoCall) {
+        screen(videoCall ? "Видеовызов" : "Новая встреча", true, false);
+        EditText title = field("Название", InputType.TYPE_CLASS_TEXT);
+        EditText members = field("Участники через запятую", InputType.TYPE_CLASS_TEXT);
+        var webinar = new android.widget.CheckBox(activity);
+        webinar.setText("Вебинар");
+        if (videoCall) title.setText("Видеовызов");
+        else body.addView(webinar);
+        action(videoCall ? "Начать видеовызов" : "Создать", true, () -> {
+            String name = content(title).trim();
+            JSONArray users = addresses(content(members));
+            boolean webinarMode = webinar.isChecked();
+            if (name.isEmpty()) return;
+            run(() -> client.request("POST", API + "vks/meetings",
+                    new JSONObject().put("title", name).put("participants", users).put("webinar", webinarMode)),
+                    done -> { if (videoCall) navigate(() -> enterMeeting(done)); else back(); });
+        });
+    }
+
+    private void meeting(JSONObject room) {
+        screen(value(room, "title", "Встреча"), true);
+        paragraph(room.optBoolean("webinar") ? "Вебинар" : "Видеовстреча");
+        paragraph(date(room.optString("created_at")));
+        if ("kontur_talk".equals(room.optString("provider")) || !room.optString("kontur_url").isEmpty()) {
+            paragraph("Эту встречу проводит внешний видеосервис.");
+        } else action("Подключиться", true, () -> navigate(() -> enterMeeting(room)));
+    }
+
+    private void voicemail() {
+        screen("Голосовая почта", true);
+        list(API + "sip/voicemail", "items", entry -> item(value(entry, "caller", "Голосовое сообщение"),
+                entry.optInt("seconds") + " сек.", () -> navigate(() -> voiceMessage(entry))));
+    }
+
+    private void voiceMessage(JSONObject entry) {
+        screen(value(entry, "caller", "Голосовое сообщение"), true);
+        action("Воспроизвести", true, () -> run(() -> client.download(API + "sip/voicemail/" + id(entry)), this::playVoice));
+        action("Остановить", false, this::stopVoice);
+    }
+
+    private void filters() {
+        screen("Почтовые фильтры", true);
+        action("Новый фильтр Sieve", true, () -> navigate(() -> editFilter(new JSONObject())));
+        list(API + "sieve/scripts", "scripts", filter -> item(filter.optString("name"),
+                filter.optBoolean("active") ? "Активен" : "", () -> navigate(() -> editFilter(filter))));
+    }
+
+    private void editFilter(JSONObject filter) {
+        screen("Фильтр Sieve", true, false);
+        EditText name = field("Название", InputType.TYPE_CLASS_TEXT);
+        name.setText(filter.optString("name"));
+        name.setEnabled(!filter.has("name"));
+        EditText script = field("Код Sieve", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        script.setText(filter.optString("script"));
+        var active = new android.widget.CheckBox(activity);
+        if (filter.optBoolean("active")) {
+            active.setText("Фильтр уже активен");
+            active.setEnabled(false);
+        } else active.setText("Активировать после сохранения");
+        active.setChecked(filter.optBoolean("active"));
+        body.addView(active);
+        action("Сохранить", true, () -> {
+            String key = content(name).trim(), source = content(script);
+            boolean activate = active.isChecked();
+            if (key.isEmpty() || key.contains("/") || source.isBlank()) {
+                notice("Укажите название без косой черты и текст фильтра.");
+                return;
+            }
+            run(() -> client.request("PUT", API + "sieve/scripts/" + Uri.encode(key),
+                    new JSONObject().put("script", source).put("active", activate)), done -> back());
+        });
+    }
+
+    private static String content(EditText edit) {
+        return edit.getText().toString();
+    }
+
+    private static JSONArray addresses(String text) {
+        var result = new JSONArray();
+        for (String value : text.split("[,;\\s]+")) if (!value.isBlank()) result.put(value);
+        return result;
+    }
+
+    private void officeFile(String name, String path) {
+        screen(name, true, false);
+        openOffice(name, path, false);
+    }
+
+    private void officeFileLocal(String name, String path) {
+        screen(name, true, false);
+        openOffice(name, path, true);
+    }
+
+    private void openOffice(String name, String path, boolean local) {
+        run(() -> {
+            var file = local ? client.localDocument(path) : client.document(path);
+            return new OfficeEdit(name, path, file.etag(), OfficeDocument.open(name, file.content()), local);
+        }, edit -> officeEditor(edit, 0, 0));
+    }
+
+    private void officeEditor(OfficeEdit edit, int sectionIndex, int page) {
+        screen(edit.name, true, false);
+        if (edit.document.signed) paragraph("Подписанный файл доступен для чтения.");
+        if (edit.local) paragraph("Локальная версия из очереди синхронизации.");
+        List<OfficeDocument.Section> sections = edit.document.sections;
+        if (sections.size() > 1) {
+            var labels = sections.stream().map(OfficeDocument.Section::title).toArray(String[]::new);
+            action(sections.get(sectionIndex).title(), false, () -> new android.app.AlertDialog.Builder(activity)
+                    .setTitle("Листы или слайды").setSingleChoiceItems(labels, sectionIndex, (dialog, selected) -> {
+                        dialog.dismiss();
+                        officeEditor(edit, selected, 0);
+                    }).show());
+        }
+        List<OfficeDocument.Field> fields = sections.get(sectionIndex).fields();
+        if (fields.isEmpty()) paragraph("Нет доступных для просмотра текстовых элементов.");
+        if (page > 0) action("Назад по странице", false, () -> officeEditor(edit, sectionIndex, page - 1));
+        int pageSize = 24;
+        for (int i = page * pageSize; i < Math.min(fields.size(), (page + 1) * pageSize); i++) {
+            var cell = fields.get(i);
+            String label = edit.name.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx") ? cell.label : "Абзац " + cell.label;
+            if (!cell.editable) {
+                item(label, cell.value(), null);
+                continue;
+            }
+            var input = field(label, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            input.setContentDescription(label);
+            input.setText(cell.value());
+            input.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                    cell.set(value.toString());
+                    edit.dirty = true;
+                }
+                @Override public void afterTextChanged(android.text.Editable value) {}
+            });
+        }
+        if ((page + 1) * pageSize < fields.size()) {
+            action("Следующая страница", false, () -> officeEditor(edit, sectionIndex, page + 1));
+        }
+        if (edit.document.signed) return;
+        if (!edit.local) {
+            action(offline ? "Сохранить на устройстве" : "Сохранить", true, () -> saveOffice(edit));
+        } else {
+            action("Сохранить отдельной копией", true, () -> copyOffice(edit));
+        }
+    }
+
+    private void saveOffice(OfficeEdit edit) {
+        if (!edit.dirty) {
+            notice("Изменений нет.");
+            return;
+        }
+        run(() -> client.saveDocument(edit.path, new WorkspaceServer.Document(edit.document.save(), edit.etag)), saved -> {
+            edit.dirty = false;
+            back();
+            String text = switch (saved) {
+                case SAVED -> "Файл сохранён.";
+                case QUEUED -> "Правки сохранены для синхронизации.";
+                case CONFLICT -> "Серверная версия изменилась. Локальная версия сохранена в разделе «Синхронизация».";
+            };
+            Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
+        });
+    }
+
+    private void copyOffice(OfficeEdit edit) {
+        final var input = new EditText(activity);
+        int extension = edit.name.lastIndexOf('.');
+        input.setText(edit.name.substring(0, extension) + " — копия" + edit.name.substring(extension));
+        input.setSingleLine(true);
+        new android.app.AlertDialog.Builder(activity).setTitle("Имя копии").setView(input).setNegativeButton("Отмена", null)
+                .setPositiveButton("Сохранить", (dialog, pressed) -> {
+                    String name = content(input).strip();
+                    if (name.isBlank() || name.contains("/") || name.contains("\\") || !OfficeDocument.supports(name) ||
+                            !name.toLowerCase(java.util.Locale.ROOT).endsWith(edit.name.substring(extension).toLowerCase(java.util.Locale.ROOT))) {
+                        notice("Укажите имя файла с тем же расширением.");
+                        return;
+                    }
+                    String source = Uri.parse(edit.path).getQueryParameter("path");
+                    if (source == null) return;
+                    String target = source.substring(0, source.lastIndexOf('/') + 1) + name;
+                    run(() -> client.saveDocument(API + "files/content?path=" + Uri.encode(target),
+                            new WorkspaceServer.Document(edit.document.save(), "")), saved -> {
+                        notice(switch (saved) {
+                            case SAVED -> "Копия сохранена.";
+                            case QUEUED -> "Копия добавлена в очередь.";
+                            case CONFLICT -> "Имя занято. В очереди сохранена локальная копия.";
+                        });
+                    });
+                }).show();
+    }
+
+    private static final class OfficeEdit {
+        final String name;
+        final String path;
+        final String etag;
+        final OfficeDocument document;
+        final boolean local;
+        volatile boolean dirty;
+
+        OfficeEdit(String name, String path, String etag, OfficeDocument document, boolean local) {
+            this.name = name;
+            this.path = path;
+            this.etag = etag;
+            this.document = document;
+            this.local = local;
+        }
+    }
+
+    private void preview(String name, String path) {
+        screen(name, true);
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.matches(".*\\.(txt|csv|md|log|json|xml|ics|vcf|html|htm)")) {
+            run(() -> client.download(path), bytes -> {
+                String value = new String(bytes, 0, Math.min(bytes.length, 262144), java.nio.charset.StandardCharsets.UTF_8);
+                paragraph(lower.endsWith(".html") || lower.endsWith(".htm") ? plain(value) : value);
+                if (bytes.length > 262144) paragraph("Показано начало файла.");
+            });
+        } else if (lower.matches(".*\\.(png|jpe?g|gif|webp|bmp|heic|avif)")) {
+            run(() -> {
+                byte[] bytes = client.download(path);
+                var options = new android.graphics.BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                options.inJustDecodeBounds = false;
+                options.inSampleSize = 1;
+                while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 2048) options.inSampleSize *= 2;
+                return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+            }, bitmap -> {
+                if (bitmap == null) {
+                    notice("Не удалось прочитать изображение.");
+                    return;
+                }
+                var image = new android.widget.ImageView(activity);
+                image.setAdjustViewBounds(true);
+                image.setContentDescription(name);
+                image.setImageBitmap(bitmap);
+                body.addView(image, new LinearLayout.LayoutParams(-1, -2));
+            });
+        } else {
+            paragraph("Просмотр этого формата пока недоступен.");
+        }
+    }
+
+    private void playVoice(byte[] audio) {
+        stopVoice();
+        voicePlayer = new android.media.MediaPlayer();
+        voicePlayer.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+        try {
+            voicePlayer.setDataSource(new android.media.MediaDataSource() {
+                @Override public int readAt(long position, byte[] destination, int offset, int size) {
+                    if (position >= audio.length) return -1;
+                    int count = Math.min(size, audio.length - (int) position);
+                    System.arraycopy(audio, (int) position, destination, offset, count);
+                    return count;
+                }
+                @Override public long getSize() { return audio.length; }
+                @Override public void close() {}
+            });
+            voicePlayer.setOnPreparedListener(player -> { if (player == voicePlayer) player.start(); });
+            voicePlayer.setOnCompletionListener(player -> { if (player == voicePlayer) stopVoice(); });
+            voicePlayer.setOnErrorListener((player, code, extra) -> {
+                if (player == voicePlayer) {
+                    stopVoice();
+                    notice("Не удалось воспроизвести сообщение.");
+                }
+                return true;
+            });
+            voicePlayer.prepareAsync();
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            stopVoice();
+            notice("Не удалось воспроизвести сообщение.");
+        }
+    }
+
+    private void stopVoice() {
+        if (voicePlayer != null) {
+            voicePlayer.release();
+            voicePlayer = null;
+        }
+    }
+
+    private void enterMeeting(JSONObject room) {
+        screen(value(room, "title", "Встреча"), true);
+        String path = API + "vks/sfu/" + Uri.encode(room.optString("room"));
+        var media = new MediaPage(path);
+        mediaPage = media;
+        TextView state = text("Подключение…", 14, MUTED);
+        body.addView(state);
+        LinearLayout videos = new LinearLayout(activity);
+        videos.setOrientation(LinearLayout.VERTICAL);
+        body.addView(videos);
+        action("Выйти из встречи", false, this::back);
+        run(() -> {
+            JSONObject joined = client.request("POST", path + "/join", new JSONObject());
+            media.remotePath = path + "/participants/" + Uri.encode(joined.getString("session"));
+            int seat = joined.getInt("slot");
+            var connection = new WorkspaceMedia(activity, WorkspaceMedia.iceServers(joined), (mid, track) -> {
+                activity.runOnUiThread(() -> {
+                    if (mediaPage != media || media.detached || media.rtc == null || media.videos.containsKey(mid)) return;
+                    var renderer = new org.webrtc.SurfaceViewRenderer(activity);
+                    renderer.setVisibility(View.GONE);
+                    renderer.init(media.rtc.videoContext(), new org.webrtc.RendererCommon.RendererEvents() {
+                        @Override public void onFirstFrameRendered() {
+                            activity.runOnUiThread(() -> {
+                                if (mediaPage == media) renderer.setVisibility(View.VISIBLE);
+                            });
+                        }
+                        @Override public void onFrameResolutionChanged(int width, int height, int rotation) {}
+                    });
+                    renderer.setEnableHardwareScaler(true);
+                    track.addSink(renderer);
+                    media.videos.put(mid, new RemoteVideo(track, renderer));
+                    videos.addView(renderer, new LinearLayout.LayoutParams(-1, dp(170)));
+                });
+            });
+            media.rtc = connection;
+            connection.prepareMeeting(seat, joined.getJSONObject("room").getInt("stage_size"));
+            String sdp = connection.offer();
+            if (media.detached) throw new java.io.IOException("Meeting closed");
+            JSONObject answer = client.request("POST", media.remotePath + "/offer", new JSONObject().put("sdp", sdp));
+            connection.accept(answer.getString("sdp"));
+            return seat;
+        }, seat -> {
+            if (seat >= 0) {
+                action("Микрофон", false, () -> toggleMeetingMedia(media, false));
+                action("Камера", false, () -> toggleMeetingMedia(media, true));
+            }
+            media.refresh = () -> pollMedia(media, state);
+            pollMedia(media, state);
+        }, null, () -> {
+            state.setText("Не удалось подключиться.");
+            disconnectMedia();
+        });
+    }
+
+    private void toggleMeetingMedia(MediaPage media, boolean camera) {
+        boolean enabled = !(camera ? media.camera : media.mic);
+        Runnable toggle = () -> {
+            if (mediaPage != media) return;
+            run(() -> {
+                if (media.detached) throw new java.io.IOException("Meeting closed");
+                if (camera) media.rtc.camera(enabled);
+                else media.rtc.microphone(enabled);
+                if (camera) media.camera = enabled;
+                else media.mic = enabled;
+                return media.meetingState();
+            }, data -> notice((camera ? "Камера" : "Микрофон") + (enabled ? " включён." : " выключен.")));
+        };
+        if (enabled) activity.withMediaPermission(camera, toggle, () -> notice("Нет разрешения на " + (camera ? "камеру." : "микрофон.")));
+        else toggle.run();
+    }
+
+    private void startPhone(PhonePanel dialer) {
+        if (mediaPage != null) return;
+        var media = new MediaPage("");
+        mediaPage = media;
+        run(() -> {
+            JSONObject connected = client.request("POST", API + "sip/web", new JSONObject().put("action", "start"));
+            media.session = connected.getString("session");
+            return connected;
+        }, connected -> {
+            applyPhoneStatus(media, dialer.state, connected);
+            media.refresh = () -> pollMedia(media, dialer.state);
+            pollMedia(media, dialer.state);
+        }, null, this::disconnectMedia);
+    }
+
+    private void phoneCall(MediaPage media, String number, boolean incoming) {
+        if (incoming && !media.ringing || !incoming && (number.isEmpty() || !media.callId.isEmpty())) {
+            notice(incoming ? "Нет входящего вызова." : "Введите номер и завершите текущий вызов.");
+            return;
+        }
+        activity.withMediaPermission(false, () -> {
+            if (mediaPage != media) return;
+            String previous = media.callId;
+            run(() -> {
+                if (media.detached) throw new java.io.IOException("Phone closed");
+                media.closePeer();
+                var rtc = new WorkspaceMedia(activity, List.of(), null);
+                media.rtc = rtc;
+                String id = incoming ? previous : "";
+                try {
+                    rtc.preparePhone();
+                    String offer = rtc.offer();
+                    if (media.detached) throw new java.io.IOException("Phone closed");
+                    var data = media.phoneCommand(incoming ? "answer" : "dial", new JSONObject()
+                            .put("call_id", id).put("number", number).put("offer", offer));
+                    JSONObject call = data.optJSONObject("call");
+                    if (call != null) id = call.optString("id");
+                    rtc.accept(data.getString("answer"));
+                    return data;
+                } catch (Exception e) {
+                    media.closePeer();
+                    if (!id.isEmpty()) {
+                        try { media.phoneCommand("hangup", new JSONObject().put("call_id", id)); }
+                        catch (Exception ignored) { /* The lease also expires on connection loss. */ }
+                    }
+                    throw e;
+                }
+            }, done -> notice("Вызов подключён."));
+        }, () -> notice("Нет разрешения на микрофон."));
+    }
+
+    private void pollMedia(MediaPage media, TextView state) {
+        if (mediaPage != media || media.detached || closed) return;
+        if (Boolean.TRUE.equals(status.getTag())) {
+            badgeHandler.postDelayed(media.refresh, 1000);
+            return;
+        }
+        worker.execute(() -> {
+            JSONObject data = null;
+            try {
+                if (!media.detached) {
+                    data = media.roomPath.isEmpty() ? media.phoneCommand("status", new JSONObject()) : media.meetingState();
+                    JSONObject call = data.optJSONObject("call");
+                    if (media.roomPath.isEmpty()) {
+                        if (call == null || "ended".equals(call.optString("state"))) media.closePeer();
+                        else if (media.rtc != null) media.rtc.microphone(!media.detached && !media.muted && "active".equals(call.optString("state")));
+                    }
+                }
+            } catch (Exception ignored) { /* Retry while the page is open. */ }
+            JSONObject result = data;
+            activity.runOnUiThread(() -> {
+                if (mediaPage != media || media.detached) return;
+                if (result == null) state.setText("Связь с сервером прервана. Повторяем подключение…");
+                else if (media.roomPath.isEmpty()) applyPhoneStatus(media, state, result);
+                else {
+                    List<JSONObject> people = objects(result, "participants");
+                    String names = people.stream().map(person -> person.optString("name")).filter(name -> !name.isBlank())
+                            .collect(java.util.stream.Collectors.joining(", "));
+                    state.setText("Участники · " + people.size() + (names.isEmpty() ? "" : "\n" + names));
+                }
+                badgeHandler.postDelayed(media.refresh, media.roomPath.isEmpty() ? 1000 : 2500);
+            });
+        });
+    }
+
+    private void applyPhoneStatus(MediaPage media, TextView state, JSONObject data) {
+        JSONObject call = data.optJSONObject("call");
+        String status = call == null ? "" : call.optString("state");
+        media.callId = call == null || "ended".equals(status) ? "" : call.optString("id");
+        media.ringing = "ringing".equals(status) && "inbound".equals(call.optString("direction"));
+        media.active = "active".equals(status);
+        if (phonePanel != null) {
+            phonePanel.call.setText(media.ringing ? "Ответить" : "Позвонить");
+            phonePanel.call.setVisibility(media.callId.isEmpty() || media.ringing ? View.VISIBLE : View.GONE);
+            phonePanel.hangup.setVisibility(media.callId.isEmpty() ? View.GONE : View.VISIBLE);
+            phonePanel.hangup.setText(media.ringing ? "Отклонить" : "Завершить");
+            if (media.callId.isEmpty()) media.muted = false;
+            phonePanel.mute.setVisibility(media.active ? View.VISIBLE : View.GONE);
+            phonePanel.mute.setText(media.muted ? "Включить звук" : "Микрофон");
+        }
+        if (media.ringing && media.ringtone == null) {
+            media.ringtone = android.media.RingtoneManager.getRingtone(activity,
+                    android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE));
+            if (media.ringtone != null) {
+                media.ringtone.setLooping(true);
+                media.ringtone.play();
+            }
+        } else if (!media.ringing) media.stopRingtone();
+        state.setText(call == null ? "Телефон включён · " + data.optString("extension") :
+                value(call, "name", call.optString("number")) + " · " + switch (status) {
+                    case "active" -> "разговор";
+                    case "ended" -> "завершён";
+                    case "ringing" -> media.ringing ? "входящий вызов" : "ожидание ответа";
+                    default -> "соединение";
+                });
+    }
+
+    void revokeMedia() {
+        if (mediaPage != null && !back()) selectTab(Tab.APPS);
+    }
+
+    private void disconnectMedia() {
+        var media = mediaPage;
+        if (media == null) return;
+        mediaPage = null;
+        media.detached = true;
+        for (RemoteVideo video : media.videos.values()) {
+            video.track().removeSink(video.renderer());
+            video.renderer().release();
+        }
+        media.videos.clear();
+        media.stopRingtone();
+        if (media.refresh != null) badgeHandler.removeCallbacks(media.refresh);
+        worker.execute(media::leave);
+    }
+
+    private record RemoteVideo(org.webrtc.VideoTrack track, org.webrtc.SurfaceViewRenderer renderer) {}
+
+    private final class MediaPage {
+        final String roomPath;
+        final java.util.Map<String, RemoteVideo> videos = new java.util.LinkedHashMap<>();
+        volatile boolean detached;
+        String session = "";
+        String remotePath = "";
+        String callId = "";
+        boolean ringing;
+        boolean active;
+        volatile boolean muted;
+        boolean mic;
+        boolean camera;
+        volatile WorkspaceMedia rtc;
+        Runnable refresh;
+        android.media.Ringtone ringtone;
+
+        MediaPage(String roomPath) { this.roomPath = roomPath; }
+
+        JSONObject meetingState() throws Exception {
+            return client.request("POST", remotePath + "/state",
+                    new JSONObject().put("mic", mic).put("camera", camera).put("screen", false));
+        }
+
+        JSONObject phoneCommand(String action, JSONObject fields) throws Exception {
+            return client.request("POST", API + "sip/web", fields.put("session", session).put("action", action));
+        }
+
+        void closePeer() {
+            if (rtc != null) { rtc.close(); rtc = null; }
+        }
+
+        void stopRingtone() {
+            if (ringtone != null) { ringtone.stop(); ringtone = null; }
+        }
+
+        void leave() {
+            closePeer();
+            try {
+                if (!remotePath.isEmpty()) client.request("DELETE", remotePath, null);
+                else if (!session.isEmpty()) phoneCommand("stop", new JSONObject());
+            } catch (Exception ignored) { /* Server session expires if the network was lost. */ }
+            remotePath = "";
+            session = "";
+        }
     }
 
     private void navigate(Runnable next) {
@@ -971,6 +1963,9 @@ final class NativeWorkspace {
     }
 
     private void screen(String title, boolean navigation, boolean showTabs, Section section) {
+        stopVoice();
+        disconnectMedia();
+        phonePanel = null;
         closeDrawer();
         revision++;
         badgeViews.clear();
@@ -1012,6 +2007,9 @@ final class NativeWorkspace {
         status = text("", 14, MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
+        offlineLabel = text("Без сети · локальная копия", 13, MUTED);
+        body.addView(offlineLabel);
+        showConnection();
         body.addView(status);
     }
 
@@ -1173,25 +2171,29 @@ final class NativeWorkspace {
         run(() -> client.get(path), render);
     }
 
-    private void run(DataRequest call, Consumer<JSONObject> render) {
+    private <T> void run(java.util.concurrent.Callable<T> call, Consumer<T> render) {
         run(call, render, null);
     }
 
-    private void run(DataRequest call, Consumer<JSONObject> render, String unauthorizedMessage) {
+    private <T> void run(java.util.concurrent.Callable<T> call, Consumer<T> render, String unauthorizedMessage) {
+        run(call, render, unauthorizedMessage, () -> {});
+    }
+
+    private <T> void run(java.util.concurrent.Callable<T> call, Consumer<T> render, String unauthorizedMessage, Runnable onError) {
         if (closed || Boolean.TRUE.equals(status.getTag())) return;
         int view = revision;
         status.setTag(true);
         notice("Загрузка…");
         disableActions(body, false);
         worker.execute(() -> {
-            JSONObject data = null;
+            T data = null;
             Exception failure = null;
             try {
-                data = call.get();
+                data = call.call();
             } catch (Exception e) {
                 failure = e;
             }
-            JSONObject result = data;
+            T result = data;
             Exception error = failure;
             activity.runOnUiThread(() -> {
                 if (closed || view != revision) return;
@@ -1200,9 +2202,16 @@ final class NativeWorkspace {
                 disableActions(body, true);
                 if (error == null) {
                     render.accept(result);
+                    return;
+                }
+                onError.run();
+                if (error instanceof WorkspaceClient.OfflineUnavailable) {
+                    notice("Для этого действия или для первой загрузки данных нужен интернет.");
                 } else if (error instanceof WorkspaceServer.Rejected rejected && rejected.status == 401) {
                     if (unauthorizedMessage != null) notice(unauthorizedMessage);
                     else signIn();
+                } else if (error instanceof WorkspaceServer.Rejected rejected && rejected.status == 409) {
+                    notice("Данные уже изменились на сервере. Откройте запись заново.");
                 } else if (error instanceof WorkspaceServer.Rejected rejected && rejected.status == 403) {
                     notice("Этот раздел недоступен.");
                 } else {

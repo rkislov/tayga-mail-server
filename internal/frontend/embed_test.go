@@ -88,3 +88,23 @@ func TestMobileWorkspaceHasItsOwnShell(t *testing.T) {
 		t.Fatalf("invalid manifest response: %d %v", request.Code, request.Header())
 	}
 }
+
+func TestInstalledWorkspaceLaunchRetainsLegacyIdentity(t *testing.T) {
+	handler := Handler()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("manifest response %d", response.Code)
+	}
+	manifest := response.Body.String()
+	for _, field := range []string{`"id":"/"`, `"scope":"/"`, `"start_url":"/mobile/"`, `"src":"/mobile/icon-192.png"`, `"src":"/mobile/icon-512.png"`} {
+		if !strings.Contains(manifest, field) {
+			t.Errorf("legacy PWA manifest missing %q", field)
+		}
+	}
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `src="/mobile/launch.js"`) || !IsAssetPath("/mobile/launch.js") {
+		t.Fatalf("desktop launcher missing or unavailable")
+	}
+}

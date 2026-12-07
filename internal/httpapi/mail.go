@@ -399,8 +399,8 @@ func (s *Server) mailGetMessage(w http.ResponseWriter, r *http.Request, au *auth
 			}
 		}
 	}
-	// mark seen
-	if !strings.Contains(strings.ToUpper(msg.Flags), `\SEEN`) {
+	// Background mobile downloads use peek to keep unread messages unread.
+	if r.URL.Query().Get("peek") != "1" && !strings.Contains(strings.ToUpper(msg.Flags), `\SEEN`) {
 		flags := storage.NormalizeFlags(append(storage.ParseFlags(msg.Flags), `\Seen`))
 		_ = s.store.UpdateMessageFlags(r.Context(), msg.ID, flags)
 		msg.Flags = flags

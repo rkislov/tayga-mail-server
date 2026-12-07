@@ -6721,3 +6721,23 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
 .sip-notification-item .meta, .sip-notification-panel > p { margin: 0; }
 .sip-notification-panel audio { width: 100%; }
 .sip-notification-dialog [hidden], .sip-notification-panel > p:empty { display: none; }
+
+.sip-phone { width: min(94vw, 29rem); }
+.sip-phone-sections { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .4rem .8rem; }
+.sip-phone-sections button { font-size: .79rem; padding: .5rem .65rem; }
+.sip-phone-sections [aria-pressed=true] { background: var(--work-selected); }
+.sip-phone-layout, .sip-phone-layout.is-tools-only { grid-template-columns: minmax(0, 1fr); }
+.sip-phone-layout:not([data-section=dial]) .sip-phone-controls { display: none; }
+.sip-phone-layout[data-section=dial] .sip-phone-tools { display: none; }
+.sip-phone-layout[data-section=directory] .sip-phone-tools > :not(#sip-phone-directory),
+.sip-phone-layout[data-section=history] .sip-phone-tools > :not(#sip-phone-history),
+.sip-phone-layout[data-section=voicemail] .sip-phone-tools > :not(#sip-phone-voicemail),
+.sip-phone-layout[data-section=tools] .sip-phone-tools > :is(#sip-phone-directory, #sip-phone-history, #sip-phone-voicemail) { display:none; }
+.sip-phone-number-row input { text-align:center; font-size:1.55rem; letter-spacing:.03em; }
+.sip-phone-keys { gap:.45rem; }
+.sip-phone-keys button { min-height:3.3rem; display:grid; place-content:center; border-radius:1rem; font-size:1.3rem; line-height:1.1; }
+.sip-phone-keys small { display:block; font-size:.58rem; letter-spacing:.14em; color:var(--work-muted); }
+.sip-phone-dial.is-tones > :is(.field-label, .sip-phone-number-row, .sip-phone-call-button) { display:none; }
+.sip-phone-call-button { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; border-radius:999px; min-height:3rem; }
+#sip-phone-hangup:not(.hidden) { color:#fff; background:#a63841; border-color:#a63841; }
+html[data-tayga-workspace=mobile] .sip-phone { width:min(100% - 1rem, 29rem); max-height:calc(100dvh - 1.5rem); }

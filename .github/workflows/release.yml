@@ -82,14 +82,32 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 
-      - uses: actions/setup-java@v4
+      - name: Check for a signed Android APK
+        id: android
         if: steps.existing.outputs.published != 'true'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          digest=$(git for-each-ref --format='%(contents)' "refs/tags/$RELEASE_TAG" | sed -n 's/^Android-APK-SHA256: //p')
+          if [ -n "$digest" ]; then
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        if: steps.existing.outputs.published != 'true' && steps.android.outputs.digest == ''
         with:
           distribution: temurin
           java-version: '21'
 
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        if: steps.existing.outputs.published != 'true' && steps.android.outputs.digest == ''
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+
       - name: Build Android test APK
-        if: steps.existing.outputs.published != 'true'
+        if: steps.existing.outputs.published != 'true' && steps.android.outputs.digest == ''
         run: |
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
           ./android/gradlew -p android --no-daemon assembleDebug lintDebug
@@ -108,11 +126,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
+          SIGNED_APK_SHA256: ${{ steps.android.outputs.digest }}
         run: |
           python3 extensions/thunderbird-tayga/package.py
           cd dist
-          sha256sum tayga-thunderbird-v*.xpi tayga-workspace-android_*.apk tayga-mattermost-webapp_10.11.0.tar.gz >> checksums.txt
-          gh release upload "$RELEASE_TAG" tayga-thunderbird-v*.xpi tayga-workspace-android_*.apk tayga-mattermost-webapp_10.11.0.tar.gz checksums.txt --clobber
+          apk="tayga-workspace-android_${RELEASE_TAG#v}.apk"
+          if [ -n "$SIGNED_APK_SHA256" ]; then
+            # The release maintainer uploads the APK with the existing Android signing key.
+            for attempt in {1..100}; do
+              if gh release download "$RELEASE_TAG" --pattern "$apk" --clobber; then
+                break
+              fi
+              sleep 8
+            done
+            printf '%s  %s\n' "$SIGNED_APK_SHA256" "$apk" | sha256sum --check
+          else
+            gh release upload "$RELEASE_TAG" "$apk" --clobber
+          fi
+          sha256sum tayga-thunderbird-v*.xpi "$apk" tayga-mattermost-webapp_10.11.0.tar.gz >> checksums.txt
+          gh release upload "$RELEASE_TAG" tayga-thunderbird-v*.xpi tayga-mattermost-webapp_10.11.0.tar.gz checksums.txt --clobber
 
       - name: Verify the complete draft and publish
         if: steps.existing.outputs.published != 'true'

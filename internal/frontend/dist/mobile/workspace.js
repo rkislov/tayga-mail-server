@@ -8,7 +8,7 @@
     contacts: ["Контакты", "Contacts"], tasks: ["Задачи", "Tasks"],
     notes: ["Заметки", "Notes"], files: ["Файлы", "Files"],
     travel: ["Поездки", "Trips"], meetings: ["Встречи", "Meetings"],
-    phone: ["Телефон", "Phone"], profile: ["Профиль", "Profile"],
+    phone: ["Телефон", "Phone"], videoCall: ["Видеовызов", "Video call"], profile: ["Профиль", "Profile"],
     offline: ["Офлайн-почта", "Offline mail"], lock: ["Блокировка", "Lock"],
   };
   const notices = {
@@ -21,7 +21,7 @@
   const icons = {
     mail: "mail", calendar: "cal", chat: "chat", workspace: "workspace-grid",
     contacts: "people", tasks: "workspace-task", notes: "notes", files: "files",
-    travel: "workspace-travel", meetings: "workspace-video", phone: "workspace-phone",
+    travel: "workspace-travel", meetings: "cal", videoCall: "workspace-video", phone: "workspace-phone",
     profile: "user", offline: "mail", lock: "lock",
   };
   const nativeTriggers = {phone: "sip-phone-open"};
@@ -73,6 +73,12 @@
     const control = button(classes, "", () => {
       if (module === "lock") location.reload();
       else if (module === "meetings") showApp("vks");
+      else if (module === "videoCall") {
+        showApp("vks");
+        const title = $("vks-title");
+        if (!title.value) title.value = local(captions.videoCall);
+        $("vks-participants").focus();
+      }
       else if (module === "offline") window.TaygaOfflineMail?.open();
       else if (nativeTriggers[module]) $(nativeTriggers[module])?.click();
       else showApp(module);
@@ -103,7 +109,7 @@
   apps.id = "app-workspace";
   const groups = [
     [["Совместная работа", "Collaboration"], ["contacts", "tasks", "notes", "files", "travel"]],
-    [["Связь", "Communications"], ["meetings", "phone"]],
+    [["Связь", "Communications"], ["videoCall", "meetings", "phone"]],
     [["Аккаунт", "Account"], ["profile", "offline", "lock"]],
   ];
   for (const [label, modules] of groups) {

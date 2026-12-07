@@ -116,6 +116,22 @@
     if (remote) audio.play().catch(() => {});
   }
 
+  const layout = dialog.querySelector(".sip-phone-layout");
+  const sections = $("sip-phone-sections");
+  function selectSection(section) {
+    layout.dataset.section = section;
+    for (const button of sections.querySelectorAll("[data-phone-section]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.phoneSection === section));
+    }
+    if (["directory", "history", "voicemail"].includes(section)) {
+      $("sip-phone-" + section).open = true;
+    }
+  }
+  sections.addEventListener("click", event => {
+    const button = event.target.closest("[data-phone-section]");
+    if (button) selectSection(button.dataset.phoneSection);
+  });
+
   function render() {
     syncRingtone();
     const live = call && call.state !== "ended";
@@ -141,7 +157,11 @@
     $("sip-phone-queues").classList.toggle("hidden", !queues.length);
     $("sip-phone-enable").classList.toggle("hidden", !webAvailable || !!session);
     $("sip-phone-disable").classList.toggle("hidden", !session);
-    $("sip-phone-dial").classList.toggle("hidden", !session || !!live);
+    const tones = call?.state === "active" && call.direction === "outbound";
+    $("sip-phone-dial").classList.toggle("hidden", !session || (!!live && !tones));
+    $("sip-phone-dial").classList.toggle("is-tones", !!tones);
+    $("sip-phone-call-button").hidden = !!tones;
+    numberInput.required = !tones;
     $("sip-phone-answer").classList.toggle("hidden", !ringing);
     const canVideo = call?.state === "active" && call.video_room && state.me?.can_create_tayga_meeting;
     $("sip-phone-video").classList.toggle("hidden", !canVideo);
@@ -163,7 +183,9 @@
     otherEnd.dataset.i18n = otherCall?.state === "ringing" ? "sip_decline_call" : "sip_hangup";
     otherEnd.textContent = t(otherEnd.dataset.i18n);
     dialog.querySelector(".sip-phone-layout").classList.toggle("is-tools-only", !session && !webAvailable);
-    $("sip-phone-dtmf-wrap")?.classList.toggle("hidden", call?.state !== "active" || call?.direction !== "outbound");
+    const onlyTools = !session && !webAvailable;
+    sections.querySelector('[data-phone-section="dial"]').hidden = onlyTools;
+    if (onlyTools && layout.dataset.section === "dial") selectSection("tools");
     dialog.querySelectorAll("button:not(#sip-phone-close), input").forEach(control => {
       if (!control.closest("#sip-phone-queues, #sip-phone-wrapups")) control.disabled = pending;
     });
@@ -190,6 +212,7 @@
     }
     syncAudio();
     if (ended && $("sip-phone-history").open) loadHistory();
+    if (call?.direction === "inbound" && call.state === "ringing") selectSection("dial");
     if (incoming && !dialog.open) dialog.showModal();
     render();
   }
@@ -367,6 +390,7 @@
 
   function openPhone(number) {
     if (!dialog.open) dialog.showModal();
+    if (webAvailable) selectSection("dial");
     if (number) setNumber(number);
   }
 
@@ -385,6 +409,7 @@
   });
   $("sip-phone-dial").addEventListener("submit", event => {
     event.preventDefault();
+    if (call && call.state !== "ended") return;
     const number = numberInput.value.replace(/[\s()-]/g, "");
     run(ticket => connect(ticket, "dial", { number }));
   });
@@ -426,14 +451,14 @@
   });
   $("sip-phone-keys").addEventListener("click", event => {
     const digit = event.target.closest("button[data-digit]")?.dataset.digit;
-    if (digit && numberInput.value.length < numberInput.maxLength) setNumber(numberInput.value + digit);
+    if (!digit) return;
+    if (call?.state === "active" && call.direction === "outbound") {
+      command("dtmf", {call_id:call.id, digit}).catch(failure => { error = failure.message; render(); });
+    } else if (numberInput.value.length < numberInput.maxLength) {
+      numberInput.value += digit;
+    }
   });
   $("sip-phone-erase").addEventListener("click", () => setNumber(numberInput.value.slice(0, -1)));
-  $("sip-phone-dtmf").onchange = async event => {
-    const digit=event.target.value;
-    event.target.value='';
-    if(digit && call?.id) {try{await command('dtmf',{call_id:call.id,digit});}catch(failure){error=failure.message;render();}}
-  };
   let directory = [];
   const search = $("sip-phone-search");
   function phoneListItem(title, detail, number) {
@@ -444,7 +469,7 @@
     info.append(name, subtitle);
     row.append(info);
     if (number === "*8" || /^[+*]?[0-9]{2,24}$/.test(number)) {
-      row.append(directoryButton(mailImageText("Набрать", "Dial"), () => setNumber(number)));
+      row.append(directoryButton(mailImageText("Набрать", "Dial"), () => { selectSection("dial"); setNumber(number); }));
     }
     return row;
   }
@@ -564,7 +589,7 @@
     try {
       const result = await api(queueURI);
       if (ticket !== generation || revision !== queueRevision) return;
-      queues = result.queues;
+      queues = Array.isArray(result?.queues) ? result.queues : [];
       renderQueues();
     } catch {
       if (ticket === generation && revision === queueRevision) status.textContent = t("sip_queue_error");
