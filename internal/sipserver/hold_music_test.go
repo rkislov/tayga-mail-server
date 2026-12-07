@@ -74,6 +74,19 @@ func TestSIPQueueHoldMusic(t *testing.T) {
 	readIVRAudio(t, caller, 600, 5*time.Second)
 	caller.send(caller.dialogRequest(sip.BYE, invite, answer, true))
 	caller.response(200)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		server.mu.Lock()
+		busy := server.busy[callerUser.ID] > 0
+		server.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queue call still holds the originating line after BYE")
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	off := false
 	if _, err := server.SetHoldMusic(ctx, queueTarget, notice.Revision, "inherit", &off); err != nil {

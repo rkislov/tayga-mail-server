@@ -135,6 +135,19 @@ func (t *diagnosticTransaction) Respond(res *sip.Response) error {
 	return err
 }
 
+func traceAnswerTime(tx sip.ServerTransaction) time.Time {
+	if t, ok := tx.(*diagnosticTransaction); ok {
+		t.owner.mu.Lock()
+		defer t.owner.mu.Unlock()
+		for _, response := range t.call.Responses {
+			if response.Side == "caller" && response.Code == 200 {
+				return response.At
+			}
+		}
+	}
+	return time.Time{}
+}
+
 func (t *diagnosticTransaction) addResponse(side string, code int) {
 	t.owner.mu.Lock()
 	defer t.owner.mu.Unlock()

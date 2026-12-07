@@ -129,6 +129,7 @@ func (s *Server) voiceAnswerWithMedia(req *sip.Request, tx sip.ServerTransaction
 		}
 	}()
 	// The peer can send RTP as soon as it receives the media answer.
+	v.listenForRTPDigits()
 	if prepare != nil {
 		prepare(v)
 	}
@@ -143,6 +144,7 @@ func (s *Server) voiceAnswerWithMedia(req *sip.Request, tx sip.ServerTransaction
 }
 
 func (v *voiceSession) detach() {
+	v.relay.ends[0].streams[0].tap.Store(nil)
 	v.cancel()
 	v.s.mu.Lock()
 	delete(v.s.legs, v.in.ID)
@@ -264,11 +266,7 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 	if provider != nil {
 		record.Direction, record.Trunk, record.DID = "inbound", provider.name, did
 	}
-	var prepare func(*voiceSession)
-	if queue != nil && acceptsCallback(queue, &record) {
-		prepare = func(v *voiceSession) { v.listenForRTPDigits() }
-	}
-	v, err := s.voiceAnswerWithMedia(req, tx, provider, nil, nil, prepare)
+	v, err := s.voiceAnswer(req, tx, provider, nil, nil)
 	if err != nil {
 		respond(req, tx, 488, "G.711 Voice Service Unavailable")
 		return true
@@ -296,7 +294,7 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 	return true
 }
 
-func (v *voiceSession) listenForRTPDigits() func() {
+func (v *voiceSession) listenForRTPDigits() {
 	stream := &v.relay.ends[0].streams[0]
 	stream.tap.Store(&rtpObserver{receive: func(data []byte) {
 		var pkt rtp.Packet
@@ -313,7 +311,6 @@ func (v *voiceSession) listenForRTPDigits() func() {
 		default:
 		}
 	}})
-	return func() { stream.tap.Store(nil) }
 }
 
 func (v *voiceSession) chooseLanguage(prompt []byte) {
@@ -393,7 +390,6 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 	var choice *callbackChoice
 	if acceptsCallback(queue, record) {
 		choice = &callbackChoice{}
-		defer v.listenForRTPDigits()()
 	}
 	initialChoice := choice
 	stopLeaving := context.AfterFunc(ctx, func() {

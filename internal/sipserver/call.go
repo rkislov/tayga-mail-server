@@ -562,7 +562,11 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		response.AppendHeader(videoCallee)
 	}
 	if err := in.WriteResponse(response); err != nil {
-		if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
+		// ACK and a rapid BYE may be processed before the response waiter
+		// resumes. Account for the 200 actually sent to the originating leg.
+		if answeredAt := traceAnswerTime(tx); !answeredAt.IsZero() {
+			record.Status, record.AnsweredAt = 200, answeredAt.Unix()
+		} else if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
 			record.Status = 487
 		}
 		s.endLeg(out.Bye)
