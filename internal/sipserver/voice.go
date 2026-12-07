@@ -744,10 +744,11 @@ func (v *voiceSession) captureVoicemail(record *storage.SIPCall, voice *tenantVo
 	if voice != nil {
 		v.play(v.ctx, voice.announcement(v.language, promptVoicemail))
 	}
-	v.play(v.ctx, tone(950, 300))
 	capture := &audioCapture{limit: voicemailSeconds * 16000}
 	stream := &v.relay.ends[0].streams[0]
+	// Arm the recorder before playing the cue so the start of the caller's message cannot be lost.
 	stream.tap.Store(&rtpObserver{receive: capture.appendRTP})
+	v.play(v.ctx, tone(950, 300))
 	timer := time.NewTimer(voicemailSeconds * time.Second)
 	defer timer.Stop()
 	select {

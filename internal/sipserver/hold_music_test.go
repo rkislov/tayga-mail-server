@@ -3,6 +3,7 @@ package sipserver
 import (
 	"bytes"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -96,6 +97,13 @@ func TestSIPQueueHoldMusic(t *testing.T) {
 	if playback.announceWait || !bytes.Equal(playback.pcm, domainWav[44:]) {
 		t.Fatal("queue should inherit the domain track with announcements disabled")
 	}
+	// A fresh RTP port isolates the next call from audio already queued on the previous socket.
+	nextRTP, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nextRTP.Close() })
+	caller.rtp = nextRTP
 	invite, answer = dialVoiceService(caller, queue.Extension, caller.sound())
 	expectServiceAudio(t, caller, welcome, false)
 	expectServiceAudio(t, caller, tone(500, 20), false)
