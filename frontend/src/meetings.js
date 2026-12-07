@@ -348,6 +348,11 @@
       if (connection !== current) return;
       current.lastPoll = Date.now();
       current.participants = report.participants;
+      // Preserve the phone conversation until both people have audio in the meeting.
+      if (!videoGuestPage && mic && current.pc.connectionState === 'connected' &&
+          report.participants.some(person => person.slot !== current.slot && person.mic)) {
+        window.TaygaPhone?.continueInVideo(current.room.id);
+      }
       paint(current);
       renderHostLobby(current, report.waiting_guests || []);
       const message = current.pc.connectionState === 'connected'

@@ -71,11 +71,11 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 		return true
 	}
 	defer s.releaseUser(caller.UserID)
-	v, err := s.voiceAnswer(req, tx, nil, nil, nil, func(v *voiceSession) {
-		if service.Action == "echo_test" {
-			v.listenForEcho()
-		}
-	})
+	var prepare func(*voiceSession)
+	if service.Action == "echo_test" {
+		prepare = (*voiceSession).startEchoTest
+	}
+	v, err := s.voiceAnswerWithMedia(req, tx, nil, nil, nil, prepare)
 	if err != nil {
 		respond(req, tx, 488, "G.711 Voice Service Unavailable")
 		return true
@@ -90,7 +90,7 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 	pack := profile.effective()
 	switch service.Action {
 	case "echo_test":
-		v.echoTest()
+		v.waitForEchoTest()
 	case "my_extension":
 		words := []string{"my_extension_intro"}
 		for i := range len(caller.Number) {
@@ -117,7 +117,7 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 	return true
 }
 
-func (v *voiceSession) listenForEcho() {
+func (v *voiceSession) startEchoTest() {
 	stream := &v.relay.ends[0].streams[0]
 	stream.tap.Store(&rtpObserver{receive: func(wire []byte) {
 		var incoming rtp.Packet
@@ -132,7 +132,8 @@ func (v *voiceSession) listenForEcho() {
 	}})
 }
 
-func (v *voiceSession) echoTest() {
+func (v *voiceSession) waitForEchoTest() {
+	defer v.relay.ends[0].streams[0].tap.Store(nil)
 	timer := time.NewTimer(time.Minute)
 	defer timer.Stop()
 	select {

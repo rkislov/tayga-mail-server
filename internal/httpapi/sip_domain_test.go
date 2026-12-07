@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -99,4 +100,71 @@ func TestDomainSIPAdministrationAndPhonePackagePermissions(t *testing.T) {
 	}
 	f.call(1, http.MethodGet, "/api/v1/admin/sip/calls?domain_id="+other.ID, "", http.StatusForbidden)
 	f.call(1, http.MethodGet, "/api/v1/admin/sip/calls", "", http.StatusForbidden)
+}
+
+func TestSIPHoldMusicAdminScopes(t *testing.T) {
+	f := newFileFixture(t)
+	ctx := t.Context()
+	st := f.s.store
+	owner, err := st.GetUserByID(ctx, f.users[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := sipserver.Start(ctx, config.SIPConfig{Listen: "127.0.0.1:0"}, "sip.test", st, f.s.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	f.s.SetSIP(server)
+	other, err := st.CreateDomain(ctx, owner.TenantID, "hold-music-other.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateUserRoles(ctx, f.users[0], storage.RoleTenantAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateUserRoles(ctx, f.users[1], storage.RoleDomainAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDomainAdminDomains(ctx, f.users[1], []string{owner.DomainID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.PutRouting(ctx, owner.TenantID, sipserver.RoutingPlan{
+		Voice: sipserver.VoiceConfig{Queues: []sipserver.VoiceQueue{{Extension: "710", Agents: []string{"101"}, WaitSeconds: 30}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readSettings := func(user int, path string) sipserver.HoldMusicView {
+		t.Helper()
+		var result sipserver.HoldMusicView
+		if err := json.Unmarshal(f.call(user, http.MethodGet, path, "", http.StatusOK).Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	domain := "/api/v1/admin/domains/" + owner.DomainID + "/sip/hold-music"
+	queue := "/api/v1/admin/tenants/" + owner.TenantID + "/sip/queue-music/710"
+	f.call(1, http.MethodGet, queue, "", http.StatusForbidden)
+	f.call(1, http.MethodGet, "/api/v1/admin/domains/"+other.ID+"/sip/hold-music/audio", "", http.StatusForbidden)
+	f.call(2, http.MethodGet, domain, "", http.StatusForbidden)
+	before := readSettings(1, domain)
+	music := f.call(1, http.MethodGet, domain+"/audio?track=shore", "", http.StatusOK)
+	if music.Header().Get("Content-Type") != "audio/wav" || music.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected preview headers: %v", music.Header())
+	}
+	upload := fmt.Sprintf("%s/audio?revision=%d", domain, before.Revision)
+	f.call(1, http.MethodPut, upload, "invalid wave", http.StatusBadRequest, "Content-Type", "audio/wav")
+	f.call(1, http.MethodPut, upload, music.Body.String(), http.StatusOK, "Content-Type", "audio/wav")
+	after := readSettings(1, domain)
+	if !after.HasCustom || after.Track != "custom" {
+		t.Fatalf("domain did not save its custom track: %+v", after)
+	}
+	before = readSettings(0, queue)
+	settings := fmt.Sprintf(`{"revision":%d,"track":"canopy","announce_wait":false}`, before.Revision)
+	f.call(0, http.MethodPut, queue, settings, http.StatusOK)
+	f.call(0, http.MethodPut, queue, settings, http.StatusConflict)
+	after = readSettings(0, queue)
+	if after.Track != "canopy" || after.AnnounceWait || after.HasCustom {
+		t.Fatalf("queue did not save independent settings: %+v", after)
+	}
 }

@@ -46,6 +46,10 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(path, "/")
+	if len(parts) >= 2 && parts[0] != "" && parts[1] == "client-certificates" {
+		s.handleAdminClientCertificates(w, r, admin, parts[0], parts[2:])
+		return
+	}
 	if len(parts) >= 2 && parts[1] == "aliases" {
 		s.handleMailboxAliases(w, r, admin, parts)
 		return

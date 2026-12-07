@@ -50,7 +50,11 @@ async function prepareComposeAttachments() {
     for(const item of composeAttachments.entries){
       if(item.status!=='ready')continue;
       const encoded=Math.ceil(item.file.size/57)*78+2048;
-      if(!item.share && (item.file.size>=limits.large_attachment_bytes||total+item.file.size>limits.attachment_bytes||encoded>remaining)){
+      const needsLink = item.file.size>=limits.large_attachment_bytes||total+item.file.size>limits.attachment_bytes||encoded>remaining;
+      if ($('compose-smime-mode')?.value === 'sign_encrypt' && (item.share || needsLink)) {
+        throw new Error(t('smime_direct_attachments'));
+      }
+      if(!item.share && needsLink){
         const share=await api('/api/v1/files/shares',{method:'POST',body:JSON.stringify({path:item.path,ttl_hours:limits.share_ttl_hours})});
         if(epoch!==composeAttachments.epoch)throw new Error('Draft changed');
         item.share=share;

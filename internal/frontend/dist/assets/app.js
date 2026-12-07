@@ -1,5 +1,27 @@
 const I18N = {
   ru: {
+    sip_hold_music:"Музыка ожидания", sip_queue_hold_music:"Музыка очередей", sip_hold_announce:"Озвучивать время до окончания ожидания",
+    sip_hold_default:"По умолчанию", sip_hold_track_inherit:"Наследовать от домена", sip_hold_track_custom:"Своя запись",
+    sip_hold_track_morning:"Утро", sip_hold_track_canopy:"Под кронами", sip_hold_track_shore:"У берега",
+    sip_hold_queue:"Очередь", sip_hold_no_queues:"Очереди пока не настроены.", sip_hold_preview:"Прослушать",
+    sip_hold_preview_error:"Не удалось загрузить музыку.", sip_hold_upload:"Загрузить свою музыку",
+    sip_hold_duration:"Выберите запись длительностью от 1 до 120 секунд.",
+    certificate_login:"Войти по сертификату", certificate_login_pending:"Проверяем сертификат…", certificate_login_denied:"Браузер не предъявил зарегистрированный сертификат для входа.",
+    smime_mode:"Защита письма", smime_off:"Обычное письмо", smime_sign:"Подписать", smime_sign_encrypt:"Подписать и зашифровать",
+    smime_key_use:"Сервер использует ключ только для этой операции.",
+    smime_identity:"Личный сертификат (.p12 или .pfx)", smime_password:"Пароль сертификата",
+    smime_recipients:"Публичные сертификаты получателей (.cer, .crt или .pem)",
+    smime_decrypt:"Расшифровать письмо", smime_locked:"Письмо зашифровано с помощью S/MIME",
+    smime_unlocked:"Письмо расшифровано", smime_unsupported:"Формат S/MIME не поддерживается",
+    smime_signature_trusted:"Подпись проверена, цепочка сертификатов доверенная",
+    smime_signature_untrusted:"Подпись действительна, доверие к сертификату не подтверждено",
+    smime_signature_invalid:"Не удалось подтвердить подпись S/MIME",
+    smime_signature_sender_mismatch:"Адрес в сертификате не совпадает с отправителем",
+    smime_signature_missing:"Цифровая подпись отсутствует",
+    smime_https:"Для S/MIME откройте веб-почту по HTTPS.",
+    smime_file_required:"Выберите файл сертификата размером до 1 МБ.", smime_file_error:"Не удалось прочитать файл сертификата.",
+    smime_recipient_limit:"Можно выбрать до 100 публичных сертификатов.",
+    smime_direct_attachments:"Для шифрования используйте обычные вложения. Удалите файлы, для которых требуется ссылка.",
     sip_extension_required: "Попросите администратора назначить вам добавочный SIP.",
     sip_browser_required: "Для звонков нужен HTTPS и браузер с поддержкой WebRTC.",
     nav_telephony: "Телефония",
@@ -63,7 +85,7 @@ const I18N = {
     sip_wrap_title:"Постобработка", sip_wrap_results:"Результаты звонков", sip_wrap_empty:"Результатов пока нет", sip_wrap_pending:"Результат не указан", sip_wrap_error:"Не удалось обновить результаты звонков", sip_wrap_seconds:"До возврата в очередь, сек.", sip_wrap_outcome:"Результат звонка", sip_wrap_choose:"Выберите результат", sip_wrap_note:"Заметка", sip_wrap_resolved:"Решён", sip_wrap_follow_up:"Нужен повторный контакт", sip_wrap_transferred:"Передан", sip_wrap_other:"Другое", sip_book_download:"Скачать справочник",
     sip_stats_title:"Статистика за период", sip_stats_from:"С даты", sip_stats_to:"По дату", sip_stats_show:"Показать", sip_stats_queues:"По очередям", sip_stats_agents:"По операторам", sip_stats_answered:"Принято", sip_stats_missed:"Пропущено", sip_stats_wait:"Среднее ожидание", sip_stats_talk:"Средний разговор",
     sip_stats_note:"Даты включительно по часовому поясу браузера. Средние по принятым вызовам. Данные собираются после обновления Tayga.", sip_stats_loading:"Загрузка статистики…", sip_stats_empty:"За выбранный период данных нет", sip_stats_error:"Не удалось загрузить статистику", sip_stats_period_error:"Дата начала должна быть не позже даты окончания",
-    sip_phone:"Телефон", sip_enable:"Включить телефон", sip_disable:"Выключить телефон", sip_number:"Добавочный или городской номер", sip_dial:"Позвонить", sip_answer:"Ответить", sip_hangup:"Завершить", sip_ready:"Телефон готов", sip_offline:"Телефон выключен", sip_extension:"Добавочный", sip_incoming:"Входящий вызов", sip_outgoing:"Исходящий вызов", sip_connecting:"Соединение…", sip_active:"Разговор", sip_ended:"Вызов завершён", sip_error:"Не удалось выполнить операцию", sip_microphone:"Проверьте доступ к микрофону",
+    sip_phone:"Телефон", sip_enable_ringtone:"Включить звук звонка", sip_video:"Перейти в видеозвонок", sip_video_invite:"Собеседник приглашает в видеозвонок", sip_enable:"Включить телефон", sip_disable:"Выключить телефон", sip_number:"Добавочный или городской номер", sip_dial:"Позвонить", sip_answer:"Ответить", sip_hangup:"Завершить", sip_ready:"Телефон готов", sip_offline:"Телефон выключен", sip_extension:"Добавочный", sip_incoming:"Входящий вызов", sip_outgoing:"Исходящий вызов", sip_connecting:"Соединение…", sip_active:"Разговор", sip_ended:"Вызов завершён", sip_error:"Не удалось выполнить операцию", sip_microphone:"Проверьте доступ к микрофону",
     cos_feat_sip: "SIP",
     cos_feat_sip_hint: "Телефон, очереди и справочник телефонии.",
     cos_feat_mattermost: "Mattermost",
@@ -648,6 +670,28 @@ contacts_search: "Поиск контактов…",
     save: "Сохранить",
   },
   en: {
+    sip_hold_music:"Hold music", sip_queue_hold_music:"Queue music", sip_hold_announce:"Announce the maximum remaining wait",
+    sip_hold_default:"Default", sip_hold_track_inherit:"Inherit from domain", sip_hold_track_custom:"Custom recording",
+    sip_hold_track_morning:"Morning", sip_hold_track_canopy:"Canopy", sip_hold_track_shore:"Shore",
+    sip_hold_queue:"Queue", sip_hold_no_queues:"No queues are configured yet.", sip_hold_preview:"Preview",
+    sip_hold_preview_error:"Could not load hold music.", sip_hold_upload:"Upload music",
+    sip_hold_duration:"Choose a recording between 1 and 120 seconds long.",
+    certificate_login:"Sign in with a certificate", certificate_login_pending:"Checking certificate…", certificate_login_denied:"The browser did not present an enrolled sign-in certificate.",
+    smime_mode:"Message protection", smime_off:"Regular email", smime_sign:"Sign", smime_sign_encrypt:"Sign and encrypt",
+    smime_key_use:"The server uses the key only for this operation.",
+    smime_identity:"Personal certificate (.p12 or .pfx)", smime_password:"Certificate password",
+    smime_recipients:"Recipient public certificates (.cer, .crt or .pem)",
+    smime_decrypt:"Decrypt email", smime_locked:"This email is encrypted with S/MIME",
+    smime_unlocked:"Email decrypted", smime_unsupported:"Unsupported S/MIME format",
+    smime_signature_trusted:"Signature verified with a trusted certificate chain",
+    smime_signature_untrusted:"Signature is valid, but the certificate is not trusted",
+    smime_signature_invalid:"Could not verify the S/MIME signature",
+    smime_signature_sender_mismatch:"The certificate email does not match the sender",
+    smime_signature_missing:"No digital signature",
+    smime_https:"Open webmail over HTTPS to use S/MIME.",
+    smime_file_required:"Choose a certificate file up to 1 MB.", smime_file_error:"Could not read the certificate file.",
+    smime_recipient_limit:"You can select up to 100 public certificates.",
+    smime_direct_attachments:"Encryption uses direct attachments. Remove any files that require a link.",
     sip_extension_required: "Ask your administrator to assign you a SIP extension.",
     sip_browser_required: "Calls require HTTPS and a browser with WebRTC support.",
     nav_telephony: "Telephony",
@@ -711,7 +755,7 @@ contacts_search: "Поиск контактов…",
     sip_wrap_title:"Wrap-up", sip_wrap_results:"Call outcomes", sip_wrap_empty:"No call outcomes yet", sip_wrap_pending:"Outcome pending", sip_wrap_error:"Could not update call outcomes", sip_wrap_seconds:"Seconds until available", sip_wrap_outcome:"Call outcome", sip_wrap_choose:"Choose an outcome", sip_wrap_note:"Note", sip_wrap_resolved:"Resolved", sip_wrap_follow_up:"Follow-up needed", sip_wrap_transferred:"Transferred", sip_wrap_other:"Other", sip_book_download:"Download phonebook",
     sip_stats_title:"Period statistics", sip_stats_from:"From date", sip_stats_to:"To date", sip_stats_show:"Show", sip_stats_queues:"By queue", sip_stats_agents:"By agent", sip_stats_answered:"Answered", sip_stats_missed:"Missed", sip_stats_wait:"Average wait", sip_stats_talk:"Average talk time",
     sip_stats_note:"Both dates are inclusive in your browser’s time zone. Averages use answered calls. History is collected after the Tayga update.", sip_stats_loading:"Loading statistics…", sip_stats_empty:"No data for this period", sip_stats_error:"Could not load statistics", sip_stats_period_error:"The start date must be on or before the end date",
-    sip_phone:"Phone", sip_enable:"Enable phone", sip_disable:"Disable phone", sip_number:"Extension or phone number", sip_dial:"Call", sip_answer:"Answer", sip_hangup:"End call", sip_ready:"Phone ready", sip_offline:"Phone disabled", sip_extension:"Extension", sip_incoming:"Incoming call", sip_outgoing:"Outgoing call", sip_connecting:"Connecting…", sip_active:"Call in progress", sip_ended:"Call ended", sip_error:"Phone operation failed", sip_microphone:"Check microphone access",
+    sip_phone:"Phone", sip_enable_ringtone:"Enable ringtone", sip_video:"Switch to video call", sip_video_invite:"Your caller has invited you to a video call", sip_enable:"Enable phone", sip_disable:"Disable phone", sip_number:"Extension or phone number", sip_dial:"Call", sip_answer:"Answer", sip_hangup:"End call", sip_ready:"Phone ready", sip_offline:"Phone disabled", sip_extension:"Extension", sip_incoming:"Incoming call", sip_outgoing:"Outgoing call", sip_connecting:"Connecting…", sip_active:"Call in progress", sip_ended:"Call ended", sip_error:"Phone operation failed", sip_microphone:"Check microphone access",
     cos_feat_sip: "SIP",
     cos_feat_sip_hint: "Phone, queues and phone directory.",
     cos_feat_mattermost: "Mattermost",
@@ -1906,6 +1950,7 @@ function setMsg(el, text, kind) {
 
 function isAuthPublicPath(path) {
   return path === "/api/v1/auth/login"
+    || path === "/api/v1/auth/certificate"
     || path === "/api/v1/auth/token"
     || path === "/api/v1/auth/mfa/verify"
     || path.startsWith("/api/v1/auth/webauthn/login/")
@@ -1922,6 +1967,9 @@ function clearSession() {
   resetBranding();
   resetTasks();
   resetComposeAttachments();
+  resetComposeSMIME();
+  mailState.messageID = "";
+  showMailReader(null);
   disableWebPush().catch(() => {});
   stopChatLive();
   chatState.peer='';chatState.roster=[];chatState.messages=[];
@@ -2863,7 +2911,7 @@ async function refreshAdminUsers() {
             </select>
           </label>
 </td><td><div class="user-action-icons">
- ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','phone',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
+ ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(canManageUserClientCertificates(u)?[['user-client-certificates','lock',mailImageText('Клиентские сертификаты','Client certificates')]]:[]),...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','phone',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
  </div></td></tr>`).join("");
     list.insertAdjacentHTML("beforeend",resources.map(resource=>`
       <tr data-account-id="resource-${escapeHtml(resource.id)}">
@@ -2889,6 +2937,9 @@ async function refreshAdminUsers() {
     list.querySelectorAll("[data-mail-access]").forEach(button=>button.onclick=()=>openMailboxAccess(button.dataset.mailAccess));list.querySelectorAll("[data-user-role]").forEach(button=>button.onclick=()=>openUserRole(users.find(u=>u.id===button.dataset.userRole)));
     list.querySelectorAll("[data-user-sip]").forEach(button => {
       button.onclick = () => openSIPExtension(users.find(user => user.id === button.dataset.userSip));
+    });
+    list.querySelectorAll("[data-user-client-certificates]").forEach(button => {
+      button.onclick = () => openUserClientCertificates(users.find(user => user.id === button.dataset.userClientCertificates));
     });
     list.querySelectorAll("[data-user-mig]").forEach((sel) => {
       sel.addEventListener("change", async () => {
@@ -3895,6 +3946,8 @@ function showToast(ev) {
   if (!host || !ev) return;
   const el = document.createElement("div");
   const kind = ev.kind === "calendar" ? "calendar" : (ev.kind === "mail" ? "mail" : "system");
+  const videoRoom = videoInviteRoom(ev.href);
+  if (videoRoom) window.TaygaPhone?.inviteVideo(videoRoom);
   el.className = "toast toast-kind-" + kind;
   el.innerHTML = `<span class="toast-title">${escapeHtml(ev.title || t("notify_mail"))}</span>`
     + (ev.body ? `<span class="toast-body">${escapeHtml(ev.body)}</span>` : "");
@@ -3920,8 +3973,14 @@ function showToast(ev) {
   }
 }
 
+function videoInviteRoom(href) {
+  return /^vks\?room=(tms-[a-f0-9]{32})$/.exec(href || "")?.[1];
+}
+
 function openNotifyHref(href) {
   if (!href) return;
+  const room = videoInviteRoom(href);
+  if (room) { window.TaygaMeetings?.open(room); return; }
   if (href === "files") { showApp("files"); openReceivedDocuments(); return; }
   if (href === "tasks") { showApp("tasks"); return; }
   if (href === "chat") { showApp("chat"); return; }
@@ -3944,7 +4003,7 @@ function startNotifyLive() {
     updatePushButton();
   }).catch(() => {});
   const notificationRoute = new URL(location.href).searchParams.get('notification');
-  if (['mail','calendar','chat','tasks','files'].includes(notificationRoute)) {
+  if (['mail','calendar','chat','tasks','files'].includes(notificationRoute) || videoInviteRoom(notificationRoute)) {
     const url = new URL(location.href); url.searchParams.delete('notification'); history.replaceState(null,'',url);
     setTimeout(() => openNotifyHref(notificationRoute), 0);
   }
@@ -4046,21 +4105,40 @@ $("form-login").addEventListener("submit", async (e) => {
         password: $("password").value,
       }),
     });
-    state.email = data.email || $("email").value.trim();
-    if (data.mfa_required) {
-      state.challenge = data.challenge;
-      state.methods = data.methods || ["totp"];
-      renderMfaMethods();
-      show("view-mfa");
-      setMsg($("login-msg"), "");
-      return;
-    }
-    enterAccount(data.tokens, state.email);
-    setMsg($("login-msg"), "");
+    completeWebLogin(data, $("email").value.trim());
   } catch (err) {
     setMsg($("login-msg"), err.message, "err");
   }
 });
+
+function completeWebLogin(data, fallbackEmail = "") {
+  state.email = data.email || fallbackEmail;
+  setMsg($("login-msg"), "");
+  if (data.mfa_required) {
+    state.challenge = data.challenge;
+    state.methods = data.methods || ["totp"];
+    renderMfaMethods();
+    show("view-mfa");
+    return;
+  }
+  enterAccount(data.tokens, state.email);
+}
+
+const certificateLogin = $("btn-certificate-login");
+if (certificateLogin && location.protocol === "https:") {
+  api("/api/v1/auth/certificate").then(data => { certificateLogin.hidden = !data.enabled; }).catch(() => {});
+  certificateLogin.addEventListener("click", async () => {
+    certificateLogin.disabled = true;
+    setMsg($("login-msg"), t("certificate_login_pending"));
+    try {
+      const data = await api("/api/v1/auth/certificate", { method:"POST" });
+      $("password").value = "";
+      completeWebLogin(data);
+    } catch (error) {
+      setMsg($("login-msg"), error.status === 401 ? t("certificate_login_denied") : error.message, "err");
+    } finally { certificateLogin.disabled = false; }
+  });
+}
 
 function renderMfaMethods() {
   const wrap = $("mfa-methods");
@@ -4448,6 +4526,10 @@ function showMailReader(msg) {
   if (!msg) {
     empty.classList.remove("hidden");
     reader.classList.add("hidden");
+    const content = $("mail-body");
+    content?.querySelectorAll("iframe").forEach(frame => frame._mailResizeCleanup?.());
+    content?.replaceChildren();
+    reader.querySelector(".workspace-reader-footer")?.replaceChildren();
     setMobilePane("list");
     return;
   }
@@ -4463,6 +4545,7 @@ function showMailReader(msg) {
   const body = $("mail-body");
   body.querySelectorAll("iframe").forEach(frame => frame._mailResizeCleanup?.());
   body.replaceChildren();
+  if (renderMailSMIME(msg, body)) return;
   if (msg.attachments?.length) {
     const attachments = document.createElement("div");
     attachments.className = "mail-attachments";
@@ -4474,10 +4557,16 @@ function showMailReader(msg) {
       const icon=document.createElement("span");icon.className="workspace-attachment-type";icon.textContent=(attachment.filename.split('.').pop()||'FILE').slice(0,4).toUpperCase();
       const info=document.createElement("span");info.className="workspace-attachment-info";const name=document.createElement("strong");name.textContent=attachment.filename;const size=document.createElement("small");size.textContent=fmtBytes(attachment.size);info.append(name,size);button.append(icon,info);
       button.setAttribute("aria-label",mailImageText("Открыть вложение: ","Open attachment: ")+attachment.filename);
-      button.addEventListener("click", () => openDocumentPreview({
-        url: "/api/v1/mail/messages/" + encodeURIComponent(msg.id) + "/attachments/" + encodeURIComponent(attachment.id),
-        name: attachment.filename, size: attachment.size
-      }));
+      button.addEventListener("click", () => {
+        if (msg.smime_open && Object.hasOwn(msg.attachment_data || {}, attachment.id)) {
+          downloadDecryptedAttachment(msg.attachment_data[attachment.id], attachment.filename);
+          return;
+        }
+        openDocumentPreview({
+          url: "/api/v1/mail/messages/" + encodeURIComponent(msg.id) + "/attachments/" + encodeURIComponent(attachment.id),
+          name: attachment.filename, size: attachment.size
+        });
+      });
       attachments.append(button);
     }
     body.append(attachments);
@@ -4490,11 +4579,24 @@ function showMailReader(msg) {
     sizeMailContentFrame(frame);
     frame.referrerPolicy = "no-referrer";
     const render = (externalImages) => {
-      const documentHTML = new DOMParser().parseFromString(msg.html, "text/html");
-      documentHTML.querySelectorAll("script,iframe,object,embed,form,input,button,textarea,select,meta,base,link,svg,math").forEach(element => element.remove());
-      documentHTML.querySelectorAll("*").forEach(element => {
+      const documentHTML = msg.smime_open
+        ? document.implementation.createHTMLDocument("")
+        : new DOMParser().parseFromString(msg.html, "text/html");
+      let content = documentHTML;
+      if (msg.smime_open) {
+        const inert = document.createElement("template");
+        inert.innerHTML = msg.html;
+        content = inert.content;
+      }
+      content.querySelectorAll("script,iframe,object,embed,form,input,button,textarea,select,meta,base,link,svg,math").forEach(element => element.remove());
+      content.querySelectorAll("*").forEach(element => {
         for (const attribute of [...element.attributes]) {
-          if (attribute.name.toLowerCase().startsWith("on") || ["srcdoc", "formaction", "ping"].includes(attribute.name.toLowerCase())) element.removeAttribute(attribute.name);
+          const name = attribute.name.toLowerCase();
+          if (name.startsWith("on") || ["srcdoc", "formaction", "ping"].includes(name) ||
+              msg.smime_open && (["srcset", "background", "poster"].includes(name) ||
+                name === "src" && !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(attribute.value))) {
+            element.removeAttribute(attribute.name);
+          }
         }
         if (element.tagName === "A") {
           const href = element.getAttribute("href") || "";
@@ -4509,12 +4611,13 @@ function showMailReader(msg) {
       const styles = documentHTML.createElement("style");
       styles.textContent = "html{overflow-x:auto!important}html,body{height:auto!important;min-height:0!important}body{margin:0!important;font:14px/1.65 Arial,Helvetica,sans-serif;overflow-wrap:anywhere;white-space:normal!important}body *{box-sizing:border-box;max-width:100%!important}img,video{height:auto!important}table{table-layout:auto}pre{white-space:pre-wrap!important;overflow-wrap:anywhere}body{min-width:0!important;width:auto!important}";
       documentHTML.head.append(styles);
+      if (msg.smime_open) documentHTML.body.append(content);
       frame.srcdoc = "<!doctype html>" + documentHTML.documentElement.outerHTML;
     };
     const sender = msg.sender_email || "";
-    const allowed = mailImagePreferences.mode === "always" || !!sender && (mailImagePreferences.senders || []).includes(sender);
+    const allowed = !msg.smime_open && (mailImagePreferences.mode === "always" || !!sender && (mailImagePreferences.senders || []).includes(sender));
     render(allowed);
-    if (!allowed && /<img[^>]+src=[\"\']?https?:/i.test(msg.html || "")) {
+    if (!msg.smime_open && !allowed && /<img[^>]+src=[\"\']?https?:/i.test(msg.html || "")) {
       const choices = document.createElement("div"); choices.className = "mail-image-controls";
       const status = document.createElement("span");status.className = "meta";status.textContent = mailImageText("Внешние изображения заблокированы", "External images are blocked");
       choices.append(status);
@@ -4662,10 +4765,11 @@ async function loadComposeSenders(preferred='') {
  finally{if(epoch===composeSenderEpoch&&state.me?.id===userID)select.disabled=false;renderComposeAttachments();}
 }
 
-function openCompose({ to = "", cc = "", from = "", subject = "", body = "", bodyHTML = "" } = {}) {
+function openCompose({ to = "", cc = "", from = "", subject = "", body = "", bodyHTML = "", smimeMode = "" } = {}) {
   if (composeAttachments.sending) return;
   resetComposeAttachments();
   $("compose-backdrop")?.classList.remove("hidden");
+  resetComposeSMIME(smimeMode);
   if ($("compose-to")) $("compose-to").value = to;
  ensureComposeCC();
  if ($("compose-cc")) $("compose-cc").value = cc;
@@ -4717,6 +4821,7 @@ $("btn-compose-send")?.addEventListener("click", async () => {
   setMsg($("compose-msg"), "…");
   try {
     await prepareComposeAttachments();
+    const protection = await composeSMIMEOptions();
     const text = getComposeText(), html = getComposeHTML();
     const attachments = composeAttachments.entries.filter(item=>!item.share).map(item=>item.ref);
     const payload = {
@@ -4729,6 +4834,7 @@ $("btn-compose-send")?.addEventListener("click", async () => {
       text,
     };
     if (html && /<[a-z][\s\S]*>/i.test(html)) payload.html = html;
+    if (protection) payload.smime = protection;
     await api("/api/v1/mail/send", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -9255,6 +9361,11 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       if (connection !== current) return;
       current.lastPoll = Date.now();
       current.participants = report.participants;
+      // Preserve the phone conversation until both people have audio in the meeting.
+      if (!videoGuestPage && mic && current.pc.connectionState === 'connected' &&
+          report.participants.some(person => person.slot !== current.slot && person.mic)) {
+        window.TaygaPhone?.continueInVideo(current.room.id);
+      }
       paint(current);
       renderHostLobby(current, report.waiting_guests || []);
       const message = current.pc.connectionState === 'connected'
@@ -10773,6 +10884,7 @@ const sipAdminOrganizationActions = [
   [$('sip-admin-service-codes'), tenant => openSIPServiceCodes(tenant)],
   [$('sip-admin-pickup-groups'), tenant => openSIPPickupGroups(tenant)],
   [$('sip-admin-voice-notifications'), tenant => openSIPVoiceNotifications(tenant)],
+  [$('sip-admin-queue-music'), tenant => openSIPHoldMusic(tenant)],
   [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
   [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],
 ];
@@ -10791,7 +10903,7 @@ function syncSIPActions() {
     button.disabled = !tenant;
   }
   const hasDomain = sipAdminDomains.some(domain => domain.id === sipAdminDomain.value);
-  for (const id of ['sip-admin-routing', 'sip-admin-call-log', 'sip-admin-provisioning']) $(id).disabled = !hasDomain;
+  for (const id of ['sip-admin-routing', 'sip-admin-call-log', 'sip-admin-provisioning', 'sip-admin-hold-music']) $(id).disabled = !hasDomain;
 }
 
 async function refreshSIPDomains(preferred = '') {
@@ -10855,6 +10967,11 @@ $('sip-admin-routing').addEventListener('click', () => {
   const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
   const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
   if (tenant && domain) openAdminSIP(tenant, domain);
+});
+$('sip-admin-hold-music').addEventListener('click', () => {
+  const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
+  const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
+  if (tenant && domain) openSIPHoldMusic(tenant, domain);
 });
 for (const [button, open] of sipAdminOrganizationActions) {
   button.addEventListener('click', () => {
@@ -10990,7 +11107,7 @@ $('sip-admin-call-log').addEventListener('click', () => {
   const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
   if (tenant && domain) openSIPCallLog(tenant, domain, sipAdminDomains);
 });
-async function wavForSIPVoiceNotification(file) {
+async function wavForSIPVoiceNotification(file, maxSeconds = 30, minSeconds = 0) {
   const sizeLimit = 15 * 1024 * 1024;
   if (!file.size || file.size > sizeLimit) {
     throw new Error(mailImageText('Выберите аудиофайл размером до 15 МБ.', 'Choose an audio file of up to 15 MB.'));
@@ -11003,8 +11120,9 @@ async function wavForSIPVoiceNotification(file) {
     let sourceBuffer;
     try { sourceBuffer = await decoder.decodeAudioData(await file.arrayBuffer()); }
     catch { throw new Error(mailImageText('Браузер не смог открыть этот аудиофайл. Попробуйте WAV или MP3.', 'This browser could not open the file. Try WAV or MP3.')); }
-    if (!sourceBuffer.length || sourceBuffer.duration > 30) {
-      throw new Error(mailImageText('Длительность записи должна быть до 30 секунд.', 'A recording must be up to 30 seconds long.'));
+    if (!sourceBuffer.length || sourceBuffer.duration > maxSeconds || sourceBuffer.duration < minSeconds) {
+      throw new Error(minSeconds ? t('sip_hold_duration') :
+        mailImageText('Длительность записи должна быть до 30 секунд.', 'A recording must be up to 30 seconds long.'));
     }
     const rate = 8000, frames = Math.max(1, Math.round(sourceBuffer.duration * rate));
     const renderer = new AudioRenderer(1, frames, rate);
@@ -11208,12 +11326,171 @@ function openSIPVoiceNotifications(tenant) {
     render();
   }).catch(error=>{if (dialog.open) setMsg(status,error.message,'err');}).finally(()=>{panel.inert = false;});
 }
+
+function openSIPHoldMusic(tenant, domain) {
+  const account = state.me?.id;
+  const dialog = directoryDialog(t(domain ? 'sip_hold_music' : 'sip_queue_hold_music') + ' · ' + (domain || tenant).name, 'sip-notification-dialog');
+  const panel = document.createElement('form');
+  panel.className = 'sip-notification-panel';
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role','status');
+  const audio = document.createElement('audio');
+  audio.controls = true;
+  audio.hidden = true;
+
+  function field(text, control) {
+    const label = document.createElement('label');
+    label.className = 'field';
+    label.append(text, control);
+    return label;
+  }
+  const track = document.createElement('select');
+  track.className = 'field-input';
+  const queues = document.createElement('select');
+  queues.className = 'field-input';
+  const announcement = document.createElement('input');
+  announcement.type = 'checkbox';
+  const announcementLabel = document.createElement('label');
+  announcementLabel.className = 'field-check';
+  const caption = document.createElement('span');
+  caption.textContent = t('sip_hold_announce');
+  announcementLabel.append(announcement, caption);
+  let generation = 0, previewGeneration = 0, settings, busy = false, objectURL;
+  const alive = () => dialog.open && account === state.me?.id;
+  const tenantSIP = '/api/v1/admin/tenants/' + encodeURIComponent(tenant.id) + '/sip';
+  const endpoint = () => domain
+    ? '/api/v1/admin/domains/' + encodeURIComponent(domain.id) + '/sip/hold-music'
+    : tenantSIP + '/queue-music/' + encodeURIComponent(queues.value);
+
+  function stopPreview() {
+    previewGeneration++;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    audio.hidden = true;
+    if (objectURL) URL.revokeObjectURL(objectURL);
+    objectURL = undefined;
+  }
+  function apply(next) {
+    settings = next;
+    const available = ['inherit', ...next.tracks, ...(next.has_custom ? ['custom'] : [])];
+    track.replaceChildren(...available.map(id => new Option(
+      id === 'inherit' && domain ? t('sip_hold_default') : t('sip_hold_track_' + id), id)));
+    track.value = next.track;
+    announcement.checked = next.announce_wait;
+    panel.hidden = false;
+  }
+  async function load() {
+    const ticket = ++generation;
+    stopPreview();
+    panel.hidden = true;
+    setMsg(status,'');
+    try {
+      const result = await api(endpoint());
+      if (alive() && ticket === generation) apply(result);
+    } catch (error) {
+      if (alive() && ticket === generation) setMsg(status,error.message,'err');
+    }
+  }
+  async function change(work) {
+    if (!settings || busy || !alive()) return;
+    busy = true;
+    stopPreview();
+    panel.inert = true;
+    queues.disabled = true;
+    const ticket = generation;
+    setMsg(status,'');
+    try {
+      const result = await work();
+      if (alive() && ticket === generation) {
+        apply(result);
+        setMsg(status,t('saved'),'ok');
+      }
+    } catch (error) {
+      if (alive() && ticket === generation) setMsg(status,error.message,'err');
+    } finally {
+      busy = false;
+      panel.inert = false;
+      queues.disabled = false;
+    }
+  }
+
+  const preview = directoryButton(t('sip_hold_preview'), async () => {
+    stopPreview();
+    const ticket = previewGeneration;
+    try {
+      const query = new URLSearchParams({track:track.value});
+      const response = await fetch(endpoint() + '/audio?' + query, {
+        headers:{Authorization:'Bearer ' + state.tokens.access_token}, credentials:'omit',
+      });
+      if (!response.ok) throw new Error(t('sip_hold_preview_error'));
+      const blob = await response.blob();
+      if (!alive() || ticket !== previewGeneration) return;
+      objectURL = URL.createObjectURL(blob);
+      audio.src = objectURL;
+      audio.hidden = false;
+      audio.play().catch(() => {});
+    } catch (error) {
+      if (alive() && ticket === previewGeneration) setMsg(status,error.message,'err');
+    }
+  });
+  const file = document.createElement('input');
+  file.type = 'file';
+  file.accept = 'audio/*,.wav,.mp3,.ogg,.m4a,.flac';
+  file.hidden = true;
+  const upload = directoryButton(t('sip_hold_upload'), () => file.click());
+  file.onchange = () => {
+    const selected = file.files[0];
+    file.value = '';
+    if (selected) change(async () => {
+      const wav = await wavForSIPVoiceNotification(selected, 120, 1);
+      if (!alive()) throw new Error(t('sip_hold_preview_error'));
+      return api(endpoint() + '/audio?revision=' + settings.revision, {method:'PUT',body:wav,
+        headers:{'Content-Type':'audio/wav'}});
+    });
+  };
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.className = 'btn-primary';
+  save.textContent = t('save');
+  panel.onsubmit = event => {
+    event.preventDefault();
+    change(() => api(endpoint(), {method:'PUT',body:JSON.stringify({
+      revision:settings.revision, track:track.value,
+      ...(!domain ? {announce_wait:announcement.checked} : {}),
+    })}));
+  };
+  const actions = document.createElement('div');
+  actions.className = 'communications-actions';
+  actions.append(save, preview, upload, file);
+  panel.append(field(t('sip_hold_music'), track));
+  if (!domain) panel.append(announcementLabel);
+  panel.append(actions, audio);
+  panel.hidden = true;
+  if (!domain) dialog.append(field(t('sip_hold_queue'), queues));
+  dialog.append(panel,status);
+  dialog.addEventListener('close',stopPreview,{once:true});
+  queues.onchange = () => load();
+  track.onchange = stopPreview;
+
+  if (domain) load();
+  else api(tenantSIP).then(result => {
+    if (!alive()) return;
+    queues.replaceChildren(...(result.voice?.queues || []).map(queue => new Option(queue.extension,queue.extension)));
+    queues.disabled = !queues.options.length;
+    if (queues.options.length) load();
+    else setMsg(status,t('sip_hold_no_queues'));
+  }).catch(error => { if (alive()) setMsg(status,error.message,'err'); });
+}
 (() => {
   const uri = "/api/v1/sip/web";
   const queueURI = "/api/v1/sip/queues";
   const dialog = $("sip-phone-dialog");
   if (!dialog) return;
   const numberInput = $("sip-phone-number");
+  const ringtoneButton = $("sip-phone-enable-ringtone");
+  const PhoneAudioContext = window.AudioContext || window.webkitAudioContext;
 
   let webAvailable = false;
   let queues = [];
@@ -11228,6 +11505,11 @@ function openSIPVoiceNotifications(tenant) {
   let actionRevision = 0;
   let timer;
   let otherCall = null;
+  let callStatusFresh = false;
+  let invitedVideoRoom = "";
+  let ringtoneContext = null;
+  let ringtoneSource = null;
+  let ringtoneKey = "";
   const callMedia = new Map();
   const browserSupportsWebRTC = () => !!(window.RTCPeerConnection && navigator.mediaDevices?.getUserMedia);
 
@@ -11241,6 +11523,67 @@ function openSIPVoiceNotifications(tenant) {
     if (!media) return;
     callMedia.delete(id);
     disposeMedia(media);
+  }
+
+  function stopRingtone() {
+    if (!ringtoneSource) return;
+    ringtoneSource.stop();
+    ringtoneSource.disconnect();
+    ringtoneSource = null;
+    ringtoneKey = "";
+  }
+
+  function enableRingtone() {
+    if (!PhoneAudioContext) return;
+    try {
+      if (!ringtoneContext) {
+        ringtoneContext = new PhoneAudioContext();
+        ringtoneContext.onstatechange = syncRingtone;
+      }
+      if (ringtoneContext.state !== "running") ringtoneContext.resume().catch(() => {});
+    } catch { /* A blocked audio device must not prevent registration. */ }
+    syncRingtone();
+  }
+
+  function ringtoneBuffer(waiting) {
+    const sampleRate = 8000;
+    const buffer = ringtoneContext.createBuffer(1, (waiting ? 6 : 3) * sampleRate, sampleRate);
+    const samples = buffer.getChannelData(0);
+    const duration = waiting ? .18 : .28;
+    const volume = waiting ? .045 : .13;
+    for (const start of waiting ? [0] : [0, .45]) {
+      const offset = Math.round(start * sampleRate);
+      for (let i = 0; i < Math.round(duration * sampleRate); i++) {
+        const time = i / sampleRate;
+        const fade = Math.min(1, time / .015, (duration - time) / .025);
+        const tone = .65 * Math.sin(2 * Math.PI * 440 * time) + .35 * Math.sin(2 * Math.PI * 554 * time);
+        samples[offset + i] = volume * fade * tone;
+      }
+    }
+    return buffer;
+  }
+
+  function syncRingtone() {
+    const calls = [call, otherCall];
+    const ringing = session && callStatusFresh && !pending &&
+      calls.find(item => item?.direction === "inbound" && item.state === "ringing");
+    const ready = ringtoneContext?.state === "running";
+    ringtoneButton.classList.toggle("hidden", !ringing || ready || !PhoneAudioContext);
+    if (!ringing || !ready) {
+      stopRingtone();
+      return;
+    }
+    const waiting = calls.some(item => item?.state === "active");
+    const key = ringing.id + (waiting ? ":waiting" : "");
+    if (ringtoneKey === key) return;
+    stopRingtone();
+    const source = ringtoneContext.createBufferSource();
+    source.buffer = ringtoneBuffer(waiting);
+    source.loop = true;
+    source.connect(ringtoneContext.destination);
+    source.start();
+    ringtoneSource = source;
+    ringtoneKey = key;
   }
 
   function syncAudio() {
@@ -11259,6 +11602,7 @@ function openSIPVoiceNotifications(tenant) {
   }
 
   function render() {
+    syncRingtone();
     const live = call && call.state !== "ended";
     const ringing = live && call.direction === "inbound" && call.state === "ringing";
     $("sip-phone-extension").textContent = extension ? `${t("sip_extension")} ${extension}` : "";
@@ -11284,6 +11628,9 @@ function openSIPVoiceNotifications(tenant) {
     $("sip-phone-disable").classList.toggle("hidden", !session);
     $("sip-phone-dial").classList.toggle("hidden", !session || !!live);
     $("sip-phone-answer").classList.toggle("hidden", !ringing);
+    const canVideo = call?.state === "active" && call.video_room && state.me?.can_create_tayga_meeting;
+    $("sip-phone-video").classList.toggle("hidden", !canVideo);
+    $("sip-phone-video-invite").classList.toggle("hidden", !canVideo || call.video_room !== invitedVideoRoom);
     $("sip-phone-hangup").classList.toggle("hidden", !live);
     const mute = $("sip-phone-mute");
     const media = callMedia.get(call?.id);
@@ -11318,6 +11665,7 @@ function openSIPVoiceNotifications(tenant) {
     const incoming = next.some(item => item.direction === "inbound" && item.state === "ringing"
       && !previous.some(old => old.id === item.id));
     const ended = previous.some(item => !next.some(live => live.id === item.id));
+    callStatusFresh = true;
     session = result.session || session;
     extension = result.extension || extension;
     call = next.find(item => item.id === selectedID) || next[0] || result.call || null;
@@ -11361,6 +11709,14 @@ function openSIPVoiceNotifications(tenant) {
     session = "";
     extension = "";
     call = otherCall = null;
+    invitedVideoRoom = "";
+    callStatusFresh = false;
+    stopRingtone();
+    if (ringtoneContext) {
+      ringtoneContext.onstatechange = null;
+      ringtoneContext.close().catch(() => {});
+      ringtoneContext = null;
+    }
     error = "";
     pending = false;
     for (const id of callMedia.keys()) closeCallMedia(id);
@@ -11394,7 +11750,10 @@ function openSIPVoiceNotifications(tenant) {
     const revision = actionRevision;
     try {
       const status = await api(uri, { headers: { "X-Tayga-SIP-Session": session } });
-      if (ticket === generation && revision === actionRevision && !pending) apply(status);
+      if (ticket === generation && revision === actionRevision && !pending) {
+        if (!callStatusFresh && error === t("sip_error")) error = "";
+        apply(status);
+      }
     } catch (failure) {
       if (ticket !== generation) return;
       if (failure.status === 404) {
@@ -11402,8 +11761,11 @@ function openSIPVoiceNotifications(tenant) {
         check();
         return;
       }
-      error = t("sip_error");
-      render();
+      if (revision === actionRevision && !pending) {
+        callStatusFresh = false;
+        error = t("sip_error");
+        render();
+      }
     }
     if (session && ticket === generation) timer = setTimeout(() => poll(ticket), 1000);
   }
@@ -11496,12 +11858,16 @@ function openSIPVoiceNotifications(tenant) {
   $("sip-phone-open").addEventListener("click", () => openPhone());
   $("sip-phone-close").addEventListener("click", () => dialog.close());
   $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
-  $("sip-phone-enable").addEventListener("click", () => run(async ticket => {
-    const result = await command("start");
-    if (ticket !== generation) return;
-    apply(result);
-    if (session) poll(ticket);
-  }));
+  ringtoneButton.addEventListener("click", enableRingtone);
+  $("sip-phone-enable").addEventListener("click", () => {
+    enableRingtone();
+    run(async ticket => {
+      const result = await command("start");
+      if (ticket !== generation) return;
+      apply(result);
+      if (session) poll(ticket);
+    });
+  });
   $("sip-phone-dial").addEventListener("submit", event => {
     event.preventDefault();
     const number = numberInput.value.replace(/[\s()-]/g, "");
@@ -11517,6 +11883,16 @@ function openSIPVoiceNotifications(tenant) {
     });
   }
 
+  $("sip-phone-video").addEventListener("click", () => {
+    const active = call;
+    if (active?.state !== "active" || !active.video_room) return;
+    run(async ticket => {
+      const result = await command("video", {call_id: active.id});
+      if (ticket === generation && result.room === active.video_room) {
+        await window.TaygaMeetings.open(result.room);
+      }
+    });
+  });
   $("sip-phone-hangup").addEventListener("click", () => hangup(call?.id));
   $("sip-phone-other-answer").addEventListener("click", () => run(ticket => connect(ticket, "answer", { call_id: otherCall?.id })));
   $("sip-phone-other-end").addEventListener("click", () => hangup(otherCall?.id));
@@ -11815,7 +12191,17 @@ function openSIPVoiceNotifications(tenant) {
     serviceCodes.open = false;
   });
   window.addEventListener("pagehide", disconnect);
-  window.TaygaPhone = { check, disconnect, open: openPhone };
+  function inviteVideo(room) {
+    invitedVideoRoom = room;
+    render();
+  }
+
+  function continueInVideo(room) {
+    const match = [call, otherCall].find(item => item?.state === "active" && item.video_room === room);
+    if (match) hangup(match.id);
+  }
+
+  window.TaygaPhone = { check, disconnect, open: openPhone, inviteVideo, continueInVideo };
   if (state.tokens?.access_token && !$("view-account").classList.contains("hidden")) check();
 })();
 function sipPhoneModel(model) {
@@ -12223,9 +12609,14 @@ function replyToMessage(message, all=false, dialog=null) {
   const email=(direct.match(/<([^>]+)>/) || [])[1] || direct.trim();
   const to=all?(message.reply_all_to || []).join(', '):email;
   let quoted=message.text || '';
-  if (!quoted && message.html) {const doc=new DOMParser().parseFromString(message.html,'text/html');doc.querySelectorAll('script,style').forEach(node=>node.remove());quoted=doc.body.textContent || '';}
+  if (!quoted && message.html) {
+    const template = document.createElement('template');
+    template.innerHTML = message.html;
+    template.content.querySelectorAll('script,style').forEach(node=>node.remove());
+    quoted = template.content.textContent || '';
+  }
   ensureComposeCC();
-  openCompose({to,from:message.reply_from||'',cc:all?(message.reply_all_cc || []).join(', '):'',subject:/^re\s*:/i.test(message.subject || '')?message.subject:'Re: '+(message.subject || ''),body:'\n\n---\n'+quoted.slice(0,10000)});
+  openCompose({to,from:message.reply_from||'',cc:all?(message.reply_all_cc || []).join(', '):'',subject:/^re\s*:/i.test(message.subject || '')?message.subject:'Re: '+(message.subject || ''),body:'\n\n---\n'+quoted.slice(0,10000),smimeMode:message.smime?.encrypted?'sign_encrypt':''});
 }
 function forwardMailMessage(message, dialog=null) {
   if (composeAttachments.sending) return;
@@ -12254,6 +12645,7 @@ function createMailActionBar(message, dialog=null) {
   const bar=document.createElement('div');bar.className='reader-actions';
   for (const [action,label] of [['trip',mailImageText('Поездка в календарь','Trip to calendar')],['reply',mailImageText('Ответить','Reply')],['reply-all',mailImageText('Ответить всем','Reply all')],['forward',mailImageText('Переслать','Forward')],['spam',mailImageText('В спам','Mark as spam')],['archive',mailImageText('В архив','Archive')],['delete',mailImageText('Удалить','Delete')]]) {
     const button=document.createElement('button');button.type='button';button.className='btn-secondary btn-sm';button.title=label;button.setAttribute('aria-label',label);button.classList.add('action-icon');button.innerHTML=designIcon(action);button.dataset.mailAction=action;if(!dialog)button.id='btn-mail-'+action;
+    if(message.smime?.encrypted && ['forward','trip'].includes(action))continue;
     if(message.can_manage===false && ['spam','archive','delete'].includes(action))button.disabled=true;
     if(action==='spam' && (mailState.mailboxes || []).some(folder=>folder.id===message.mailbox_id&&folder.name==='Junk'))button.disabled=true;
     button.addEventListener('click',async()=>{
@@ -14204,7 +14596,11 @@ async function prepareComposeAttachments() {
     for(const item of composeAttachments.entries){
       if(item.status!=='ready')continue;
       const encoded=Math.ceil(item.file.size/57)*78+2048;
-      if(!item.share && (item.file.size>=limits.large_attachment_bytes||total+item.file.size>limits.attachment_bytes||encoded>remaining)){
+      const needsLink = item.file.size>=limits.large_attachment_bytes||total+item.file.size>limits.attachment_bytes||encoded>remaining;
+      if ($('compose-smime-mode')?.value === 'sign_encrypt' && (item.share || needsLink)) {
+        throw new Error(t('smime_direct_attachments'));
+      }
+      if(!item.share && needsLink){
         const share=await api('/api/v1/files/shares',{method:'POST',body:JSON.stringify({path:item.path,ttl_hours:limits.share_ttl_hours})});
         if(epoch!==composeAttachments.epoch)throw new Error('Draft changed');
         item.share=share;
@@ -14248,6 +14644,135 @@ $('compose-attach')?.addEventListener('change',event=>{
   }
   event.target.value='';
 });
+function mailSMIMEField(labelText, type, accept) {
+  const label = document.createElement('label');
+  label.className = 'field';
+  const input = document.createElement('input');
+  input.className = 'field-input';
+  input.type = type;
+  if (accept) input.accept = accept;
+  if (type === 'password') {
+    input.autocomplete = 'new-password';
+    input.maxLength = 1024;
+  }
+  label.append(labelText, input);
+  return {label, input};
+}
+
+function mailSMIMEFile(file) {
+  if (!file || file.size === 0 || file.size > 1024 * 1024) {
+    throw new Error(t('smime_file_required'));
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+    reader.onerror = () => reject(new Error(t('smime_file_error')));
+    reader.readAsDataURL(file);
+  });
+}
+
+function syncComposeSMIME(mode = $('compose-smime-mode').value) {
+  $('compose-smime-mode').value = mode;
+  $('compose-smime-fields').hidden = !mode;
+  $('compose-smime-recipients-label').hidden = mode !== 'sign_encrypt';
+  $('compose-smime').open = !!mode;
+}
+
+function resetComposeSMIME(mode = '') {
+  $('compose-smime-pkcs12').value = '';
+  $('compose-smime-password').value = '';
+  $('compose-smime-recipients').value = '';
+  syncComposeSMIME(mode);
+}
+
+async function composeSMIMEOptions() {
+  const mode = $('compose-smime-mode').value;
+  if (!mode) return null;
+  if (!window.isSecureContext) throw new Error(t('smime_https'));
+  const passwordInput = $('compose-smime-password');
+  const password = passwordInput.value;
+  passwordInput.value = '';
+  const file = $('compose-smime-pkcs12').files[0];
+  const recipients = mode === 'sign_encrypt' ? [...$('compose-smime-recipients').files] : [];
+  if (recipients.length > 100) throw new Error(t('smime_recipient_limit'));
+  return {mode, pkcs12: await mailSMIMEFile(file), password,
+    recipients: await Promise.all(recipients.map(mailSMIMEFile))};
+}
+
+$('compose-smime-mode')?.addEventListener('change', () => syncComposeSMIME());
+new MutationObserver(() => {
+  if ($('compose-backdrop').classList.contains('hidden')) resetComposeSMIME();
+}).observe($('compose-backdrop'), {attributes:true, attributeFilter:['class']});
+
+function renderMailSMIME(message, host) {
+  if (!message.smime) return false;
+  const {encrypted, signature, unsupported} = message.smime;
+  const locked = encrypted && !message.smime_open;
+  const panel = document.createElement('section');
+  panel.className = 'reader-headers';
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role','status');
+  const label = unsupported ? 'smime_unsupported' : locked ? 'smime_locked' : encrypted ? 'smime_unlocked' : '';
+  const signatureLabel = signature ? 'smime_signature_' + signature : encrypted && !locked ? 'smime_signature_missing' : '';
+  status.textContent = [label, signatureLabel].filter(Boolean).map(t).join(' · ');
+  panel.append(status);
+  host.append(panel);
+  if (!locked || unsupported) return !!unsupported;
+  if (!window.isSecureContext) {
+    status.textContent = t('smime_https');
+    return true;
+  }
+
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = t('smime_decrypt');
+  const form = document.createElement('form');
+  const key = mailSMIMEField(t('smime_identity'), 'file', '.p12,.pfx');
+  const password = mailSMIMEField(t('smime_password'), 'password');
+  const unlock = document.createElement('button');
+  unlock.type = 'submit';
+  unlock.className = 'btn-primary';
+  unlock.textContent = t('smime_decrypt');
+  const hint = document.createElement('p');
+  hint.className = 'meta';
+  hint.textContent = t('smime_key_use');
+  form.append(hint, key.label, password.label, unlock);
+  details.append(summary, form);
+  panel.append(details);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (unlock.disabled) return;
+    unlock.disabled = true;
+    const owner = state.me?.id;
+    const passphrase = password.input.value;
+    password.input.value = '';
+    try {
+      const pkcs12 = await mailSMIMEFile(key.input.files[0]);
+      key.input.value = '';
+      if (state.me?.id !== owner || !form.isConnected) return;
+      const decoded = await api('/api/v1/mail/messages/' + encodeURIComponent(message.id) + '/smime', {
+        method:'POST', body:JSON.stringify({pkcs12,password:passphrase}),
+      });
+      if (form.isConnected && state.me?.id === owner && mailState.messageID === message.id) {
+        showMailReader({...message,...decoded,smime_open:true});
+      }
+    } catch (error) {
+      if (form.isConnected) setMsg(status,error.message,'err');
+    } finally { unlock.disabled = false; }
+  };
+  return true;
+}
+
+function downloadDecryptedAttachment(encoded, filename) {
+  const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+  const object = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}));
+  const link = document.createElement('a');
+  link.href = object;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(object), 1000);
+}
 // Personal external mailbox collection. Credentials never enter browser storage.
 let mailSourcesGeneration = 0;
 async function refreshMailSources() {
@@ -14973,6 +15498,210 @@ function showDirectoryPreview(report,applied){
 }
 $('btn-org-structure')?.addEventListener('click',()=>openOrganization());
 $('btn-org-structure-admin')?.addEventListener('click',()=>{if(tenantNav.domainID)openOrganization(tenantNav.domainID);});
+function canManageUserClientCertificates(user) {
+  if (user.auth_source && user.auth_source !== 'local') return false;
+  const roles = user.roles || [];
+  const privileged = user.is_global_admin || roles.includes('tenant_admin') || roles.includes('domain_admin');
+  return state.me?.is_global_admin || user.id === state.me?.id || !privileged;
+}
+
+function openUserClientCertificates(user) {
+  if (!user) return;
+  const label = mailImageText;
+  const actor = state.me?.id;
+  const endpoint = '/api/v1/admin/users/' + encodeURIComponent(user.id) + '/client-certificates';
+  const dialog = directoryDialog(label('Клиентские сертификаты', 'Client certificates') + ' · ' + user.email);
+  const panel = document.createElement('section');
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role', 'status');
+  const delivery = document.createElement('section');
+  dialog.append(panel, delivery, status);
+  const active = () => dialog.open && actor === state.me?.id;
+  const guard = () => { if (!active()) throw new Error(t('session_expired')); };
+  let confirmation;
+  const close = () => {
+    confirmation?.close();
+    dialog.close();
+  };
+  window.addEventListener('tms-products-session-ended', close, {once:true});
+  dialog.addEventListener('close', () => {
+    window.removeEventListener('tms-products-session-ended', close);
+    delivery.replaceChildren();
+  }, {once:true});
+  let busy = false;
+
+  function paragraph(text) {
+    const element = document.createElement('p');
+    element.className = 'meta';
+    element.textContent = text;
+    return element;
+  }
+  function field(text, control) {
+    const element = document.createElement('label');
+    element.className = 'field';
+    control.className = 'field-input';
+    element.append(text, control);
+    return element;
+  }
+  function actionRow(...controls) {
+    const row = document.createElement('div');
+    row.className = 'communications-actions';
+    row.append(...controls);
+    return row;
+  }
+
+  function confirmChange(message) {
+    confirmation = directoryDialog(label('Подтвердите действие', 'Confirm action'));
+    const prompt = confirmation;
+    return new Promise(resolve => {
+      prompt.append(paragraph(message), actionRow(
+        directoryButton(t('cancel'), () => prompt.close()),
+        directoryButton(label('Подтвердить', 'Confirm'), () => prompt.close('confirm'), true),
+      ));
+      prompt.addEventListener('close', () => {
+        confirmation = undefined;
+        resolve(prompt.returnValue === 'confirm');
+      }, {once:true});
+    });
+  }
+
+  async function load() {
+    render(await api(endpoint, {_guard:guard}));
+  }
+  async function act(work) {
+    if (busy || !active()) return;
+    busy = true;
+    panel.inert = true;
+    setMsg(status, '');
+    try {
+      await work();
+      await load();
+    } catch (error) {
+      if (active()) setMsg(status, error.message, 'err');
+    } finally {
+      busy = false;
+      panel.inert = false;
+    }
+  }
+  function saveAuthorization(enabled) {
+    return act(async () => {
+      await api(endpoint, {_guard:guard, method:'PATCH', body:JSON.stringify({enabled})});
+      delivery.replaceChildren();
+    });
+  }
+
+  function showBundle(bundle) {
+    const password = document.createElement('input');
+    password.type = 'text';
+    password.value = bundle.password;
+    password.readOnly = true;
+    password.autocomplete = 'off';
+    const copy = directoryButton(label('Скопировать пароль', 'Copy password'), async () => {
+      if (!active()) return;
+      try {
+        await navigator.clipboard.writeText(password.value);
+        if (active()) setMsg(status, label('Пароль скопирован.', 'Password copied.'), 'ok');
+      } catch {
+        password.select();
+      }
+    });
+    const download = directoryButton(label('Скачать комплект', 'Download bundle'), () => {
+      if (!active()) return;
+      const bytes = Uint8Array.from(atob(bundle.content), character => character.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], {type:bundle.mime_type}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = bundle.filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, true);
+    delivery.replaceChildren(
+      paragraph(label('Сохраните комплект и передайте пароль отдельно. После закрытия окна скачивание недоступно.',
+        'Save the bundle and send the password separately. Download is available until you close this window.')),
+      field(label('Пароль импорта', 'Import password'), password),
+      actionRow(download, copy),
+    );
+  }
+
+  function render(view) {
+    guard();
+    panel.replaceChildren();
+    const enabled = view.enabled || view.legacy_enrollment;
+    const toggle = directoryButton(
+      enabled ? label('Отключить вход по сертификату', 'Disable certificate login') :
+        label('Включить вход по сертификату', 'Enable certificate login'),
+      async () => {
+        if (enabled && !await confirmChange(label('Отключить вход по сертификату и отозвать выпущенные комплекты?',
+          'Disable certificate login and revoke issued bundles?'))) return;
+        saveAuthorization(!enabled);
+      },
+    );
+    toggle.disabled = !enabled && !view.account_active;
+    panel.append(paragraph(enabled ? label('Вход по сертификату включён', 'Certificate login enabled') :
+      label('Вход по сертификату выключен', 'Certificate login disabled')), actionRow(toggle));
+
+    if (!view.issuer_ready) {
+      panel.append(paragraph(label('Для выпуска мобильных комплектов настройте выпускающий УЦ на сервере.',
+        'Configure the issuing CA on the server to issue mobile bundles.')));
+    } else if (view.legacy_enrollment && !view.enabled && view.account_active) {
+      panel.append(actionRow(directoryButton(label('Разрешить выпуск для устройств', 'Allow device issuance'), () => saveAuthorization(true))));
+    } else if (view.enabled && view.account_active) {
+      const form = document.createElement('form');
+      const device = document.createElement('input');
+      device.required = true;
+      device.maxLength = 80;
+      device.placeholder = label('Например, рабочий телефон', 'For example, work phone');
+      const platform = document.createElement('select');
+      platform.append(new Option('iPhone / iPad', 'ios'), new Option('Android', 'android'));
+      const issue = document.createElement('button');
+      issue.className = 'btn-spray';
+      issue.type = 'submit';
+      issue.textContent = label('Выпустить комплект', 'Issue bundle');
+      form.append(field(label('Имя устройства', 'Device name'), device),
+        field(label('Платформа', 'Platform'), platform), actionRow(issue));
+      form.onsubmit = event => {
+        event.preventDefault();
+        act(async () => {
+          const bundle = await api(endpoint, {_guard:guard, method:'POST',
+            body:JSON.stringify({label:device.value, platform:platform.value})});
+          showBundle(bundle);
+        });
+      };
+      panel.append(form);
+    }
+
+    if (view.certificates.length === 0) return;
+    const heading = document.createElement('h3');
+    heading.textContent = label('Выпущенные сертификаты', 'Issued certificates');
+    const list = document.createElement('ul');
+    for (const certificate of view.certificates) {
+      const item = document.createElement('li');
+      const expires = new Date(certificate.expires_at * 1000);
+      const platform = certificate.platform === 'ios' ? 'iPhone / iPad' : 'Android';
+      const text = document.createElement('strong');
+      text.textContent = certificate.label + ' · ' + platform;
+      const date = formatCertificateDate(expires);
+      const expired = expires.getTime() <= Date.now();
+      item.append(text, paragraph(certificate.revoked ? label('Отозван', 'Revoked') :
+        expired ? label('Истёк', 'Expired') + ' · ' + date :
+          label('Действует до', 'Valid through') + ' ' + date));
+      if (!certificate.revoked && !expired) {
+        const revoke = directoryButton(label('Отозвать', 'Revoke'), async () => {
+          if (!await confirmChange(label('Отозвать этот сертификат?', 'Revoke this certificate?'))) return;
+          act(async () => {
+            await api(endpoint + '/' + certificate.fingerprint, {_guard:guard, method:'DELETE'});
+            delivery.replaceChildren();
+          });
+        });
+        item.append(revoke);
+      }
+      list.append(item);
+    }
+    panel.append(heading, list);
+  }
+  load().catch(error => { if (active()) setMsg(status, error.message, 'err'); });
+}
 function aliasErrorText(message) {
   const messages={
     'address already exists':['Этот адрес уже занят доменом, ящиком, алиасом или группой.','This address is already used by a domain, mailbox, alias or group.'],

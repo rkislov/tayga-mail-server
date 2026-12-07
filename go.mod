@@ -38,6 +38,7 @@ require (
 	github.com/prometheus/client_model v0.6.1
 	github.com/rest-mail/go-arc v0.2.3
 	github.com/rest-mail/go-dkim v0.2.1
+	github.com/smallstep/pkcs7 v0.2.3
 	github.com/teambition/rrule-go v1.8.2
 	github.com/xdg-go/scram v1.2.0
 	github.com/zaf/g711 v1.4.0
@@ -49,6 +50,7 @@ require (
 	golang.org/x/time v0.14.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.37.0
+	software.sslmate.com/src/go-pkcs12 v0.7.2
 )
 
 require (

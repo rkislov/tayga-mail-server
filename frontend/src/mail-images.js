@@ -181,9 +181,14 @@ function replyToMessage(message, all=false, dialog=null) {
   const email=(direct.match(/<([^>]+)>/) || [])[1] || direct.trim();
   const to=all?(message.reply_all_to || []).join(', '):email;
   let quoted=message.text || '';
-  if (!quoted && message.html) {const doc=new DOMParser().parseFromString(message.html,'text/html');doc.querySelectorAll('script,style').forEach(node=>node.remove());quoted=doc.body.textContent || '';}
+  if (!quoted && message.html) {
+    const template = document.createElement('template');
+    template.innerHTML = message.html;
+    template.content.querySelectorAll('script,style').forEach(node=>node.remove());
+    quoted = template.content.textContent || '';
+  }
   ensureComposeCC();
-  openCompose({to,from:message.reply_from||'',cc:all?(message.reply_all_cc || []).join(', '):'',subject:/^re\s*:/i.test(message.subject || '')?message.subject:'Re: '+(message.subject || ''),body:'\n\n---\n'+quoted.slice(0,10000)});
+  openCompose({to,from:message.reply_from||'',cc:all?(message.reply_all_cc || []).join(', '):'',subject:/^re\s*:/i.test(message.subject || '')?message.subject:'Re: '+(message.subject || ''),body:'\n\n---\n'+quoted.slice(0,10000),smimeMode:message.smime?.encrypted?'sign_encrypt':''});
 }
 function forwardMailMessage(message, dialog=null) {
   if (composeAttachments.sending) return;
@@ -212,6 +217,7 @@ function createMailActionBar(message, dialog=null) {
   const bar=document.createElement('div');bar.className='reader-actions';
   for (const [action,label] of [['trip',mailImageText('Поездка в календарь','Trip to calendar')],['reply',mailImageText('Ответить','Reply')],['reply-all',mailImageText('Ответить всем','Reply all')],['forward',mailImageText('Переслать','Forward')],['spam',mailImageText('В спам','Mark as spam')],['archive',mailImageText('В архив','Archive')],['delete',mailImageText('Удалить','Delete')]]) {
     const button=document.createElement('button');button.type='button';button.className='btn-secondary btn-sm';button.title=label;button.setAttribute('aria-label',label);button.classList.add('action-icon');button.innerHTML=designIcon(action);button.dataset.mailAction=action;if(!dialog)button.id='btn-mail-'+action;
+    if(message.smime?.encrypted && ['forward','trip'].includes(action))continue;
     if(message.can_manage===false && ['spam','archive','delete'].includes(action))button.disabled=true;
     if(action==='spam' && (mailState.mailboxes || []).some(folder=>folder.id===message.mailbox_id&&folder.name==='Junk'))button.disabled=true;
     button.addEventListener('click',async()=>{

@@ -33,12 +33,14 @@ type RoutingTrunk struct {
 }
 
 type routingDocument struct {
-	PickupGroups  []PickupGroup             `json:"pickup_groups,omitempty"`
-	Trunks        []storedTrunk             `json:"trunks"`
-	Dialplan      []config.SIPDialRule      `json:"dialplan"`
-	Voice         VoiceConfig               `json:"voice"`
-	Notifications *voiceNotifications       `json:"notifications,omitempty"`
-	Provisioning  *storedDomainProvisioning `json:"provisioning,omitempty"`
+	HoldMusic     holdMusicSettings            `json:"hold_music,omitzero"`
+	QueueMusic    map[string]holdMusicSettings `json:"queue_music,omitempty"`
+	PickupGroups  []PickupGroup                `json:"pickup_groups,omitempty"`
+	Trunks        []storedTrunk                `json:"trunks"`
+	Dialplan      []config.SIPDialRule         `json:"dialplan"`
+	Voice         VoiceConfig                  `json:"voice"`
+	Notifications *voiceNotifications          `json:"notifications,omitempty"`
+	Provisioning  *storedDomainProvisioning    `json:"provisioning,omitempty"`
 }
 
 type storedTrunk struct {
@@ -47,12 +49,16 @@ type storedTrunk struct {
 }
 
 type routingSnapshot struct {
-	pickupGroups  map[string]map[string][]int
-	records       []storage.SIPRoutingRecord
-	trunks        []*trunk
-	outboundRules map[routingScope][]outboundRule
-	voice         map[string]*tenantVoice
-	provisioning  domainProvisioning
+	defaultMusic       []byte
+	domainMusic        map[routingScope][]byte
+	domainMusicTenants map[string]bool
+	queueMusic         map[queueKey]holdMusicPlayback
+	pickupGroups       map[string]map[string][]int
+	records            []storage.SIPRoutingRecord
+	trunks             []*trunk
+	outboundRules      map[routingScope][]outboundRule
+	voice              map[string]*tenantVoice
+	provisioning       domainProvisioning
 }
 
 type routingScope struct{ tenantID, domainID string }
@@ -233,7 +239,16 @@ func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) 
 	for _, t := range old.Trunks {
 		byName[t.Name] = t
 	}
-	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice, Provisioning: old.Provisioning, Notifications: old.Notifications, PickupGroups: old.PickupGroups}
+	doc := routingDocument{Trunks: []storedTrunk{}, Dialplan: slices.Clone(plan.Dialplan), Voice: plan.Voice,
+		Provisioning: old.Provisioning, Notifications: old.Notifications, PickupGroups: old.PickupGroups, HoldMusic: old.HoldMusic}
+	for _, queue := range plan.Voice.Queues {
+		if music, ok := old.QueueMusic[queue.Extension]; ok {
+			if doc.QueueMusic == nil {
+				doc.QueueMusic = make(map[string]holdMusicSettings)
+			}
+			doc.QueueMusic[queue.Extension] = music
+		}
+	}
 	for _, input := range plan.Trunks {
 		spec := input.SIPTrunkConfig
 		if spec.PasswordEnv != "" {
@@ -268,7 +283,13 @@ func sameCredentialTarget(a, b config.SIPTrunkConfig) bool {
 func secretScope(id, name string) string { return "tayga-sip-trunk-v1\x00" + id + "\x00" + name }
 
 func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapshot, error) {
-	next := &routingSnapshot{records: rows, pickupGroups: make(map[string]map[string][]int), voice: make(map[string]*tenantVoice), outboundRules: make(map[routingScope][]outboundRule)}
+	builtin, err := (holdMusicSettings{}).clip(DefaultHoldTrack)
+	if err != nil {
+		return nil, err
+	}
+	next := &routingSnapshot{records: rows, pickupGroups: make(map[string]map[string][]int), voice: make(map[string]*tenantVoice),
+		outboundRules: make(map[routingScope][]outboundRule), defaultMusic: builtin.pcm, domainMusic: make(map[routingScope][]byte),
+		domainMusicTenants: make(map[string]bool), queueMusic: make(map[queueKey]holdMusicPlayback)}
 	effective := config.SIPConfig{Enabled: true, Listen: s.addr.String()}
 	var inputs []storedTrunk
 	owners := make(map[string]storage.SIPRoutingRecord, len(rows))
@@ -286,6 +307,14 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 			return nil, err
 		}
 		if row.DomainID != "" {
+			if track := doc.HoldMusic.trackName(); track != "inherit" {
+				clip, err := doc.HoldMusic.clip(track)
+				if err != nil {
+					return nil, fmt.Errorf("domain hold music: %w", err)
+				}
+				next.domainMusic[scope] = clip.pcm
+				next.domainMusicTenants[row.TenantID] = true
+			}
 			if doc.Trunks != nil {
 				// A saved domain plan owns its outgoing calls, even with no rules.
 				next.outboundRules[scope] = nil
@@ -309,6 +338,20 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 				return nil, fmt.Errorf("SIP voice services require an IPv4 listener")
 			}
 			next.voice[row.TenantID] = voice
+			for number, settings := range doc.QueueMusic {
+				if voice.queues[number] == nil {
+					continue
+				}
+				playback := holdMusicPlayback{announceWait: settings.announcesWait()}
+				if track := settings.trackName(); track != "inherit" {
+					clip, err := settings.clip(track)
+					if err != nil {
+						return nil, fmt.Errorf("SIP queue %s hold music: %w", number, err)
+					}
+					playback.pcm = clip.pcm
+				}
+				next.queueMusic[queueKey{row.TenantID, number}] = playback
+			}
 			if len(doc.PickupGroups) > 0 {
 				memberships := make(map[string][]int)
 				for group, entry := range doc.PickupGroups {

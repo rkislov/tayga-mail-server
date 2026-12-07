@@ -21,6 +21,12 @@ var (
 
 // Driver is the storage abstraction shared by protocol handlers.
 type Driver interface {
+	ClientCertificatePolicy(context.Context, string) (ClientCertificatePolicy, error)
+	SetClientCertificatePolicy(context.Context, string, bool) error
+	ListClientCertificates(context.Context, string) ([]ClientCertificate, error)
+	InsertClientCertificate(context.Context, string, int64, ClientCertificate) error
+	RevokeClientCertificate(context.Context, string, string) error
+	ClientCertificateUser(context.Context, string, int64) (string, bool, error)
 	SIPQueueMemberships(context.Context, string, string) (map[string]SIPQueueMembership, error)
 	SIPQueueMembership(context.Context, string, string, string, bool) (SIPQueueMembership, error)
 	SetSIPQueueMembership(context.Context, string, string, string, SIPQueueMembership) error
@@ -461,6 +467,7 @@ type Driver interface {
 	GetSetting(ctx context.Context, key string) (value string, ok bool, err error)
 	ListSettings(ctx context.Context) (map[string]string, error)
 	PutSetting(ctx context.Context, key, value string) error
+	PutSettingIfAbsent(ctx context.Context, key, value string) (bool, error)
 
 	// TryAcquireUserWriter grabs or renews a per-user maildir writer lease for nodeID.
 	// acquired=false means another live node holds it (holder is that node_id).

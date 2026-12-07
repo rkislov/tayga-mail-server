@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tayga/tms/internal/sipserver"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -63,6 +64,19 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 	}
 	if tenantID, suffix, found := strings.Cut(path, "/"); found && tenantID != "" && suffix == "sip/pickup-groups" {
 		s.handleSIPPickupGroups(w, r, admin, tenantID)
+		return
+	}
+	if tenantID, suffix, found := strings.Cut(path, "/"); found && tenantID != "" && strings.HasPrefix(suffix, "sip/queue-music/") {
+		if !s.canAdminTenantSIP(admin, tenantID) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "organization admin required"})
+			return
+		}
+		number, resource, _ := strings.Cut(strings.TrimPrefix(suffix, "sip/queue-music/"), "/")
+		if number == "" || resource != "" && resource != "audio" {
+			http.NotFound(w, r)
+			return
+		}
+		s.handleSIPHoldMusic(w, r, sipserver.HoldMusicTarget{TenantID: tenantID, Queue: number}, resource == "audio")
 		return
 	}
 	if tenantID, suffix, found := strings.Cut(path, "/"); found && tenantID != "" && suffix == "sip/service-codes" {
@@ -219,6 +233,11 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 			return
 		case len(parts) == 3 && parts[2] == "provisioning":
 			s.handleDomainSIP(w, r, admin, parts[0], true)
+			return
+		case parts[2] == "hold-music" && (len(parts) == 3 || len(parts) == 4 && parts[3] == "audio"):
+			if domain := s.adminSIPDomain(w, r, admin, parts[0]); domain != nil {
+				s.handleSIPHoldMusic(w, r, sipserver.HoldMusicTarget{TenantID: domain.TenantID, DomainID: domain.ID}, len(parts) == 4)
+			}
 			return
 		}
 	}

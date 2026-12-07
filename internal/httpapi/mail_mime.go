@@ -34,15 +34,7 @@ func parseMIMEMessage(raw []byte) parsedMsg {
 		out.Text = string(raw)
 		return out
 	}
-	if v := m.Header.Get("Subject"); v != "" {
-		out.Subject = mailsearch.DecodeHeader(v)
-	}
-	out.From = mailsearch.DecodeHeader(m.Header.Get("From"))
-	out.Sender = mailsearch.DecodeHeader(m.Header.Get("Sender"))
-	out.ReplyTo = mailsearch.DecodeHeader(m.Header.Get("Reply-To"))
-	out.To = mailsearch.DecodeHeader(m.Header.Get("To"))
-	out.Cc = mailsearch.DecodeHeader(m.Header.Get("Cc"))
-	out.Date = m.Header.Get("Date")
+	out = readMailHeaders(m.Header)
 	var walk func(textproto.MIMEHeader, io.Reader, int)
 	walk = func(h textproto.MIMEHeader, r io.Reader, depth int) {
 		if depth > 20 {
@@ -120,6 +112,20 @@ func parseMIMEMessage(raw []byte) parsedMsg {
 	return out
 }
 
+func readMailHeaders(header mail.Header) parsedMsg {
+	out := parsedMsg{Subject: "(no subject)"}
+	if v := header.Get("Subject"); v != "" {
+		out.Subject = mailsearch.DecodeHeader(v)
+	}
+	out.From = mailsearch.DecodeHeader(header.Get("From"))
+	out.Sender = mailsearch.DecodeHeader(header.Get("Sender"))
+	out.ReplyTo = mailsearch.DecodeHeader(header.Get("Reply-To"))
+	out.To = mailsearch.DecodeHeader(header.Get("To"))
+	out.Cc = mailsearch.DecodeHeader(header.Get("Cc"))
+	out.Date = header.Get("Date")
+	return out
+}
+
 func (s *Server) mailDownloadAttachment(w http.ResponseWriter, r *http.Request, au *authUser, messageID, attachmentID string) {
 	msg, _, code := s.messageOwned(r, au, messageID)
 	if code != 0 {
@@ -131,7 +137,7 @@ func (s *Server) mailDownloadAttachment(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "read failed", 500)
 		return
 	}
-	parsed := parseMIMEMessage(raw)
+	parsed := parseMailForViewer(raw)
 	for _, a := range parsed.Attachments {
 		if a.ID == attachmentID {
 			w.Header().Set("Content-Type", "application/octet-stream")

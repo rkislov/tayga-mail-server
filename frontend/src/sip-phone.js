@@ -4,6 +4,8 @@
   const dialog = $("sip-phone-dialog");
   if (!dialog) return;
   const numberInput = $("sip-phone-number");
+  const ringtoneButton = $("sip-phone-enable-ringtone");
+  const PhoneAudioContext = window.AudioContext || window.webkitAudioContext;
 
   let webAvailable = false;
   let queues = [];
@@ -18,6 +20,11 @@
   let actionRevision = 0;
   let timer;
   let otherCall = null;
+  let callStatusFresh = false;
+  let invitedVideoRoom = "";
+  let ringtoneContext = null;
+  let ringtoneSource = null;
+  let ringtoneKey = "";
   const callMedia = new Map();
   const browserSupportsWebRTC = () => !!(window.RTCPeerConnection && navigator.mediaDevices?.getUserMedia);
 
@@ -31,6 +38,67 @@
     if (!media) return;
     callMedia.delete(id);
     disposeMedia(media);
+  }
+
+  function stopRingtone() {
+    if (!ringtoneSource) return;
+    ringtoneSource.stop();
+    ringtoneSource.disconnect();
+    ringtoneSource = null;
+    ringtoneKey = "";
+  }
+
+  function enableRingtone() {
+    if (!PhoneAudioContext) return;
+    try {
+      if (!ringtoneContext) {
+        ringtoneContext = new PhoneAudioContext();
+        ringtoneContext.onstatechange = syncRingtone;
+      }
+      if (ringtoneContext.state !== "running") ringtoneContext.resume().catch(() => {});
+    } catch { /* A blocked audio device must not prevent registration. */ }
+    syncRingtone();
+  }
+
+  function ringtoneBuffer(waiting) {
+    const sampleRate = 8000;
+    const buffer = ringtoneContext.createBuffer(1, (waiting ? 6 : 3) * sampleRate, sampleRate);
+    const samples = buffer.getChannelData(0);
+    const duration = waiting ? .18 : .28;
+    const volume = waiting ? .045 : .13;
+    for (const start of waiting ? [0] : [0, .45]) {
+      const offset = Math.round(start * sampleRate);
+      for (let i = 0; i < Math.round(duration * sampleRate); i++) {
+        const time = i / sampleRate;
+        const fade = Math.min(1, time / .015, (duration - time) / .025);
+        const tone = .65 * Math.sin(2 * Math.PI * 440 * time) + .35 * Math.sin(2 * Math.PI * 554 * time);
+        samples[offset + i] = volume * fade * tone;
+      }
+    }
+    return buffer;
+  }
+
+  function syncRingtone() {
+    const calls = [call, otherCall];
+    const ringing = session && callStatusFresh && !pending &&
+      calls.find(item => item?.direction === "inbound" && item.state === "ringing");
+    const ready = ringtoneContext?.state === "running";
+    ringtoneButton.classList.toggle("hidden", !ringing || ready || !PhoneAudioContext);
+    if (!ringing || !ready) {
+      stopRingtone();
+      return;
+    }
+    const waiting = calls.some(item => item?.state === "active");
+    const key = ringing.id + (waiting ? ":waiting" : "");
+    if (ringtoneKey === key) return;
+    stopRingtone();
+    const source = ringtoneContext.createBufferSource();
+    source.buffer = ringtoneBuffer(waiting);
+    source.loop = true;
+    source.connect(ringtoneContext.destination);
+    source.start();
+    ringtoneSource = source;
+    ringtoneKey = key;
   }
 
   function syncAudio() {
@@ -49,6 +117,7 @@
   }
 
   function render() {
+    syncRingtone();
     const live = call && call.state !== "ended";
     const ringing = live && call.direction === "inbound" && call.state === "ringing";
     $("sip-phone-extension").textContent = extension ? `${t("sip_extension")} ${extension}` : "";
@@ -74,6 +143,9 @@
     $("sip-phone-disable").classList.toggle("hidden", !session);
     $("sip-phone-dial").classList.toggle("hidden", !session || !!live);
     $("sip-phone-answer").classList.toggle("hidden", !ringing);
+    const canVideo = call?.state === "active" && call.video_room && state.me?.can_create_tayga_meeting;
+    $("sip-phone-video").classList.toggle("hidden", !canVideo);
+    $("sip-phone-video-invite").classList.toggle("hidden", !canVideo || call.video_room !== invitedVideoRoom);
     $("sip-phone-hangup").classList.toggle("hidden", !live);
     const mute = $("sip-phone-mute");
     const media = callMedia.get(call?.id);
@@ -108,6 +180,7 @@
     const incoming = next.some(item => item.direction === "inbound" && item.state === "ringing"
       && !previous.some(old => old.id === item.id));
     const ended = previous.some(item => !next.some(live => live.id === item.id));
+    callStatusFresh = true;
     session = result.session || session;
     extension = result.extension || extension;
     call = next.find(item => item.id === selectedID) || next[0] || result.call || null;
@@ -151,6 +224,14 @@
     session = "";
     extension = "";
     call = otherCall = null;
+    invitedVideoRoom = "";
+    callStatusFresh = false;
+    stopRingtone();
+    if (ringtoneContext) {
+      ringtoneContext.onstatechange = null;
+      ringtoneContext.close().catch(() => {});
+      ringtoneContext = null;
+    }
     error = "";
     pending = false;
     for (const id of callMedia.keys()) closeCallMedia(id);
@@ -184,7 +265,10 @@
     const revision = actionRevision;
     try {
       const status = await api(uri, { headers: { "X-Tayga-SIP-Session": session } });
-      if (ticket === generation && revision === actionRevision && !pending) apply(status);
+      if (ticket === generation && revision === actionRevision && !pending) {
+        if (!callStatusFresh && error === t("sip_error")) error = "";
+        apply(status);
+      }
     } catch (failure) {
       if (ticket !== generation) return;
       if (failure.status === 404) {
@@ -192,8 +276,11 @@
         check();
         return;
       }
-      error = t("sip_error");
-      render();
+      if (revision === actionRevision && !pending) {
+        callStatusFresh = false;
+        error = t("sip_error");
+        render();
+      }
     }
     if (session && ticket === generation) timer = setTimeout(() => poll(ticket), 1000);
   }
@@ -286,12 +373,16 @@
   $("sip-phone-open").addEventListener("click", () => openPhone());
   $("sip-phone-close").addEventListener("click", () => dialog.close());
   $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
-  $("sip-phone-enable").addEventListener("click", () => run(async ticket => {
-    const result = await command("start");
-    if (ticket !== generation) return;
-    apply(result);
-    if (session) poll(ticket);
-  }));
+  ringtoneButton.addEventListener("click", enableRingtone);
+  $("sip-phone-enable").addEventListener("click", () => {
+    enableRingtone();
+    run(async ticket => {
+      const result = await command("start");
+      if (ticket !== generation) return;
+      apply(result);
+      if (session) poll(ticket);
+    });
+  });
   $("sip-phone-dial").addEventListener("submit", event => {
     event.preventDefault();
     const number = numberInput.value.replace(/[\s()-]/g, "");
@@ -307,6 +398,16 @@
     });
   }
 
+  $("sip-phone-video").addEventListener("click", () => {
+    const active = call;
+    if (active?.state !== "active" || !active.video_room) return;
+    run(async ticket => {
+      const result = await command("video", {call_id: active.id});
+      if (ticket === generation && result.room === active.video_room) {
+        await window.TaygaMeetings.open(result.room);
+      }
+    });
+  });
   $("sip-phone-hangup").addEventListener("click", () => hangup(call?.id));
   $("sip-phone-other-answer").addEventListener("click", () => run(ticket => connect(ticket, "answer", { call_id: otherCall?.id })));
   $("sip-phone-other-end").addEventListener("click", () => hangup(otherCall?.id));
@@ -605,6 +706,16 @@
     serviceCodes.open = false;
   });
   window.addEventListener("pagehide", disconnect);
-  window.TaygaPhone = { check, disconnect, open: openPhone };
+  function inviteVideo(room) {
+    invitedVideoRoom = room;
+    render();
+  }
+
+  function continueInVideo(room) {
+    const match = [call, otherCall].find(item => item?.state === "active" && item.video_room === room);
+    if (match) hangup(match.id);
+  }
+
+  window.TaygaPhone = { check, disconnect, open: openPhone, inviteVideo, continueInVideo };
   if (state.tokens?.access_token && !$("view-account").classList.contains("hidden")) check();
 })();

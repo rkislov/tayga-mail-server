@@ -23,7 +23,7 @@ func (s *Server) mailPrepareForwardAttachment(w http.ResponseWriter, r *http.Req
 		writeJSON(w, 500, map[string]string{"error": "cannot read source message"})
 		return
 	}
-	for _, a := range parseMIMEMessage(raw).Attachments {
+	for _, a := range parseMailForViewer(raw).Attachments {
 		if a.ID != attachmentID {
 			continue
 		}

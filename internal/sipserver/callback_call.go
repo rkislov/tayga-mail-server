@@ -153,11 +153,11 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	var seed [4]byte
 	rand.Read(seed[:])
 	player := &voiceSession{relay: relay, payload: codec, ssrc: binary.LittleEndian.Uint32(seed[:])}
-	stopTone := player.queueHold(dialCtx, nil)
+	stopMusic := player.queueHold(dialCtx, s.callbackHoldMusic(job.TenantID, agent.DomainID, job.Extension, routes), nil)
 	customer, _, _, err := s.dialCallbackLeg(dialCtx, bridge, relay, 1, destination, identity, "", strconv.Itoa(int(codec)))
 	stopDial()
 	stopOnHangup()
-	stopTone()
+	stopMusic()
 	if err != nil {
 		failure := &queueCallbackResult{from: storage.SIPCallbackDialing, status: storage.SIPCallbackFailed, reason: "no_answer"}
 		var rejection *sipgo.ErrDialogResponse

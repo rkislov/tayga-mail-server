@@ -27,19 +27,27 @@ func (s *Server) handleTenantSIP(w http.ResponseWriter, r *http.Request, admin *
 	s.handleSIPRouting(w, r, tenantID, "")
 }
 
-func (s *Server) handleDomainSIP(w http.ResponseWriter, r *http.Request, admin *storage.User, domainID string, provisioning bool) {
+func (s *Server) adminSIPDomain(w http.ResponseWriter, r *http.Request, admin *storage.User, domainID string) *storage.Domain {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.adminCanManageDomain(r, admin, domainID) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "domain admin required"})
-		return
+		return nil
 	}
 	domain, err := s.store.GetDomainByID(r.Context(), domainID)
 	if errors.Is(err, storage.ErrNotFound) {
 		http.NotFound(w, r)
-		return
+		return nil
 	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "domain lookup failed"})
+		return nil
+	}
+	return domain
+}
+
+func (s *Server) handleDomainSIP(w http.ResponseWriter, r *http.Request, admin *storage.User, domainID string, provisioning bool) {
+	domain := s.adminSIPDomain(w, r, admin, domainID)
+	if domain == nil {
 		return
 	}
 	if provisioning {
@@ -377,9 +385,21 @@ func (s *Server) handleSIPWeb(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	video := req.Action == "video"
+	if video {
+		if req.Session == "" || req.CallID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "an active web phone call is required"})
+			return
+		}
+		req.Action = "status"
+	}
 	state, err := s.sip.WebPhone(r.Context(), user, req)
 	if err == nil {
-		writeJSON(w, http.StatusOK, state)
+		if video {
+			s.startSIPVideoMeeting(w, r, user, state, req.CallID)
+		} else {
+			writeJSON(w, http.StatusOK, state)
+		}
 		return
 	}
 	code, message := http.StatusInternalServerError, "web phone operation failed"

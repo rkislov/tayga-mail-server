@@ -14,7 +14,7 @@ import (
 	"github.com/tayga/tms/internal/storage"
 )
 
-// Mount registers original FlowSync endpoints (ActiveSync- and EWS-compatible).
+// Mount registers FlowSync endpoints for Autodiscover, ActiveSync, EWS and optional MAPI/HTTP.
 func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth.Layer, ms *mailstore.Store, submit ...SubmitFunc) {
 	if cfg == nil || !cfg.FlowSync.Enabled {
 		log.Info("flowsync disabled")
@@ -45,6 +45,9 @@ func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store stora
 	mux.Handle("/Microsoft-Server-ActiveSync/", logRequests(log, "activesync", authMiddleware(authn, eas), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/EWS/Exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/ews/exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
+	if cfg.FlowSync.MAPIHTTPExperimental && cfg.Cluster.Role == "" && store != nil && authn != nil {
+		mountMAPIHTTP(mux, log, store, authn, public)
+	}
 
 	log.Info("flowsync enabled",
 		"engine", "FlowSync/1.0",

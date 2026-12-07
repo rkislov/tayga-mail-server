@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2024-2026 Кислов Роман Сергеевич.
+
+package flowsync
+
+import (
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/storage"
+)
+
+const (
+	mapiMailboxPath     = "/mapi/emsmdb"
+	mapiAddressPath     = "/mapi/nspi"
+	mapiContentType     = "application/mapi-http"
+	mapiIdleTimeout     = 15 * time.Minute
+	mapiMaxSessions     = 4096
+	mapiMaxUserSessions = 24
+	mapiMaxBody         = 256 << 10
+
+	mapiInvalidVerb      = 2
+	mapiInvalidHeader    = 4
+	mapiInvalidOperation = 5
+	mapiMissingHeader    = 7
+	mapiAnonymousDenied  = 8
+	mapiTooLarge         = 9
+	mapiSessionNotFound  = 10
+	mapiNoPrivilege      = 11
+	mapiInvalidBody      = 12
+	mapiMissingCookie    = 13
+	mapiInvalidSequence  = 15
+
+	mapiContextCookie  = "MapiContext"
+	mapiSequenceCookie = "MapiSequence"
+	mapiNotSupported   = 0x80040102 // MAPI_E_NO_SUPPORT
+)
+
+type mapiSession struct {
+	user, tenant, endpoint string
+	sequence               string
+	expires                time.Time
+}
+
+type mapiHTTP struct {
+	store    storage.Driver
+	public   *url.URL
+	mu       sync.Mutex
+	sessions map[string]mapiSession
+}
+
+func mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, authn *auth.Layer, public string) {
+	base, err := url.Parse(public)
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil {
+		log.Warn("experimental FlowSync MAPI/HTTP requires a public HTTPS URL")
+		return
+	}
+	server := &mapiHTTP{store: store, public: base, sessions: make(map[string]mapiSession)}
+	for _, path := range []string{mapiMailboxPath, mapiAddressPath} {
+		handler := authMiddleware(authn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server.serve(w, r, path)
+		}))
+		secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if r.TLS == nil {
+				http.NotFound(w, r)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		})
+		// Record request metadata only, never raw binary data or authentication cookies.
+		mux.Handle(path, logRequests(log, "mapi-http", secured))
+		mux.Handle(path+"/{$}", logRequests(log, "mapi-http", secured))
+	}
+}
+
+func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string) {
+	start := time.Now()
+	operation := r.Header.Get("X-RequestType")
+	respond := func(code int, description string, body []byte) {
+		mapiRespond(w, r, start, code, description, body)
+	}
+	switch operation {
+	case "Connect", "Bind", "PING", "Disconnect", "Unbind", "Execute", "GetMailboxUrl", "GetAddressBookUrl":
+		if trace := traceRequest(r); trace != nil {
+			trace.Command = operation
+		}
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		respond(mapiInvalidVerb, "POST required", nil)
+		return
+	}
+	user, ok := userFrom(r.Context())
+	if !ok || !user.Enabled || user.AuthSource == "resource" || !storage.ServiceAllowed(r.Context(), h.store, user, "imap") {
+		respond(mapiNoPrivilege, "mailbox access denied", nil)
+		return
+	}
+	if operation == "" || r.Header.Get("X-RequestId") == "" {
+		respond(mapiMissingHeader, "request type and request ID required", nil)
+		return
+	}
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != mapiContentType {
+		respond(mapiInvalidHeader, "invalid content type", nil)
+		return
+	}
+	if id := r.URL.Query().Get("MailboxId"); id != "" &&
+		!strings.EqualFold(id, user.Email) && !strings.EqualFold(id, mapiMailboxID(user)) {
+		respond(mapiNoPrivilege, "mailbox access denied", nil)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mapiMaxBody))
+	if err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			respond(mapiTooLarge, "request body too large", nil)
+		} else {
+			respond(mapiInvalidBody, "cannot read request body", nil)
+		}
+		return
+	}
+
+	if endpoint == mapiMailboxPath && operation == "Connect" || endpoint == mapiAddressPath && operation == "Bind" {
+		h.connect(w, r, user, endpoint, operation, body, start)
+		return
+	}
+	if operation == "PING" && len(body) != 0 {
+		respond(mapiInvalidBody, "PING requires an empty request body", nil)
+		return
+	}
+	closing := endpoint == mapiMailboxPath && operation == "Disconnect" || endpoint == mapiAddressPath && operation == "Unbind"
+	var result []byte
+	switch {
+	case operation == "PING":
+	case closing:
+		if operation == "Unbind" && len(body) >= 4 {
+			body = body[4:]
+		}
+		if mapiValidAux(body) {
+			result = mapiWords(0, 0, 0)
+		}
+	case endpoint == mapiMailboxPath && operation == "Execute":
+		rop, valid := mapiExecuteFrame(body)
+		if valid {
+			result = mapiWords(mapiNotSupported, 0)
+			if len(rop) == 0 {
+				result = mapiWords(0, 0, 0, 0, 0)
+			}
+		}
+	case endpoint == mapiAddressPath && (operation == "GetMailboxUrl" || operation == "GetAddressBookUrl"):
+		result = h.referenceURL(user, operation, body)
+	default:
+		respond(mapiInvalidOperation, "operation unavailable on this endpoint", nil)
+		return
+	}
+	if operation != "PING" && result == nil {
+		respond(mapiInvalidBody, "invalid binary request", nil)
+		return
+	}
+
+	code := h.advance(w, r, user, endpoint, operation, closing, start)
+	if code != 0 {
+		respond(code, "session invalid or unavailable", nil)
+		return
+	}
+	respond(0, "", result)
+}
+
+func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage.User, endpoint, operation string, body []byte, now time.Time) {
+	var code int
+	var response []byte
+	if operation == "Connect" {
+		code = mapiConnectStatus(body, user)
+		response = mapiConnectResponse(user)
+	} else {
+		code = mapiBindStatus(body)
+		response = mapiBindResponse(h.public.String(), user.TenantID)
+	}
+	if code != 0 {
+		mapiRespond(w, r, now, code, "invalid identity or binary request", nil)
+		return
+	}
+	token, sequence := storage.NewID(), storage.NewID()
+	h.mu.Lock()
+	if cookie, err := r.Cookie(mapiContextCookie); err == nil {
+		if existing, ok := h.sessions[cookie.Value]; ok && existing.belongsTo(user, endpoint) {
+			delete(h.sessions, cookie.Value)
+		}
+	}
+	count := 0
+	for key, existing := range h.sessions {
+		if !existing.expires.After(now) {
+			delete(h.sessions, key)
+		} else if existing.user == user.ID && existing.tenant == user.TenantID {
+			count++
+		}
+	}
+	if len(h.sessions) >= mapiMaxSessions || count >= mapiMaxUserSessions {
+		h.mu.Unlock()
+		mapiRespond(w, r, now, 1, "session limit reached", nil)
+		return
+	}
+	h.sessions[token] = mapiSession{user.ID, user.TenantID, endpoint, sequence, now.Add(mapiIdleTimeout)}
+	h.mu.Unlock()
+	mapiSetCookie(w, endpoint, mapiContextCookie, token, 0)
+	mapiSetCookie(w, endpoint, mapiSequenceCookie, sequence, 0)
+	mapiExpiration(w)
+	mapiRespond(w, r, now, 0, "", response)
+}
+
+func (h *mapiHTTP) advance(w http.ResponseWriter, r *http.Request, user *storage.User, endpoint, operation string, closing bool, now time.Time) int {
+	cookie, err := r.Cookie(mapiContextCookie)
+	if err != nil {
+		return mapiMissingCookie
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	session, ok := h.sessions[cookie.Value]
+	if !ok || !session.expires.After(now) {
+		delete(h.sessions, cookie.Value)
+		return mapiSessionNotFound
+	}
+	if !session.belongsTo(user, endpoint) {
+		return mapiNoPrivilege
+	}
+	if operation != "PING" {
+		sequence, err := r.Cookie(mapiSequenceCookie)
+		if err != nil {
+			return mapiMissingCookie
+		}
+		if sequence.Value != session.sequence {
+			return mapiInvalidSequence
+		}
+		session.sequence = storage.NewID()
+	}
+	if closing {
+		delete(h.sessions, cookie.Value)
+		mapiSetCookie(w, endpoint, mapiContextCookie, "", -1)
+		mapiSetCookie(w, endpoint, mapiSequenceCookie, "", -1)
+		return 0
+	}
+	session.expires = now.Add(mapiIdleTimeout)
+	h.sessions[cookie.Value] = session
+	if operation != "PING" {
+		mapiSetCookie(w, endpoint, mapiSequenceCookie, session.sequence, 0)
+	}
+	mapiExpiration(w)
+	return 0
+}
+
+func (s mapiSession) belongsTo(user *storage.User, endpoint string) bool {
+	return s.user == user.ID && s.tenant == user.TenantID && s.endpoint == endpoint
+}
+
+func (h *mapiHTTP) referenceURL(user *storage.User, operation string, body []byte) []byte {
+	if len(body) < 10 {
+		return nil
+	}
+	dn, aux, valid := mapiReadUnicode(body[4:])
+	if !valid || !mapiValidAux(aux) {
+		return nil
+	}
+	endpoint := mapiAddressPath
+	allowed := mapiOwnDN(user, dn)
+	if operation == "GetMailboxUrl" {
+		endpoint = mapiMailboxPath
+		allowed = strings.EqualFold(dn, mapiServerDN) || strings.EqualFold(dn, h.public.Hostname())
+	}
+	if !allowed {
+		return mapiWords(0x8004010F, 0) // MAPI_E_NOT_FOUND, no address resolution outside this account.
+	}
+	address := url.URL{Scheme: h.public.Scheme, Host: h.public.Host, Path: endpoint}
+	address.RawQuery = url.Values{"MailboxId": {mapiMailboxID(user)}}.Encode()
+	out := mapiUnicode(mapiWords(0, 0), address.String())
+	return append(out, 0, 0, 0, 0)
+}
+
+func mapiMailboxID(user *storage.User) string {
+	_, domain, _ := strings.Cut(user.Email, "@")
+	return user.ID + "@" + domain
+}
+
+func mapiExpiration(w http.ResponseWriter) {
+	w.Header().Set("X-ExpirationInfo", fmt.Sprint(mapiIdleTimeout.Milliseconds()))
+}
+
+func mapiSetCookie(w http.ResponseWriter, path, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: maxAge,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+}
+
+func mapiRespond(w http.ResponseWriter, r *http.Request, start time.Time, code int, description string, body []byte) {
+	headers := w.Header()
+	headers.Set("Content-Type", mapiContentType)
+	headers.Set("X-RequestType", boundedLog(r.Header.Get("X-RequestType")))
+	headers.Set("X-RequestId", boundedLog(r.Header.Get("X-RequestId")))
+	if clientInfo := r.Header.Get("X-ClientInfo"); clientInfo != "" {
+		headers.Set("X-ClientInfo", clientInfo)
+	}
+	headers.Set("X-ServerApplication", "Exchange/15.00.0000.000")
+	headers.Set("X-ResponseCode", fmt.Sprint(code))
+	headers.Set("X-Content-Type-Options", "nosniff")
+	if trace := traceRequest(r); trace != nil && code != 0 {
+		trace.Result = fmt.Sprintf("mapi_status_%d", code)
+	}
+	meta := fmt.Sprintf("PROCESSING\r\nDONE\r\nX-ResponseCode: %d\r\nX-ElapsedTime: %d\r\nX-StartTime: %s\r\n",
+		code, time.Since(start).Milliseconds(), start.UTC().Format(http.TimeFormat))
+	if code != 0 {
+		headers.Set("Content-Type", "text/html; charset=utf-8")
+		body = []byte("<p>" + html.EscapeString(description) + "</p>")
+	}
+	meta += "\r\n"
+	headers.Set("Content-Length", fmt.Sprint(len(meta)+len(body)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, meta)
+	_, _ = w.Write(body)
+}

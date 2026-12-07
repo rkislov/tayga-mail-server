@@ -1315,6 +1315,7 @@ const sipAdminOrganizationActions = [
   [$('sip-admin-service-codes'), tenant => openSIPServiceCodes(tenant)],
   [$('sip-admin-pickup-groups'), tenant => openSIPPickupGroups(tenant)],
   [$('sip-admin-voice-notifications'), tenant => openSIPVoiceNotifications(tenant)],
+  [$('sip-admin-queue-music'), tenant => openSIPHoldMusic(tenant)],
   [$('sip-admin-diagnostics'), tenant => openSIPDiagnostics(tenant)],
   [$('sip-admin-supervisor'), tenant => openSIPQueueOverview(tenant)],
 ];
@@ -1333,7 +1334,7 @@ function syncSIPActions() {
     button.disabled = !tenant;
   }
   const hasDomain = sipAdminDomains.some(domain => domain.id === sipAdminDomain.value);
-  for (const id of ['sip-admin-routing', 'sip-admin-call-log', 'sip-admin-provisioning']) $(id).disabled = !hasDomain;
+  for (const id of ['sip-admin-routing', 'sip-admin-call-log', 'sip-admin-provisioning', 'sip-admin-hold-music']) $(id).disabled = !hasDomain;
 }
 
 async function refreshSIPDomains(preferred = '') {
@@ -1397,6 +1398,11 @@ $('sip-admin-routing').addEventListener('click', () => {
   const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
   const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
   if (tenant && domain) openAdminSIP(tenant, domain);
+});
+$('sip-admin-hold-music').addEventListener('click', () => {
+  const tenant = sipAdminTenants.find(item => item.id === sipAdminTenant.value);
+  const domain = sipAdminDomains.find(item => item.id === sipAdminDomain.value);
+  if (tenant && domain) openSIPHoldMusic(tenant, domain);
 });
 for (const [button, open] of sipAdminOrganizationActions) {
   button.addEventListener('click', () => {

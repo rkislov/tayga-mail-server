@@ -38,6 +38,7 @@ import (
 
 // Server exposes health, metrics, auth API, and the embedded Web UI.
 type Server struct {
+	clientCertificateIssuer *clientCertificateIssuer
 	deployment              *topology.Provider
 	backgroundOnce          sync.Once
 	backgroundOwner         *storage.BackgroundOwner
@@ -320,6 +321,16 @@ func (s *Server) Start(ctx context.Context) (result error) {
 	} else {
 		var err error
 		tlsCfg, err = tlsutil.LoadHTTP(s.cfg)
+		if err != nil {
+			return err
+		}
+	}
+	tlsCfg, err := configureClientCertificateTLS(tlsCfg, s.cfg.ClientCertificateAuth)
+	if err != nil {
+		return err
+	}
+	if s.cfg.ClientCertificateAuth.Enabled && s.cfg.ClientCertificateAuth.IssuerCertFile != "" {
+		s.clientCertificateIssuer, err = loadClientCertificateIssuer(s.cfg.ClientCertificateAuth, tlsCfg.ClientCAs)
 		if err != nil {
 			return err
 		}

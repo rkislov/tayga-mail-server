@@ -761,9 +761,33 @@
     "label": "Отладка протокола FlowSync",
     "description": "Записывает структуру XML/WBXML и коды результатов. Содержимое писем, пароли и значения полей скрываются."
   },
+  "flowsync.mapi_http_experimental": {
+    "label": "Экспериментальный транспорт MAPI/HTTP",
+    "description": "Открывает тестовые HTTPS-интерфейсы сессии MAPI/HTTP на одиночном сервере. Автонастройка пока не публикует эти интерфейсы."
+  },
   "flowsync.enabled": {
     "label": "Включить FlowSync",
     "description": "Включает совместимые с ActiveSync и EWS интерфейсы синхронизации почты, календаря и контактов."
+  },
+  "client_certificate_auth.ca_file": {
+    "label": "Доверенный УЦ для входа",
+    "description": "Путь к PEM-файлу УЦ, которым Tayga проверяет сертификаты пользователей при входе по HTTPS."
+  },
+  "client_certificate_auth.issuer_cert_file": {
+    "label": "Сертификат УЦ для выпуска",
+    "description": "Путь к PEM-файлу сертификата УЦ для выпуска клиентских сертификатов."
+  },
+  "client_certificate_auth.issuer_key_file": {
+    "label": "Закрытый ключ УЦ для выпуска",
+    "description": "Путь к закрытому ключу УЦ на сервере. Параметр содержит имя файла."
+  },
+  "client_certificate_auth.bindings": {
+    "label": "Привязки сертификатов к аккаунтам",
+    "description": "Ключ каждой привязки — отпечаток клиентского сертификата SHA-256 в нижнем регистре, значение — UUID учётной записи."
+  },
+  "client_certificate_auth.bindings.*": {
+    "label": "UUID учётной записи",
+    "description": "Учётная запись Tayga, которой разрешён вход с указанным сертификатом."
   },
   "ldap.domains.*.url": {
     "label": "URL LDAP",

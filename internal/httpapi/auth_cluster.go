@@ -12,6 +12,7 @@ func (s *Server) AuthenticationHandler() http.Handler {
 
 func (s *Server) mountAuthenticationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("/api/v1/auth/certificate", s.handleClientCertificateLogin)
 	mux.HandleFunc("/api/v1/auth/mfa/verify", s.handleMFAVerify)
 	mux.HandleFunc("/api/v1/auth/token", s.handleToken)
 	mux.HandleFunc("/api/v1/auth/mfa/setup", s.handleMFASetup)

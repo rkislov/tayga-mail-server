@@ -12,11 +12,13 @@ import (
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
+	"github.com/google/uuid"
 	"github.com/tayga/tms/internal/storage"
 )
 
 const webSIPHeader = "X-Tayga-Internal-Phone"
 const webCallWaitingHeader = "X-Tayga-Call-Waiting"
+const webVideoPeerHeader = "X-Tayga-Web-Video-Peer"
 
 func (peer callPeer) addWebHeaders(req *sip.Request) {
 	if peer.webKey == "" {
@@ -61,6 +63,22 @@ type WebCallState struct {
 	Name      string `json:"name,omitempty"`
 	State     string `json:"state"`
 	Status    int    `json:"sip_status,omitempty"`
+	VideoRoom string `json:"video_room,omitempty"`
+	VideoPeer string `json:"-"`
+}
+
+// Each leg receives the room ID derived from its common call ID and the
+// opposite authenticated account. These headers stay on local SIP legs.
+func (c *WebCallState) setVideoPeer(header sip.Header) {
+	if header == nil {
+		return
+	}
+	callID, userID, found := strings.Cut(header.Value(), ";")
+	id, err := uuid.Parse(callID)
+	peer, peerErr := uuid.Parse(userID)
+	if found && err == nil && peerErr == nil && id != uuid.Nil && peer != uuid.Nil {
+		c.VideoRoom, c.VideoPeer = "tms-"+strings.ReplaceAll(id.String(), "-", ""), peer.String()
+	}
 }
 
 // The web phone is a private SIP user agent on an ephemeral socket. A short

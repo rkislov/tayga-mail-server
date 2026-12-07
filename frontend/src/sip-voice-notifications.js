@@ -1,4 +1,4 @@
-async function wavForSIPVoiceNotification(file) {
+async function wavForSIPVoiceNotification(file, maxSeconds = 30, minSeconds = 0) {
   const sizeLimit = 15 * 1024 * 1024;
   if (!file.size || file.size > sizeLimit) {
     throw new Error(mailImageText('Выберите аудиофайл размером до 15 МБ.', 'Choose an audio file of up to 15 MB.'));
@@ -11,8 +11,9 @@ async function wavForSIPVoiceNotification(file) {
     let sourceBuffer;
     try { sourceBuffer = await decoder.decodeAudioData(await file.arrayBuffer()); }
     catch { throw new Error(mailImageText('Браузер не смог открыть этот аудиофайл. Попробуйте WAV или MP3.', 'This browser could not open the file. Try WAV or MP3.')); }
-    if (!sourceBuffer.length || sourceBuffer.duration > 30) {
-      throw new Error(mailImageText('Длительность записи должна быть до 30 секунд.', 'A recording must be up to 30 seconds long.'));
+    if (!sourceBuffer.length || sourceBuffer.duration > maxSeconds || sourceBuffer.duration < minSeconds) {
+      throw new Error(minSeconds ? t('sip_hold_duration') :
+        mailImageText('Длительность записи должна быть до 30 секунд.', 'A recording must be up to 30 seconds long.'));
     }
     const rate = 8000, frames = Math.max(1, Math.round(sourceBuffer.duration * rate));
     const renderer = new AudioRenderer(1, frames, rate);
@@ -215,4 +216,161 @@ function openSIPVoiceNotifications(tenant) {
     voice.select.value = settings.voice;
     render();
   }).catch(error=>{if (dialog.open) setMsg(status,error.message,'err');}).finally(()=>{panel.inert = false;});
+}
+
+function openSIPHoldMusic(tenant, domain) {
+  const account = state.me?.id;
+  const dialog = directoryDialog(t(domain ? 'sip_hold_music' : 'sip_queue_hold_music') + ' · ' + (domain || tenant).name, 'sip-notification-dialog');
+  const panel = document.createElement('form');
+  panel.className = 'sip-notification-panel';
+  const status = document.createElement('p');
+  status.className = 'msg';
+  status.setAttribute('role','status');
+  const audio = document.createElement('audio');
+  audio.controls = true;
+  audio.hidden = true;
+
+  function field(text, control) {
+    const label = document.createElement('label');
+    label.className = 'field';
+    label.append(text, control);
+    return label;
+  }
+  const track = document.createElement('select');
+  track.className = 'field-input';
+  const queues = document.createElement('select');
+  queues.className = 'field-input';
+  const announcement = document.createElement('input');
+  announcement.type = 'checkbox';
+  const announcementLabel = document.createElement('label');
+  announcementLabel.className = 'field-check';
+  const caption = document.createElement('span');
+  caption.textContent = t('sip_hold_announce');
+  announcementLabel.append(announcement, caption);
+  let generation = 0, previewGeneration = 0, settings, busy = false, objectURL;
+  const alive = () => dialog.open && account === state.me?.id;
+  const tenantSIP = '/api/v1/admin/tenants/' + encodeURIComponent(tenant.id) + '/sip';
+  const endpoint = () => domain
+    ? '/api/v1/admin/domains/' + encodeURIComponent(domain.id) + '/sip/hold-music'
+    : tenantSIP + '/queue-music/' + encodeURIComponent(queues.value);
+
+  function stopPreview() {
+    previewGeneration++;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    audio.hidden = true;
+    if (objectURL) URL.revokeObjectURL(objectURL);
+    objectURL = undefined;
+  }
+  function apply(next) {
+    settings = next;
+    const available = ['inherit', ...next.tracks, ...(next.has_custom ? ['custom'] : [])];
+    track.replaceChildren(...available.map(id => new Option(
+      id === 'inherit' && domain ? t('sip_hold_default') : t('sip_hold_track_' + id), id)));
+    track.value = next.track;
+    announcement.checked = next.announce_wait;
+    panel.hidden = false;
+  }
+  async function load() {
+    const ticket = ++generation;
+    stopPreview();
+    panel.hidden = true;
+    setMsg(status,'');
+    try {
+      const result = await api(endpoint());
+      if (alive() && ticket === generation) apply(result);
+    } catch (error) {
+      if (alive() && ticket === generation) setMsg(status,error.message,'err');
+    }
+  }
+  async function change(work) {
+    if (!settings || busy || !alive()) return;
+    busy = true;
+    stopPreview();
+    panel.inert = true;
+    queues.disabled = true;
+    const ticket = generation;
+    setMsg(status,'');
+    try {
+      const result = await work();
+      if (alive() && ticket === generation) {
+        apply(result);
+        setMsg(status,t('saved'),'ok');
+      }
+    } catch (error) {
+      if (alive() && ticket === generation) setMsg(status,error.message,'err');
+    } finally {
+      busy = false;
+      panel.inert = false;
+      queues.disabled = false;
+    }
+  }
+
+  const preview = directoryButton(t('sip_hold_preview'), async () => {
+    stopPreview();
+    const ticket = previewGeneration;
+    try {
+      const query = new URLSearchParams({track:track.value});
+      const response = await fetch(endpoint() + '/audio?' + query, {
+        headers:{Authorization:'Bearer ' + state.tokens.access_token}, credentials:'omit',
+      });
+      if (!response.ok) throw new Error(t('sip_hold_preview_error'));
+      const blob = await response.blob();
+      if (!alive() || ticket !== previewGeneration) return;
+      objectURL = URL.createObjectURL(blob);
+      audio.src = objectURL;
+      audio.hidden = false;
+      audio.play().catch(() => {});
+    } catch (error) {
+      if (alive() && ticket === previewGeneration) setMsg(status,error.message,'err');
+    }
+  });
+  const file = document.createElement('input');
+  file.type = 'file';
+  file.accept = 'audio/*,.wav,.mp3,.ogg,.m4a,.flac';
+  file.hidden = true;
+  const upload = directoryButton(t('sip_hold_upload'), () => file.click());
+  file.onchange = () => {
+    const selected = file.files[0];
+    file.value = '';
+    if (selected) change(async () => {
+      const wav = await wavForSIPVoiceNotification(selected, 120, 1);
+      if (!alive()) throw new Error(t('sip_hold_preview_error'));
+      return api(endpoint() + '/audio?revision=' + settings.revision, {method:'PUT',body:wav,
+        headers:{'Content-Type':'audio/wav'}});
+    });
+  };
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.className = 'btn-primary';
+  save.textContent = t('save');
+  panel.onsubmit = event => {
+    event.preventDefault();
+    change(() => api(endpoint(), {method:'PUT',body:JSON.stringify({
+      revision:settings.revision, track:track.value,
+      ...(!domain ? {announce_wait:announcement.checked} : {}),
+    })}));
+  };
+  const actions = document.createElement('div');
+  actions.className = 'communications-actions';
+  actions.append(save, preview, upload, file);
+  panel.append(field(t('sip_hold_music'), track));
+  if (!domain) panel.append(announcementLabel);
+  panel.append(actions, audio);
+  panel.hidden = true;
+  if (!domain) dialog.append(field(t('sip_hold_queue'), queues));
+  dialog.append(panel,status);
+  dialog.addEventListener('close',stopPreview,{once:true});
+  queues.onchange = () => load();
+  track.onchange = stopPreview;
+
+  if (domain) load();
+  else api(tenantSIP).then(result => {
+    if (!alive()) return;
+    queues.replaceChildren(...(result.voice?.queues || []).map(queue => new Option(queue.extension,queue.extension)));
+    queues.disabled = !queues.options.length;
+    if (queues.options.length) load();
+    else setMsg(status,t('sip_hold_no_queues'));
+  }).catch(error => { if (alive()) setMsg(status,error.message,'err'); });
 }

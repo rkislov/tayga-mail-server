@@ -573,6 +573,7 @@ function setMsg(el, text, kind) {
 
 function isAuthPublicPath(path) {
   return path === "/api/v1/auth/login"
+    || path === "/api/v1/auth/certificate"
     || path === "/api/v1/auth/token"
     || path === "/api/v1/auth/mfa/verify"
     || path.startsWith("/api/v1/auth/webauthn/login/")
@@ -589,6 +590,9 @@ function clearSession() {
   resetBranding();
   resetTasks();
   resetComposeAttachments();
+  resetComposeSMIME();
+  mailState.messageID = "";
+  showMailReader(null);
   disableWebPush().catch(() => {});
   stopChatLive();
   chatState.peer='';chatState.roster=[];chatState.messages=[];
@@ -1530,7 +1534,7 @@ async function refreshAdminUsers() {
             </select>
           </label>
 </td><td><div class="user-action-icons">
- ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','phone',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
+ ${[['quota','download',t('users_quota_action')],['toggle','disconnect',t(u.enabled?'users_disable':'users_enable')],['pass','key',t('users_reset_pw')],...(canManageUserClientCertificates(u)?[['user-client-certificates','lock',mailImageText('Клиентские сертификаты','Client certificates')]]:[]),...(state.me?.is_global_admin?[['user-role','shield',mailImageText('Роль и права пользователя','User role and permissions')]]:[]),['mailbox-aliases','reply',mailImageText('Алиасы ящика','Mailbox aliases')],...((state.me?.is_global_admin||state.me?.admin_scope==='tenant')&&u.auth_source!=='bot'?[['user-sip','phone',mailImageText('Добавочный SIP','SIP extension')]]:[]),['mail-access','reply',mailImageText('Доступ к ящику','Mailbox access')],...((u.id!==state.me?.id&&!u.is_global_admin)?[['delete-user','delete',mailImageText('Удалить пользователя','Delete user')]]:[])].map(([action,icon,label])=>`<button type="button" class="btn-secondary user-action-icon" data-${action}="${escapeHtml(u.id)}" data-enabled="${u.enabled?'1':'0'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${designIcon(icon)}</button>`).join('')}
  </div></td></tr>`).join("");
     list.insertAdjacentHTML("beforeend",resources.map(resource=>`
       <tr data-account-id="resource-${escapeHtml(resource.id)}">
@@ -1556,6 +1560,9 @@ async function refreshAdminUsers() {
     list.querySelectorAll("[data-mail-access]").forEach(button=>button.onclick=()=>openMailboxAccess(button.dataset.mailAccess));list.querySelectorAll("[data-user-role]").forEach(button=>button.onclick=()=>openUserRole(users.find(u=>u.id===button.dataset.userRole)));
     list.querySelectorAll("[data-user-sip]").forEach(button => {
       button.onclick = () => openSIPExtension(users.find(user => user.id === button.dataset.userSip));
+    });
+    list.querySelectorAll("[data-user-client-certificates]").forEach(button => {
+      button.onclick = () => openUserClientCertificates(users.find(user => user.id === button.dataset.userClientCertificates));
     });
     list.querySelectorAll("[data-user-mig]").forEach((sel) => {
       sel.addEventListener("change", async () => {
@@ -2562,6 +2569,8 @@ function showToast(ev) {
   if (!host || !ev) return;
   const el = document.createElement("div");
   const kind = ev.kind === "calendar" ? "calendar" : (ev.kind === "mail" ? "mail" : "system");
+  const videoRoom = videoInviteRoom(ev.href);
+  if (videoRoom) window.TaygaPhone?.inviteVideo(videoRoom);
   el.className = "toast toast-kind-" + kind;
   el.innerHTML = `<span class="toast-title">${escapeHtml(ev.title || t("notify_mail"))}</span>`
     + (ev.body ? `<span class="toast-body">${escapeHtml(ev.body)}</span>` : "");
@@ -2587,8 +2596,14 @@ function showToast(ev) {
   }
 }
 
+function videoInviteRoom(href) {
+  return /^vks\?room=(tms-[a-f0-9]{32})$/.exec(href || "")?.[1];
+}
+
 function openNotifyHref(href) {
   if (!href) return;
+  const room = videoInviteRoom(href);
+  if (room) { window.TaygaMeetings?.open(room); return; }
   if (href === "files") { showApp("files"); openReceivedDocuments(); return; }
   if (href === "tasks") { showApp("tasks"); return; }
   if (href === "chat") { showApp("chat"); return; }
@@ -2611,7 +2626,7 @@ function startNotifyLive() {
     updatePushButton();
   }).catch(() => {});
   const notificationRoute = new URL(location.href).searchParams.get('notification');
-  if (['mail','calendar','chat','tasks','files'].includes(notificationRoute)) {
+  if (['mail','calendar','chat','tasks','files'].includes(notificationRoute) || videoInviteRoom(notificationRoute)) {
     const url = new URL(location.href); url.searchParams.delete('notification'); history.replaceState(null,'',url);
     setTimeout(() => openNotifyHref(notificationRoute), 0);
   }
@@ -2713,21 +2728,40 @@ $("form-login").addEventListener("submit", async (e) => {
         password: $("password").value,
       }),
     });
-    state.email = data.email || $("email").value.trim();
-    if (data.mfa_required) {
-      state.challenge = data.challenge;
-      state.methods = data.methods || ["totp"];
-      renderMfaMethods();
-      show("view-mfa");
-      setMsg($("login-msg"), "");
-      return;
-    }
-    enterAccount(data.tokens, state.email);
-    setMsg($("login-msg"), "");
+    completeWebLogin(data, $("email").value.trim());
   } catch (err) {
     setMsg($("login-msg"), err.message, "err");
   }
 });
+
+function completeWebLogin(data, fallbackEmail = "") {
+  state.email = data.email || fallbackEmail;
+  setMsg($("login-msg"), "");
+  if (data.mfa_required) {
+    state.challenge = data.challenge;
+    state.methods = data.methods || ["totp"];
+    renderMfaMethods();
+    show("view-mfa");
+    return;
+  }
+  enterAccount(data.tokens, state.email);
+}
+
+const certificateLogin = $("btn-certificate-login");
+if (certificateLogin && location.protocol === "https:") {
+  api("/api/v1/auth/certificate").then(data => { certificateLogin.hidden = !data.enabled; }).catch(() => {});
+  certificateLogin.addEventListener("click", async () => {
+    certificateLogin.disabled = true;
+    setMsg($("login-msg"), t("certificate_login_pending"));
+    try {
+      const data = await api("/api/v1/auth/certificate", { method:"POST" });
+      $("password").value = "";
+      completeWebLogin(data);
+    } catch (error) {
+      setMsg($("login-msg"), error.status === 401 ? t("certificate_login_denied") : error.message, "err");
+    } finally { certificateLogin.disabled = false; }
+  });
+}
 
 function renderMfaMethods() {
   const wrap = $("mfa-methods");
@@ -3115,6 +3149,10 @@ function showMailReader(msg) {
   if (!msg) {
     empty.classList.remove("hidden");
     reader.classList.add("hidden");
+    const content = $("mail-body");
+    content?.querySelectorAll("iframe").forEach(frame => frame._mailResizeCleanup?.());
+    content?.replaceChildren();
+    reader.querySelector(".workspace-reader-footer")?.replaceChildren();
     setMobilePane("list");
     return;
   }
@@ -3130,6 +3168,7 @@ function showMailReader(msg) {
   const body = $("mail-body");
   body.querySelectorAll("iframe").forEach(frame => frame._mailResizeCleanup?.());
   body.replaceChildren();
+  if (renderMailSMIME(msg, body)) return;
   if (msg.attachments?.length) {
     const attachments = document.createElement("div");
     attachments.className = "mail-attachments";
@@ -3141,10 +3180,16 @@ function showMailReader(msg) {
       const icon=document.createElement("span");icon.className="workspace-attachment-type";icon.textContent=(attachment.filename.split('.').pop()||'FILE').slice(0,4).toUpperCase();
       const info=document.createElement("span");info.className="workspace-attachment-info";const name=document.createElement("strong");name.textContent=attachment.filename;const size=document.createElement("small");size.textContent=fmtBytes(attachment.size);info.append(name,size);button.append(icon,info);
       button.setAttribute("aria-label",mailImageText("Открыть вложение: ","Open attachment: ")+attachment.filename);
-      button.addEventListener("click", () => openDocumentPreview({
-        url: "/api/v1/mail/messages/" + encodeURIComponent(msg.id) + "/attachments/" + encodeURIComponent(attachment.id),
-        name: attachment.filename, size: attachment.size
-      }));
+      button.addEventListener("click", () => {
+        if (msg.smime_open && Object.hasOwn(msg.attachment_data || {}, attachment.id)) {
+          downloadDecryptedAttachment(msg.attachment_data[attachment.id], attachment.filename);
+          return;
+        }
+        openDocumentPreview({
+          url: "/api/v1/mail/messages/" + encodeURIComponent(msg.id) + "/attachments/" + encodeURIComponent(attachment.id),
+          name: attachment.filename, size: attachment.size
+        });
+      });
       attachments.append(button);
     }
     body.append(attachments);
@@ -3157,11 +3202,24 @@ function showMailReader(msg) {
     sizeMailContentFrame(frame);
     frame.referrerPolicy = "no-referrer";
     const render = (externalImages) => {
-      const documentHTML = new DOMParser().parseFromString(msg.html, "text/html");
-      documentHTML.querySelectorAll("script,iframe,object,embed,form,input,button,textarea,select,meta,base,link,svg,math").forEach(element => element.remove());
-      documentHTML.querySelectorAll("*").forEach(element => {
+      const documentHTML = msg.smime_open
+        ? document.implementation.createHTMLDocument("")
+        : new DOMParser().parseFromString(msg.html, "text/html");
+      let content = documentHTML;
+      if (msg.smime_open) {
+        const inert = document.createElement("template");
+        inert.innerHTML = msg.html;
+        content = inert.content;
+      }
+      content.querySelectorAll("script,iframe,object,embed,form,input,button,textarea,select,meta,base,link,svg,math").forEach(element => element.remove());
+      content.querySelectorAll("*").forEach(element => {
         for (const attribute of [...element.attributes]) {
-          if (attribute.name.toLowerCase().startsWith("on") || ["srcdoc", "formaction", "ping"].includes(attribute.name.toLowerCase())) element.removeAttribute(attribute.name);
+          const name = attribute.name.toLowerCase();
+          if (name.startsWith("on") || ["srcdoc", "formaction", "ping"].includes(name) ||
+              msg.smime_open && (["srcset", "background", "poster"].includes(name) ||
+                name === "src" && !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(attribute.value))) {
+            element.removeAttribute(attribute.name);
+          }
         }
         if (element.tagName === "A") {
           const href = element.getAttribute("href") || "";
@@ -3176,12 +3234,13 @@ function showMailReader(msg) {
       const styles = documentHTML.createElement("style");
       styles.textContent = "html{overflow-x:auto!important}html,body{height:auto!important;min-height:0!important}body{margin:0!important;font:14px/1.65 Arial,Helvetica,sans-serif;overflow-wrap:anywhere;white-space:normal!important}body *{box-sizing:border-box;max-width:100%!important}img,video{height:auto!important}table{table-layout:auto}pre{white-space:pre-wrap!important;overflow-wrap:anywhere}body{min-width:0!important;width:auto!important}";
       documentHTML.head.append(styles);
+      if (msg.smime_open) documentHTML.body.append(content);
       frame.srcdoc = "<!doctype html>" + documentHTML.documentElement.outerHTML;
     };
     const sender = msg.sender_email || "";
-    const allowed = mailImagePreferences.mode === "always" || !!sender && (mailImagePreferences.senders || []).includes(sender);
+    const allowed = !msg.smime_open && (mailImagePreferences.mode === "always" || !!sender && (mailImagePreferences.senders || []).includes(sender));
     render(allowed);
-    if (!allowed && /<img[^>]+src=[\"\']?https?:/i.test(msg.html || "")) {
+    if (!msg.smime_open && !allowed && /<img[^>]+src=[\"\']?https?:/i.test(msg.html || "")) {
       const choices = document.createElement("div"); choices.className = "mail-image-controls";
       const status = document.createElement("span");status.className = "meta";status.textContent = mailImageText("Внешние изображения заблокированы", "External images are blocked");
       choices.append(status);
@@ -3329,10 +3388,11 @@ async function loadComposeSenders(preferred='') {
  finally{if(epoch===composeSenderEpoch&&state.me?.id===userID)select.disabled=false;renderComposeAttachments();}
 }
 
-function openCompose({ to = "", cc = "", from = "", subject = "", body = "", bodyHTML = "" } = {}) {
+function openCompose({ to = "", cc = "", from = "", subject = "", body = "", bodyHTML = "", smimeMode = "" } = {}) {
   if (composeAttachments.sending) return;
   resetComposeAttachments();
   $("compose-backdrop")?.classList.remove("hidden");
+  resetComposeSMIME(smimeMode);
   if ($("compose-to")) $("compose-to").value = to;
  ensureComposeCC();
  if ($("compose-cc")) $("compose-cc").value = cc;
@@ -3384,6 +3444,7 @@ $("btn-compose-send")?.addEventListener("click", async () => {
   setMsg($("compose-msg"), "…");
   try {
     await prepareComposeAttachments();
+    const protection = await composeSMIMEOptions();
     const text = getComposeText(), html = getComposeHTML();
     const attachments = composeAttachments.entries.filter(item=>!item.share).map(item=>item.ref);
     const payload = {
@@ -3396,6 +3457,7 @@ $("btn-compose-send")?.addEventListener("click", async () => {
       text,
     };
     if (html && /<[a-z][\s\S]*>/i.test(html)) payload.html = html;
+    if (protection) payload.smime = protection;
     await api("/api/v1/mail/send", {
       method: "POST",
       body: JSON.stringify(payload),

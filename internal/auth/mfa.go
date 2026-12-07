@@ -101,7 +101,29 @@ func (l *Layer) LoginWithPassword(ctx context.Context, username, password string
 	if err != nil {
 		return nil, err
 	}
-	if l.MFA != nil && l.MFA.IsEnabled(ctx, u.ID) {
+	return l.finishPrimaryLogin(ctx, u)
+}
+
+func (l *Layer) finishPrimaryLogin(ctx context.Context, u *storage.User) (*LoginResult, error) {
+	// Failure to read MFA policy must never become a single-factor sign-in.
+	var methods []string
+	if l.MFA != nil {
+		mfa, err := l.Store.GetUserMFA(ctx, u.ID)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return nil, err
+		}
+		if err == nil && mfa.TOTPEnabled {
+			methods = append(methods, "totp")
+		}
+		count, err := l.Store.CountWebAuthnCredentials(ctx, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			methods = append(methods, "webauthn")
+		}
+	}
+	if len(methods) != 0 {
 		ch, err := randomToken(24)
 		if err != nil {
 			return nil, err
@@ -121,7 +143,7 @@ func (l *Layer) LoginWithPassword(ctx context.Context, username, password string
 			MFARequired: true,
 			Challenge:   ch,
 			UserEmail:   u.Email,
-			Methods:     l.MFA.MFAMethods(ctx, u.ID),
+			Methods:     methods,
 		}, nil
 	}
 	pair, err := l.Tokens.IssueTokens(ctx, u.ID)

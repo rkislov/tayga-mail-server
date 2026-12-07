@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tayga/tms/internal/mailcompose"
 	"net/http"
 	"net/mail"
 	"sort"
@@ -14,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tayga/tms/internal/mailcompose"
 	"github.com/tayga/tms/internal/mailsearch"
+	"github.com/tayga/tms/internal/smime"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -92,6 +93,8 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 		s.mailTravelDrafts(w, r, au, parts[1])
 	case r.Method == http.MethodPost && path == "messages/batch":
 		s.mailBatch(w, r, au)
+	case r.Method == http.MethodPost && len(parts) == 3 && parts[0] == "messages" && parts[2] == "smime":
+		s.mailDecryptSMIME(w, r, au, parts[1])
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "messages":
 		s.mailGetMessage(w, r, au, parts[1])
 	case r.Method == http.MethodPatch && len(parts) == 2 && parts[0] == "messages":
@@ -359,7 +362,7 @@ func (s *Server) mailGetMessage(w http.ResponseWriter, r *http.Request, au *auth
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "read failed"})
 		return
 	}
-	parsed := parseMIMEMessage(raw)
+	parsed := parseMailForViewer(raw)
 	senderEmail := ""
 	if address, e := mail.ParseAddress(parsed.From); e == nil {
 		senderEmail = strings.ToLower(address.Address)
@@ -421,6 +424,7 @@ func (s *Server) mailGetMessage(w http.ResponseWriter, r *http.Request, au *auth
 		"text":          parsed.Text,
 		"html":          parsed.HTML,
 		"attachments":   parsed.Attachments,
+		"smime":         parsed.SMIME,
 	})
 }
 
@@ -658,6 +662,7 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 		Text        string               `json:"text"`
 		HTML        string               `json:"html"`
 		Attachments []outgoingAttachment `json:"attachments"`
+		SMIME       *smime.SendOptions   `json:"smime,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
@@ -669,6 +674,24 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 	if len(to) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "to required"})
 		return
+	}
+	if req.SMIME != nil {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if !smimeSecureTransport(r) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "S/MIME requires HTTPS"})
+			return
+		}
+		if req.SMIME.Encrypting() && len(bcc) != 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S/MIME encryption requires messages with Bcc to be sent separately"})
+			return
+		}
+		for _, address := range append(append(append([]string{}, to...), cc...), bcc...) {
+			parsed, err := mail.ParseAddress(address)
+			if err != nil || parsed.Address != address {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid S/MIME recipient address"})
+				return
+			}
+		}
 	}
 	user, err := s.store.GetUserByID(r.Context(), au.ID)
 	if err != nil {
@@ -734,6 +757,10 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 				_, e := s.store.ResolveRecipient(r.Context(), addr)
 				direct = e == nil
 			}
+			if req.SMIME != nil && req.SMIME.Encrypting() && !direct {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S/MIME encryption requires individual recipients instead of distribution groups"})
+				return
+			}
 			for _, recipient := range users {
 				key := "local:" + recipient.ID
 				if !seen[key] {
@@ -766,6 +793,19 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 				message = err.Error()
 			}
 			writeJSON(w, code, map[string]string{"error": message})
+			return
+		}
+	}
+
+	if req.SMIME != nil {
+		protected, err := smime.Protect(raw, req.SMIME, from, all)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		raw = protected
+		if int64(len(raw)) > s.mailLimits(r, user)["message_bytes"] {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the S/MIME message exceeds the server limit"})
 			return
 		}
 	}
@@ -921,6 +961,7 @@ func (s *Server) parseMsgHeaders(filePath string) msgHdr {
 type parsedMsg struct {
 	Subject, From, Sender, To, Cc, Date, Text, HTML, ReplyTo string
 	Attachments                                              []mailAttachment
+	SMIME                                                    *smime.Info
 }
 
 func normalizeAddrs(in []string) []string {

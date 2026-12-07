@@ -437,6 +437,10 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 	outReq.From().Params.Add("tag", storage.NewID())
 	outReq.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
 	to.addWebHeaders(outReq)
+	videoCaller, videoCallee := s.videoCallPeers(req, record, to)
+	if videoCaller != nil {
+		outReq.AppendHeader(videoCaller)
+	}
 	outReq.SetBody(offer)
 	if secureOut {
 		outReq.SetTransport("TLS")
@@ -553,7 +557,11 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		_ = in.Respond(488, "Audio SDP Answer Required", nil)
 		return callFailure{}
 	}
-	if err := in.RespondSDP(answer); err != nil {
+	response := sip.NewSDPResponseFromRequest(in.InviteRequest, answer)
+	if videoCallee != nil {
+		response.AppendHeader(videoCallee)
+	}
+	if err := in.WriteResponse(response); err != nil {
 		if errors.Is(context.Cause(in.Context()), sip.ErrTransactionCanceled) {
 			record.Status = 487
 		}
@@ -583,6 +591,31 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		finishConversation()
 	}
 	return callFailure{}
+}
+
+// Only direct internal calls within one domain can move into a private
+// Tayga meeting. Never copy caller-provided identity headers.
+func (s *Server) videoCallPeers(req *sip.Request, record *storage.SIPCall, to callPeer) (caller, callee sip.Header) {
+	if record.Direction != "" || record.CallerID == "" || to.line == nil ||
+		(to.webKey == "" && req.GetHeader(webSIPHeader) == nil) {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, time.Second)
+	defer cancel()
+	line, err := s.store.GetSIPExtension(ctx, record.CallerID)
+	if err != nil || line.TenantID != to.line.TenantID || line.DomainID == "" || line.DomainID != to.line.DomainID {
+		return nil, nil
+	}
+	header := func(peerID string) sip.Header {
+		return sip.NewHeader(webVideoPeerHeader, record.ID+";"+peerID)
+	}
+	if to.webKey != "" {
+		caller = header(record.CallerID)
+	}
+	if p := s.webDestination(line); p != nil && p.source == req.Source() {
+		callee = header(to.line.UserID)
+	}
+	return caller, callee
 }
 
 // A successful final response can cross CANCEL. Close that dialog explicitly.

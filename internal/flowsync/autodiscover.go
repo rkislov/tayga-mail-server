@@ -115,13 +115,35 @@ func (a *autodiscover) resolveEmail(body string, r *http.Request) (email, domain
 	return email, domain, known
 }
 
+func wantsWindowsOutlookMail(r *http.Request) bool {
+	agent := strings.ToLower(r.UserAgent())
+	if strings.Contains(agent, "macoutlook") || strings.Contains(agent, "mac os") {
+		return false
+	}
+	capability, _ := strconv.Atoi(strings.TrimSpace(r.Header.Get("X-MapiHttpCapability")))
+	return capability > 0 || strings.Contains(agent, "windows") && strings.Contains(agent, "outlook")
+}
+
 func (a *autodiscover) handlePOX(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	email, domain, known := a.resolveEmail(string(body), r)
 	ep := a.endpoints()
+	windows := wantsWindowsOutlookMail(r)
 	sslOnOff := "Off"
+	smtpLast := "on"
 	if ep.SSL {
 		sslOnOff = "On"
+	}
+	ewsSSL := sslOnOff
+	if windows {
+		// In the Windows POX profile SSL means implicit TLS. Use actual TLS
+		// listeners, even if the public web listener is behind a proxy.
+		if a.cfg != nil {
+			ep.IMAPSPort = listenPort(a.cfg.IMAP.IMAPS, 0)
+			ep.SMTPSPort = listenPort(a.cfg.SMTP.SMTPS, 0)
+		}
+		ep.SSL, sslOnOff = true, "on"
+		smtpLast = "off"
 	}
 	loginName := email
 	if loginName == "" {
@@ -131,50 +153,62 @@ func (a *autodiscover) handlePOX(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="utf-8"?>`)
 	b.WriteString(`<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">`)
-	b.WriteString(`<Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">`)
-	if !known && domain != "" {
+	var windowsError int
+	var windowsErrorMessage string
+	if windows {
+		switch {
+		case domain == "":
+			windowsError, windowsErrorMessage = 600, "Email address required"
+		case !known:
+			windowsError, windowsErrorMessage = 500, "Domain not hosted"
+		}
+	}
+	switch {
+	case windowsError != 0:
+		fmt.Fprintf(&b, `<Response><Error Time="0" Id="1"><ErrorCode>%d</ErrorCode><Message>%s</Message><DebugData /></Error>`,
+			windowsError, windowsErrorMessage)
+	case !known && domain != "":
+		b.WriteString(`<Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">`)
 		fmt.Fprintf(&b, `<Error Time="0" Id="1"><ErrorCode>600</ErrorCode><Message>Domain not hosted</Message><DebugData>%s</DebugData></Error>`, xmlEscape(domain))
-	} else {
+	default:
+		b.WriteString(`<Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">`)
 		b.WriteString(`<User>`)
 		fmt.Fprintf(&b, `<DisplayName>%s</DisplayName>`, xmlEscape(displayName(email)))
 		fmt.Fprintf(&b, `<EMailAddress>%s</EMailAddress>`, xmlEscape(loginName))
 		b.WriteString(`</User><Account><AccountType>email</AccountType><Action>settings</Action>`)
 
-		// External Exchange services. ASUrl means Availability, not ActiveSync.
-		fmt.Fprintf(&b, `<Protocol><Type>EXPR</Type><Server>%s</Server><SSL>%s</SSL><AuthPackage>Basic</AuthPackage>`,
-			xmlEscape(a.hostname), sslOnOff)
-		fmt.Fprintf(&b, `<ASUrl>%s/EWS/Exchange.asmx</ASUrl>`, xmlEscape(ep.Base))
-		fmt.Fprintf(&b, `<EwsUrl>%s/EWS/Exchange.asmx</EwsUrl>`, xmlEscape(ep.Base))
-		fmt.Fprintf(&b, `<OOFUrl>%s/EWS/Exchange.asmx</OOFUrl>`, xmlEscape(ep.Base))
-		b.WriteString(`</Protocol>`)
+		// Provide the EWS profile to Windows Outlook as well as Mac clients.
+		for _, kind := range []string{"EXPR", "EXCH"} {
+			fmt.Fprintf(&b, `<Protocol><Type>%s</Type><Server>%s</Server><SSL>%s</SSL><AuthPackage>Basic</AuthPackage>`,
+				kind, xmlEscape(a.hostname), ewsSSL)
+			fmt.Fprintf(&b, `<ASUrl>%s/EWS/Exchange.asmx</ASUrl><EwsUrl>%s/EWS/Exchange.asmx</EwsUrl><OOFUrl>%s/EWS/Exchange.asmx</OOFUrl></Protocol>`,
+				xmlEscape(ep.Base), xmlEscape(ep.Base), xmlEscape(ep.Base))
+		}
 
-		// EWS (EXCH)
-		fmt.Fprintf(&b, `<Protocol><Type>EXCH</Type><Server>%s</Server><SSL>%s</SSL><AuthPackage>Basic</AuthPackage>`,
-			xmlEscape(a.hostname), sslOnOff)
-		fmt.Fprintf(&b, `<ASUrl>%s/EWS/Exchange.asmx</ASUrl>`, xmlEscape(ep.Base))
-		fmt.Fprintf(&b, `<EwsUrl>%s/EWS/Exchange.asmx</EwsUrl>`, xmlEscape(ep.Base))
-		fmt.Fprintf(&b, `<OOFUrl>%s/EWS/Exchange.asmx</OOFUrl>`, xmlEscape(ep.Base))
-		b.WriteString(`</Protocol>`)
+		if !windows || ep.IMAPSPort > 0 && ep.SMTPSPort > 0 {
+			// IMAP
+			fmt.Fprintf(&b, `<Protocol><Type>IMAP</Type><Server>%s</Server><Port>%d</Port><DomainRequired>off</DomainRequired>`+
+				`<LoginName>%s</LoginName><SPA>off</SPA><SSL>%s</SSL><AuthRequired>on</AuthRequired></Protocol>`,
+				xmlEscape(ep.IMAPHost), preferSecurePort(ep.SSL, ep.IMAPSPort, ep.IMAPPort), xmlEscape(loginName), sslOnOff)
 
-		// IMAP
-		fmt.Fprintf(&b, `<Protocol><Type>IMAP</Type><Server>%s</Server><Port>%d</Port><DomainRequired>off</DomainRequired>`+
-			`<LoginName>%s</LoginName><SPA>off</SPA><SSL>%s</SSL><AuthRequired>on</AuthRequired></Protocol>`,
-			xmlEscape(ep.IMAPHost), preferSecurePort(ep.SSL, ep.IMAPSPort, ep.IMAPPort), xmlEscape(loginName), sslOnOff)
+			if !windows {
+				// POP3
+				fmt.Fprintf(&b, `<Protocol><Type>POP3</Type><Server>%s</Server><Port>%d</Port><DomainRequired>off</DomainRequired>`+
+					`<LoginName>%s</LoginName><SPA>off</SPA><SSL>%s</SSL><AuthRequired>on</AuthRequired></Protocol>`,
+					xmlEscape(ep.POPHost), preferSecurePort(ep.SSL, ep.POP3SPort, ep.POPPort), xmlEscape(loginName), sslOnOff)
+			}
 
-		// POP3
-		fmt.Fprintf(&b, `<Protocol><Type>POP3</Type><Server>%s</Server><Port>%d</Port><DomainRequired>off</DomainRequired>`+
-			`<LoginName>%s</LoginName><SPA>off</SPA><SSL>%s</SSL><AuthRequired>on</AuthRequired></Protocol>`,
-			xmlEscape(ep.POPHost), preferSecurePort(ep.SSL, ep.POP3SPort, ep.POPPort), xmlEscape(loginName), sslOnOff)
-
-		// SMTP submission
-		fmt.Fprintf(&b, `<Protocol><Type>SMTP</Type><Server>%s</Server><Port>%d</Port><DomainRequired>off</DomainRequired>`+
-			`<LoginName>%s</LoginName><SPA>off</SPA><SSL>%s</SSL><AuthRequired>on</AuthRequired><UsePOPAuth>off</UsePOPAuth><SMTPLast>on</SMTPLast></Protocol>`,
-			xmlEscape(ep.SMTPHost), preferSecurePort(ep.SSL, ep.SMTPSPort, ep.SMTPPort), xmlEscape(loginName), sslOnOff)
+			// SMTP submission
+			fmt.Fprintf(&b, `<Protocol><Type>SMTP</Type><Server>%s</Server><Port>%d</Port><DomainRequired>off</DomainRequired>`+
+				`<LoginName>%s</LoginName><SPA>off</SPA><SSL>%s</SSL><AuthRequired>on</AuthRequired><UsePOPAuth>off</UsePOPAuth><SMTPLast>%s</SMTPLast></Protocol>`,
+				xmlEscape(ep.SMTPHost), preferSecurePort(ep.SSL, ep.SMTPSPort, ep.SMTPPort), xmlEscape(loginName), sslOnOff, smtpLast)
+		}
 
 		b.WriteString(`</Account>`)
 	}
 	b.WriteString(`</Response></Autodiscover>`)
 
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.Header().Set("X-FlowSync", "Tayga-FlowSync")
 	w.WriteHeader(http.StatusOK)

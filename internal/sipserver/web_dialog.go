@@ -84,6 +84,11 @@ func (p *webPhone) outgoing(c *webCall, m *webMedia) {
 			}
 		}
 	}
+	if out.InviteResponse.Source() == p.s.addr.String() {
+		p.mu.Lock()
+		c.setVideoPeer(out.InviteResponse.GetHeader(webVideoPeerHeader))
+		p.mu.Unlock()
+	}
 	status = 200
 	p.update(c, "active", 200)
 	p.wait(c, out.Bye)
@@ -136,6 +141,7 @@ func (p *webPhone) incoming(req *sip.Request, tx sip.ServerTransaction) {
 	defer in.Close()
 	p.mu.Lock()
 	c.in = in
+	c.setVideoPeer(req.GetHeader(webVideoPeerHeader))
 	p.mu.Unlock()
 	if in.Respond(180, "Ringing", nil) != nil {
 		return

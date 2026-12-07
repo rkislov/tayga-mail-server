@@ -63,7 +63,11 @@ func (s *Server) voiceRelay(req *sip.Request, provider *trunk, destination strin
 	return ports.relay(adv, peers)
 }
 
-func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provider *trunk, existing *sipgo.DialogServerSession, relay *mediaRelay, beforeAnswer ...func(*voiceSession)) (*voiceSession, error) {
+func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provider *trunk, existing *sipgo.DialogServerSession, relay *mediaRelay) (*voiceSession, error) {
+	return s.voiceAnswerWithMedia(req, tx, provider, existing, relay, nil)
+}
+
+func (s *Server) voiceAnswerWithMedia(req *sip.Request, tx sip.ServerTransaction, provider *trunk, existing *sipgo.DialogServerSession, relay *mediaRelay, prepare func(*voiceSession)) (*voiceSession, error) {
 	audio, err := readSIPAudio(req.Body())
 	if err != nil {
 		return nil, err
@@ -112,12 +116,6 @@ func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provide
 	var seed [4]byte
 	rand.Read(seed[:])
 	v := &voiceSession{s: s, in: in, relay: relay, bridge: bridge, trace: tx, ctx: ctx, cancel: cancel, digits: digits, payload: audio.payload, event: telephoneEvent(req.Body()), ssrc: binary.LittleEndian.Uint32(seed[:])}
-	// A caller may transmit DTMF as soon as the SDP answer arrives. Arm the
-	// receiver before answering, and keep it across prompts and queue setup.
-	v.listenForRTPDigits()
-	for _, prepare := range beforeAnswer {
-		prepare(v)
-	}
 	s.mu.Lock()
 	s.legs[in.ID] = callLeg{source: req.Source(), transport: req.Transport(), bridge: bridge, incoming: in, digits: digits}
 	s.mu.Unlock()
@@ -130,6 +128,10 @@ func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provide
 			cancel()
 		}
 	}()
+	// The peer can send RTP as soon as it receives the media answer.
+	if prepare != nil {
+		prepare(v)
+	}
 	if err = in.RespondSDP(v.sdp(0, true)); err != nil {
 		v.detach()
 		if created {
@@ -141,7 +143,6 @@ func (s *Server) voiceAnswer(req *sip.Request, tx sip.ServerTransaction, provide
 }
 
 func (v *voiceSession) detach() {
-	v.relay.ends[0].streams[0].tap.Store(nil)
 	v.cancel()
 	v.s.mu.Lock()
 	delete(v.s.legs, v.in.ID)
@@ -259,17 +260,22 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 		}
 		defer s.releaseUser(callerID)
 	}
-	v, err := s.voiceAnswer(req, tx, provider, nil, nil)
+	record := storage.SIPCall{ID: storage.NewID(), TenantID: tenantID, CallerID: callerID, CallerExtension: caller, CalleeExtension: number, StartedAt: time.Now().Unix(), Status: 200}
+	if provider != nil {
+		record.Direction, record.Trunk, record.DID = "inbound", provider.name, did
+	}
+	var prepare func(*voiceSession)
+	if queue != nil && acceptsCallback(queue, &record) {
+		prepare = func(v *voiceSession) { v.listenForRTPDigits() }
+	}
+	v, err := s.voiceAnswerWithMedia(req, tx, provider, nil, nil, prepare)
 	if err != nil {
 		respond(req, tx, 488, "G.711 Voice Service Unavailable")
 		return true
 	}
 	defer v.relay.close()
 	defer v.finish()
-	record := storage.SIPCall{ID: storage.NewID(), TenantID: tenantID, CallerID: callerID, CallerExtension: caller, CalleeExtension: number, StartedAt: time.Now().Unix(), AnsweredAt: time.Now().Unix(), Status: 200}
-	if provider != nil {
-		record.Direction, record.Trunk, record.DID = "inbound", provider.name, did
-	}
+	record.AnsweredAt = time.Now().Unix()
 	v.language = voice.defaultLanguage
 	if found {
 		if provider != nil && (menu.LanguageSelection == nil || *menu.LanguageSelection) {
@@ -290,7 +296,7 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 	return true
 }
 
-func (v *voiceSession) listenForRTPDigits() {
+func (v *voiceSession) listenForRTPDigits() func() {
 	stream := &v.relay.ends[0].streams[0]
 	stream.tap.Store(&rtpObserver{receive: func(data []byte) {
 		var pkt rtp.Packet
@@ -307,6 +313,7 @@ func (v *voiceSession) listenForRTPDigits() {
 		default:
 		}
 	}})
+	return func() { stream.tap.Store(nil) }
 }
 
 func (v *voiceSession) chooseLanguage(prompt []byte) {
@@ -380,9 +387,13 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 	}()
 	ctx, stop := context.WithTimeoutCause(v.ctx, time.Duration(queue.WaitSeconds)*time.Second, errQueueWaitTimeout)
 	defer stop()
+	music := v.s.holdMusicForQueue(ctx, record.TenantID, record.CallerID, queue, v.s.routing.active.Load())
+	pack := voice.notificationConfig.effective()
+	countdown, _ := ctx.Deadline()
 	var choice *callbackChoice
 	if acceptsCallback(queue, record) {
 		choice = &callbackChoice{}
+		defer v.listenForRTPDigits()()
 	}
 	initialChoice := choice
 	stopLeaving := context.AfterFunc(ctx, func() {
@@ -405,7 +416,21 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 		} else {
 			close(watcher)
 		}
-		stopHold := v.queueHold(offerCtx, prompt)
+		announce := func(playback context.Context) {
+			v.play(playback, prompt)
+			if remaining := time.Until(countdown); music.announceWait && remaining > 0 && playback.Err() == nil {
+				notice, err := waitTimeAnnouncement(v.language, pack.Voice, remaining)
+				if err != nil {
+					v.s.log.Warn("cannot prepare SIP wait time announcement", "error", err)
+					return
+				}
+				duration := time.Duration(len(notice)/2) * time.Second / 8000
+				if duration < time.Until(countdown) {
+					v.play(playback, notice)
+				}
+			}
+		}
+		stopHold := v.queueHold(offerCtx, music.pcm, announce)
 		answered := v.offerWaitingCall(offerCtx, key, record, voice, visit, func() bool {
 			if choice != nil && !choice.connect() {
 				return false
@@ -434,19 +459,28 @@ func (v *voiceSession) waitForQueueAgent(record *storage.SIPCall, voice *tenantV
 	return false, false
 }
 
-func (v *voiceSession) queueHold(ctx context.Context, prompt []byte) func() {
+func (v *voiceSession) queueHold(ctx context.Context, music []byte, announce func(context.Context)) func() {
 	working, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ring := append(tone(425, 800), make([]byte, 16000*2)...)
-		var nextPrompt time.Time
+		if len(music) == 0 {
+			return
+		}
+		position := 0
+		var nextAnnouncement time.Time
 		for working.Err() == nil {
-			if len(prompt) != 0 && !time.Now().Before(nextPrompt) {
-				v.play(working, prompt)
-				nextPrompt = time.Now().Add(15 * time.Second)
+			end := len(music)
+			if announce != nil {
+				if !time.Now().Before(nextAnnouncement) {
+					announce(working)
+					nextAnnouncement = time.Now().Add(15 * time.Second)
+				}
+				frames := max(1, int(time.Until(nextAnnouncement)/(20*time.Millisecond)))
+				end = min(end, position+frames*320)
 			}
-			v.play(working, ring)
+			v.play(working, music[position:end])
+			position = end % len(music)
 		}
 	}()
 	return func() { cancel(); <-done }

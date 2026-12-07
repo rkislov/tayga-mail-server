@@ -29,6 +29,14 @@ seed:
 #   tls_listen: ":443"
 #   public_url: "https://mail.example.com"
 #   admins: ["admin@example.com"]
+# Optional web login with client certificates. Requires direct HTTPS.
+# See docs/client-certificate-auth.md.
+# client_certificate_auth:
+#   enabled: false
+#   ca_file: /etc/tayga/client-ca.pem
+#   issuer_cert_file: /etc/tayga/client-issuing-ca.pem # Optional, with issuing chain
+#   issuer_key_file: /etc/tayga/client-issuing-ca.key
+#   bindings: {} # SHA-256 leaf certificate fingerprint to Tayga user UUID
 # files:
 #   office_url: "https://office.example.com" # Separate Collabora / ONLYOFFICE / R7 server.
 #   office_provider: "collabora" # collabora (default), onlyoffice, r7

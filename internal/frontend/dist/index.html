@@ -24,6 +24,7 @@
           <input class="field-input" id="password" type="password" autocomplete="current-password" required />
           <div class="actions">
             <button type="submit" class="btn-spray" data-i18n="continue">Продолжить</button>
+            <button type="button" class="btn-secondary" id="btn-certificate-login" data-i18n="certificate_login" hidden>Войти по сертификату</button>
           </div>
           <p id="login-msg" class="msg" role="status"></p>
         </form>
@@ -199,8 +200,11 @@
             </div>
             <button type="submit" class="btn-primary" data-i18n="sip_dial">Позвонить</button>
           </form>
+          <p class="meta hidden" id="sip-phone-video-invite" role="status" data-i18n="sip_video_invite">Собеседник приглашает в видеозвонок</p>
+          <button type="button" class="btn-secondary hidden" id="sip-phone-enable-ringtone" data-i18n="sip_enable_ringtone">Включить звук звонка</button>
           <div class="sip-phone-actions">
             <button type="button" class="btn-primary hidden" id="sip-phone-answer" data-i18n="sip_answer">Ответить</button>
+            <button type="button" class="btn-secondary hidden" id="sip-phone-video" data-i18n="sip_video">Перейти в видеозвонок</button>
             <button type="button" class="btn-secondary hidden" id="sip-phone-hangup" data-i18n="sip_hangup">Завершить</button>
             <button type="button" class="btn-secondary hidden" id="sip-phone-mute" data-i18n="sip_mute" aria-pressed="false">Выключить микрофон</button>
             <button type="button" class="btn-secondary hidden" id="sip-phone-disable" data-i18n="sip_disable">Выключить телефон</button>
@@ -351,6 +355,29 @@
           <label for="compose-attach" class="field-label" data-i18n="attach_file">Вложение (крупное → ссылка)</label>
           <input class="field-input" type="file" id="compose-attach" multiple />
           <div id="compose-uploads" class="compose-uploads" hidden></div>
+          <details id="compose-smime" class="reader-headers">
+            <summary>S/MIME</summary>
+            <label class="field"><span data-i18n="smime_mode">Защита письма</span>
+              <select id="compose-smime-mode" class="field-input">
+                <option value="" data-i18n="smime_off">Обычное письмо</option>
+                <option value="sign" data-i18n="smime_sign">Подписать</option>
+                <option value="sign_encrypt" data-i18n="smime_sign_encrypt">Подписать и зашифровать</option>
+              </select>
+            </label>
+            <div id="compose-smime-fields" hidden>
+              <p class="meta" data-i18n="smime_key_use">Сервер использует ключ только для этой операции.</p>
+              <label class="field"><span data-i18n="smime_identity">Личный сертификат (.p12 или .pfx)</span>
+                <input id="compose-smime-pkcs12" class="field-input" type="file" accept=".p12,.pfx">
+              </label>
+              <label class="field"><span data-i18n="smime_password">Пароль сертификата</span>
+                <input id="compose-smime-password" class="field-input" type="password" maxlength="1024" autocomplete="new-password">
+              </label>
+              <label id="compose-smime-recipients-label" class="field" hidden>
+                <span data-i18n="smime_recipients">Публичные сертификаты получателей (.cer, .crt или .pem)</span>
+                <input id="compose-smime-recipients" class="field-input" type="file" accept=".cer,.crt,.pem,.der" multiple>
+              </label>
+            </div>
+          </details>
           <div class="actions">
             <button type="button" class="btn-spray btn-ico btn-labeled" id="btn-compose-send" data-i18n-title="send" title="Отправить" aria-label="Отправить"><span class="ico" data-ico="send" aria-hidden="true"></span><span data-i18n="send">Отправить</span></button>
             <button type="button" class="btn-secondary btn-ico btn-labeled" id="btn-compose-close" data-i18n-title="cancel" title="Отмена" aria-label="Отмена"><span class="ico" data-ico="back" aria-hidden="true"></span><span data-i18n="cancel">Отмена</span></button>
@@ -1238,10 +1265,12 @@ keep;</textarea>
             <button type="button" id="sip-admin-routing" class="btn-spray" data-i18n="sip_routing_admin" disabled>Транки и диалплан</button>
             <button type="button" id="sip-admin-call-log" class="btn-secondary" data-i18n="sip_call_log" disabled>Журнал звонков</button>
             <button type="button" id="sip-admin-provisioning" class="btn-secondary" data-i18n="sip_provisioning" disabled>Автонастройка телефонов</button>
+            <button type="button" id="sip-admin-hold-music" class="btn-secondary" data-i18n="sip_hold_music" disabled>Музыка ожидания</button>
             <button type="button" id="sip-admin-organization" class="btn-secondary" data-i18n="sip_admin_organization" disabled>Голосовые сервисы организации</button>
             <button type="button" id="sip-admin-service-codes" class="btn-secondary" data-i18n="sip_service_codes" disabled>Сервисные коды</button>
             <button type="button" id="sip-admin-pickup-groups" class="btn-secondary" data-i18n="sip_pickup_groups" disabled>Группы перехвата</button>
             <button type="button" id="sip-admin-voice-notifications" class="btn-secondary" data-i18n="sip_voice_notifications" disabled>Голосовые уведомления</button>
+            <button type="button" id="sip-admin-queue-music" class="btn-secondary" data-i18n="sip_queue_hold_music" disabled>Музыка очередей</button>
             <button type="button" id="sip-admin-diagnostics" class="btn-secondary" data-i18n="sip_diagnostics" disabled>Диагностика телефонии</button>
             <button type="button" id="sip-admin-supervisor" class="btn-secondary" data-i18n="sip_supervisor" disabled>Панель супервизора</button>
             <button type="button" id="sip-admin-bootstrap" class="btn-secondary" data-i18n="sip_admin_bootstrap" hidden>Параметры SIP-сервера</button>

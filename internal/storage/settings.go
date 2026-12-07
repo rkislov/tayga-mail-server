@@ -50,3 +50,13 @@ func (s *Store) PutSetting(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, q, key, value, now)
 	return err
 }
+
+func (s *Store) PutSettingIfAbsent(ctx context.Context, key, value string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, s.rebind(`INSERT INTO settings (key, value, updated_at)
+		VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`), key, value, time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}

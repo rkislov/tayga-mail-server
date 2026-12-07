@@ -44,6 +44,8 @@ func authMiddleware(authn *auth.Layer, next http.Handler) http.Handler {
 		protocol := "EWS"
 		if strings.Contains(strings.ToLower(r.URL.Path), "activesync") {
 			protocol = "ActiveSync"
+		} else if strings.HasPrefix(r.URL.Path, "/mapi/") {
+			protocol = "MAPI/HTTP"
 		}
 		address := r.RemoteAddr
 		if host, _, e := net.SplitHostPort(address); e == nil {

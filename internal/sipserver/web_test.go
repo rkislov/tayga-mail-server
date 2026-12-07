@@ -117,6 +117,9 @@ func testWebPhoneThroughNamedTrunks(t *testing.T, store storage.Driver) {
 	carrier.send(reply(inv, 200, "OK", contact, carrierOffer))
 	carrier.request(sip.ACK)
 	active := waitFor("active")
+	if active.VideoRoom != "" {
+		t.Fatal("carrier audio call offered a private video room")
+	}
 	assertWebAudio(t, first, carrier, inv.Body())
 	web(WebRequest{Action: "hangup", Session: session, CallID: active.ID})
 	carrier.send(reply(carrier.request(sip.BYE), 200, "OK", "", ""))
@@ -124,10 +127,11 @@ func testWebPhoneThroughNamedTrunks(t *testing.T, store storage.Driver) {
 	waitForTrunkHistory(t, store, user, 1)
 
 	in := carrier.start(sip.INVITE, "sip:"+incomingDID+"@"+s.addr.String(), contact, []byte(carrierOffer))
+	in.AppendHeader(sip.NewHeader(webVideoPeerHeader, storage.NewID()+";"+user.ID))
 	carrier.send(in)
 	carrier.response(180)
 	ringing := waitFor("ringing")
-	if ringing.Direction != "inbound" || ringing.Number != carrier.number {
+	if ringing.Direction != "inbound" || ringing.Number != carrier.number || ringing.VideoRoom != "" {
 		t.Fatalf("incoming browser state %+v", ringing)
 	}
 	second := newWebTestPeer(t)
@@ -169,9 +173,19 @@ func testWebPhoneThroughNamedTrunks(t *testing.T, store storage.Driver) {
 			t.Fatal(err)
 		}
 		if peer.Call != nil && peer.Call.State == "ringing" {
-			if _, err = s.WebPhone(ctx, colleague, WebRequest{Action: "hangup", Session: newPhone.Session, CallID: peer.Call.ID}); err != nil {
+			callee := newWebTestPeer(t)
+			answered, err := s.WebPhone(ctx, colleague, WebRequest{Action: "answer", Session: newPhone.Session, CallID: peer.Call.ID, Offer: callee.offer})
+			if err != nil {
 				t.Fatal(err)
 			}
+			callee.accept(t, answered.Answer)
+			active := waitFor("active")
+			peer, err = s.WebPhone(ctx, colleague, WebRequest{Action: "status", Session: newPhone.Session})
+			if err != nil || peer.Call == nil || active.VideoRoom == "" || active.VideoRoom != peer.Call.VideoRoom ||
+				active.VideoPeer != colleague.ID || peer.Call.VideoPeer != user.ID {
+				t.Fatalf("the two web phones must have the same room and each other's authenticated account: %v", err)
+			}
+			web(WebRequest{Action: "hangup", Session: session, CallID: active.ID})
 			waitFor("ended")
 			return
 		}

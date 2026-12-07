@@ -8,10 +8,11 @@ type SIPDirectoryEntry struct {
 	Extension    string `json:"extension"`
 	UserID       string `json:"-"`
 	CredentialID string `json:"-"`
+	DomainID     string `json:"-"`
 }
 
 func (s *Store) ListSIPExtensions(ctx context.Context, tenantID string) ([]SIPDirectoryEntry, error) {
-	r, err := s.db.QueryContext(ctx, s.rebind(`SELECT u.display_name,u.email,e.extension,u.id,e.credential_id FROM sip_extensions e
+	r, err := s.db.QueryContext(ctx, s.rebind(`SELECT u.display_name,u.email,e.extension,u.id,e.credential_id,u.domain_id FROM sip_extensions e
 		JOIN users u ON e.user_id=u.id AND e.tenant_id=u.tenant_id WHERE e.tenant_id=? AND u.enabled AND u.auth_source<>'resource'
 		ORDER BY e.extension,u.email`), tenantID)
 	if err != nil {
@@ -21,7 +22,7 @@ func (s *Store) ListSIPExtensions(ctx context.Context, tenantID string) ([]SIPDi
 	rows := []SIPDirectoryEntry{}
 	for r.Next() {
 		var e SIPDirectoryEntry
-		if err := r.Scan(&e.Name, &e.Email, &e.Extension, &e.UserID, &e.CredentialID); err != nil {
+		if err := r.Scan(&e.Name, &e.Email, &e.Extension, &e.UserID, &e.CredentialID, &e.DomainID); err != nil {
 			return nil, err
 		}
 		rows = append(rows, e)

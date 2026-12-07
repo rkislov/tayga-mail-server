@@ -79,6 +79,11 @@ func testSIPQueueCallbackKeepsPosition(t *testing.T, store storage.Driver) {
 		t.Fatalf("invalid callback destination or queue identity: %s", in.Recipient.String())
 	}
 	waitCallbackState(t, store, tenant.ID, storage.SIPCallbackDialing)
+	music, err := (holdMusicSettings{}).clip(DefaultHoldTrack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectServiceAudio(t, agent, music.pcm[:1600], false)
 	accepted := reply(in, 200, "OK", "<sip:101@"+caller.conn.LocalAddr().String()+">", caller.sound())
 	caller.send(accepted)
 	caller.request(sip.ACK)

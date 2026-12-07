@@ -46,39 +46,40 @@ type VKSConfig struct {
 
 // Config is the top-level server configuration loaded from YAML.
 type Config struct {
-	SIP         SIPConfig         `yaml:"sip"`
-	VKS         VKSConfig         `yaml:"vks"`
-	Meetings    MeetingsConfig    `yaml:"meetings"`
-	Mattermost  MattermostConfig  `yaml:"mattermost"`
-	Server      ServerConfig      `yaml:"server"`
-	Storage     StorageConfig     `yaml:"storage"`
-	Mailstore   MailstoreConfig   `yaml:"mailstore"`
-	SMTP        SMTPConfig        `yaml:"smtp"`
-	IMAP        IMAPConfig        `yaml:"imap"`
-	POP3        POP3Config        `yaml:"pop3"`
-	ManageSieve ManageSieveConfig `yaml:"managesieve"`
-	XMPP        XMPPConfig        `yaml:"xmpp"`
-	LDAP        LDAPConfig        `yaml:"ldap"`
-	OIDC        OIDCConfig        `yaml:"oidc"`
-	MFA         MFAConfig         `yaml:"mfa"`
-	FlowSync    FlowSyncConfig    `yaml:"flowsync"`
-	TLS         TLSConfig         `yaml:"tls"`
-	HTTP        HTTPConfig        `yaml:"http"`
-	Files       FilesConfig       `yaml:"files"`
-	Seed        SeedConfig        `yaml:"seed"`
-	HA          HAConfig          `yaml:"ha"`
-	Cluster     ClusterConfig     `yaml:"cluster"`
-	Scan        ScanConfig        `yaml:"scan"`
-	Spam        SpamConfig        `yaml:"spam"`
-	SIEM        SIEMConfig        `yaml:"siem"`
-	DKIMVerify  DKIMVerifyConfig  `yaml:"dkim_verify"`
-	SPF         SPFConfig         `yaml:"spf"`
-	IPRev       IPRevConfig       `yaml:"iprev"`
-	Helo        HeloConfig        `yaml:"helo"`
-	Greylist    GreylistConfig    `yaml:"greylist"`
-	DMARC       DMARCConfig       `yaml:"dmarc"`
-	ARC         ARCConfig         `yaml:"arc"`
-	Log         LogConfig         `yaml:"log"`
+	SIP                   SIPConfig                   `yaml:"sip"`
+	VKS                   VKSConfig                   `yaml:"vks"`
+	Meetings              MeetingsConfig              `yaml:"meetings"`
+	Mattermost            MattermostConfig            `yaml:"mattermost"`
+	Server                ServerConfig                `yaml:"server"`
+	Storage               StorageConfig               `yaml:"storage"`
+	Mailstore             MailstoreConfig             `yaml:"mailstore"`
+	SMTP                  SMTPConfig                  `yaml:"smtp"`
+	IMAP                  IMAPConfig                  `yaml:"imap"`
+	POP3                  POP3Config                  `yaml:"pop3"`
+	ManageSieve           ManageSieveConfig           `yaml:"managesieve"`
+	XMPP                  XMPPConfig                  `yaml:"xmpp"`
+	LDAP                  LDAPConfig                  `yaml:"ldap"`
+	OIDC                  OIDCConfig                  `yaml:"oidc"`
+	MFA                   MFAConfig                   `yaml:"mfa"`
+	FlowSync              FlowSyncConfig              `yaml:"flowsync"`
+	TLS                   TLSConfig                   `yaml:"tls"`
+	HTTP                  HTTPConfig                  `yaml:"http"`
+	ClientCertificateAuth ClientCertificateAuthConfig `yaml:"client_certificate_auth,omitempty"`
+	Files                 FilesConfig                 `yaml:"files"`
+	Seed                  SeedConfig                  `yaml:"seed"`
+	HA                    HAConfig                    `yaml:"ha"`
+	Cluster               ClusterConfig               `yaml:"cluster"`
+	Scan                  ScanConfig                  `yaml:"scan"`
+	Spam                  SpamConfig                  `yaml:"spam"`
+	SIEM                  SIEMConfig                  `yaml:"siem"`
+	DKIMVerify            DKIMVerifyConfig            `yaml:"dkim_verify"`
+	SPF                   SPFConfig                   `yaml:"spf"`
+	IPRev                 IPRevConfig                 `yaml:"iprev"`
+	Helo                  HeloConfig                  `yaml:"helo"`
+	Greylist              GreylistConfig              `yaml:"greylist"`
+	DMARC                 DMARCConfig                 `yaml:"dmarc"`
+	ARC                   ARCConfig                   `yaml:"arc"`
+	Log                   LogConfig                   `yaml:"log"`
 }
 
 // FilesConfig integrates an administrator-operated office service.
@@ -497,9 +498,10 @@ type WebAuthnConfig struct {
 // FlowSyncConfig controls Tayga's proprietary FlowSync engine
 // (ActiveSync- and EWS-compatible wire protocols).
 type FlowSyncConfig struct {
-	StateRetentionDays int  `yaml:"state_retention_days"`
-	ProtocolDebug      bool `yaml:"protocol_debug"`
-	Enabled            bool `yaml:"enabled"`
+	StateRetentionDays   int  `yaml:"state_retention_days"`
+	ProtocolDebug        bool `yaml:"protocol_debug"`
+	MAPIHTTPExperimental bool `yaml:"mapi_http_experimental"`
+	Enabled              bool `yaml:"enabled"`
 }
 
 type TLSConfig struct {
@@ -735,6 +737,9 @@ func Default() *Config {
 
 // Validate checks required fields.
 func (c *Config) Validate() error {
+	if err := c.ClientCertificateAuth.Validate(c.HTTP, c.Cluster); err != nil {
+		return err
+	}
 	if err := c.SIP.Validate(); err != nil {
 		return err
 	}
