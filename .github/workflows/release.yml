@@ -86,9 +86,17 @@ jobs:
         id: android
         if: steps.existing.outputs.published != 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          digest=$(git for-each-ref --format='%(contents)' "refs/tags/$RELEASE_TAG" | sed -n 's/^Android-APK-SHA256: //p')
+          tag_info=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object | [.type, .sha] | @tsv')
+          read -r type object <<< "$tag_info"
+          digest=''
+          if [ "$type" = 'tag' ]; then
+            # A tag checkout can point to the commit instead of the annotated tag object.
+            message=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq '.message')
+            digest=$(sed -n 's/^Android-APK-SHA256: //p' <<< "$message")
+          fi
           if [ -n "$digest" ]; then
             [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
           fi
