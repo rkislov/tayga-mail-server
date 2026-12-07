@@ -1,4 +1,5 @@
 const videoGuestPage = location.pathname === "/meeting";
+const mobileWorkspace = document.documentElement.dataset.taygaWorkspace === "mobile";
 const state = {
   tokens: null,
   email: "",
@@ -411,6 +412,7 @@ const APPS = [
   "profile", "security", "appearance", "filters", "language", "migration",
   "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "xmpp", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
+if (mobileWorkspace) APPS.push("workspace", "travel");
 
 const mailState = { mailboxID: "", messageID: "", mailboxes: [], order: [], searchQ: "", offset: 0, pageSize: 25, request: 0, sort: "date", sortOrder: "desc", filter: "all" };
 const calState = {
@@ -450,6 +452,7 @@ function show(id) {
     $("view-login")?.classList.toggle("hidden", id !== "view-login");
     $("view-mfa")?.classList.toggle("hidden", id !== "view-mfa");
   }
+  if (mobileWorkspace) document.dispatchEvent(new CustomEvent("tayga:workspace-session", {detail: account}));
 }
 
 const APP_I18N = {
@@ -457,6 +460,8 @@ const APP_I18N = {
   calendar: "nav_calendar",
   contacts: "nav_contacts",
   notes: "nav_notes",
+  workspace: "workspace_apps",
+  travel: "workspace_travel",
  tasks: "nav_tasks",
   files: "nav_files",
   chat: "nav_chat",
@@ -512,7 +517,8 @@ function showApp(name) {
   }
   $("compose-backdrop")?.classList.add("hidden");
   setNavOpen(false);
-  if (app === "profile") {loadMe();refreshSignature();refreshPasskeys();refreshMailSources();refreshTravelProfile();mmProfileSessions.refresh();}
+  if (app === "profile") {loadMe();refreshSignature();refreshPasskeys();refreshMailSources();if (!mobileWorkspace) refreshTravelProfile();mmProfileSessions.refresh();}
+  if (app === "travel") refreshTravelProfile();
   const migrationPane=$("app-migration");
   if (migrationPane) {
     if (!migrationPane._originalParent) migrationPane._originalParent=migrationPane.parentElement;
@@ -550,6 +556,7 @@ function showApp(name) {
   if (app === "security") refreshPasskeys();
   if (app === "profile") loadMe();
   setMobilePane("list");
+  if (mobileWorkspace) document.dispatchEvent(new CustomEvent("tayga:workspace-section", {detail: app}));
 }
 
 const WEB_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024;
@@ -601,10 +608,11 @@ function clearSession() {
   $("sip-supervisor-open")?.classList.add("hidden");
   $("sip-supervisor-dialog")?.close();
   state.tokens = null;
+  state.me = null;
  monitorRequest++;
   state.challenge = "";
   state.methods = [];
-  localStorage.removeItem("tayga.tokens");
+  if (!mobileWorkspace) localStorage.removeItem("tayga.tokens");
   setNavOpen(false);
   stopMonitorLive();
   stopNotifyLive();
@@ -635,6 +643,7 @@ async function refreshAccessToken() {
     const pending = (async () => {
       const res = await fetch("/api/v1/auth/token", {
         method: "POST",
+        cache: mobileWorkspace ? "no-store" : "default",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ grant_type: "refresh_token", refresh_token: refresh }),
       });
@@ -643,7 +652,7 @@ async function refreshAccessToken() {
       try { data = text ? JSON.parse(text) : null; } catch { data = null; }
       if (!res.ok || !data?.access_token || state.tokens !== sessionTokens) return false;
       state.tokens = data;
-      localStorage.setItem("tayga.tokens", JSON.stringify(data));
+      if (!mobileWorkspace) localStorage.setItem("tayga.tokens", JSON.stringify(data));
       if (notifyState.es) startNotifyLive();
       return true;
     })().finally(() => {
@@ -666,7 +675,7 @@ async function api(path, opts = {}) {
   if (state.tokens?.access_token) {
     headers.Authorization = "Bearer " + state.tokens.access_token;
   }
-  const res = await fetch(path, Object.assign({}, requestOpts, { headers }));
+  const res = await fetch(path, Object.assign({}, requestOpts, { headers }, mobileWorkspace ? {cache: "no-store"} : {}));
   const text = await res.text();
   _guard?.();
   let data = null;
@@ -684,6 +693,9 @@ async function api(path, opts = {}) {
     err.status = res.status;
     err.data = data;
     throw err;
+  }
+  if (mobileWorkspace && opts.method && opts.method !== "GET" && /^\/api\/v1\/(mail\/messages|calendar\/invites|tasks\/notifications)(?:[/?]|$)/.test(path)) {
+    document.dispatchEvent(new Event("tayga:workspace-notices"));
   }
   return data;
 }
@@ -2169,6 +2181,7 @@ const DEFAULT_COS_CONFIG = {
     delegates: true,
     migration: true,
     sip: true,
+    mobile_screen_capture: false,
     mattermost: true,
   },
 };
@@ -2182,6 +2195,7 @@ const COS_FEATURES = [
   ["delegates", "cos_feat_delegates", "cos_feat_delegates_hint"],
   ["migration", "cos_feat_migration", "cos_feat_migration_hint"],
   ["sip", "cos_feat_sip", "cos_feat_sip_hint"],
+  ["mobile_screen_capture", "cos_feat_mobile_screen_capture", "cos_feat_mobile_screen_capture_hint"],
   ["mattermost", "cos_feat_mattermost", "cos_feat_mattermost_hint"],
 ];
 
@@ -2544,17 +2558,60 @@ function enterAccount(tokens, email) {
   if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
   state.tokens = tokens;
   state.email = email || state.email;
-  localStorage.setItem("tayga.tokens", JSON.stringify(tokens));
-  localStorage.setItem("tayga.email", state.email);
+  if (!mobileWorkspace) {
+    localStorage.setItem("tayga.tokens", JSON.stringify(tokens));
+    localStorage.setItem("tayga.email", state.email);
+  }
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
     if (state.tokens === tokens && state.me && new URL(location.href).searchParams.get('app') === 'vks') showApp('vks');
   });
-  showApp(/Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
+  if (!openAndroidModule()) showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
   applyLang(lang);
   startNotifyLive();
   window.TaygaPhone?.check();
+}
+
+function openAndroidModule() {
+  if (!navigator.userAgent.includes("TaygaWorkspace/") || !location.hash.startsWith("#android=module=")) return false;
+  const params = new URLSearchParams(location.hash.slice("#android=".length));
+  const module = params.get("module");
+  const item = params.get("item");
+  const supported = ["mail", "calendar", "contacts", "tasks", "notes", "files", "chat", "profile", "filters", "meetings", "phone"];
+  if (!supported.includes(module)) return false;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  if (module === "meetings") { showApp("vks"); return true; }
+  if (module === "phone") {
+    const id = "sip-phone-open";
+    let retries = 0;
+    const show = () => {
+      const button = $(id);
+      if (button && !button.classList.contains("hidden")) button.click();
+      else if (++retries < 40) setTimeout(show, 250);
+    };
+    setTimeout(show, 0);
+    return true;
+  }
+  if (module === "files" && item) {
+    const parts = item.split("/");
+    const name = parts.pop();
+    filesState.path = parts.join("/");
+    showApp(module);
+    refreshFiles().then(() => selectFileEntry(name));
+    return true;
+  }
+  showApp(module);
+  if (!item) return true;
+  const open = {
+    mail: openMailMessage,
+    contacts: openContactCard,
+    notes: openNote,
+    chat: openChatPeer,
+    tasks: async id => editTask(await api("/api/v1/tasks/" + encodeURIComponent(id))),
+  }[module];
+  if (open) Promise.resolve(open(item)).catch(() => {});
+  return true;
 }
 
 const notifyState = { es: null, seen: new Set(), cursor: null };
@@ -3271,11 +3328,16 @@ function showMailReader(msg) {
 
 async function openMailMessage(id) {
   mailState.messageID = id;
+  const session = state.me?.id;
   try {
     const msg = await api("/api/v1/mail/messages/" + encodeURIComponent(id));
     await refreshMailImagePreferences();
-    if (mailState.messageID !== id) return;
+    if (mailState.messageID !== id || state.me?.id !== session) return;
     showMailReader(msg);
+    if (mobileWorkspace) {
+      document.dispatchEvent(new Event("tayga:workspace-notices"));
+      window.TaygaOfflineMail?.remember(msg);
+    }
     document.querySelectorAll(".msg-item").forEach((el) => {
       el.classList.toggle("is-active", el.dataset.msg === id);
       if (el.dataset.msg === id) el.classList.remove("unread");
@@ -5775,6 +5837,10 @@ updateNavUser(state.email || localStorage.getItem("tayga.email") || "", false);
 
 // Restore session — invalid/expired tokens send user back to login
 (async function restoreSession() {
+if (mobileWorkspace) {
+  show("view-login");
+  return;
+}
 if (videoGuestPage) {
   $("auth-layout").classList.add("hidden");
   return;

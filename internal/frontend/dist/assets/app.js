@@ -88,6 +88,8 @@ const I18N = {
     sip_phone:"Телефон", sip_enable_ringtone:"Включить звук звонка", sip_video:"Перейти в видеозвонок", sip_video_invite:"Собеседник приглашает в видеозвонок", sip_enable:"Включить телефон", sip_disable:"Выключить телефон", sip_number:"Добавочный или городской номер", sip_dial:"Позвонить", sip_answer:"Ответить", sip_hangup:"Завершить", sip_ready:"Телефон готов", sip_offline:"Телефон выключен", sip_extension:"Добавочный", sip_incoming:"Входящий вызов", sip_outgoing:"Исходящий вызов", sip_connecting:"Соединение…", sip_active:"Разговор", sip_ended:"Вызов завершён", sip_error:"Не удалось выполнить операцию", sip_microphone:"Проверьте доступ к микрофону",
     cos_feat_sip: "SIP",
     cos_feat_sip_hint: "Телефон, очереди и справочник телефонии.",
+    cos_feat_mobile_screen_capture: "Разрешить снимки экрана на Android",
+    cos_feat_mobile_screen_capture_hint: "Политика приложения Тайга Workspace для снимков и записи экрана. По умолчанию захват запрещён.",
     cos_feat_mattermost: "Mattermost",
     cos_feat_mattermost_hint: "Подключение через API совместимости Mattermost.",
     ca_sip_issue: "Выпустить сертификат SIP", ca_sip_hint: "Самоподписанный сертификат начнёт использоваться при новых TLS-подключениях. Добавьте его в доверенные сертификаты телефонов.",
@@ -237,6 +239,8 @@ const I18N = {
     nav_calendar: "Календарь",
     nav_contacts: "Контакты",
     nav_notes: "Заметки",
+    workspace_apps: "Приложения",
+    workspace_travel: "Поездки",
     nav_files: "Файлы",
     nav_chat: "Чат",
     note_folders: "Папки",
@@ -758,6 +762,8 @@ contacts_search: "Поиск контактов…",
     sip_phone:"Phone", sip_enable_ringtone:"Enable ringtone", sip_video:"Switch to video call", sip_video_invite:"Your caller has invited you to a video call", sip_enable:"Enable phone", sip_disable:"Disable phone", sip_number:"Extension or phone number", sip_dial:"Call", sip_answer:"Answer", sip_hangup:"End call", sip_ready:"Phone ready", sip_offline:"Phone disabled", sip_extension:"Extension", sip_incoming:"Incoming call", sip_outgoing:"Outgoing call", sip_connecting:"Connecting…", sip_active:"Call in progress", sip_ended:"Call ended", sip_error:"Phone operation failed", sip_microphone:"Check microphone access",
     cos_feat_sip: "SIP",
     cos_feat_sip_hint: "Phone, queues and phone directory.",
+    cos_feat_mobile_screen_capture: "Allow screen capture on Android",
+    cos_feat_mobile_screen_capture_hint: "Tayga Workspace policy for screenshots and screen recording. Capture is blocked by default.",
     cos_feat_mattermost: "Mattermost",
     cos_feat_mattermost_hint: "Access through the Mattermost compatibility API.",
     ca_sip_issue: "Issue SIP certificate", ca_sip_hint: "New TLS connections will use this self-signed certificate. Add it to the phones’ trust stores.",
@@ -907,6 +913,8 @@ contacts_search: "Поиск контактов…",
     nav_calendar: "Calendar",
     nav_contacts: "Contacts",
     nav_notes: "Notes",
+    workspace_apps: "Apps",
+    workspace_travel: "Trips",
     nav_files: "Files",
     nav_chat: "Chat",
     note_folders: "Folders",
@@ -1376,6 +1384,7 @@ function applyLang(next) {
   }
 })();
 const videoGuestPage = location.pathname === "/meeting";
+const mobileWorkspace = document.documentElement.dataset.taygaWorkspace === "mobile";
 const state = {
   tokens: null,
   email: "",
@@ -1788,6 +1797,7 @@ const APPS = [
   "profile", "security", "appearance", "filters", "language", "migration",
   "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "xmpp", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
+if (mobileWorkspace) APPS.push("workspace", "travel");
 
 const mailState = { mailboxID: "", messageID: "", mailboxes: [], order: [], searchQ: "", offset: 0, pageSize: 25, request: 0, sort: "date", sortOrder: "desc", filter: "all" };
 const calState = {
@@ -1827,6 +1837,7 @@ function show(id) {
     $("view-login")?.classList.toggle("hidden", id !== "view-login");
     $("view-mfa")?.classList.toggle("hidden", id !== "view-mfa");
   }
+  if (mobileWorkspace) document.dispatchEvent(new CustomEvent("tayga:workspace-session", {detail: account}));
 }
 
 const APP_I18N = {
@@ -1834,6 +1845,8 @@ const APP_I18N = {
   calendar: "nav_calendar",
   contacts: "nav_contacts",
   notes: "nav_notes",
+  workspace: "workspace_apps",
+  travel: "workspace_travel",
  tasks: "nav_tasks",
   files: "nav_files",
   chat: "nav_chat",
@@ -1889,7 +1902,8 @@ function showApp(name) {
   }
   $("compose-backdrop")?.classList.add("hidden");
   setNavOpen(false);
-  if (app === "profile") {loadMe();refreshSignature();refreshPasskeys();refreshMailSources();refreshTravelProfile();mmProfileSessions.refresh();}
+  if (app === "profile") {loadMe();refreshSignature();refreshPasskeys();refreshMailSources();if (!mobileWorkspace) refreshTravelProfile();mmProfileSessions.refresh();}
+  if (app === "travel") refreshTravelProfile();
   const migrationPane=$("app-migration");
   if (migrationPane) {
     if (!migrationPane._originalParent) migrationPane._originalParent=migrationPane.parentElement;
@@ -1927,6 +1941,7 @@ function showApp(name) {
   if (app === "security") refreshPasskeys();
   if (app === "profile") loadMe();
   setMobilePane("list");
+  if (mobileWorkspace) document.dispatchEvent(new CustomEvent("tayga:workspace-section", {detail: app}));
 }
 
 const WEB_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024;
@@ -1978,10 +1993,11 @@ function clearSession() {
   $("sip-supervisor-open")?.classList.add("hidden");
   $("sip-supervisor-dialog")?.close();
   state.tokens = null;
+  state.me = null;
  monitorRequest++;
   state.challenge = "";
   state.methods = [];
-  localStorage.removeItem("tayga.tokens");
+  if (!mobileWorkspace) localStorage.removeItem("tayga.tokens");
   setNavOpen(false);
   stopMonitorLive();
   stopNotifyLive();
@@ -2012,6 +2028,7 @@ async function refreshAccessToken() {
     const pending = (async () => {
       const res = await fetch("/api/v1/auth/token", {
         method: "POST",
+        cache: mobileWorkspace ? "no-store" : "default",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ grant_type: "refresh_token", refresh_token: refresh }),
       });
@@ -2020,7 +2037,7 @@ async function refreshAccessToken() {
       try { data = text ? JSON.parse(text) : null; } catch { data = null; }
       if (!res.ok || !data?.access_token || state.tokens !== sessionTokens) return false;
       state.tokens = data;
-      localStorage.setItem("tayga.tokens", JSON.stringify(data));
+      if (!mobileWorkspace) localStorage.setItem("tayga.tokens", JSON.stringify(data));
       if (notifyState.es) startNotifyLive();
       return true;
     })().finally(() => {
@@ -2043,7 +2060,7 @@ async function api(path, opts = {}) {
   if (state.tokens?.access_token) {
     headers.Authorization = "Bearer " + state.tokens.access_token;
   }
-  const res = await fetch(path, Object.assign({}, requestOpts, { headers }));
+  const res = await fetch(path, Object.assign({}, requestOpts, { headers }, mobileWorkspace ? {cache: "no-store"} : {}));
   const text = await res.text();
   _guard?.();
   let data = null;
@@ -2061,6 +2078,9 @@ async function api(path, opts = {}) {
     err.status = res.status;
     err.data = data;
     throw err;
+  }
+  if (mobileWorkspace && opts.method && opts.method !== "GET" && /^\/api\/v1\/(mail\/messages|calendar\/invites|tasks\/notifications)(?:[/?]|$)/.test(path)) {
+    document.dispatchEvent(new Event("tayga:workspace-notices"));
   }
   return data;
 }
@@ -3546,6 +3566,7 @@ const DEFAULT_COS_CONFIG = {
     delegates: true,
     migration: true,
     sip: true,
+    mobile_screen_capture: false,
     mattermost: true,
   },
 };
@@ -3559,6 +3580,7 @@ const COS_FEATURES = [
   ["delegates", "cos_feat_delegates", "cos_feat_delegates_hint"],
   ["migration", "cos_feat_migration", "cos_feat_migration_hint"],
   ["sip", "cos_feat_sip", "cos_feat_sip_hint"],
+  ["mobile_screen_capture", "cos_feat_mobile_screen_capture", "cos_feat_mobile_screen_capture_hint"],
   ["mattermost", "cos_feat_mattermost", "cos_feat_mattermost_hint"],
 ];
 
@@ -3921,17 +3943,60 @@ function enterAccount(tokens, email) {
   if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
   state.tokens = tokens;
   state.email = email || state.email;
-  localStorage.setItem("tayga.tokens", JSON.stringify(tokens));
-  localStorage.setItem("tayga.email", state.email);
+  if (!mobileWorkspace) {
+    localStorage.setItem("tayga.tokens", JSON.stringify(tokens));
+    localStorage.setItem("tayga.email", state.email);
+  }
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
     if (state.tokens === tokens && state.me && new URL(location.href).searchParams.get('app') === 'vks') showApp('vks');
   });
-  showApp(/Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
+  if (!openAndroidModule()) showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
   applyLang(lang);
   startNotifyLive();
   window.TaygaPhone?.check();
+}
+
+function openAndroidModule() {
+  if (!navigator.userAgent.includes("TaygaWorkspace/") || !location.hash.startsWith("#android=module=")) return false;
+  const params = new URLSearchParams(location.hash.slice("#android=".length));
+  const module = params.get("module");
+  const item = params.get("item");
+  const supported = ["mail", "calendar", "contacts", "tasks", "notes", "files", "chat", "profile", "filters", "meetings", "phone"];
+  if (!supported.includes(module)) return false;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  if (module === "meetings") { showApp("vks"); return true; }
+  if (module === "phone") {
+    const id = "sip-phone-open";
+    let retries = 0;
+    const show = () => {
+      const button = $(id);
+      if (button && !button.classList.contains("hidden")) button.click();
+      else if (++retries < 40) setTimeout(show, 250);
+    };
+    setTimeout(show, 0);
+    return true;
+  }
+  if (module === "files" && item) {
+    const parts = item.split("/");
+    const name = parts.pop();
+    filesState.path = parts.join("/");
+    showApp(module);
+    refreshFiles().then(() => selectFileEntry(name));
+    return true;
+  }
+  showApp(module);
+  if (!item) return true;
+  const open = {
+    mail: openMailMessage,
+    contacts: openContactCard,
+    notes: openNote,
+    chat: openChatPeer,
+    tasks: async id => editTask(await api("/api/v1/tasks/" + encodeURIComponent(id))),
+  }[module];
+  if (open) Promise.resolve(open(item)).catch(() => {});
+  return true;
 }
 
 const notifyState = { es: null, seen: new Set(), cursor: null };
@@ -4648,11 +4713,16 @@ function showMailReader(msg) {
 
 async function openMailMessage(id) {
   mailState.messageID = id;
+  const session = state.me?.id;
   try {
     const msg = await api("/api/v1/mail/messages/" + encodeURIComponent(id));
     await refreshMailImagePreferences();
-    if (mailState.messageID !== id) return;
+    if (mailState.messageID !== id || state.me?.id !== session) return;
     showMailReader(msg);
+    if (mobileWorkspace) {
+      document.dispatchEvent(new Event("tayga:workspace-notices"));
+      window.TaygaOfflineMail?.remember(msg);
+    }
     document.querySelectorAll(".msg-item").forEach((el) => {
       el.classList.toggle("is-active", el.dataset.msg === id);
       if (el.dataset.msg === id) el.classList.remove("unread");
@@ -7152,6 +7222,10 @@ updateNavUser(state.email || localStorage.getItem("tayga.email") || "", false);
 
 // Restore session — invalid/expired tokens send user back to login
 (async function restoreSession() {
+if (mobileWorkspace) {
+  show("view-login");
+  return;
+}
 if (videoGuestPage) {
   $("auth-layout").classList.add("hidden");
   return;
@@ -16379,6 +16453,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const collapse=button(nav,null,'Свернуть','Collapse','collapse');collapse.id='sidebar-collapse';
  const tooltip=document.createElement('div');tooltip.id='sidebar-tooltip';tooltip.className='sidebar-tooltip';tooltip.hidden=true;tooltip.setAttribute('role','tooltip');document.body.append(tooltip);
  const headerActions=header.querySelector('.workspace-header-actions');
+ if(mobileWorkspace) header.insertBefore($('app-topbar-title'),headerActions);
  const theme=oldHeader.querySelector('.color-mode-switch'),language=$('topbar-language');
  if(theme)headerActions.append(theme);
  if(language)headerActions.append(language);
@@ -16425,6 +16500,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const compose=$('compose-backdrop');main.append(compose);$('compose-panel').setAttribute('aria-modal','false');
  const close=document.createElement('button');close.type='button';close.className='btn-secondary workspace-compose-back';close.innerHTML=designIcon('back');close.setAttribute('aria-label',words('Вернуться к почте','Back to mail'));close.onclick=()=>$('btn-compose-close').click();$('compose-title').before(close);
  // The month remains a working mini-calendar beside the week schedule.
+ if (!mobileWorkspace) {
  const calendar=$('app-calendar'), month=$('cal-month'), monthHome=month.parentElement;
  const mini=document.createElement('div');mini.className='workspace-mini-calendar';calendar.querySelector('.mail-folders .pane-head').after(mini);
  const week=document.createElement('section');week.id='workspace-week';week.className='workspace-week';week.setAttribute('aria-label',words('Расписание недели','Week schedule'));month.after(week);
@@ -16452,6 +16528,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
   week.querySelectorAll('[data-week-event]').forEach(b=>b.onclick=()=>openCalEvent(b.dataset.weekEvent));week.querySelectorAll('[data-week-day]').forEach(b=>b.onclick=()=>{selectCalDay(b.dataset.weekDay);openCalDay(b.dataset.weekDay);renderWeek()});
   week.querySelectorAll('[data-schedule-day]').forEach(el=>{el.ondblclick=e=>{if(!e.target.closest('button'))startNewCalEvent(el.dataset.scheduleDay,Math.max(0,Math.min(23,Math.floor((e.clientY-el.getBoundingClientRect().top)/hourSize))))};el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();startNewCalEvent(el.dataset.scheduleDay)}}});
   week.querySelector('.workspace-week-scroll').scrollTop=savedScroll??8*hourSize;
+ }
  }
  // Tasks use a list and a persistent detail pane. The existing editor handles changes.
  const tasks=$('app-tasks'),taskList=document.createElement('div'),taskDetail=document.createElement('aside');taskList.className='workspace-task-list';taskDetail.className='workspace-task-detail';taskDetail.setAttribute('aria-label',words('Подробности задачи','Task details'));
@@ -16548,7 +16625,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
   }catch(error){if(error.name!=='AbortError'&&sequence===filePreviewSequence)thumbnail.textContent=words('Открыть предпросмотр','Open preview')}finally{if(pdfTask?.destroy)await pdfTask.destroy()}})();
  };
  // The login uses the same artwork, a single paper card and the tree mark.
- const brand=document.querySelector('#view-login .brand');if(brand){brand.className='brand workspace-login-brand';brand.innerHTML=workspaceIcon('tree')+'<span>Tayga Mail</span>'}
+ const brand=document.querySelector('#view-login .brand');if(brand){brand.className='brand workspace-login-brand';brand.innerHTML=workspaceIcon('tree')+'<span>'+ (mobileWorkspace ? 'Тайга Workspace' : 'Tayga Mail') +'</span>'}
  const loginTitle=document.querySelector('#view-login [data-i18n=login_title]');if(loginTitle){loginTitle.removeAttribute('data-i18n');loginTitle.textContent=words('Добро пожаловать','Welcome')}
  const loginLede=document.querySelector('#view-login .lede');if(loginLede){loginLede.removeAttribute('data-i18n');loginLede.textContent=words('Войдите в свою учётную запись Tayga Mail','Sign in to your Tayga Mail account')}
  const loginSubmit=document.querySelector('#form-login button[type=submit]');loginSubmit.removeAttribute('data-i18n');loginSubmit.textContent=words('Войти','Sign in');const artCredit=document.createElement('p');artCredit.className='workspace-login-art';artCredit.textContent='Рисунки © Алиса Кислова · Apache-2.0';$('view-login').append(artCredit);
@@ -16679,6 +16756,189 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const scopeDescription=mmCard.querySelector(':scope>.meta');if(scopeDescription){const details=document.createElement('details');details.className='workspace-mm-help';details.innerHTML='<summary>'+words('Наследование настроек','Settings inheritance')+'</summary>';scopeDescription.before(details);details.append(scopeDescription)}
  // Domains use the same table and detail pattern as users and certificates.
  const oldDomains=refreshTenantDomains;refreshTenantDomains=async function(){await oldDomains();const host=$('admin-domain-list'),items=[...host.children].filter(el=>el.tagName==='LI'&&el.querySelector('[data-open-domain]'));if(!items.length)return;const records=items.map(li=>({name:li.querySelector('strong')?.textContent||'',users:li.querySelector('.meta')?.textContent||'',actions:li.querySelector('.actions')}));const wrap=document.createElement('div');wrap.className='workspace-record-layout';const table=document.createElement('table');table.innerHTML='<thead><tr><th>'+words('Домен','Domain')+'</th><th>'+words('Пользователи','Users')+'</th><th>'+words('Миграция','Migration')+'</th></tr></thead><tbody>'+records.map((r,i)=>'<tr data-domain-record="'+i+'"><td>'+esc(r.name)+'</td><td>'+esc(r.users)+'</td><td>'+esc(r.actions?.querySelector('[data-dom-mig]')?.selectedOptions[0]?.textContent||'—')+'</td></tr>').join('')+'</tbody>';const aside=document.createElement('aside');aside.className='workspace-record-aside';wrap.append(table,aside);host.replaceChildren(wrap);function select(i){const record=records[i];aside.replaceChildren(detail(record.name,[[words('Организация','Organization'),tenantNav.tenantName],[words('Пользователи','Users'),record.users]]));record.actions?.querySelector('[data-domain-xmpp-gal]')?.closest('label').remove();if(record.actions)aside.append(record.actions);table.querySelectorAll('[data-domain-record]').forEach(row=>row.classList.toggle('is-active',Number(row.dataset.domainRecord)===i))}table.querySelectorAll('[data-domain-record]').forEach(row=>selectable(row,()=>select(Number(row.dataset.domainRecord))));select(0)};
+})();
+(() => {
+  const anchor = document.querySelector("#app-monitor .btn-secondary");
+  if (!anchor) return;
+
+  const path = "/api/v1/admin/android-devices";
+  const label = mailImageText;
+  const entry = make("button", label("Тайга для Android", "Tayga for Android"), "btn-secondary");
+  entry.type = "button";
+  entry.onclick = openAndroidDevices;
+  anchor.after(entry);
+
+  function make(tag, text = "", className = "") {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    node.className = className;
+    return node;
+  }
+
+  function field(form, title, type) {
+    const caption = make("label", title);
+    const input = make("input");
+    input.type = type;
+    caption.append(input);
+    form.append(caption);
+    return input;
+  }
+
+  function button(text, handler) {
+    const result = make("button", text, "btn-secondary");
+    result.type = "button";
+    result.onclick = handler;
+    return result;
+  }
+
+  function date(seconds) {
+    return seconds ? new Date(seconds * 1000).toLocaleString(lang === "en" ? "en" : "ru") : "—";
+  }
+
+  function openAndroidDevices() {
+    const dialog = make("dialog", "", "document-preview admin-sessions-dialog admin-devices-dialog");
+    dialog.style.width = "min(960px, 94vw)";
+    const header = make("header");
+    const title = make("strong", entry.textContent);
+    title.id = "android-devices-title";
+    dialog.setAttribute("aria-labelledby", title.id);
+    const refresh = button(label("Обновить", "Refresh"), load);
+    header.append(title, refresh, button(label("Закрыть", "Close"), () => dialog.close()));
+    const body = make("div", "", "document-preview-content");
+    const feedback = make("p", "", "meta");
+    feedback.setAttribute("aria-live", "polite");
+    const form = make("form", "", "android-invite");
+    const email = field(form, label("Почта сотрудника", "Employee email"), "email");
+    email.required = true;
+    const name = field(form, label("Название устройства", "Device name"), "text");
+    name.required = true;
+    name.maxLength = 80;
+    const create = make("button", label("Выдать код регистрации", "Create enrollment code"), "btn-primary");
+    form.append(create);
+    const invitation = make("div");
+    invitation.hidden = true;
+    const list = make("div");
+    body.append(form, invitation, feedback, list);
+    dialog.append(header, body);
+    dialog.addEventListener("close", () => dialog.remove(), {once: true});
+    document.body.append(dialog);
+    let request = 0;
+    dialog.showModal();
+    load();
+
+    form.onsubmit = async event => {
+      event.preventDefault();
+      create.disabled = true;
+      invitation.hidden = true;
+      invitation.replaceChildren();
+      try {
+        const data = await api(path, {method: "POST", body: JSON.stringify({email: email.value.trim(), label: name.value.trim()})});
+        const code = field(invitation, label("Одноразовый код", "One-time code"), "text");
+        code.readOnly = true;
+        code.value = data.invite;
+        code.autocomplete = "off";
+        invitation.append(make("p", label("Действует до ", "Expires ") + date(data.expires_at), "meta"));
+        invitation.hidden = false;
+        code.focus();
+        code.select();
+        form.reset();
+        await load();
+      } catch (error) {
+        setMsg(feedback, error.message, "err");
+      } finally {
+        create.disabled = false;
+      }
+    };
+
+    async function load() {
+      const current = ++request;
+      refresh.disabled = true;
+      try {
+        const result = await api(path);
+        if (current !== request || !dialog.open) return;
+        feedback.textContent = "";
+        list.replaceChildren(...result.devices.map(render));
+        if (!result.devices.length) {
+          list.append(make("p", label("Устройств пока нет.", "No devices yet."), "meta"));
+        }
+      } catch (error) {
+        if (current === request) setMsg(feedback, error.message, "err");
+      } finally {
+        if (current === request) refresh.disabled = false;
+      }
+    }
+
+    async function change(device, action, values = {}) {
+      try {
+        await api(path + "/" + encodeURIComponent(device.id), {method: "POST", body: JSON.stringify({action, ...values})});
+        await load();
+      } catch (error) {
+        setMsg(feedback, error.message, "err");
+      }
+    }
+
+    function render(device) {
+      const status = {
+        invited: device.invite_expires_at * 1000 < Date.now()
+          ? label("Код истёк", "Code expired") : label("Ожидает регистрации", "Awaiting enrollment"),
+        active: label("Подключено", "Active"),
+        blocked: label("Заблокировано", "Blocked"),
+        wipe_pending: label("Очистка в очереди", "Wipe queued"),
+        wipe_sent: label("Команда выдана, очистка не подтверждена", "Wipe issued, deletion unconfirmed"),
+        revoked: label("Код отозван", "Code revoked")
+      }[device.status];
+      const card = make("section", "", "android-device");
+      const heading = make("h3", device.label + " · " + device.email);
+      const info = [status, device.model, device.os_version && "Android API " + device.os_version,
+        device.app_version && label("Клиент ", "Client ") + device.app_version].filter(Boolean).join(" · ");
+      card.append(heading, make("p", info, "meta"),
+        make("p", label("Последняя связь", "Last check-in") + " · " + date(device.last_seen), "meta"),
+        make("p", label("Последнее изменение", "Last changed by") + " · " + device.updated_by, "meta"),
+        make("p", device.allow_screen_capture
+          ? label("Снимки экрана разрешены классом обслуживания", "Screen capture allowed by service class")
+          : label("Снимки экрана запрещены классом обслуживания", "Screen capture blocked by service class"), "meta"));
+      const actions = make("div", "", "android-device-actions");
+      card.append(actions);
+      if (device.status === "active") actions.append(button(label("Заблокировать", "Block"), () => change(device, "block")));
+      if (device.status === "blocked") actions.append(button(label("Разблокировать", "Unblock"), () => change(device, "unblock")));
+      if (device.status === "invited") actions.append(button(label("Отозвать код", "Revoke code"), () => change(device, "revoke_invite")));
+      if (device.status === "wipe_pending") actions.append(button(label("Отменить очистку", "Cancel wipe"), () => change(device, "cancel_wipe")));
+      if (["active", "blocked"].includes(device.status)) {
+        actions.append(button(label("Очистить Тайгу", "Wipe Tayga"), async function () {
+          if (await askConfirm(label(
+            "Удалить локальные данные Тайги с устройства «" + device.label + "»? Для нового подключения понадобится код.",
+            "Delete local Tayga data from “" + device.label + "”? Reconnecting requires a new enrollment code."
+          ), {danger: true})) {
+            await change(device, "wipe", {confirm_device_id: device.id});
+          }
+        }));
+      }
+      if (["active", "blocked", "invited"].includes(device.status)) {
+        const settings = make("form", "", "android-device-actions");
+        const idle = field(settings, label("Блокировка через, сек.", "Lock after, seconds"), "number");
+        idle.required = true;
+        idle.min = 30;
+        idle.max = 1800;
+        idle.value = device.idle_seconds;
+        const camera = field(settings, label("Камера", "Camera"), "checkbox");
+        camera.checked = device.allow_camera;
+        const microphone = field(settings, label("Микрофон", "Microphone"), "checkbox");
+        microphone.checked = device.allow_microphone;
+        const save = make("button", label("Сохранить политику", "Save policy"), "btn-secondary");
+        settings.append(save);
+        settings.onsubmit = async event => {
+          event.preventDefault();
+          save.disabled = true;
+          await change(device, "policy", {policy: {
+            idle_seconds: idle.valueAsNumber, allow_camera: camera.checked, allow_microphone: microphone.checked
+          }});
+          save.disabled = false;
+        };
+        card.append(settings);
+      }
+      return card;
+    }
+  }
 })();
 /* Protection overview, quarantine and policy controls use separate calm panels. */
 (() => {

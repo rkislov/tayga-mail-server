@@ -19,7 +19,11 @@ func galItemPrefix(u *storage.User) string { return "ews-gal-item:" + u.ID + ":"
 const galReadRights = `<t:EffectiveRights><t:CreateAssociated>false</t:CreateAssociated><t:CreateContents>false</t:CreateContents><t:CreateHierarchy>false</t:CreateHierarchy><t:Delete>false</t:Delete><t:Modify>false</t:Modify><t:Read>true</t:Read></t:EffectiveRights>`
 
 func (h *ewsHandler) galEnabled(ctx context.Context, u *storage.User) (bool, error) {
-	v, _, err := h.store.GetSetting(ctx, "domain.gal."+u.DomainID)
+	return domainGALEnabled(ctx, h.store, u)
+}
+
+func domainGALEnabled(ctx context.Context, store storage.Driver, u *storage.User) (bool, error) {
+	v, _, err := store.GetSetting(ctx, "domain.gal."+u.DomainID)
 	return v == "true", err
 }
 

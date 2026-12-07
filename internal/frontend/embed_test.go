@@ -1,6 +1,13 @@
 package frontend
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+)
 
 func TestAssetPathDoesNotExposeAPIsOrDirectories(t *testing.T) {
 	for _, path := range []string{"/", "/index.html"} {
@@ -12,5 +19,72 @@ func TestAssetPathDoesNotExposeAPIsOrDirectories(t *testing.T) {
 		if IsAssetPath(path) {
 			t.Errorf("non-asset served locally: %s", path)
 		}
+	}
+}
+
+func TestWorkspacePagesRemainInMainColumn(t *testing.T) {
+	page := httptest.NewRecorder()
+	Handler().ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	doc, err := html.Parse(strings.NewReader(page.Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := 0
+	for node := range doc.Descendants() {
+		if !hasClass(node, "app-page") {
+			continue
+		}
+		pages++
+		if !hasClass(node.Parent, "app-main") {
+			t.Errorf("page %v is outside the main column", node.Attr)
+		}
+	}
+	if pages == 0 {
+		t.Fatal("no workspace pages found")
+	}
+}
+
+func hasClass(node *html.Node, class string) bool {
+	if node == nil {
+		return false
+	}
+	for _, attribute := range node.Attr {
+		if attribute.Key == "class" {
+			for _, name := range strings.Fields(attribute.Val) {
+				if name == class {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func TestMobileWorkspaceHasItsOwnShell(t *testing.T) {
+	handler := Handler()
+	request := httptest.NewRecorder()
+	handler.ServeHTTP(request, httptest.NewRequest(http.MethodGet, "/mobile?source=home", nil))
+	if request.Code != http.StatusPermanentRedirect || request.Header().Get("Location") != "/mobile/?source=home" {
+		t.Fatalf("mobile redirect: %d %q", request.Code, request.Header().Get("Location"))
+	}
+	request = httptest.NewRecorder()
+	handler.ServeHTTP(request, httptest.NewRequest(http.MethodGet, "/mobile/", nil))
+	if request.Code != http.StatusOK || request.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("mobile response: %d %v", request.Code, request.Header())
+	}
+	for _, content := range []string{`data-tayga-workspace="mobile"`, "viewport-fit=cover", "/mobile/manifest.webmanifest", "/mobile/workspace.js", "/mobile/offline.js"} {
+		if !strings.Contains(request.Body.String(), content) {
+			t.Errorf("mobile page missing %q", content)
+		}
+	}
+	for _, path := range []string{"/mobile/", "/mobile/icon-192.png", "/mobile/icon-512.png", "/mobile/sw.js"} {
+		if !IsAssetPath(path) {
+			t.Errorf("missing mobile asset %s", path)
+		}
+	}
+	request = httptest.NewRecorder()
+	handler.ServeHTTP(request, httptest.NewRequest(http.MethodGet, "/mobile/manifest.webmanifest", nil))
+	if request.Code != http.StatusOK || request.Header().Get("Content-Type") != "application/manifest+json" {
+		t.Fatalf("invalid manifest response: %d %v", request.Code, request.Header())
 	}
 }

@@ -151,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/metrics", metrics.Handler(s.store, s.deployment))
 
 	s.mountAuthenticationRoutes(mux)
+	s.mountAndroidRoutes(mux)
 	mux.HandleFunc("/api/v1/sip/calls", s.handleSIPCalls)
 	mux.HandleFunc("/api/v1/sip/service-codes", s.handleSIPServiceCodes)
 	mux.HandleFunc("/api/v1/admin/sip/calls", s.handleSIPCallLog)
@@ -265,9 +266,9 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.Handle("/", web)
 	if s.tls != nil {
-		return s.workspaceIdentity(s.tls.HTTPChallengeHandler(s.withVKSProxy(s.spaceRecoveryReadIsolation(mux))))
+		return s.workspaceIdentity(s.tls.HTTPChallengeHandler(s.withVKSProxy(s.spaceRecoveryReadIsolation(auth.AndroidWorkspace(s.store, mux)))))
 	}
-	return s.workspaceIdentity(s.withVKSProxy(s.spaceRecoveryReadIsolation(mux)))
+	return s.workspaceIdentity(s.withVKSProxy(s.spaceRecoveryReadIsolation(auth.AndroidWorkspace(s.store, mux))))
 }
 
 func (s *Server) workspaceIdentity(next http.Handler) http.Handler {

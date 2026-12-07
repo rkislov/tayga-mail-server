@@ -763,7 +763,11 @@
   },
   "flowsync.mapi_http_experimental": {
     "label": "Экспериментальный транспорт MAPI/HTTP",
-    "description": "Открывает тестовые HTTPS-интерфейсы сессии MAPI/HTTP на одиночном сервере. Автонастройка пока не публикует эти интерфейсы."
+    "description": "Включает тестовые конечные точки MAPI/HTTP на одиночном сервере с прямым HTTPS."
+  },
+  "flowsync.mapi_http_autodiscover": {
+    "label": "MAPI/HTTP в Autodiscover",
+    "description": "Предлагает экспериментальный профиль классическому Outlook для Windows после входа по HTTPS. Требует включённого MAPI/HTTP."
   },
   "flowsync.enabled": {
     "label": "Включить FlowSync",

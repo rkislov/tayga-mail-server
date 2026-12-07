@@ -18,6 +18,10 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 	if s.directoryUsers(w, r, u, path) {
 		return
 	}
+	if len(parts) == 6 && parts[2] == "posts" && parts[4] == "reactions" && r.Method == http.MethodDelete {
+		s.saveReaction(w, r, u, parts[1], parts[3], parts[5])
+		return
+	}
 	if s.userChannelUnread(w, r, u, parts) {
 		return
 	}
@@ -241,11 +245,8 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 			return
 		}
 		switch {
-		case len(segments) == 3 && segments[2] == "threads" && r.Method == http.MethodGet:
-			// Collapsed threads are disabled in client configuration and the
-			// prototype has no following subscriptions. Root/reply history
-			// remains available through the post/thread endpoints.
-			write(w, 200, map[string]any{"total": 0, "total_unread_threads": 0, "total_unread_mentions": 0, "total_unread_urgent_mentions": 0, "threads": []any{}})
+		case segments[2] == "threads":
+			s.userThreads(w, r, u, segments[3:])
 		case len(segments) == 3 && segments[2] == "channels" && r.Method == http.MethodGet:
 			s.listChannels(w, r, u)
 		case len(segments) == 4 && segments[2] == "channels" && segments[3] == "members" && r.Method == http.MethodGet:
@@ -507,6 +508,9 @@ func (s *API) channels(w http.ResponseWriter, r *http.Request, u *storage.User, 
 				return
 			}
 		}
+		if r.URL.Query().Get("collapsedThreads") == "true" {
+			r = r.WithContext(chat.WithRootHistory(r.Context()))
+		}
 		var posts []chat.Post
 		if before != "" || after != "" {
 			cursor := before
@@ -522,7 +526,7 @@ func (s *API) channels(w http.ResponseWriter, r *http.Request, u *storage.User, 
 			return
 		}
 		profileHTTPStage(w, "data")
-		write(w, 200, postList(posts))
+		s.writePostList(w, r, u, posts, false)
 	case "members":
 		targetID := newMemberID
 		if targetID == "" && (r.Method != http.MethodGet || (len(parts) != 3 && len(parts) != 4)) {
@@ -575,14 +579,39 @@ func (s *API) channels(w http.ResponseWriter, r *http.Request, u *storage.User, 
 		s.unsupported(w, r)
 	}
 }
-func postList(posts []chat.Post) map[string]any {
+func (s *API) writePostList(w http.ResponseWriter, r *http.Request, u *storage.User, posts []chat.Post, hasNext bool) {
+	reactions, err := s.chat.ReactionsForPosts(r.Context(), posts)
+	if err != nil {
+		s.failure(w, err)
+		return
+	}
+
 	order := []string{}
 	items := map[string]any{}
 	for _, p := range posts {
 		order = append(order, p.ID)
-		items[p.ID] = postModel(p)
+		items[p.ID] = postModelWithReactions(p, reactions[p.ID])
 	}
-	return map[string]any{"order": order, "posts": items, "next_post_id": "", "prev_post_id": "", "has_next": false}
+	if isWebAppRequest(r) {
+		roots := make([]string, 0, len(posts))
+		for _, p := range posts {
+			if p.RootID == "" {
+				roots = append(roots, p.ID)
+			}
+		}
+		states, err := s.chat.ThreadStates(r.Context(), u, roots)
+		if err != nil {
+			s.failure(w, err)
+			return
+		}
+		for _, t := range states {
+			item := items[t.PostID].(map[string]any)
+			item["is_following"] = t.Following
+			item["last_reply_at"] = t.LastReplyAt
+			item["participants"] = threadParticipants(t)
+		}
+	}
+	write(w, http.StatusOK, map[string]any{"order": order, "posts": items, "next_post_id": "", "prev_post_id": "", "has_next": hasNext})
 }
 func (s *API) posts(w http.ResponseWriter, r *http.Request, u *storage.User, path string) {
 	actionParts := strings.Split(strings.Trim(path, "/"), "/")
@@ -602,12 +631,27 @@ func (s *API) posts(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 			PendingID string         `json:"pending_post_id"`
 			FileIDs   []string       `json:"file_ids"`
 			Props     map[string]any `json:"props"`
+			Metadata  struct {
+				Priority *model.PostPriority `json:"priority"`
+			} `json:"metadata"`
 		}
 		if !decode(w, r, &req) {
 			return
 		}
 		if s.nativeAgentPost(w, r, u, req.ChannelID, req.RootID, req.Message, req.PendingID, req.FileIDs) {
 			return
+		}
+		delete(req.Props, postPriorityProp)
+		if priority := req.Metadata.Priority; priority != nil && priority.Priority != nil && *priority.Priority != "" && *priority.Priority != "standard" {
+			value := *priority.Priority
+			if req.RootID != "" || value != "important" && value != "urgent" {
+				s.failure(w, chat.ErrInvalid)
+				return
+			}
+			if req.Props == nil {
+				req.Props = make(map[string]any)
+			}
+			req.Props[postPriorityProp] = value
 		}
 		p, err := s.chat.SendWithFiles(r.Context(), u, req.ChannelID, req.RootID, req.Message, req.PendingID, req.Props, req.FileIDs)
 		profileHTTPStage(w, "data")
@@ -619,6 +663,10 @@ func (s *API) posts(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 		return
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 3 && parts[2] == "reactions" && r.Method == http.MethodGet {
+		s.postReactions(w, r, u, parts[1])
+		return
+	}
 	if len(parts) == 3 && parts[2] == "info" && r.Method == http.MethodGet {
 		post, err := s.chat.Post(r.Context(), u, parts[1])
 		if err != nil {
@@ -655,12 +703,16 @@ func (s *API) posts(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 		return
 	}
 	if len(parts) == 3 && parts[2] == "thread" && r.Method == http.MethodGet {
+		if isWebAppRequest(r) {
+			s.webThreadReplies(w, r, u, parts[1])
+			return
+		}
 		posts, err := s.chat.Thread(r.Context(), u, parts[1])
 		if err != nil {
 			s.failure(w, err)
 			return
 		}
-		write(w, 200, postList(posts))
+		s.writePostList(w, r, u, posts, false)
 		return
 	}
 	if len(parts) != 2 || r.Method != http.MethodGet {
@@ -672,7 +724,12 @@ func (s *API) posts(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 		s.failure(w, err)
 		return
 	}
-	write(w, 200, postModel(p))
+	reactions, err := s.chat.ReactionsForPosts(r.Context(), []chat.Post{p})
+	if err != nil {
+		s.failure(w, err)
+		return
+	}
+	write(w, 200, postModelWithReactions(p, reactions[p.ID]))
 }
 
 func (s *API) publicChannels(w http.ResponseWriter, r *http.Request, u *storage.User) {

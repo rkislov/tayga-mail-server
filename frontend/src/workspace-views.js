@@ -75,7 +75,7 @@
   }catch(error){if(error.name!=='AbortError'&&sequence===filePreviewSequence)thumbnail.textContent=words('Открыть предпросмотр','Open preview')}finally{if(pdfTask?.destroy)await pdfTask.destroy()}})();
  };
  // The login uses the same artwork, a single paper card and the tree mark.
- const brand=document.querySelector('#view-login .brand');if(brand){brand.className='brand workspace-login-brand';brand.innerHTML=workspaceIcon('tree')+'<span>Tayga Mail</span>'}
+ const brand=document.querySelector('#view-login .brand');if(brand){brand.className='brand workspace-login-brand';brand.innerHTML=workspaceIcon('tree')+'<span>'+ (mobileWorkspace ? 'Тайга Workspace' : 'Tayga Mail') +'</span>'}
  const loginTitle=document.querySelector('#view-login [data-i18n=login_title]');if(loginTitle){loginTitle.removeAttribute('data-i18n');loginTitle.textContent=words('Добро пожаловать','Welcome')}
  const loginLede=document.querySelector('#view-login .lede');if(loginLede){loginLede.removeAttribute('data-i18n');loginLede.textContent=words('Войдите в свою учётную запись Tayga Mail','Sign in to your Tayga Mail account')}
  const loginSubmit=document.querySelector('#form-login button[type=submit]');loginSubmit.removeAttribute('data-i18n');loginSubmit.textContent=words('Войти','Sign in');const artCredit=document.createElement('p');artCredit.className='workspace-login-art';artCredit.textContent='Рисунки © Алиса Кислова · Apache-2.0';$('view-login').append(artCredit);

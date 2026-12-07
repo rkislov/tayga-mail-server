@@ -1,13 +1,17 @@
 package httpapi
 
-import "net/http"
+import (
+	"github.com/tayga/tms/internal/auth"
+	"net/http"
+)
 
 // AuthenticationHandler starts no workers and never opens shared file storage.
 // Tokens, challenges, WebAuthn ceremonies and OIDC state are shared in SQL.
 func (s *Server) AuthenticationHandler() http.Handler {
 	mux := http.NewServeMux()
 	s.mountAuthenticationRoutes(mux)
-	return mux
+	s.mountAndroidRoutes(mux)
+	return auth.AndroidWorkspace(s.store, mux)
 }
 
 func (s *Server) mountAuthenticationRoutes(mux *http.ServeMux) {

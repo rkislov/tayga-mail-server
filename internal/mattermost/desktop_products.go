@@ -16,8 +16,13 @@ import (
 //go:embed desktop_products.js
 var desktopProductsBundle []byte
 
+//go:embed channel_web.js
+var channelWebBundle []byte
+
 //go:embed desktopicons/*.png
 var desktopProductIcons embed.FS
+
+const channelWebPluginID = "tms-channel-tools"
 
 const desktopProductPrefix = "tms-desktop-"
 const desktopProductToken = "TMSDESKTOPPRODUCT"
@@ -26,7 +31,7 @@ const desktopProductCSRF = "TMSDESKTOPCSRF"
 var desktopProductKinds = [...]string{"agents", "playbooks", "boards"}
 
 func desktopProductManifests() []*model.Manifest {
-	manifests := make([]*model.Manifest, 0, len(desktopProductKinds))
+	manifests := make([]*model.Manifest, 0, len(desktopProductKinds)+1)
 	for _, kind := range desktopProductKinds {
 		id := desktopProductPrefix + kind
 		manifests = append(manifests, &model.Manifest{
@@ -34,10 +39,16 @@ func desktopProductManifests() []*model.Manifest {
 			Webapp: &model.ManifestWebapp{BundlePath: "/static/plugins/" + id + "/main.js"},
 		})
 	}
-	return manifests
+	return append(manifests, &model.Manifest{
+		Id: channelWebPluginID, Name: "Tayga channel tools", Version: "1.0.0",
+		Webapp: &model.ManifestWebapp{BundlePath: "/static/plugins/" + channelWebPluginID + "/main.js"},
+	})
 }
 
 func desktopProductAsset(id, name string) ([]byte, string) {
+	if id == channelWebPluginID && name == "main.js" {
+		return channelWebBundle, "application/javascript; charset=utf-8"
+	}
 	for _, kind := range desktopProductKinds {
 		if id != desktopProductPrefix+kind {
 			continue

@@ -4,6 +4,7 @@
 package flowsync
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -50,22 +52,30 @@ type mapiSession struct {
 	user, tenant, endpoint string
 	sequence               string
 	expires                time.Time
+	busy                   bool
+	waitCancel             context.CancelFunc
+	notifications          mapiNotifications
+	mailbox                mapiMailboxSession
+	directory              mapiDirectorySession
 }
 
 type mapiHTTP struct {
-	store    storage.Driver
-	public   *url.URL
-	mu       sync.Mutex
-	sessions map[string]mapiSession
+	store             storage.Driver
+	mail              *mailstore.Store
+	sender            *mailSubmission
+	public            *url.URL
+	mu                sync.Mutex
+	sessions          map[string]*mapiSession
+	notificationWaits int
 }
 
-func mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, authn *auth.Layer, public string) {
-	base, err := url.Parse(public)
-	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil {
+func mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, authn *auth.Layer, mail *mailstore.Store, sender *mailSubmission, public string) {
+	base := mapiPublicURL(public)
+	if base == nil {
 		log.Warn("experimental FlowSync MAPI/HTTP requires a public HTTPS URL")
 		return
 	}
-	server := &mapiHTTP{store: store, public: base, sessions: make(map[string]mapiSession)}
+	server := &mapiHTTP{store: store, mail: mail, sender: sender, public: base, sessions: make(map[string]*mapiSession)}
 	for _, path := range []string{mapiMailboxPath, mapiAddressPath} {
 		handler := authMiddleware(authn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			server.serve(w, r, path)
@@ -84,6 +94,20 @@ func mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, a
 	}
 }
 
+func mapiPublicURL(public string) *url.URL {
+	base, err := url.Parse(public)
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil {
+		return nil
+	}
+	return base
+}
+
+func mapiEndpointURL(public *url.URL, path string, user *storage.User) string {
+	address := url.URL{Scheme: public.Scheme, Host: public.Host, Path: path,
+		RawQuery: url.Values{"MailboxId": {mapiMailboxID(user)}}.Encode()}
+	return address.String()
+}
+
 func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string) {
 	start := time.Now()
 	operation := r.Header.Get("X-RequestType")
@@ -91,7 +115,7 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 		mapiRespond(w, r, start, code, description, body)
 	}
 	switch operation {
-	case "Connect", "Bind", "PING", "Disconnect", "Unbind", "Execute", "GetMailboxUrl", "GetAddressBookUrl":
+	case "Connect", "Bind", "PING", "Disconnect", "Unbind", "Execute", "GetMailboxUrl", "GetAddressBookUrl", "DNToMId", "GetProps", "NotificationWait":
 		if trace := traceRequest(r); trace != nil {
 			trace.Command = operation
 		}
@@ -135,12 +159,17 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 		h.connect(w, r, user, endpoint, operation, body, start)
 		return
 	}
+	if endpoint == mapiMailboxPath && operation == "NotificationWait" {
+		h.waitForNotification(w, r, user, body, start)
+		return
+	}
 	if operation == "PING" && len(body) != 0 {
 		respond(mapiInvalidBody, "PING requires an empty request body", nil)
 		return
 	}
 	closing := endpoint == mapiMailboxPath && operation == "Disconnect" || endpoint == mapiAddressPath && operation == "Unbind"
 	var result []byte
+	var run func(*mapiSession) []byte
 	switch {
 	case operation == "PING":
 	case closing:
@@ -151,28 +180,53 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 			result = mapiWords(0, 0, 0)
 		}
 	case endpoint == mapiMailboxPath && operation == "Execute":
-		rop, valid := mapiExecuteFrame(body)
+		rop, maxOutput, valid := mapiExecuteFrame(body)
+		if len(body) == 0 {
+			maxOutput, valid = mapiRPCMaxPayload+mapiRPCHeaderSize, true
+		}
+		if valid && len(rop) == 0 && maxOutput == 0 {
+			maxOutput = mapiRPCMaxPayload + mapiRPCHeaderSize
+		}
 		if valid {
-			result = mapiWords(mapiNotSupported, 0)
-			if len(rop) == 0 {
-				result = mapiWords(0, 0, 0, 0, 0)
+			run = func(session *mapiSession) []byte {
+				return session.mailbox.execute(r.Context(), h.store, h.mail, h.sender, user, rop, maxOutput, start, &session.notifications)
 			}
 		}
 	case endpoint == mapiAddressPath && (operation == "GetMailboxUrl" || operation == "GetAddressBookUrl"):
 		result = h.referenceURL(user, operation, body)
+	case endpoint == mapiAddressPath && operation == "DNToMId":
+		if names, valid := mapiDirectoryNames(body); valid {
+			run = func(s *mapiSession) []byte {
+				return s.directory.resolve(r.Context(), h.store, user, names)
+			}
+		}
+	case endpoint == mapiAddressPath && operation == "GetProps":
+		if query, valid := mapiDirectoryProperties(body); valid {
+			run = func(s *mapiSession) []byte {
+				return s.directory.properties(r.Context(), h.store, user, query)
+			}
+		}
 	default:
 		respond(mapiInvalidOperation, "operation unavailable on this endpoint", nil)
 		return
 	}
-	if operation != "PING" && result == nil {
+	if operation != "PING" && result == nil && run == nil {
 		respond(mapiInvalidBody, "invalid binary request", nil)
 		return
 	}
 
-	code := h.advance(w, r, user, endpoint, operation, closing, start)
+	session, code := h.advance(w, r, user, endpoint, operation, closing, run != nil, start)
 	if code != 0 {
 		respond(code, "session invalid or unavailable", nil)
 		return
+	}
+	if run != nil {
+		defer func() {
+			h.mu.Lock()
+			session.busy = false
+			h.mu.Unlock()
+		}()
+		result = run(session)
 	}
 	respond(0, "", result)
 }
@@ -211,7 +265,10 @@ func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage
 		mapiRespond(w, r, now, 1, "session limit reached", nil)
 		return
 	}
-	h.sessions[token] = mapiSession{user.ID, user.TenantID, endpoint, sequence, now.Add(mapiIdleTimeout)}
+	h.sessions[token] = &mapiSession{
+		user: user.ID, tenant: user.TenantID, endpoint: endpoint,
+		sequence: sequence, expires: now.Add(mapiIdleTimeout),
+	}
 	h.mu.Unlock()
 	mapiSetCookie(w, endpoint, mapiContextCookie, token, 0)
 	mapiSetCookie(w, endpoint, mapiSequenceCookie, sequence, 0)
@@ -219,47 +276,52 @@ func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage
 	mapiRespond(w, r, now, 0, "", response)
 }
 
-func (h *mapiHTTP) advance(w http.ResponseWriter, r *http.Request, user *storage.User, endpoint, operation string, closing bool, now time.Time) int {
+func (h *mapiHTTP) advance(w http.ResponseWriter, r *http.Request, user *storage.User, endpoint, operation string, closing, exclusive bool, now time.Time) (*mapiSession, int) {
 	cookie, err := r.Cookie(mapiContextCookie)
 	if err != nil {
-		return mapiMissingCookie
+		return nil, mapiMissingCookie
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	session, ok := h.sessions[cookie.Value]
 	if !ok || !session.expires.After(now) {
 		delete(h.sessions, cookie.Value)
-		return mapiSessionNotFound
+		return nil, mapiSessionNotFound
 	}
 	if !session.belongsTo(user, endpoint) {
-		return mapiNoPrivilege
+		return nil, mapiNoPrivilege
 	}
 	if operation != "PING" {
 		sequence, err := r.Cookie(mapiSequenceCookie)
 		if err != nil {
-			return mapiMissingCookie
+			return nil, mapiMissingCookie
 		}
-		if sequence.Value != session.sequence {
-			return mapiInvalidSequence
+		if session.busy || sequence.Value != session.sequence {
+			return nil, mapiInvalidSequence
 		}
 		session.sequence = storage.NewID()
 	}
 	if closing {
+		if session.waitCancel != nil {
+			session.waitCancel()
+		}
 		delete(h.sessions, cookie.Value)
 		mapiSetCookie(w, endpoint, mapiContextCookie, "", -1)
 		mapiSetCookie(w, endpoint, mapiSequenceCookie, "", -1)
-		return 0
+		return nil, 0
 	}
 	session.expires = now.Add(mapiIdleTimeout)
-	h.sessions[cookie.Value] = session
+	if exclusive {
+		session.busy = true
+	}
 	if operation != "PING" {
 		mapiSetCookie(w, endpoint, mapiSequenceCookie, session.sequence, 0)
 	}
 	mapiExpiration(w)
-	return 0
+	return session, 0
 }
 
-func (s mapiSession) belongsTo(user *storage.User, endpoint string) bool {
+func (s *mapiSession) belongsTo(user *storage.User, endpoint string) bool {
 	return s.user == user.ID && s.tenant == user.TenantID && s.endpoint == endpoint
 }
 
@@ -280,9 +342,7 @@ func (h *mapiHTTP) referenceURL(user *storage.User, operation string, body []byt
 	if !allowed {
 		return mapiWords(0x8004010F, 0) // MAPI_E_NOT_FOUND, no address resolution outside this account.
 	}
-	address := url.URL{Scheme: h.public.Scheme, Host: h.public.Host, Path: endpoint}
-	address.RawQuery = url.Values{"MailboxId": {mapiMailboxID(user)}}.Encode()
-	out := mapiUnicode(mapiWords(0, 0), address.String())
+	out := mapiUnicode(mapiWords(0, 0), mapiEndpointURL(h.public, endpoint, user))
 	return append(out, 0, 0, 0, 0)
 }
 

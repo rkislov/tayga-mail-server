@@ -21,6 +21,14 @@ var (
 
 // Driver is the storage abstraction shared by protocol handlers.
 type Driver interface {
+	CreateAndroidInvite(context.Context, AndroidDevice, string) error
+	EnrollAndroidDevice(context.Context, string, string, AndroidDeviceInfo) error
+	AndroidDeviceByCredential(context.Context, string) (*AndroidDevice, error)
+	GetAndroidDevice(context.Context, string) (*AndroidDevice, error)
+	ListAndroidDevices(context.Context) ([]*AndroidDevice, error)
+	CheckInAndroidDevice(context.Context, string, AndroidDeviceInfo) (*AndroidDevice, error)
+	DeleteAndroidTokens(context.Context, string) error
+	ChangeAndroidDevice(context.Context, *AndroidDevice, string, string, AndroidPolicy) error
 	ClientCertificatePolicy(context.Context, string) (ClientCertificatePolicy, error)
 	SetClientCertificatePolicy(context.Context, string, bool) error
 	ListClientCertificates(context.Context, string) ([]ClientCertificate, error)

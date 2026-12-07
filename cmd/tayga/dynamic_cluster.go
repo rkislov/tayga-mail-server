@@ -175,7 +175,7 @@ func runClusterFrontend(ctx, parent context.Context, cancel context.CancelCauseF
 		return err
 	}
 	websocketHandler := (&cluster.WebSocketFrontend{
-		Directory: directory, TLS: clientTLS, PublicURL: cfg.HTTP.PublicURL, Context: ctx,
+		Directory: directory, TLS: clientTLS, PublicURL: cfg.HTTP.PublicURL, Context: ctx, DeviceCookie: auth.AndroidDeviceCookie,
 		Authenticate: func(ctx context.Context, token string) (string, error) {
 			u, err := layer.AuthenticateToken(ctx, "", token)
 			if err != nil {
@@ -259,7 +259,7 @@ func runClusterFrontend(ctx, parent context.Context, cancel context.CancelCauseF
 			return err
 		}
 		listeners = append(listeners, ln)
-		var publicHandler http.Handler = httpHandler
+		var publicHandler http.Handler = auth.AndroidWorkspace(layer.Store, httpHandler)
 		if !sp.secure && cfg.HTTP.RedirectHTTPToTLS && cfg.HTTP.TLSListen != "" {
 			publicHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/healthz" || (cfg.Cluster.MailSharding && r.URL.Path == "/readyz") {
@@ -588,7 +588,7 @@ func runClusterBackend(ctx, parent context.Context, cancel context.CancelCauseFu
 		return err
 	}
 	metricHandler := metrics.Handler(store, deployment)
-	guarded := handler
+	guarded := auth.AndroidWorkspace(store, handler)
 	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/metrics" {
 			allowed := false

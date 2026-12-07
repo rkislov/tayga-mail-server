@@ -53,7 +53,8 @@ type socketPost struct {
 	UserID        string             `json:"user_id"`
 }
 type socketPostMetadata struct {
-	Files any `json:"files,omitempty"`
+	Files    any            `json:"files,omitempty"`
+	Priority map[string]any `json:"priority,omitempty"`
 }
 
 func socketPostModel(p chat.Post) socketPost {
@@ -61,7 +62,7 @@ func socketPostModel(p chat.Post) socketPost {
 	for _, f := range p.Attachments {
 		ids = append(ids, f.ID)
 	}
-	var metadata socketPostMetadata
+	metadata := socketPostMetadata{Priority: postPriority(p)}
 	if len(ids) > 0 {
 		metadata.Files = fileModels(p.Attachments)
 	}

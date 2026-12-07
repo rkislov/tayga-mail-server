@@ -6,6 +6,7 @@
  const compose=$('compose-backdrop');main.append(compose);$('compose-panel').setAttribute('aria-modal','false');
  const close=document.createElement('button');close.type='button';close.className='btn-secondary workspace-compose-back';close.innerHTML=designIcon('back');close.setAttribute('aria-label',words('Вернуться к почте','Back to mail'));close.onclick=()=>$('btn-compose-close').click();$('compose-title').before(close);
  // The month remains a working mini-calendar beside the week schedule.
+ if (!mobileWorkspace) {
  const calendar=$('app-calendar'), month=$('cal-month'), monthHome=month.parentElement;
  const mini=document.createElement('div');mini.className='workspace-mini-calendar';calendar.querySelector('.mail-folders .pane-head').after(mini);
  const week=document.createElement('section');week.id='workspace-week';week.className='workspace-week';week.setAttribute('aria-label',words('Расписание недели','Week schedule'));month.after(week);
@@ -33,6 +34,7 @@
   week.querySelectorAll('[data-week-event]').forEach(b=>b.onclick=()=>openCalEvent(b.dataset.weekEvent));week.querySelectorAll('[data-week-day]').forEach(b=>b.onclick=()=>{selectCalDay(b.dataset.weekDay);openCalDay(b.dataset.weekDay);renderWeek()});
   week.querySelectorAll('[data-schedule-day]').forEach(el=>{el.ondblclick=e=>{if(!e.target.closest('button'))startNewCalEvent(el.dataset.scheduleDay,Math.max(0,Math.min(23,Math.floor((e.clientY-el.getBoundingClientRect().top)/hourSize))))};el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();startNewCalEvent(el.dataset.scheduleDay)}}});
   week.querySelector('.workspace-week-scroll').scrollTop=savedScroll??8*hourSize;
+ }
  }
  // Tasks use a list and a persistent detail pane. The existing editor handles changes.
  const tasks=$('app-tasks'),taskList=document.createElement('div'),taskDetail=document.createElement('aside');taskList.className='workspace-task-list';taskDetail.className='workspace-task-detail';taskDetail.setAttribute('aria-label',words('Подробности задачи','Task details'));

@@ -542,6 +542,12 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 	if err = s.queueCalendarMail(ctx, tx, mails); err != nil {
 		return nil, err
 	}
+	if err := s.recordMAPIReplicaTx(ctx, tx, o.ID, o.ETag); err != nil {
+		return nil, err
+	}
+	if err := s.recordMAPISyncImportTx(ctx, tx, o.ID, o.ETag); err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -776,6 +782,9 @@ func (s *Store) UpsertAddressObject(ctx context.Context, o *AddressObject) (*Add
 	o.UpdatedAt = now
 	o.ETag = ContentETag(o.Data)
 	o.Size = int64(len(o.Data))
+	if _, importing := ctx.Value(mapiReplicaImportContext{}).(MAPIReplicaImport); importing {
+		return s.createMAPIReplicaAddress(ctx, o)
+	}
 	existing, err := s.GetAddressObject(ctx, o.AddressBookID, o.HrefName)
 	if err != nil && err != ErrNotFound {
 		return nil, err
@@ -812,6 +821,41 @@ func (s *Store) DeleteAddressObject(ctx context.Context, addressBookID, hrefName
 		return ErrNotFound
 	}
 	return s.bumpAddressBookCTag(ctx, addressBookID)
+}
+
+// UpdateAddressObjectIfMatch saves a contact and advances its collection tag in
+// the same transaction. A concurrent CardDAV or FlowSync edit wins over a
+// stale editor's snapshot.
+func (s *Store) UpdateAddressObjectIfMatch(ctx context.Context, o *AddressObject, expectedETag string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now, etag, size := time.Now().UTC(), ContentETag(o.Data), int64(len(o.Data))
+	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE address_objects SET data=?, etag=?, size=?, updated_at=?
+		WHERE id=? AND addressbook_id=? AND etag=?`), o.Data, etag, size, now, o.ID, o.AddressBookID, expectedETag)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrMessageChanged
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE addressbooks SET ctag=? WHERE id=?`), newCTag(), o.AddressBookID); err != nil {
+		return err
+	}
+	if err := s.recordMAPISyncImportTx(ctx, tx, o.ID, etag); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	o.UpdatedAt, o.ETag, o.Size = now, etag, size
+	return nil
 }
 
 func (s *Store) scanAddrObject(row interface{ Scan(dest ...any) error }) (*AddressObject, error) {

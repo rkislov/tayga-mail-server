@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2024-2026 Кислов Роман Сергеевич.
+
+package flowsync
+
+import (
+	"encoding/binary"
+	"strings"
+	"unicode/utf16"
+)
+
+type mapiDraftStream struct {
+	parent   uint32
+	data     []byte
+	writable bool
+	dirty    bool
+}
+
+func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mode uint64, object mapiObject) []byte {
+	isAttachment := object.kind == mapiOutAttachmentObject
+	if isAttachment && tag != 0x37010102 || !isAttachment && tag != 0x1000001f && tag != 0x10130102 {
+		return mapiROPResult(ropOpenStream, output, mapiNotFound)
+	}
+	if mode > 2 || mode != 0 && !b.streamWritable(parent, object) {
+		return mapiROPResult(ropOpenStream, output, mapiAccessDenied)
+	}
+	if mode != 0 {
+		for _, handle := range b.handles {
+			if handle.stream != nil && handle.stream.parent == parent && handle.tag == tag && handle.stream.writable {
+				return mapiROPResult(ropOpenStream, output, mapiAccessDenied)
+			}
+		}
+	}
+	var data []byte
+	if mode != 2 {
+		switch tag {
+		case 0x1000001f:
+			data = mapiUnicode(nil, object.draft.text)
+		case 0x10130102:
+			data = []byte(object.draft.html)
+		case 0x37010102:
+			data = object.outAttachment.file.Data
+		}
+	}
+	if len(data)+b.draftMemory(0) > mapiMaxDraftBytes {
+		return mapiROPResult(ropOpenStream, output, mapiOutOfMemory)
+	}
+	stream := &mapiDraftStream{parent: parent, data: data, writable: mode != 0, dirty: mode == 2}
+	status := b.addHandle(output, mapiObject{kind: mapiStreamObject, logon: object.logon, tag: tag, stream: stream})
+	out := mapiROPResult(ropOpenStream, output, status)
+	if status == 0 {
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(data)))
+	}
+	return out
+}
+
+func (b *mapiROPBatch) streamWritable(handle uint32, object mapiObject) bool {
+	if object.kind == mapiOutAttachmentObject {
+		return !object.empty && b.attachmentWritable(object)
+	}
+	return b.draftWritable(handle, object)
+}
+
+func (b *mapiROPBatch) hasUncommittedDraftStream(parent uint32) bool {
+	for _, handle := range b.handles {
+		if handle.stream != nil && handle.stream.parent == parent && handle.stream.dirty {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
+	var data []byte
+	var size uint64
+	switch op {
+	case ropWriteStream:
+		data = r.take(int(r.number(2)))
+	case ropSetStreamSize:
+		size = r.number(8)
+	}
+	if object.stream == nil || !object.stream.writable {
+		return mapiDraftStreamResult(op, index, mapiAccessDenied, 0)
+	}
+	parent := object.stream.parent
+	draft := b.handles[parent]
+	if !b.streamWritable(parent, draft) {
+		return mapiDraftStreamResult(op, index, mapiAccessDenied, 0)
+	}
+	next := *object.stream
+	if op == ropCommitStream {
+		if draft.kind == mapiOutAttachmentObject {
+			attachment := *draft.outAttachment
+			attachment.file.Data, attachment.dirty = next.data, true
+			if attachment.size()+b.draftMemory(parent) > mapiMaxDraftBytes {
+				return mapiROPResult(op, index, mapiOutOfMemory)
+			}
+			draft.outAttachment = &attachment
+		} else {
+			value, status := b.commitBodyStream(parent, draft, object.tag, next.data)
+			if status != 0 {
+				return mapiROPResult(op, index, status)
+			}
+			draft.draft = value
+		}
+		b.handles[parent] = draft
+		next.dirty = false
+	} else {
+		if op == ropWriteStream {
+			size = uint64(max(object.position+len(data), len(next.data)))
+		}
+		if size > uint64(max(0, mapiMaxDraftBytes-b.draftMemory(handle))) {
+			return mapiDraftStreamResult(op, index, mapiOutOfMemory, 0)
+		}
+		resized := make([]byte, int(size))
+		copy(resized, next.data)
+		if op == ropWriteStream {
+			copy(resized[object.position:], data)
+			object.position += len(data)
+		} else {
+			object.position = min(object.position, len(resized))
+		}
+		next.data, next.dirty = resized, true
+	}
+	object.stream = &next
+	b.handles[handle] = object
+	return mapiDraftStreamResult(op, index, 0, len(data))
+}
+
+func (b *mapiROPBatch) commitBodyStream(parent uint32, draft mapiObject, tag uint32, data []byte) (*mapiDraft, uint32) {
+	value := *draft.draft
+	if tag == 0x1000001f {
+		if len(data)%2 != 0 {
+			return nil, mapiBadROP
+		}
+		units := make([]uint16, 0, len(data)/2)
+		for i := 0; i < len(data); i += 2 {
+			unit := binary.LittleEndian.Uint16(data[i:])
+			if unit == 0 {
+				break
+			}
+			units = append(units, unit)
+		}
+		value.text = string(utf16.Decode(units))
+	} else {
+		value.html = strings.ToValidUTF8(string(data), "\ufffd")
+	}
+	if !b.fitsDraft(parent, &value) {
+		return nil, mapiOutOfMemory
+	}
+	return &value, 0
+}
+
+func mapiDraftStreamResult(op byte, index int, status uint32, count int) []byte {
+	out := mapiROPResult(op, index, status)
+	if op == ropWriteStream {
+		out = binary.LittleEndian.AppendUint16(out, uint16(count))
+	}
+	return out
+}

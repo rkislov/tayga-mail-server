@@ -18,6 +18,7 @@ type UserMFA struct {
 
 // OAuthToken is an opaque access/refresh token pair.
 type OAuthToken struct {
+	AndroidDeviceID  sql.NullString
 	ID               string
 	UserID           string
 	AccessToken      string
@@ -90,20 +91,30 @@ func (s *Store) CreateOAuthToken(ctx context.Context, t *OAuthToken) (*OAuthToke
 	if t.ID == "" {
 		t.ID = NewID()
 	}
-	q := s.rebind(`INSERT INTO oauth_tokens (id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`)
-	_, err := s.db.ExecContext(ctx, q, t.ID, t.UserID, t.AccessToken, t.RefreshToken, t.ExpiresAt, t.RefreshExpiresAt, now)
+	q := `INSERT INTO oauth_tokens (id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at, android_device_id) `
+	args := []any{t.ID, t.UserID, t.AccessToken, t.RefreshToken, t.ExpiresAt, t.RefreshExpiresAt, now, t.AndroidDeviceID}
+	if t.AndroidDeviceID.Valid {
+		q += `SELECT ?, ?, ?, ?, ?, ?, ?, ? FROM android_devices WHERE id=? AND user_id=? AND status='active'`
+		args = append(args, t.AndroidDeviceID.String, t.UserID)
+		if s.dialect == DialectPostgres {
+			q += ` FOR SHARE`
+		}
+	} else {
+		q += `VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	}
+	result, err := s.db.ExecContext(ctx, s.rebind(q), args...)
+	err = requireAuthRow(result, err)
 	return t, err
 }
 
 func (s *Store) GetOAuthTokenByAccess(ctx context.Context, accessToken string) (*OAuthToken, error) {
-	q := s.rebind(`SELECT id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at
+	q := s.rebind(`SELECT id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at, android_device_id
 		FROM oauth_tokens WHERE access_token = ?`)
 	return s.scanOAuthToken(s.db.QueryRowContext(ctx, q, accessToken))
 }
 
 func (s *Store) GetOAuthTokenByRefresh(ctx context.Context, refreshToken string) (*OAuthToken, error) {
-	q := s.rebind(`SELECT id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at
+	q := s.rebind(`SELECT id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at, android_device_id
 		FROM oauth_tokens WHERE refresh_token = ?`)
 	return s.scanOAuthToken(s.db.QueryRowContext(ctx, q, refreshToken))
 }
@@ -122,7 +133,7 @@ func (s *Store) DeleteOAuthTokensByUser(ctx context.Context, userID string) erro
 
 func (s *Store) scanOAuthToken(row interface{ Scan(dest ...any) error }) (*OAuthToken, error) {
 	t := &OAuthToken{}
-	err := row.Scan(&t.ID, &t.UserID, &t.AccessToken, &t.RefreshToken, &t.ExpiresAt, &t.RefreshExpiresAt, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.UserID, &t.AccessToken, &t.RefreshToken, &t.ExpiresAt, &t.RefreshExpiresAt, &t.CreatedAt, &t.AndroidDeviceID)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}

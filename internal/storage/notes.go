@@ -244,14 +244,27 @@ func (s *Store) CreateNoteItem(ctx context.Context, n *NoteItem) (*NoteItem, err
 	q := s.rebind(`INSERT INTO note_items
 		(id, folder_id, user_id, title, document_json, body_html, body_text, pinned, archived, color, etag, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	_, err := s.db.ExecContext(ctx, q,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, q,
 		n.ID, n.FolderID, n.UserID, n.Title, n.DocumentJSON, n.BodyHTML, n.BodyText,
 		pinned, archived, n.Color, n.ETag, now, now,
 	)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	_ = s.bumpNoteFolderCTag(ctx, n.FolderID)
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE note_folders SET ctag=? WHERE id=?`), newCTag(), n.FolderID); err != nil {
+		return nil, err
+	}
+	if err := s.recordMAPIReplicaTx(ctx, tx, n.ID, n.ETag); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return n, nil
 }
 
@@ -341,6 +354,9 @@ func (s *Store) UpdateNoteItem(ctx context.Context, n *NoteItem) error {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, s.rebind(`UPDATE note_folders SET ctag=? WHERE id=? OR id=?`), newCTag(), old.FolderID, n.FolderID); err != nil {
+		return err
+	}
+	if err := s.recordMAPISyncImportTx(ctx, tx, n.ID, etag); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

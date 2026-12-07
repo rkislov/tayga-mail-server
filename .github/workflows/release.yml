@@ -47,6 +47,8 @@ jobs:
                 test -s "tayga-media_${version}_${arch}.${format}"
               done
             done
+            test -s "tayga-workspace-android_${version}.apk"
+            test -s tayga-mattermost-webapp_10.11.0.tar.gz
             sha256sum --check checksums.txt
           else
             echo "published=false" >> "$GITHUB_OUTPUT"
@@ -80,7 +82,28 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 
-      - name: Publish Thunderbird extension
+      - uses: actions/setup-java@v4
+        if: steps.existing.outputs.published != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build Android test APK
+        if: steps.existing.outputs.published != 'true'
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          ./android/gradlew -p android --no-daemon assembleDebug lintDebug
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify android/app/build/outputs/apk/debug/app-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/tayga-workspace-android_${GITHUB_REF_NAME#v}.apk"
+
+      - name: Package the pinned Mattermost Web App
+        if: steps.existing.outputs.published != 'true'
+        run: |
+          stage=$(mktemp -d)
+          python3 scripts/install-mattermost-webapp.py --dir "$stage/mattermost/client"
+          tar -czf dist/tayga-mattermost-webapp_10.11.0.tar.gz -C "$stage" mattermost/client
+
+      - name: Upload Android, Mattermost and Thunderbird
         if: steps.existing.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -88,8 +111,8 @@ jobs:
         run: |
           python3 extensions/thunderbird-tayga/package.py
           cd dist
-          sha256sum tayga-thunderbird-v*.xpi >> checksums.txt
-          gh release upload "$RELEASE_TAG" tayga-thunderbird-v*.xpi checksums.txt --clobber
+          sha256sum tayga-thunderbird-v*.xpi tayga-workspace-android_*.apk tayga-mattermost-webapp_10.11.0.tar.gz >> checksums.txt
+          gh release upload "$RELEASE_TAG" tayga-thunderbird-v*.xpi tayga-workspace-android_*.apk tayga-mattermost-webapp_10.11.0.tar.gz checksums.txt --clobber
 
       - name: Verify the complete draft and publish
         if: steps.existing.outputs.published != 'true'
@@ -114,6 +137,8 @@ jobs:
             done
           done
           test -s "tayga-mail_${version}_source.tar.gz"
+          test -s "tayga-workspace-android_${version}.apk"
+          test -s tayga-mattermost-webapp_10.11.0.tar.gz
           test -n "$(find . -maxdepth 1 -name 'tayga-thunderbird-v*.xpi' -print -quit)"
           sha256sum --check checksums.txt
           case "$version" in

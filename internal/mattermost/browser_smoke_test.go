@@ -1,18 +1,26 @@
 package mattermost
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"github.com/tayga/tms/internal/storage"
 )
 
 func TestBrowserSmokeServer(t *testing.T) {
 	if os.Getenv("TMS_MM_SMOKE") != "1" {
 		t.Skip("manual real-webapp smoke server")
 	}
-	f := setup(t)
-	api := New(f.store, f.api.auth, f.api.log, "http://127.0.0.1:18087")
+	f, _, _ := agentsFixture(t)
+	configureInsightAgent(t, f)
+	api := New(f.store, f.api.auth, slog.New(slog.NewTextHandler(os.Stderr, nil)), "http://127.0.0.1:18087")
+	api.SetChannelCallStarter(func(context.Context, *storage.User, string) (string, error) {
+		return "https://meet.example.test/session", nil
+	}, func(context.Context, *storage.User) (bool, error) { return true, nil })
 	mux := http.NewServeMux()
 	mux.Handle("/mattermost/", WebApp("../../data/mattermost/client", api))
 	t.Log("alice@example.com / secret; listening on 18087")

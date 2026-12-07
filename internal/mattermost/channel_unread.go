@@ -50,11 +50,14 @@ func (s *API) userChannelUnread(w http.ResponseWriter, r *http.Request, u *stora
 			*target = n
 		}
 	}
+	if r.URL.Query().Get("collapsedThreads") == "true" {
+		r = r.WithContext(chat.WithRootHistory(r.Context()))
+	}
 	list, e := s.chat.PostsAroundUnread(r.Context(), u, c.ID, before, after)
 	if e != nil {
 		s.failure(w, e)
 		return true
 	}
-	write(w, 200, postList(list))
+	s.writePostList(w, r, u, list, false)
 	return true
 }

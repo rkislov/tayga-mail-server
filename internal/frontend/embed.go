@@ -2,10 +2,12 @@
 package frontend
 
 import (
+	"bytes"
 	"embed"
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Dist holds static assets under frontend/dist (including nested assets/).
@@ -19,13 +21,52 @@ func Handler() http.Handler {
 	if err != nil {
 		return http.NotFoundHandler()
 	}
-	return http.FileServer(http.FS(sub))
+	static := http.FileServer(http.FS(sub))
+	index, err := fs.ReadFile(sub, "index.html")
+	if err != nil {
+		return static
+	}
+	mobileIndex := []byte(strings.NewReplacer(
+		`<html `, `<html data-tayga-workspace="mobile" `,
+		`width=device-width, initial-scale=1`, `width=device-width, initial-scale=1, viewport-fit=cover`,
+		`<title>Tayga Mail</title>`, `<title>Тайга Workspace</title>`,
+		`href="/manifest.webmanifest"`, `href="/mobile/manifest.webmanifest"`,
+		`content="#375d2c"`, `content="#f1f7f3"`,
+		`</head>`, `  <link rel="apple-touch-icon" href="/mobile/icon-180.png">
+  <link rel="stylesheet" href="/mobile/workspace.css">
+</head>`,
+		`</body>`, `  <script src="/mobile/workspace.js"></script>
+  <script src="/mobile/offline.js"></script>
+</body>`,
+	).Replace(string(index)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mobile":
+			target := "/mobile/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusPermanentRedirect)
+		case "/mobile/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(mobileIndex))
+		case "/mobile/manifest.webmanifest", "/manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json")
+			static.ServeHTTP(w, r)
+		case "/mobile/sw.js":
+			w.Header().Set("Cache-Control", "no-cache")
+			static.ServeHTTP(w, r)
+		default:
+			static.ServeHTTP(w, r)
+		}
+	})
 }
 
 // IsAssetPath permits only bundled files (and the application root), never
 // directory listings or arbitrary API/DAV/private paths.
 func IsAssetPath(path string) bool {
-	if path == "/" {
+	if path == "/" || path == "/mobile" || path == "/mobile/" {
 		return true
 	}
 	name := strings.TrimPrefix(path, "/")

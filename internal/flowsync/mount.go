@@ -33,9 +33,26 @@ func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store stora
 	eas := &easHandler{store: store, ms: ms, sender: sender}
 	ews := &ewsHandler{store: store, ms: ms, publicURL: public, sender: sender}
 
-	mux.Handle("/Autodiscover/Autodiscover.xml", logRequests(log, "autodiscover", http.HandlerFunc(ad.handlePOX), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/autodiscover/autodiscover.xml", logRequests(log, "autodiscover", http.HandlerFunc(ad.handlePOX), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/Autodiscover/", logRequests(log, "autodiscover", http.HandlerFunc(ad.handlePOX), cfg.FlowSync.ProtocolDebug))
+	mapiEnabled := cfg.FlowSync.MAPIHTTPExperimental && cfg.Cluster.Role == "" && store != nil && authn != nil
+	var pox http.Handler = http.HandlerFunc(ad.handlePOX)
+	if mapiEnabled && cfg.FlowSync.MAPIHTTPAutodiscover {
+		ad.mapiBase = mapiPublicURL(public)
+		if ad.mapiBase != nil {
+			plain := pox
+			authenticated := authMiddleware(authn, plain)
+			pox = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.TLS != nil && wantsExperimentalMAPIProfile(r) {
+					authenticated.ServeHTTP(w, r)
+					return
+				}
+				plain.ServeHTTP(w, r)
+			})
+		}
+	}
+	pox = logRequests(log, "autodiscover", pox, cfg.FlowSync.ProtocolDebug)
+	mux.Handle("/Autodiscover/Autodiscover.xml", pox)
+	mux.Handle("/autodiscover/autodiscover.xml", pox)
+	mux.Handle("/Autodiscover/", pox)
 	mux.Handle("/autodiscover/autodiscover.json", logRequests(log, "autodiscover", http.HandlerFunc(ad.handleJSON), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/autodiscover/autodiscover.json/", logRequests(log, "autodiscover", http.HandlerFunc(ad.handleJSON), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/.well-known/autoconfig/mail/config-v1.1.xml", logRequests(log, "autodiscover", http.HandlerFunc(ad.handleMozilla), cfg.FlowSync.ProtocolDebug))
@@ -45,8 +62,8 @@ func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store stora
 	mux.Handle("/Microsoft-Server-ActiveSync/", logRequests(log, "activesync", authMiddleware(authn, eas), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/EWS/Exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/ews/exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
-	if cfg.FlowSync.MAPIHTTPExperimental && cfg.Cluster.Role == "" && store != nil && authn != nil {
-		mountMAPIHTTP(mux, log, store, authn, public)
+	if mapiEnabled {
+		mountMAPIHTTP(mux, log, store, authn, ms, sender, public)
 	}
 
 	log.Info("flowsync enabled",

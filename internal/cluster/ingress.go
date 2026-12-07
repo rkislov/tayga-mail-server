@@ -16,7 +16,14 @@ const MailIngressAccount = "service:mail-ingress"
 const AuthIngressAccount = "service:auth-ingress"
 
 func AuthIngressRequest(r *http.Request) bool {
-	return r.Method != http.MethodConnect && strings.HasPrefix(r.URL.Path, "/api/v1/auth/")
+	switch r.URL.Path {
+	case "/api/v1/android/enroll", "/api/v1/android/check-in":
+		return r.Method == http.MethodPost
+	case "/api/v1/android/module-bootstrap":
+		return r.Method == http.MethodGet
+	default:
+		return r.Method != http.MethodConnect && strings.HasPrefix(r.URL.Path, "/api/v1/auth/")
+	}
 }
 
 func (d *Directory) AuthIngress(ctx context.Context) (Route, error) {

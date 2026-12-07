@@ -27,6 +27,8 @@ type cosConfig struct {
 	Features         map[string]bool `json:"features"`
 }
 
+const cosMobileScreenCapture = "mobile_screen_capture"
+
 func parseCoSConfig(raw string) cosConfig {
 	cfg := cosConfig{
 		MaxMailSize: 25 << 20, LargeAttachBytes: 10 << 20, ShareMaxTTLSec: 7 * 24 * 3600,

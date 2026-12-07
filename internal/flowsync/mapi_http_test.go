@@ -5,7 +5,9 @@ package flowsync_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,13 +15,17 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/flowsync"
+	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/storage"
+	"github.com/tayga/tms/internal/testutil/postgresfixture"
 )
 
 func TestFlowSyncMAPIHTTP(t *testing.T) {
@@ -32,7 +38,20 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	verifyFlowSyncMAPIHTTP(t, store)
+}
+
+func TestFlowSyncMAPIHTTPPostgres(t *testing.T) {
+	store, _ := postgresfixture.Open(t)
+	verifyFlowSyncMAPIHTTP(t, store)
+}
+
+func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
+	t.Helper()
+	ctx := t.Context()
 	layer := auth.NewLayer(store, config.LDAPConfig{}, config.MFAConfig{}, config.OIDCConfig{})
+	// Every Execute authenticates; keep the HTTPS fixture focused on wire behavior.
+	layer.Hasher = auth.Argon2id{Memory: 1024, Time: 1, Threads: 1}
 	hash, err := layer.Hasher.Hash("test-password")
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +77,42 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 	}
 	owner := makeUser("one", "example.test")
 	other := makeUser("two", "other.test")
+	peer, err := store.CreateUser(ctx, &storage.User{
+		TenantID: owner.TenantID, DomainID: owner.DomainID, Email: "peer@example.test", LocalPart: "peer",
+		DisplayName: "Коллега", AuthSource: "local", PasswordHash: hash, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := mailstore.New(t.TempDir())
+	pim := seedMAPIPIM(t, store, mail, owner, peer, other)
+	inbox, err := store.EnsureMailbox(ctx, owner.ID, "INBOX", mail.UserRoot(owner.Email))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const projectFolder = "Проекты"
+	if _, err := store.EnsureMailbox(ctx, owner.ID, projectFolder, mail.UserRoot(owner.Email)); err != nil {
+		t.Fatal(err)
+	}
+	const subject = "Mail loaded from Tayga"
+	const messageBody = "Actual message body"
+	mimeLines := []string{
+		"From: peer@example.test", "To: one@example.test", "Subject: " + subject,
+		"MIME-Version: 1.0", "Content-Type: multipart/mixed; boundary=test-part", "",
+		"--test-part", "Content-Type: text/plain; charset=UTF-8", "", messageBody,
+		"--test-part", "Content-Type: application/octet-stream", "Content-Transfer-Encoding: base64",
+		"Content-Disposition: attachment; filename=test.bin", "", "AAECAwQFBgc=", "--test-part--", "",
+	}
+	path, size, err := mail.Deliver(owner.Email, "INBOX", []byte(strings.Join(mimeLines, "\r\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.InsertMessage(ctx, &storage.Message{
+		MailboxID: inbox.ID, FilePath: path, Size: size, Subject: subject,
+		FromAddr: peer.Email, ToAddr: owner.Email, InternalDate: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg := &config.Config{
 		Server:   config.ServerConfig{Hostname: "mail.example.test"},
@@ -65,7 +120,7 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 		FlowSync: config.FlowSyncConfig{Enabled: true},
 	}
 	mux := http.NewServeMux()
-	flowsync.Mount(mux, cfg, slog.Default(), store, layer, nil)
+	flowsync.Mount(mux, cfg, slog.Default(), store, layer, mail)
 	disabled := httptest.NewRecorder()
 	mux.ServeHTTP(disabled, httptest.NewRequest(http.MethodPost, "https://mail.example.test/mapi/emsmdb", nil))
 	if disabled.Code != http.StatusNotFound {
@@ -73,7 +128,15 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 	}
 	cfg.FlowSync.MAPIHTTPExperimental = true
 	mux = http.NewServeMux()
-	flowsync.Mount(mux, cfg, slog.Default(), store, layer, nil)
+	var sendAttempts atomic.Int32
+	submitted := make(chan mapiTestSubmission, 4)
+	flowsync.Mount(mux, cfg, slog.Default(), store, layer, mail, func(_ context.Context, user *storage.User, recipients []string, raw []byte) error {
+		if sendAttempts.Add(1) == 1 {
+			return errors.New("temporary submission failure")
+		}
+		submitted <- mapiTestSubmission{sender: user.Email, recipients: recipients, raw: raw}
+		return nil
+	})
 	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
 
@@ -94,6 +157,7 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 	if xml := autodiscover.Body.String(); !strings.Contains(xml, "/EWS/Exchange.asmx") || strings.Contains(xml, "mapiHttp") {
 		t.Fatalf("unexpected Autodiscover XML %s", xml)
 	}
+	verifyMAPIProfile(t, cfg, store, layer, mail, owner, other)
 
 	call := func(path, requestType, email string, body []byte, cookies ...*http.Cookie) (*http.Response, []byte) {
 		t.Helper()
@@ -206,20 +270,191 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 	resp, _ = call(mailbox, "Disconnect", owner.Email, make([]byte, 4), cookies...)
 	expect(resp, "15")
 	cookies[1] = rotated[0]
-	// A well-framed request with an unsupported ROP must return a binary failure.
-	rop := []byte{0, 0, 4, 0, 5, 0, 5, 0, 5, 0, 1, 0, 0}
-	unsupported := binary.LittleEndian.AppendUint32(make([]byte, 4), uint32(len(rop)))
-	unsupported = append(append(unsupported, rop...), make([]byte, 8)...)
-	resp, data = call(mailbox, "Execute", owner.Email, unsupported, cookies...)
-	expect(resp, "0")
-	if len(data) != 8 || binary.LittleEndian.Uint32(data) != 0x80040102 {
-		t.Fatal("expected MAPI_E_NO_SUPPORT for nonempty ROP requests")
+	sequence := func(resp *http.Response) {
+		t.Helper()
+		if updated := resp.Cookies(); len(updated) == 1 && updated[0].Name == "MapiSequence" {
+			cookies[1] = updated[0]
+		} else {
+			t.Fatal("missing updated sequence")
+		}
 	}
-	rotated = resp.Cookies()
-	if len(rotated) != 1 {
-		t.Fatal("missing updated sequence")
+	execute := func(request []byte) []byte {
+		t.Helper()
+		resp, data := call(mailbox, "Execute", owner.Email, request, cookies...)
+		expect(resp, "0")
+		sequence(resp)
+		return data
 	}
-	cookies[1] = rotated[0]
+	const unused = 0xffffffff
+	for _, invalid := range []struct {
+		rop     []byte
+		handles []uint32
+		status  uint32
+	}{
+		{[]byte{0xf0, 0, 0}, []uint32{unused}, 0x80040102},
+		{[]byte{0x01, 0, 0}, nil, 0x4b6},
+	} {
+		data = execute(mapiTestExecuteRequest(invalid.rop, 0x8008, false, invalid.handles...))
+		if len(data) != 8 || binary.LittleEndian.Uint32(data) != invalid.status {
+			t.Fatalf("Execute status = %x, want %x", data, invalid.status)
+		}
+	}
+	logon := func(name string) []byte {
+		rop := append([]byte{0xfe, 0, 0, 1}, make([]byte, 8)...)
+		rop = binary.LittleEndian.AppendUint16(rop, uint16(len(name)+1))
+		return append(append(rop, name...), 0)
+	}
+	rops, handles := mapiTestROPs(t, execute(mapiTestExecuteRequest(logon(other.Email), 0x8008, false, unused)))
+	if len(rops) != 6 || binary.LittleEndian.Uint32(rops[2:]) != 0x80070005 || handles[0] != unused {
+		t.Fatalf("foreign RopLogon = %x, handles = %v", rops, handles)
+	}
+	data = execute(mapiTestExecuteRequest(logon(owner.Email), 32, false, unused))
+	if len(data) != 8 || binary.LittleEndian.Uint32(data) != 0x47d {
+		t.Fatalf("Execute with insufficient output buffer = %x", data)
+	}
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(logon(owner.Email), 0x8008, true, unused)))
+	if len(rops) != 166 || binary.LittleEndian.Uint32(rops[2:]) != 0 || len(handles) != 1 || handles[0] == unused {
+		t.Fatalf("own RopLogon = %x, handles = %v", rops, handles)
+	}
+	logonHandle := handles[0]
+	foldersRoot := binary.LittleEndian.Uint64(rops[31:])
+	inboxID := binary.LittleEndian.Uint64(rops[39:])
+	outboxID := binary.LittleEndian.Uint64(rops[47:])
+	sentID := binary.LittleEndian.Uint64(rops[55:])
+	readFolders := binary.LittleEndian.AppendUint64([]byte{0x02, 0, 0, 1}, foldersRoot)
+	readFolders = append(readFolders, 0, 0x04, 0, 1, 2, 0, 0x12, 0, 2, 0, 1, 0)
+	readFolders = binary.LittleEndian.AppendUint32(readFolders, 0x3001001f)
+	readFolders = append(readFolders, 0x15, 0, 2, 0, 1, 16, 0, 0x01, 0, 2, 0x01, 0, 1)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(readFolders, 0x8008, false, logonHandle, unused, unused)))
+	if len(rops) < 34 || rops[8] != 0x04 || !bytes.Contains(rops, mapiTestUTF16(projectFolder)) ||
+		len(handles) != 3 || handles[1] != unused || handles[2] != unused {
+		t.Fatalf("folder hierarchy read and release = %x, handles = %v", rops, handles)
+	}
+	openFolder := binary.LittleEndian.AppendUint64([]byte{0x02, 0, 0, 1}, inboxID)
+	readContents := append(openFolder, 0, 0x05, 0, 1, 2, 0)
+	readContents = append(readContents, 0x12, 0, 2, 0, 2, 0)
+	readContents = binary.LittleEndian.AppendUint32(readContents, 0x0037001f)
+	readContents = binary.LittleEndian.AppendUint32(readContents, 0x674a0014)
+	readContents = append(readContents, 0x15, 0, 2, 0, 1, 1, 0)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(readContents, 0x8008, false, logonHandle, unused, unused)))
+	const queryStart = 8 + 10 + 7
+	wantSubject := mapiTestUTF16(subject)
+	if len(handles) != 3 || len(rops) != queryStart+10+len(wantSubject)+8 ||
+		rops[0] != 0x02 || rops[8] != 0x05 || rops[18] != 0x12 || rops[queryStart] != 0x15 ||
+		binary.LittleEndian.Uint16(rops[queryStart+7:]) != 1 || !bytes.Equal(rops[queryStart+10:len(rops)-8], wantSubject) {
+		t.Fatalf("chained folder and contents read = %x, handles = %v", rops, handles)
+	}
+	messageID := binary.LittleEndian.Uint64(rops[len(rops)-8:])
+	position := []byte{0x17, 0, 2}
+	seek := append(append(bytes.Clone(position), 0x18, 0, 2, 0, 0, 0, 0, 0, 1), position...)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(seek, 0x8008, false, handles...)))
+	if len(rops) != 39 || !bytes.Equal(rops[:14], []byte{0x17, 2, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}) ||
+		!bytes.Equal(rops[14:25], []byte{0x18, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0}) ||
+		!bytes.Equal(rops[25:], []byte{0x17, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0}) {
+		t.Fatalf("table cursor position and rewind = %x", rops)
+	}
+	openMessage := binary.LittleEndian.AppendUint64([]byte{0x03, 0, 1, 3, 0xff, 0x0f}, inboxID)
+	openMessage = binary.LittleEndian.AppendUint64(append(openMessage, 0), messageID)
+	openMessage = append(openMessage, 0x07, 0, 3, 0, 0, 1, 0, 1, 0)
+	openMessage = binary.LittleEndian.AppendUint32(openMessage, 0x1000001f)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(openMessage, 0x8008, false, append(handles, unused)...)))
+	if len(rops) < 6 || len(handles) != 4 || handles[3] == unused || rops[0] != 0x03 ||
+		binary.LittleEndian.Uint32(rops[2:]) != 0 || !bytes.Contains(rops, mapiTestUTF16(messageBody)[:len(messageBody)*2]) {
+		t.Fatalf("message read = %x, handles = %v", rops, handles)
+	}
+	attachmentOps := []byte{0x21, 0, 3, 4, 0, 0x12, 0, 4, 0, 2, 0}
+	attachmentOps = binary.LittleEndian.AppendUint32(attachmentOps, 0x0e210003)
+	attachmentOps = binary.LittleEndian.AppendUint32(attachmentOps, 0x3707001f)
+	attachmentOps = append(attachmentOps, 0x15, 0, 4, 0, 1, 1, 0)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(attachmentOps, 0x8008, false, append(handles, unused)...)))
+	if len(rops) != 27+len(mapiTestUTF16("test.bin")) || len(handles) != 5 || handles[4] == unused ||
+		binary.LittleEndian.Uint16(rops[20:]) != 1 || !bytes.Equal(rops[27:], mapiTestUTF16("test.bin")) {
+		t.Fatalf("attachment table = %x, handles = %v", rops, handles)
+	}
+	openStream := []byte{0x22, 0, 3, 4, 0, 0, 0, 0, 0, 0x2b, 0, 4, 5}
+	openStream = binary.LittleEndian.AppendUint32(openStream, 0x37010102)
+	openStream = append(openStream, 0, 0x2c, 0, 5, 3, 0)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(openStream, 0x8008, false, append(handles, unused)...)))
+	if len(rops) != 27 || len(handles) != 6 || handles[5] == unused ||
+		binary.LittleEndian.Uint32(rops[12:]) != 8 || !bytes.Equal(rops[22:], []byte{3, 0, 0, 1, 2}) {
+		t.Fatalf("attachment stream opening and first read = %x, handles = %v", rops, handles)
+	}
+	readTail := []byte{0x2c, 0, 5, 0xbe, 0xba, 16, 0, 0, 0, 0x2c, 0, 5, 5, 0}
+	rops, _ = mapiTestROPs(t, execute(mapiTestExecuteRequest(readTail, 0x8008, false, handles...)))
+	if !bytes.Equal(rops, []byte{0x2c, 5, 0, 0, 0, 0, 5, 0, 3, 4, 5, 6, 7, 0x2c, 5, 0, 0, 0, 0, 0, 0}) {
+		t.Fatalf("remaining attachment stream and EOF = %x", rops)
+	}
+	verifyMAPISynchronization(t, execute, store, mail, owner, inbox, logonHandle, foldersRoot, inboxID, projectFolder, pim)
+	verifyMAPIWriting(t, execute, store, mail, owner, logonHandle, inboxID, &sendAttempts, submitted)
+	verifyMAPIDelegateSend(t, execute, store, owner, peer, logonHandle, outboxID, &sendAttempts, submitted)
+	verifyMAPIPIM(t, execute, store, owner, logonHandle, foldersRoot, inboxID, pim)
+	verifyMAPIRules(t, execute, store, owner, logonHandle, inboxID, sentID)
+	verifyMAPIOfflineReplica(t, execute, store, mail, owner, logonHandle, foldersRoot, inboxID)
+
+	register := binary.LittleEndian.AppendUint16([]byte{0x29, 0, 0, 1}, 0x001e)
+	register = binary.LittleEndian.AppendUint64(append(register, 0), inboxID)
+	register = binary.LittleEndian.AppendUint64(register, 0)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(register, 0x8008, false, logonHandle, unused)))
+	if len(rops) != 6 || binary.LittleEndian.Uint32(rops[2:]) != 0 || handles[1] == unused {
+		t.Fatalf("register notifications: %x", rops)
+	}
+	notification := handles[1]
+	resp, _ = call(mailbox, "NotificationWait", other.Email, make([]byte, 8), cookies...)
+	expect(resp, "11")
+
+	type waitResult struct {
+		response *http.Response
+		body     []byte
+	}
+	waited := make(chan waitResult, 1)
+	waitCookies := append([]*http.Cookie(nil), cookies...)
+	go func() {
+		response, body := call(mailbox, "NotificationWait", owner.Email, make([]byte, 8), waitCookies...)
+		waited <- waitResult{response, body}
+	}()
+	// An unrelated Execute can progress while NotificationWait holds the context.
+	if data = execute(mapiTestExecuteRequest([]byte{0x7b, 0, 0}, 0x8008, false, logonHandle)); len(data) < 20 {
+		t.Fatalf("Execute blocked by NotificationWait: %x", data)
+	}
+	path, size, err = mail.Deliver(owner.Email, "INBOX", []byte("Subject: Notification delivery\r\n\r\nNew mail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notified, err := store.InsertMessage(ctx, &storage.Message{
+		MailboxID: inbox.ID, FilePath: path, Size: size, Subject: "Notification delivery", InternalDate: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-waited:
+		expect(event.response, "0")
+		if len(event.body) != 16 || binary.LittleEndian.Uint32(event.body[8:]) != 1 {
+			t.Fatalf("NotificationWait did not report pending events: %x", event.body)
+		}
+		for _, cookie := range event.response.Cookies() {
+			if cookie.Name == "MapiSequence" {
+				t.Fatal("parallel notification wait must not replace the Execute sequence cookie")
+			}
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("deliver did not wake NotificationWait")
+	}
+	rops, _ = mapiTestROPs(t, execute(make([]byte, 16)))
+	prefix := binary.LittleEndian.AppendUint32([]byte{0x2a}, notification)
+	prefix = binary.LittleEndian.AppendUint16(append(prefix, 0), 0x8002)
+	if !bytes.Contains(rops, prefix) || !bytes.Contains(rops, []byte("IPM.Note\x00")) {
+		t.Fatalf("Execute did not deliver the NewMail notification: %x", rops)
+	}
+	if data = execute(make([]byte, 16)); !bytes.Equal(data, make([]byte, 20)) {
+		t.Fatalf("notification was delivered twice: %x", data)
+	}
+	if err := store.DeleteMessage(ctx, notified.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = mail.Delete(path)
+	_ = execute(mapiTestExecuteRequest([]byte{1, 0, 0}, 0x8008, false, notification))
+
 	resp, data = call(mailbox, "Disconnect", owner.Email, make([]byte, 4), cookies...)
 	expect(resp, "0")
 	if len(data) != 12 {
@@ -232,6 +467,24 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 	}
 	resp, _ = call(mailbox, "PING", owner.Email, nil, cookies...)
 	expect(resp, "10")
+
+	// The message ID remains usable in a fresh session before querying any table.
+	resp, _ = call(mailbox, "Connect", owner.Email, connect(owner.Email))
+	expect(resp, "0")
+	cookies = contextCookies(resp, mailbox)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(logon(owner.Email), 0x8008, false, unused)))
+	if len(rops) != 166 || len(handles) != 1 || handles[0] == unused {
+		t.Fatalf("reconnect logon: %x", rops)
+	}
+	fromCache := binary.LittleEndian.AppendUint64([]byte{0x03, 0, 0, 1, 0xff, 0x0f}, inboxID)
+	fromCache = binary.LittleEndian.AppendUint64(append(fromCache, 0), messageID)
+	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(fromCache, 0x8008, false, handles[0], unused)))
+	if len(rops) < 6 || binary.LittleEndian.Uint32(rops[2:]) != 0 || !bytes.Contains(rops, wantSubject) ||
+		len(handles) != 2 || handles[1] == unused {
+		t.Fatalf("cannot open a synchronized message from a new session: %x", rops)
+	}
+	resp, _ = call(mailbox, "Disconnect", owner.Email, make([]byte, 4), cookies...)
+	expect(resp, "0")
 
 	resp, data = call(addressBook, "Bind", owner.Email, make([]byte, 9))
 	expect(resp, "0")
@@ -259,6 +512,43 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 		t.Fatal("missing updated sequence")
 	}
 	cookies[1] = rotated[0]
+	if err := store.PutSetting(ctx, "domain.gal."+owner.DomainID, "true"); err != nil {
+		t.Fatal(err)
+	}
+	names := binary.LittleEndian.AppendUint32([]byte{0, 0, 0, 0, 0xff}, 3)
+	for _, name := range []string{owner.Email, peer.Email, other.Email} {
+		names = append(append(names, name...), 0)
+	}
+	names = binary.LittleEndian.AppendUint32(names, 0)
+	resp, data = call(addressBook, "DNToMId", owner.Email, names, cookies...)
+	expect(resp, "0")
+	sequence(resp)
+	if len(data) != 29 || binary.LittleEndian.Uint64(data) != 0 || data[8] != 0xff ||
+		binary.LittleEndian.Uint32(data[9:]) != 3 || binary.LittleEndian.Uint32(data[13:]) == 0 ||
+		binary.LittleEndian.Uint32(data[17:]) == 0 || binary.LittleEndian.Uint32(data[21:]) != 0 {
+		t.Fatalf("DNToMId did not limit lookup to the domain: %x", data)
+	}
+	properties := append([]byte{0, 0, 0, 0, 0xff}, make([]byte, 36)...)
+	binary.LittleEndian.PutUint32(properties[5+8:], binary.LittleEndian.Uint32(data[17:]))
+	binary.LittleEndian.PutUint32(properties[5+24:], 1252)
+	properties = binary.LittleEndian.AppendUint32(append(properties, 0xff), 1)
+	properties = binary.LittleEndian.AppendUint32(properties, 0x39fe001f)
+	properties = binary.LittleEndian.AppendUint32(properties, 0)
+	resp, data = call(addressBook, "GetProps", owner.Email, properties, cookies...)
+	expect(resp, "0")
+	sequence(resp)
+	if len(data) < 22 || binary.LittleEndian.Uint64(data) != 0 || !bytes.Contains(data, mapiTestUTF16(peer.Email)) {
+		t.Fatalf("GetProps after domain user lookup: %x", data)
+	}
+	if err := store.PutSetting(ctx, "domain.gal."+owner.DomainID, "false"); err != nil {
+		t.Fatal(err)
+	}
+	resp, data = call(addressBook, "GetProps", owner.Email, properties, cookies...)
+	expect(resp, "0")
+	sequence(resp)
+	if len(data) != 17 || binary.LittleEndian.Uint32(data[4:]) != 0x8004010f || data[12] != 0 {
+		t.Fatalf("GetProps after disabling the domain GAL: %x", data)
+	}
 	resp, _ = call(addressBook, "Unbind", owner.Email, make([]byte, 8), cookies...)
 	expect(resp, "0")
 
@@ -270,4 +560,94 @@ func TestFlowSyncMAPIHTTP(t *testing.T) {
 	expect(resp, "0")
 	resp, _ = call(mailbox, "PING", owner.Email, nil, cookies...)
 	expect(resp, "10")
+}
+
+func mapiTestExecuteRequest(rops []byte, maxOutput uint32, xor bool, handles ...uint32) []byte {
+	payload := binary.LittleEndian.AppendUint16(nil, uint16(len(rops)+2))
+	payload = append(payload, rops...)
+	for _, handle := range handles {
+		payload = binary.LittleEndian.AppendUint32(payload, handle)
+	}
+	flags := uint16(4)
+	if xor {
+		flags |= 2
+		for i := range payload {
+			payload[i] ^= 0xa5
+		}
+	}
+	data := binary.LittleEndian.AppendUint32(make([]byte, 4), uint32(len(payload)+8))
+	data = binary.LittleEndian.AppendUint16(append(data, 0, 0), flags)
+	data = binary.LittleEndian.AppendUint16(data, uint16(len(payload)))
+	data = binary.LittleEndian.AppendUint16(data, uint16(len(payload)))
+	data = binary.LittleEndian.AppendUint32(append(data, payload...), maxOutput)
+	return binary.LittleEndian.AppendUint32(data, 0)
+}
+
+func mapiTestROPs(t *testing.T, data []byte) ([]byte, []uint32) {
+	t.Helper()
+	if len(data) < 30 || !bytes.Equal(data[:12], make([]byte, 12)) ||
+		int(binary.LittleEndian.Uint32(data[12:])) != len(data)-20 || binary.LittleEndian.Uint16(data[18:]) != 4 {
+		t.Fatalf("invalid successful Execute response: %x", data)
+	}
+	offset := 24 + int(binary.LittleEndian.Uint16(data[24:]))
+	handleEnd := len(data) - 4
+	if offset < 26 || offset > handleEnd || (handleEnd-offset)%4 != 0 {
+		t.Fatalf("invalid ROP size in Execute response: %x", data)
+	}
+	var handles []uint32
+	for pos := offset; pos < handleEnd; pos += 4 {
+		handles = append(handles, binary.LittleEndian.Uint32(data[pos:]))
+	}
+	return data[26:offset], handles
+}
+
+func mapiTestUTF16(value string) []byte {
+	var data []byte
+	for _, unit := range utf16.Encode([]rune(value)) {
+		data = binary.LittleEndian.AppendUint16(data, unit)
+	}
+	return append(data, 0, 0)
+}
+
+func verifyMAPIProfile(t *testing.T, cfg *config.Config, store storage.Driver, authn *auth.Layer, mail *mailstore.Store, owner, foreign *storage.User) {
+	t.Helper()
+	preview := *cfg
+	preview.FlowSync.MAPIHTTPAutodiscover = true
+	mux := http.NewServeMux()
+	flowsync.Mount(mux, &preview, slog.Default(), store, authn, mail)
+	call := func(scheme, actor, address, agent, capability string) (*httptest.ResponseRecorder, string) {
+		t.Helper()
+		body := "<Autodiscover><Request><EMailAddress>" + address + "</EMailAddress></Request></Autodiscover>"
+		req := httptest.NewRequest(http.MethodPost, scheme+"://mail.example.test/autodiscover/autodiscover.xml", strings.NewReader(body))
+		req.Header.Set("X-MapiHttpCapability", capability)
+		req.Header.Set("User-Agent", agent)
+		if actor != "" {
+			req.SetBasicAuth(actor, "test-password")
+		}
+		out := httptest.NewRecorder()
+		mux.ServeHTTP(out, req)
+		return out, out.Body.String()
+	}
+	out, _ := call("https", "", owner.Email, "Microsoft Outlook Windows", "1")
+	if out.Code != http.StatusUnauthorized || out.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("preview profile must authenticate the user: %d", out.Code)
+	}
+	out, xml := call("https", owner.Email, owner.Email, "Microsoft Outlook Windows", "2")
+	mailbox := url.QueryEscape(owner.ID + "@example.test")
+	if out.Code != http.StatusOK || !strings.Contains(xml, `<Protocol Type="mapiHttp" Version="1">`) ||
+		!strings.Contains(xml, `/mapi/emsmdb/?MailboxId=`+mailbox) || !strings.Contains(xml, `/mapi/nspi/?MailboxId=`+mailbox) ||
+		!strings.Contains(xml, `/o=Tayga/ou=FlowSync/cn=Recipients/cn=`+owner.ID) {
+		t.Fatalf("authenticated preview response: %s", xml)
+	}
+	for _, parameters := range [][4]string{
+		{"https", foreign.Email, "Microsoft Outlook Windows", "1"},
+		{"https", owner.Email, "MacOutlook", "1"},
+		{"https", owner.Email, "Microsoft Outlook Windows", "invalid"},
+		{"http", owner.Email, "Microsoft Outlook Windows", "1"},
+	} {
+		out, xml = call(parameters[0], owner.Email, parameters[1], parameters[2], parameters[3])
+		if out.Code != http.StatusOK || strings.Contains(xml, "mapiHttp") || !strings.Contains(xml, "/EWS/Exchange.asmx") {
+			t.Fatalf("MAPI profile leaked outside the authenticated HTTPS preview: %s", xml)
+		}
+	}
 }

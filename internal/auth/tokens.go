@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"time"
@@ -47,7 +48,16 @@ func (t *TokenService) IssueTokens(ctx context.Context, userID string) (*TokenPa
 	if err != nil {
 		return nil, err
 	}
+	if device := androidDeviceFromContext(ctx); device != nil {
+		if device.UserID != userID {
+			return nil, ErrInvalidCredentials
+		}
+		next.AndroidDeviceID = sql.NullString{String: device.ID, Valid: true}
+	}
 	_, err = t.Store.CreateOAuthToken(ctx, next)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, ErrInvalidToken
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +94,9 @@ func (t *TokenService) ValidateAccessToken(ctx context.Context, token string) (*
 		}
 		return nil, err
 	}
+	if !tokenMatchesAndroidDevice(ctx, ot) {
+		return nil, ErrInvalidToken
+	}
 	if time.Now().UTC().After(ot.ExpiresAt) {
 		return nil, ErrTokenExpired
 	}
@@ -105,6 +118,9 @@ func (t *TokenService) Refresh(ctx context.Context, refreshToken string) (*Token
 			return nil, ErrInvalidToken
 		}
 		return nil, err
+	}
+	if !tokenMatchesAndroidDevice(ctx, ot) {
+		return nil, ErrInvalidToken
 	}
 	if time.Now().UTC().After(ot.RefreshExpiresAt) {
 		return nil, ErrTokenExpired

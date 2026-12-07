@@ -7,7 +7,6 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
-	"github.com/tayga/tms/internal/mmfederation"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,8 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/chat"
+	"github.com/tayga/tms/internal/mmfederation"
 	"github.com/tayga/tms/internal/mmplugins"
 	"github.com/tayga/tms/internal/mmsettings"
 	"github.com/tayga/tms/internal/storage"
@@ -203,7 +204,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"DisableAppBar":          strconv.FormatBool(!isWebAppRequest(r)),
 			"SendPushNotifications":  s.canReceivePush(r), "PushNotificationContents": "generic_no_channel",
 			"EnableMultifactorAuthentication": "true", "EnforceMultifactorAuthentication": "false", "EnableSaml": "false", "EnableLdap": "false",
-			"CollapsedThreads": "disabled", "FeatureFlagCollapsedThreads": "false", "EnableMobileFileUpload": strconv.FormatBool(resolved.Enabled && s.chat.AttachmentsEnabled()), "EnableMobileFileDownload": strconv.FormatBool(resolved.Enabled),
+			"CollapsedThreads": collapsedThreadsConfig(r), "FeatureFlagCollapsedThreads": strconv.FormatBool(isWebAppRequest(r)), "EnableEmojiPicker": "true", "PostPriority": "true", "EnableMobileFileUpload": strconv.FormatBool(resolved.Enabled && s.chat.AttachmentsEnabled()), "EnableMobileFileDownload": strconv.FormatBool(resolved.Enabled),
 			"TeammateNameDisplay": "nickname_full_name", "EnableUserStatuses": "false", "EnableCustomUserStatuses": "false", "EnableLinkPreviews": "false", "EnableTutorial": "false",
 			"EnableChannelCategorySorting": "true", "EnableManagedChannelCategories": "false", "EnableChannelViewedMessages": "false", "EnableChannelHeaderMarkdown": "false", "EnablePostSearch": "false",
 		})
@@ -270,6 +271,21 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.agentsHTTP(w, r, u, strings.TrimPrefix(path, "/tms/agents"))
 		return
 	}
+	if isWebAppRequest(r) && r.Method == http.MethodGet {
+		const scheduledTeamRoute = "/posts/scheduled/team/"
+		switch {
+		case path == "/custom_profile_attributes/fields":
+			write(w, http.StatusOK, []any{})
+			return
+		case strings.HasPrefix(path, scheduledTeamRoute):
+			if strings.TrimPrefix(path, scheduledTeamRoute) != chat.ID(u.TenantID) {
+				s.failure(w, storage.ErrNotFound)
+				return
+			}
+			write(w, http.StatusOK, map[string][]any{})
+			return
+		}
+	}
 	if isWebAppRequest(r) {
 		switch path {
 		case "/tms/desktop-product-session":
@@ -324,6 +340,14 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.revokeSessionHTTP(w, r, u)
 		return
 	}
+	if path == "/tms/channel-call" && isWebAppRequest(r) {
+		s.webChannelCall(w, r, u)
+		return
+	}
+	if path == "/tms/channel-insights" && isWebAppRequest(r) {
+		s.channelInsights(w, r, u)
+		return
+	}
 	if path == "/tms/calendar-reminders" {
 		s.calendarReminderHTTP(w, r, u)
 		return
@@ -346,6 +370,11 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.channels(w, r, u, path)
 	case path == "/files" || strings.HasPrefix(path, "/files/"):
 		s.files(w, r, u, path)
+	case path == "/reactions" && r.Method == http.MethodPost:
+		var reaction model.Reaction
+		if decode(w, r, &reaction) {
+			s.saveReaction(w, r, u, reaction.UserId, reaction.PostId, reaction.EmojiName)
+		}
 	case path == "/posts" || strings.HasPrefix(path, "/posts/"):
 		s.posts(w, r, u, path)
 	case path == "/plugins" || strings.HasPrefix(path, "/plugins/"):
@@ -362,6 +391,13 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.unsupported(w, r)
 	}
 }
+func collapsedThreadsConfig(r *http.Request) string {
+	if isWebAppRequest(r) {
+		return model.CollapsedThreadsDefaultOn
+	}
+	return model.CollapsedThreadsDisabled
+}
+
 func (s *API) login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DeviceID string `json:"device_id"`
@@ -459,12 +495,26 @@ func channelModel(c chat.Channel) map[string]any {
 	}
 	return map[string]any{"id": c.ID, "team_id": team, "name": c.Name, "display_name": c.DisplayName, "type": c.Kind, "creator_id": chat.ID(c.CreatorID), "create_at": c.CreatedAt, "update_at": c.CreatedAt, "delete_at": 0, "last_post_at": c.LastPostAt, "total_msg_count": c.TotalMsgCount, "total_msg_count_root": c.RootMsgCount, "header": "", "purpose": "", "scheme_id": "", "group_constrained": false, "props": map[string]any{}}
 }
+
+const postPriorityProp = "tms_post_priority"
+
+func postPriority(p chat.Post) map[string]any {
+	value, _ := p.Props[postPriorityProp].(string)
+	if value == "important" || value == "urgent" {
+		return map[string]any{"priority": value, "requested_ack": false, "persistent_notifications": false}
+	}
+	return nil
+}
+
 func postModel(p chat.Post) map[string]any {
 	ids := make([]string, 0, len(p.Attachments))
 	for _, f := range p.Attachments {
 		ids = append(ids, f.ID)
 	}
 	metadata := map[string]any{}
+	if priority := postPriority(p); priority != nil {
+		metadata["priority"] = priority
+	}
 	if len(ids) > 0 {
 		metadata["files"] = fileModels(p.Attachments)
 	}

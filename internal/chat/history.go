@@ -7,6 +7,20 @@ import (
 	"github.com/tayga/tms/internal/storage"
 )
 
+type rootHistoryKey struct{}
+
+// WithRootHistory asks for a channel timeline with replies folded into their roots.
+func WithRootHistory(ctx context.Context) context.Context {
+	return context.WithValue(ctx, rootHistoryKey{}, true)
+}
+
+func rootHistoryFilter(ctx context.Context) string {
+	if ctx.Value(rootHistoryKey{}) == true {
+		return ` AND root_id=''`
+	}
+	return ""
+}
+
 type ReadState struct{ LastViewedAt, Unread, UnreadRoots int64 }
 
 func (s *Service) ReadState(ctx context.Context, u *storage.User, channelID string) (ReadState, error) {
@@ -37,7 +51,7 @@ func (s *Service) PostsAroundUnread(ctx context.Context, u *storage.User, id str
 		if window.limit == 0 {
 			continue
 		}
-		rows, e := s.db.QueryContext(ctx, s.q(`SELECT `+postColumns+` FROM chat_posts WHERE channel_id=? AND created_at`+window.comparison+`? ORDER BY created_at `+window.order+`,id `+window.order+` LIMIT ?`), id, state.LastViewedAt, window.limit)
+		rows, e := s.db.QueryContext(ctx, s.q(`SELECT `+postColumns+` FROM chat_posts WHERE channel_id=?`+rootHistoryFilter(ctx)+` AND created_at`+window.comparison+`? ORDER BY created_at `+window.order+`,id `+window.order+` LIMIT ?`), id, state.LastViewedAt, window.limit)
 		if e != nil {
 			return nil, e
 		}
@@ -81,7 +95,7 @@ func (s *Service) PostsCursor(ctx context.Context, u *storage.User, id, cursor s
 	if after {
 		comparison, order = ">", "ASC"
 	}
-	rows, e := s.db.QueryContext(ctx, s.q(`SELECT `+postColumns+` FROM chat_posts WHERE channel_id=? AND (created_at`+comparison+`? OR (created_at=? AND id`+comparison+`?)) ORDER BY created_at `+order+`,id `+order+` LIMIT ? OFFSET ?`), id, anchor.CreatedAt, anchor.CreatedAt, anchor.ID, limit, offset)
+	rows, e := s.db.QueryContext(ctx, s.q(`SELECT `+postColumns+` FROM chat_posts WHERE channel_id=?`+rootHistoryFilter(ctx)+` AND (created_at`+comparison+`? OR (created_at=? AND id`+comparison+`?)) ORDER BY created_at `+order+`,id `+order+` LIMIT ? OFFSET ?`), id, anchor.CreatedAt, anchor.CreatedAt, anchor.ID, limit, offset)
 	if e != nil {
 		return nil, e
 	}

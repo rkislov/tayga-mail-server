@@ -80,6 +80,7 @@ archives:
       - frontend/package*.json
       - frontend/build-*.cjs
       - frontend/src/*
+      - frontend/src/mobile/*
       - frontend/assets/*
       - assets/wallpapers/README.md
       - assets/wallpapers/*/NOTICE
@@ -195,8 +196,10 @@ nfpms:
         dst: /usr/share/tayga-mail/agents/install-searxng.sh
       - src: scripts/mattermost/restore-product-dbs.py
         dst: /usr/share/tayga-mail/mattermost/restore-product-dbs.py
-      - src: docs/release-1.3.13.md
+      - src: docs/release-1.3.18.md
         dst: /usr/share/doc/tayga-mail/release-notes.md
+      - src: docs/flowsync-compatibility.md
+        dst: /usr/share/doc/tayga-mail/flowsync-compatibility.md
       - src: docs/sip.md
         dst: /usr/share/doc/tayga-mail/sip.md
       - src: docs/meetings.md

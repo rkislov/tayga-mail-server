@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2024-2026 Кислов Роман Сергеевич.
+
+package flowsync
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"maps"
+	"net/mail"
+	"slices"
+	"strings"
+	"unicode/utf16"
+
+	"golang.org/x/text/encoding/charmap"
+)
+
+type mapiDraftValue struct {
+	raw  []byte
+	text string
+}
+
+func mapiDraftString(r *mapiReader, wide bool, codePage uint16) string {
+	if !wide {
+		value := r.ascii(mapiRPCMaxPayload)
+		switch codePage {
+		case 65001:
+			return strings.ToValidUTF8(value, "\ufffd")
+		case 1251:
+			value, _ = charmap.Windows1251.NewDecoder().String(value)
+		default:
+			value, _ = charmap.Windows1252.NewDecoder().String(value)
+		}
+		return value
+	}
+	units := make([]uint16, 0, min(len(r.data)/2, 256))
+	for len(r.data) >= 2 {
+		unit := uint16(r.number(2))
+		if unit == 0 {
+			return string(utf16.Decode(units))
+		}
+		units = append(units, unit)
+	}
+	r.bad = true
+	return ""
+}
+
+// Tagged property blocks and recipient rows are length-delimited. A type
+// whose layout is unknown fails that ROP without consuming the next one.
+func mapiReadDraftValue(r *mapiReader, kind, codePage uint16) mapiDraftValue {
+	switch kind {
+	case 0x0001:
+		return mapiDraftValue{}
+	case 0x000b:
+		return mapiDraftValue{raw: r.take(1)}
+	case 0x0002:
+		return mapiDraftValue{raw: r.take(2)}
+	case 0x0003, 0x0004, 0x000a:
+		return mapiDraftValue{raw: r.take(4)}
+	case 0x0005, 0x0006, 0x0007, 0x0014, 0x0040:
+		return mapiDraftValue{raw: r.take(8)}
+	case 0x0048:
+		return mapiDraftValue{raw: r.take(16)}
+	case 0x001e, 0x001f:
+		return mapiDraftValue{text: mapiDraftString(r, kind == 0x001f, codePage)}
+	case 0x00fb, 0x0102:
+		return mapiDraftValue{raw: r.take(int(r.number(2)))}
+	default:
+		r.bad = true
+		return mapiDraftValue{}
+	}
+}
+
+func (b *mapiROPBatch) setDraftProperties(r *mapiReader, handle uint32, index int, object mapiObject) []byte {
+	block := mapiReader{data: r.take(int(r.number(2)))}
+	if !b.draftWritable(handle, object) {
+		return mapiROPResult(ropSetProperties, index, mapiAccessDenied)
+	}
+	count := int(block.number(2))
+	if count > mapiMaxColumns || count > len(block.data)/4 {
+		return mapiROPResult(ropSetProperties, index, mapiBadROP)
+	}
+	next := *object.draft
+	out := append(mapiROPResult(ropSetProperties, index, 0), 0, 0)
+	problems := uint16(0)
+	for i := 0; i < count; i++ {
+		tag := uint32(block.number(4))
+		value := mapiReadDraftValue(&block, uint16(tag), next.codePage)
+		if block.bad {
+			return mapiROPResult(ropSetProperties, index, mapiNotSupported)
+		}
+		if status := b.applyDraftProperty(&next, tag, value); status != 0 {
+			out = binary.LittleEndian.AppendUint16(out, uint16(i))
+			out = append(out, mapiWords(tag, status)...)
+			problems++
+		}
+	}
+	if block.bad || len(block.data) != 0 {
+		return mapiROPResult(ropSetProperties, index, mapiBadROP)
+	}
+	if !b.fitsDraft(handle, &next) {
+		return mapiROPResult(ropSetProperties, index, mapiOutOfMemory)
+	}
+	binary.LittleEndian.PutUint16(out[6:], problems)
+	object.draft = &next
+	b.handles[handle] = object
+	return out
+}
+
+func (b *mapiROPBatch) applyDraftProperty(draft *mapiDraft, tag uint32, value mapiDraftValue) uint32 {
+	kind := uint16(tag)
+	if kind == 0x001e || kind == 0x001f {
+		switch tag >> 16 {
+		case 0x0037:
+			if len(value.text) > 1024 {
+				return mapiOutOfMemory
+			}
+			draft.subject = value.text
+		case 0x003d:
+			if len(value.text) > 128 {
+				return mapiOutOfMemory
+			}
+			draft.prefix = value.text
+		case 0x0e1d:
+			if len(value.text) > 1024 {
+				return mapiOutOfMemory
+			}
+			draft.normalized = value.text
+		case 0x1000:
+			draft.text = value.text
+		case 0x001a:
+			if !strings.EqualFold(value.text, "IPM.Note") {
+				return mapiNotSupported
+			}
+		case 0x0064: // PidTagSentRepresentingAddressType
+			draft.fromType = strings.ToUpper(value.text)
+		case 0x0065: // PidTagSentRepresentingEmailAddress
+			draft.from, draft.fromSMTP = value.text, ""
+		case 0x5d02: // PidTagSentRepresentingSmtpAddress
+			draft.fromSMTP = value.text
+		default:
+			return mapiNotSupported
+		}
+		return 0
+	}
+	switch tag {
+	case 0x10130102:
+		draft.html = strings.ToValidUTF8(string(value.raw), "\ufffd")
+	case 0x0e070003: // The unsent/read flags are tracked by the draft lifecycle.
+	case 0x0e01000b:
+		draft.deleteAfter = value.raw[0] != 0
+	case 0x674000fb: // Only the authenticated mailbox's Sent folder is supported.
+		if len(value.raw) != 21 || value.raw[0] != 1 || binary.LittleEndian.Uint64(value.raw[1:]) != b.tree.special[6] {
+			return mapiNotSupported
+		}
+		draft.sentCopy = true
+	case 0x0e0a0102: // PidTagSentMailEntryId
+		if !bytes.Equal(value.raw, b.folderEntryID(b.tree.special[6])) {
+			return mapiNotSupported
+		}
+		draft.sentCopy = true
+	default:
+		return mapiNotSupported
+	}
+	return 0
+}
+
+func (b *mapiROPBatch) modifyDraftRecipients(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
+	writable := b.draftWritable(handle, object)
+	if op == ropRemoveRecipients {
+		r.take(4) // Reserved.
+		if !writable {
+			return mapiROPResult(op, index, mapiAccessDenied)
+		}
+		next := *object.draft
+		next.recipients = nil
+		object.draft = &next
+		b.handles[handle] = object
+		return mapiROPResult(op, index, 0)
+	}
+	tags := mapiReadTags(r, int(r.number(2)))
+	count := int(r.number(2))
+	if count > mapiMaxRecipients {
+		r.bad = true
+		return nil
+	}
+	next := mapiDraft{}
+	if writable {
+		next = *object.draft
+		next.recipients = make(map[uint32]mapiRecipient, len(next.recipients)+count)
+		maps.Copy(next.recipients, object.draft.recipients)
+	}
+	status := uint32(0)
+	for range count {
+		id, kind := uint32(r.number(4)), byte(r.number(1))
+		row := r.take(int(r.number(2)))
+		if r.bad {
+			return nil
+		}
+		if !writable || status != 0 {
+			continue
+		}
+		if len(row) == 0 {
+			delete(next.recipients, id)
+			continue
+		}
+		address, ok := b.readDraftRecipient(ctx, mapiReader{data: row}, tags, next.codePage)
+		if !ok || kind < 1 || kind > 3 {
+			status = mapiInvalidRecipients
+			continue
+		}
+		next.recipients[id] = mapiRecipient{kind: kind, address: address}
+	}
+	if !writable {
+		return mapiROPResult(op, index, mapiAccessDenied)
+	}
+	if status != 0 {
+		return mapiROPResult(op, index, status)
+	}
+	if len(next.recipients) > mapiMaxRecipients || !b.fitsDraft(handle, &next) {
+		return mapiROPResult(op, index, mapiOutOfMemory)
+	}
+	object.draft = &next
+	b.handles[handle] = object
+	return mapiROPResult(op, index, 0)
+}
+
+func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tags []uint32, codePage uint16) (mail.Address, bool) {
+	flags := r.number(2)
+	var dn, addr, name, addrType string
+	switch flags & 7 {
+	case 0:
+		if flags&0x8000 != 0 {
+			addrType = r.ascii(64)
+		}
+	case 1:
+		if offset := r.number(1); offset != 0 {
+			return mail.Address{}, false
+		}
+		r.take(1) // Display type.
+		dn = r.ascii(1024)
+	case 3:
+		addrType = "SMTP"
+	default:
+		return mail.Address{}, false
+	}
+	wide := flags&0x0200 != 0
+	if flags&0x0008 != 0 {
+		addr = mapiDraftString(&r, wide, codePage)
+	}
+	if flags&0x0010 != 0 {
+		name = mapiDraftString(&r, wide, codePage)
+	}
+	if flags&0x0400 != 0 {
+		mapiDraftString(&r, wide, codePage)
+	}
+	if flags&0x0020 != 0 {
+		mapiDraftString(&r, wide, codePage)
+	}
+	count := int(r.number(2))
+	if r.bad || count > len(tags) {
+		return mail.Address{}, false
+	}
+	var smtp string
+	if count > 0 || len(r.data) != 0 {
+		rowFlag := r.number(1)
+		if rowFlag > 1 {
+			return mail.Address{}, false
+		}
+		for _, tag := range tags[:count] {
+			kind := uint16(tag)
+			if kind == 0 {
+				kind = uint16(r.number(2))
+			}
+			if rowFlag == 1 {
+				switch r.number(1) {
+				case 0x01:
+					continue // The property is not present.
+				case 0x0a:
+					r.take(4)
+					continue
+				case 0:
+				default:
+					return mail.Address{}, false
+				}
+			}
+			value := mapiReadDraftValue(&r, kind, codePage)
+			if r.bad {
+				return mail.Address{}, false
+			}
+			switch tag >> 16 {
+			case 0x3001:
+				if name == "" {
+					name = value.text
+				}
+			case 0x3002:
+				if addrType == "" {
+					addrType = value.text
+				}
+			case 0x3003:
+				if addr == "" {
+					addr = value.text
+				}
+			case 0x39fe:
+				smtp = value.text
+			}
+		}
+	}
+	if r.bad || len(r.data) != 0 {
+		return mail.Address{}, false
+	}
+	if dn == "" && strings.EqualFold(addrType, "EX") {
+		dn = addr
+	}
+	if dn != "" {
+		gal, err := domainGALEnabled(ctx, b.store, b.user)
+		if err != nil {
+			return mail.Address{}, false
+		}
+		target, err := mapiFindDirectoryUser(ctx, b.store, b.user, dn, gal)
+		if err != nil || target == nil {
+			return mail.Address{}, false
+		}
+		addr = target.Email
+	} else if smtp != "" {
+		addr = smtp
+	} else if addrType != "" && !strings.EqualFold(addrType, "SMTP") {
+		return mail.Address{}, false
+	}
+	if len(addr) > 1024 || len(name) > 1024 || strings.ContainsAny(addr+name, "\r\n\x00") {
+		return mail.Address{}, false
+	}
+	parsed, err := mail.ParseAddress(addr)
+	if err != nil || !strings.ContainsRune(parsed.Address, '@') {
+		return mail.Address{}, false
+	}
+	if name != "" {
+		parsed.Name = name
+	}
+	return *parsed, true
+}
+
+func (b *mapiROPBatch) readDraftRecipients(r *mapiReader, index int, object mapiObject, budget int) ([]byte, uint32) {
+	first := uint32(r.number(4))
+	r.take(2) // Reserved.
+	if object.kind != mapiDraftObject {
+		return mapiROPResult(ropReadRecipients, index, mapiInvalidObject), 0
+	}
+	out, more := appendDraftRecipientRows(mapiROPResult(ropReadRecipients, index, 0), object.draft, first, budget, true)
+	if len(out) == 7 && more {
+		return nil, mapiBufferSmall
+	}
+	return out, 0
+}
+
+func appendDraftRecipientRows(out []byte, draft *mapiDraft, first uint32, budget int, includeID bool) ([]byte, bool) {
+	countAt := len(out)
+	out = append(out, 0)
+	for _, id := range slices.Sorted(maps.Keys(draft.recipients)) {
+		if id < first {
+			continue
+		}
+		entry := draft.recipients[id]
+		flags := uint16(0x020b) // Unicode SMTP with an email address.
+		if entry.address.Name != "" {
+			flags |= 0x0010
+		}
+		row := mapiUnicode(binary.LittleEndian.AppendUint16(nil, flags), entry.address.Address)
+		if entry.address.Name != "" {
+			row = mapiUnicode(row, entry.address.Name)
+		}
+		row = append(row, 0, 0, 0)
+		prefix := 7
+		if includeID {
+			prefix += 4
+		}
+		if prefix+len(row) > budget-len(out) {
+			return out, true
+		}
+		if includeID {
+			out = binary.LittleEndian.AppendUint32(out, id)
+		}
+		out = append(out, entry.kind, 0xb0, 0x04, 0, 0) // Unicode code page 1200.
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(row)))
+		out = append(out, row...)
+		out[countAt]++
+	}
+	return out, false
+}

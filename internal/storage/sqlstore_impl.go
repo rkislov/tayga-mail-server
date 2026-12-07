@@ -715,6 +715,11 @@ func (s *Store) insertMessage(ctx context.Context, msg *Message, sourceID, remot
 	if _, err := s.insertMessageTx(ctx, tx, msg, copyFrom); err != nil {
 		return nil, err
 	}
+	if _, importing := ctx.Value(mapiReplicaImportContext{}).(MAPIReplicaImport); importing {
+		if err := s.recordMAPIReplicaTx(ctx, tx, msg.ID, MAPIMessageRevision(msg)); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

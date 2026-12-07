@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: Apache-2.0
+package flowsync_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tayga/tms/internal/mailstore"
+	"github.com/tayga/tms/internal/storage"
+)
+
+func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store storage.Driver,
+	disk *mailstore.Store, owner *storage.User, logon uint32, root, inbox uint64,
+) {
+	t.Helper()
+	ctx := t.Context()
+	call := func(request []byte, handles ...uint32) ([]byte, []uint32) {
+		t.Helper()
+		return mapiTestROPs(t, execute(mapiTestExecuteRequest(request, 0x8008, false, handles...)))
+	}
+	success := func(response []byte, op byte) {
+		t.Helper()
+		if len(response) < 6 || response[0] != op || binary.LittleEndian.Uint32(response[2:]) != 0 {
+			t.Fatalf("cached ROP %02x failed: %x", op, response)
+		}
+	}
+	release := func(handle uint32) { call([]byte{1, 0, 0}, handle) }
+	open := func(fid uint64) uint32 {
+		t.Helper()
+		out, handles := call(mapiTestOpenFolder(fid, 0, 1), logon, mapiTestUnused)
+		success(out, 2)
+		return handles[1]
+	}
+	collector := func(folder uint32, contents byte) uint32 {
+		t.Helper()
+		out, handles := call([]byte{0x7e, 0, 0, 1, contents}, folder, mapiTestUnused)
+		success(out, 0x7e)
+		return handles[1]
+	}
+	getState := func(folder uint32, kind byte, initial map[uint32][]byte) ([]byte, map[uint32][]byte) {
+		t.Helper()
+		flags, extra := byte(1), byte(1)
+		if kind == 1 {
+			flags |= 0x28
+			extra = 7
+		}
+		request := []byte{0x70, 0, 0, 1, kind, 1, flags, 0, 0, 0, extra, 0, 0, 0, 0, 0}
+		out, handles := call(request, folder, mapiTestUnused)
+		success(out, 0x70)
+		stream := handles[1]
+		mapiTestUploadCheckpoint(t, call, stream, initial)
+		var data []byte
+		for range 200 {
+			out, _ := call([]byte{0x4e, 0, 0, 0, 8}, stream)
+			success(out, 0x4e)
+			data = append(data, out[15:]...)
+			if binary.LittleEndian.Uint16(out[6:]) == 3 {
+				release(stream)
+				return splitMAPITestSync(t, data)
+			}
+		}
+		t.Fatal("cached transfer never completed")
+		return nil, nil
+	}
+	allocation := binary.LittleEndian.AppendUint32([]byte{0x7f, 0, 0}, 16)
+	reply, _ := call(allocation, logon)
+	success(reply, 0x7f)
+	if len(reply) != 28 {
+		t.Fatalf("wrong replica allocation: %x", reply)
+	}
+	guid := bytes.Clone(reply[6:22])
+	var counterBytes [8]byte
+	copy(counterBytes[2:], reply[22:])
+	first := binary.BigEndian.Uint64(counterBytes[:])
+	key := func(offset uint64) []byte {
+		return append(bytes.Clone(guid), binary.BigEndian.AppendUint64(nil, first+offset)[2:]...)
+	}
+	id := func(offset uint64) uint64 {
+		var data [8]byte
+		data[0] = 1
+		copy(data[2:], key(offset)[16:])
+		return binary.LittleEndian.Uint64(data[:])
+	}
+	foreignCK := func(iteration byte) []byte {
+		return append(bytes.Repeat([]byte{0x53}, 16), 0, 0, 0, 0, 0, iteration)
+	}
+
+	rootHandle := open(root)
+	hierarchy := collector(rootHandle, 0)
+	createFolder := func(offset uint64, parent []byte, name string) {
+		t.Helper()
+		request := mapiTestHierarchyRequest(parent, key(offset), foreignCK(byte(offset+1)), nil, name)
+		out, _ := call(request, hierarchy)
+		success(out, 0x73)
+		if len(out) != 14 || binary.LittleEndian.Uint64(out[6:]) != 0 {
+			t.Fatalf("incorrect hierarchy response: %x", out)
+		}
+	}
+	createFolder(0, nil, "Replica A")
+	createFolder(1, key(0), "Replica child")
+	createFolder(2, nil, "Replica B")
+	createFolder(3, nil, "Replica empty")
+	replayed, _ := call(mapiTestHierarchyRequest(nil, key(0), foreignCK(1), nil, "Replica A"), hierarchy)
+	if len(replayed) != 6 || binary.LittleEndian.Uint32(replayed[2:]) != 0x80040801 {
+		t.Fatalf("folder creation retry: %x", replayed)
+	}
+	parentA := open(id(0))
+	child := open(id(1))
+	parentB := open(id(2))
+	release(parentA)
+	release(child)
+
+	// A file underneath the subtree must still open after moving the parent.
+	childBox, err := store.GetMailbox(ctx, owner.ID, "Replica A/Replica child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := []byte("Subject: Stored inside child\r\n\r\nPersistent body")
+	path, size, err := disk.Deliver(owner.Email, childBox.Name, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside, err := store.InsertMessage(ctx, &storage.Message{MailboxID: childBox.ID, FilePath: path, Size: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	treeData, folderState := getState(rootHandle, 2, nil)
+	folderProps := mapiTestFolderTransfer(t, treeData, key(0))
+	folderPCL := mapiTestSyncBinary(t, folderProps, 0x65e30102)
+	rename := mapiTestHierarchyRequest(key(2), key(0), foreignCK(16), folderPCL, "Replica renamed")
+	out, _ := call(rename, hierarchy)
+	success(out, 0x73)
+	movedChild, err := store.GetMailbox(ctx, owner.ID, "Replica B/Replica renamed/Replica child")
+	if err != nil || movedChild.ID != childBox.ID {
+		t.Fatalf("hierarchy move lost child identity: %v, %v", movedChild, err)
+	}
+	inside, err = store.GetMessageByID(ctx, inside.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := disk.Read(inside.FilePath); err != nil || !bytes.Equal(raw, seed) {
+		t.Fatalf("hierarchy move broke stored mail: %q, %v", raw, err)
+	}
+	child = open(id(1))
+	release(child)
+	stale, _ := call(mapiTestHierarchyRequest(nil, key(0), foreignCK(17), folderPCL, "Stale overwrite"), hierarchy)
+	if len(stale) != 6 || binary.LittleEndian.Uint32(stale[2:]) != 0x80040802 {
+		t.Fatalf("stale hierarchy overwrite returned %x", stale)
+	}
+	mapiTestUploadCheckpoint(t, call, hierarchy, folderState)
+	out, _ = call(mapiTestReplicaDelete(1, key(3)), hierarchy)
+	success(out, 0x74)
+	if _, err := store.GetMailbox(ctx, owner.ID, "Replica empty"); err != storage.ErrNotFound {
+		t.Fatalf("empty folder deletion: %v", err)
+	}
+	_, folderState = getState(rootHandle, 2, folderState)
+	mapiTestUploadCheckpoint(t, call, hierarchy, folderState)
+	refused, _ := call(mapiTestReplicaDelete(1, key(1)), hierarchy)
+	if len(refused) != 6 || binary.LittleEndian.Uint32(refused[2:]) != 0x8004060a {
+		t.Fatalf("deleting folder with mail returned %x", refused)
+	}
+
+	inboxHandle := open(inbox)
+	// Retiring a never-saved ID does not delete a native object and the ID
+	// cannot subsequently be used to upload a draft.
+	retired := binary.LittleEndian.AppendUint16([]byte{0x93, 0, 0}, 52)
+	retired = binary.LittleEndian.AppendUint32(retired, 1)
+	retired = append(append(retired, key(9)...), 0, 0)
+	retired = append(append(retired, key(10)...), 0, 0)
+	out, _ = call(retired, inboxHandle)
+	success(out, 0x93)
+	requested := append(append([]byte{0x44, 0, 0}, key(0)...), 0, 0)
+	out, _ = call(requested, logon)
+	success(out, 0x44)
+	if len(out) != 14 || binary.LittleEndian.Uint64(out[6:]) != id(0) {
+		t.Fatalf("local ID conversion returned %x", out)
+	}
+
+	props := mapiTestTags(0x07, 0, 0x36d70102, 0x36d00102, 0x36d10102, 0x36d30102)
+	reply, _ = call(props, inboxHandle)
+	success(reply, 7)
+	if len(reply) != 7+4*48 || reply[6] != 0 {
+		t.Fatalf("missing special folders: %x", reply)
+	}
+	makeObject := func(i int, label string) (uint32, []byte) {
+		t.Helper()
+		fid := mapiTestFolderFID(reply[7+i*48 : 7+(i+1)*48])
+		folder := open(fid)
+		importer := collector(folder, 1)
+		offset := uint64(4 + i)
+		request := mapiTestReplicaChange(key(offset), foreignCK(byte(10+i)), nil)
+		out, handles := call(request, importer, mapiTestUnused)
+		success(out, 0x72)
+		if len(handles) != 2 || handles[1] == mapiTestUnused {
+			t.Fatalf("missing offline object handle: %v", handles)
+		}
+		set := mapiTestTaggedText(1, 0x0037001f, label)
+		if i == 1 {
+			tags := []byte{2, 0}
+			for j, tag := range []uint32{0x820d0040, 0x820e0040} {
+				ticks := uint64(time.Date(2026, 12, 9, 15+j, 0, 0, 0, time.UTC).Unix()+11644473600) * 10_000_000
+				tags = binary.LittleEndian.AppendUint32(tags, tag)
+				tags = binary.LittleEndian.AppendUint64(tags, ticks)
+			}
+			set = append(set, 0x0a, 0, 1)
+			set = binary.LittleEndian.AppendUint16(set, uint16(len(tags)))
+			set = append(set, tags...)
+		}
+		res, _ := call(set, importer, handles[1])
+		success(res, 0x0a)
+		res, _ = call([]byte{0x0c, 0, 0, 1, 2}, importer, handles[1])
+		success(res, 0x0c)
+		if len(res) != 15 || binary.LittleEndian.Uint64(res[7:]) != id(offset) {
+			t.Fatalf("save did not retain the client MID: %x", res)
+		}
+		res, _ = call(request, importer, mapiTestUnused)
+		if len(res) != 6 || binary.LittleEndian.Uint32(res[2:]) != 0x80040801 {
+			t.Fatalf("creation replay returned %x", res)
+		}
+		release(handles[1])
+		release(importer)
+		snapshot, _ := getState(folder, 1, nil)
+		if !bytes.Contains(snapshot, mapiTestUTF16(label)) || !bytes.Contains(snapshot, key(offset)) {
+			t.Fatalf("new cached object missing from download: %x", snapshot)
+		}
+		return folder, snapshot
+	}
+
+	drafts, draftData := makeObject(0, "Offline cached draft")
+	discardedDraftCollector := collector(drafts, 1)
+	out, _ = call(mapiTestReplicaChange(key(9), foreignCK(31), nil), discardedDraftCollector, mapiTestUnused)
+	if len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != 0x80040800 {
+		t.Fatalf("retired ID was reusable: %x", out)
+	}
+	release(discardedDraftCollector)
+	draftData = mapiTestFolderTransfer(t, draftData, key(4))
+	for i, name := range []string{"Offline cached calendar item", "Offline cached contact", "Offline cached note"} {
+		folder, _ := makeObject(i+1, name)
+		release(folder)
+	}
+
+	// Move the uploaded draft by its persisted GID. A move replaces the MID
+	// but keeps the same stored message and body.
+	mover := collector(parentB, 1)
+	sourceFID := mapiTestFolderFID(reply[7:55])
+	sourceGID := append(bytes.Clone(guid), binary.LittleEndian.AppendUint64(nil, sourceFID)[2:]...)
+	move := []byte{0x78, 0, 0}
+	for _, item := range [][]byte{sourceGID, key(4), mapiTestSyncBinary(t, draftData, 0x65e30102), key(8), foreignCK(19)} {
+		move = binary.LittleEndian.AppendUint32(move, uint32(len(item)))
+		move = append(move, item...)
+	}
+	out, _ = call(move, mover)
+	success(out, 0x78)
+	out, _ = call(move, mover)
+	if len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != 0x80040801 {
+		t.Fatalf("move duplicate returned %x", out)
+	}
+	dest, _ := getState(parentB, 1, nil)
+	if !bytes.Contains(dest, key(8)) || !bytes.Contains(dest, mapiTestUTF16("Offline cached draft")) ||
+		bytes.Contains(dest, key(4)) {
+		t.Fatalf("moved object missing from destination: %x", dest)
+	}
+	remaining, _ := getState(drafts, 1, nil)
+	if bytes.Contains(remaining, mapiTestUTF16("Offline cached draft")) {
+		t.Fatal("moved draft still visible in the source")
+	}
+	trashFID := mapiTestSyncFID(owner, "special", "Deleted Items")
+	trash := open(trashFID)
+	trashCollector := collector(trash, 1)
+	sr := append(bytes.Clone(guid), binary.LittleEndian.AppendUint64(nil, id(2))[2:]...)
+	moveToTrash := []byte{0x78, 0, 0}
+	for _, item := range [][]byte{sr, key(8), mapiTestSyncBinary(t, dest, 0x65e30102), key(11), foreignCK(25)} {
+		moveToTrash = binary.LittleEndian.AppendUint32(moveToTrash, uint32(len(item)))
+		moveToTrash = append(moveToTrash, item...)
+	}
+	out, _ = call(moveToTrash, trashCollector)
+	success(out, 0x78)
+	release(trashCollector)
+	release(trash)
+	// Refreshing the folder list after physical Trash creation must not
+	// change the already published ID.
+	trash = open(trashFID)
+	recycled, _ := getState(trash, 1, nil)
+	if !bytes.Contains(recycled, key(11)) || !bytes.Contains(recycled, mapiTestUTF16("Offline cached draft")) {
+		t.Fatalf("moved draft absent from Deleted Items: %x", recycled)
+	}
+	release(trash)
+	release(mover)
+	release(drafts)
+	release(parentB)
+	release(inboxHandle)
+	release(hierarchy)
+	release(rootHandle)
+}
+
+func mapiTestUploadCheckpoint(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), handle uint32, state map[uint32][]byte) {
+	t.Helper()
+	for tag, value := range state {
+		begin := binary.LittleEndian.AppendUint32([]byte{0x75, 0, 0}, tag)
+		begin = binary.LittleEndian.AppendUint32(begin, uint32(len(value)))
+		out, _ := call(begin, handle)
+		if len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != 0 {
+			t.Fatalf("bad state upload: %x", out)
+		}
+		chunk := binary.LittleEndian.AppendUint32([]byte{0x76, 0, 0}, uint32(len(value)))
+		out, _ = call(append(chunk, value...), handle)
+		if len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != 0 {
+			t.Fatalf("bad state chunk: %x", out)
+		}
+		out, _ = call([]byte{0x77, 0, 0}, handle)
+		if len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != 0 {
+			t.Fatalf("bad state terminator: %x", out)
+		}
+	}
+}
+
+func mapiTestReplicaBinary(out []byte, tag uint32, value []byte) []byte {
+	out = binary.LittleEndian.AppendUint32(out, tag)
+	out = binary.LittleEndian.AppendUint16(out, uint16(len(value)))
+	return append(out, value...)
+}
+
+func mapiTestHierarchyRequest(parent, source, change, lineage []byte, name string) []byte {
+	out := mapiTestReplicaBinary([]byte{0x73, 0, 0, 6, 0}, 0x65e10102, parent)
+	out = mapiTestReplicaBinary(out, 0x65e00102, source)
+	out = binary.LittleEndian.AppendUint32(out, 0x30080040)
+	out = binary.LittleEndian.AppendUint64(out, 134000000000000000)
+	out = mapiTestReplicaBinary(out, 0x65e20102, change)
+	out = mapiTestReplicaBinary(out, 0x65e30102, lineage)
+	out = binary.LittleEndian.AppendUint32(out, 0x3001001f)
+	return append(append(out, mapiTestUTF16(name)...), 1, 0, 0x1f, 0, 0x13, 0x36, 'I', 0, 'P', 0, 'F', 0,
+		'.', 0, 'N', 0, 'o', 0, 't', 0, 'e', 0, 0, 0)
+}
+
+func mapiTestReplicaChange(source, change, lineage []byte) []byte {
+	out := mapiTestReplicaBinary([]byte{0x72, 0, 0, 1, 0x40, 4, 0}, 0x65e00102, source)
+	out = binary.LittleEndian.AppendUint32(out, 0x30080040)
+	out = binary.LittleEndian.AppendUint64(out, 134000000000000000)
+	out = mapiTestReplicaBinary(out, 0x65e20102, change)
+	return mapiTestReplicaBinary(out, 0x65e30102, lineage)
+}
+
+func mapiTestReplicaDelete(flags byte, keys ...[]byte) []byte {
+	out := binary.LittleEndian.AppendUint32([]byte{0x74, 0, 0, flags, 1, 0}, 0x00001102)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(keys)))
+	for _, key := range keys {
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(key)))
+		out = append(out, key...)
+	}
+	return out
+}
+
+func mapiTestFolderTransfer(t *testing.T, data, key []byte) []byte {
+	t.Helper()
+	marker := []byte{3, 0, 0x12, 0x40}
+	for _, part := range strings.Split(string(data), string(marker)) {
+		source := binary.LittleEndian.AppendUint32(nil, 0x65e00102)
+		source = binary.LittleEndian.AppendUint32(source, uint32(len(key)))
+		if bytes.Contains([]byte(part), append(source, key...)) {
+			return []byte(part)
+		}
+	}
+	t.Fatalf("folder %x not present in hierarchy transfer", key)
+	return nil
+}

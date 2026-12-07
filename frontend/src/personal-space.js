@@ -31,6 +31,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const collapse=button(nav,null,'Свернуть','Collapse','collapse');collapse.id='sidebar-collapse';
  const tooltip=document.createElement('div');tooltip.id='sidebar-tooltip';tooltip.className='sidebar-tooltip';tooltip.hidden=true;tooltip.setAttribute('role','tooltip');document.body.append(tooltip);
  const headerActions=header.querySelector('.workspace-header-actions');
+ if(mobileWorkspace) header.insertBefore($('app-topbar-title'),headerActions);
  const theme=oldHeader.querySelector('.color-mode-switch'),language=$('topbar-language');
  if(theme)headerActions.append(theme);
  if(language)headerActions.append(language);

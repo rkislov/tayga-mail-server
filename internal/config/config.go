@@ -501,6 +501,7 @@ type FlowSyncConfig struct {
 	StateRetentionDays   int  `yaml:"state_retention_days"`
 	ProtocolDebug        bool `yaml:"protocol_debug"`
 	MAPIHTTPExperimental bool `yaml:"mapi_http_experimental"`
+	MAPIHTTPAutodiscover bool `yaml:"mapi_http_autodiscover"`
 	Enabled              bool `yaml:"enabled"`
 }
 

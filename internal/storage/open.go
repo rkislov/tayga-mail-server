@@ -231,6 +231,11 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"118_sip_conditional_forwarding.sqlite.sql",
 			"119_sip_call_waiting.sqlite.sql",
 			"120_client_certificate_auth.sqlite.sql",
+			"121_mapi_sync.sqlite.sql",
+			"122_mapi_cached.sqlite.sql",
+			"123_mapi_replica_ids.sqlite.sql",
+			"124_chat_conversation_state.sqlite.sql",
+			"125_android_workspace.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -354,6 +359,11 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"118_sip_conditional_forwarding.postgres.sql",
 			"119_sip_call_waiting.postgres.sql",
 			"120_client_certificate_auth.postgres.sql",
+			"121_mapi_sync.postgres.sql",
+			"122_mapi_cached.postgres.sql",
+			"123_mapi_replica_ids.postgres.sql",
+			"124_chat_conversation_state.postgres.sql",
+			"125_android_workspace.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

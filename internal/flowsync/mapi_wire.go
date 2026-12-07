@@ -77,7 +77,7 @@ func mapiConnectResponse(user *storage.User) []byte {
 }
 
 func mapiBindStatus(body []byte) int {
-	if len(body) < 9 || body[4] > 1 {
+	if len(body) < 9 {
 		return mapiInvalidBody
 	}
 	offset := 5
@@ -96,25 +96,21 @@ func mapiBindStatus(body []byte) int {
 func mapiBindResponse(public, tenantID string) []byte {
 	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(public+"/mapi/nspi/"+tenantID))
 	// The first three fields of the Microsoft GUID structure are little-endian.
-	response := mapiWords(0, 0)
-	response = binary.LittleEndian.AppendUint32(response, binary.BigEndian.Uint32(id[:4]))
-	response = binary.LittleEndian.AppendUint16(response, binary.BigEndian.Uint16(id[4:6]))
-	response = binary.LittleEndian.AppendUint16(response, binary.BigEndian.Uint16(id[6:8]))
-	response = append(response, id[8:]...)
+	response := mapiGUID(mapiWords(0, 0), id)
 	return binary.LittleEndian.AppendUint32(response, 0)
 }
 
-func mapiExecuteFrame(body []byte) (rop []byte, valid bool) {
+func mapiExecuteFrame(body []byte) (rop []byte, maxOutput uint32, valid bool) {
 	if len(body) < 16 {
-		return nil, false
+		return nil, 0, false
 	}
 	count := uint64(binary.LittleEndian.Uint32(body[4:]))
 	if count > uint64(len(body)-16) {
-		return nil, false
+		return nil, 0, false
 	}
 	end := 8 + int(count)
 	if !mapiValidAux(body[end+4:]) {
-		return nil, false
+		return nil, 0, false
 	}
-	return body[8:end], true
+	return body[8:end], binary.LittleEndian.Uint32(body[end:]), true
 }

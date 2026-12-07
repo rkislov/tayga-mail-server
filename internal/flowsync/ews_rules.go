@@ -108,40 +108,51 @@ func (h *ewsHandler) inboxRulesEWS(ctx context.Context, u *storage.User, op, bod
 			return fail("ErrorInvalidRequest", "Unsupported rule operation")
 		}
 	}
+	encoded, script, err := h.inboxRulesPayload(ctx, u, rules)
+	if err != nil {
+		return fail("ErrorInboxRulesValidationError", err.Error())
+	}
+	if err = h.store.SaveInboxRules(ctx, u.ID, saved.Revision, encoded, script); errors.Is(err, storage.ErrRulesConflict) {
+		return fail("ErrorIrresolvableConflict", err.Error())
+	} else if err != nil {
+		return "", err
+	}
+	return ewsDirectResponse(op, "NoError", "", ""), nil
+}
+
+func (h *ewsHandler) inboxRulesPayload(ctx context.Context, u *storage.User, rules []inboxRule) (string, string, error) {
 	if len(rules) > 100 {
-		return fail("ErrorInboxRulesValidationError", "Maximum 100 rules")
+		return "", "", errors.New("Maximum 100 rules")
 	}
 	var script strings.Builder
-	script.WriteString("# Managed by Outlook / EWS. Runs before the active personal Sieve script.\nrequire [\"fileinto\", \"copy\", \"imap4flags\", \"body\"];\n")
+	script.WriteString("# Managed by Outlook rules. Runs before the active personal Sieve script.\nrequire [\"fileinto\", \"copy\", \"imap4flags\", \"body\"];\n")
 	for i := range rules {
 		node, e := parseProtocolXML([]byte(rules[i].XML))
 		if e != nil {
-			return "", e
+			return "", "", e
 		}
 		node = node.find("Rule")
+		if node == nil || node.child("Priority") == nil {
+			return "", "", errors.New("Invalid saved rule")
+		}
 		node.child("Priority").Text = strconv.Itoa(i + 1)
 		rule, source, e := h.compileInboxRule(ctx, u, node, rules[i].ID)
 		if e != nil {
-			return fail("ErrorInboxRulesValidationError", e.Error())
+			return "", "", e
 		}
 		rules[i] = rule
 		if rule.Enabled {
 			script.WriteString(source)
 		}
 	}
-	if err = sieve.CheckScript(script.String()); err != nil {
-		return fail("ErrorInboxRulesValidationError", "Rule cannot be represented by the server's Sieve engine")
+	if err := sieve.CheckScript(script.String()); err != nil {
+		return "", "", errors.New("Rule cannot be represented by the server's Sieve engine")
 	}
 	encoded, err := json.Marshal(rules)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err = h.store.SaveInboxRules(ctx, u.ID, saved.Revision, string(encoded), script.String()); errors.Is(err, storage.ErrRulesConflict) {
-		return fail("ErrorIrresolvableConflict", err.Error())
-	} else if err != nil {
-		return "", err
-	}
-	return ewsDirectResponse(op, "NoError", "", ""), nil
+	return string(encoded), script.String(), nil
 }
 func sieveString(v string) (string, error) {
 	if len(v) > 4096 || strings.ContainsAny(v, "\x00\r\n") {

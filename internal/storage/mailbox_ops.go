@@ -253,6 +253,20 @@ func (s *Store) moveMessage(ctx context.Context, messageID, dstMailboxID string,
 	if before != nil && (msg.FilePath != before.FilePath || msg.MailboxID != before.MailboxID) {
 		return nil, ErrMessageChanged
 	}
+	if receipt, importing := ctx.Value(mapiReplicaImportContext{}).(MAPIReplicaImport); importing {
+		if before == nil || MAPIMessageRevision(msg) != MAPIMessageRevision(before) ||
+			HasFlag(msg.Flags, `\Deleted`) || msg.ID != receipt.ID {
+			return nil, ErrMessageChanged
+		}
+		lockOwners := `SELECT COUNT(*) FROM mailboxes WHERE user_id=? AND id IN (?,?)`
+		var own int
+		if err := tx.QueryRowContext(ctx, s.rebind(lockOwners), receipt.User, msg.MailboxID, dstMailboxID).Scan(&own); err != nil {
+			return nil, err
+		}
+		if own != 2 {
+			return nil, ErrUnauthorized
+		}
+	}
 	if msg.MailboxID != dstMailboxID {
 		var uid int64
 		lockQ := `SELECT uidnext FROM mailboxes WHERE id = ?`
@@ -282,6 +296,12 @@ func (s *Store) moveMessage(ctx context.Context, messageID, dstMailboxID string,
 			return nil, err
 		}
 		msg.FilePath, msg.Size, msg.Archived = filePath, size, archived
+	}
+	if receipt, importing := ctx.Value(mapiReplicaImportContext{}).(MAPIReplicaImport); importing {
+		receipt.Read = HasFlag(msg.Flags, `\Seen`)
+		if err := s.recordMAPIReplicaTx(WithMAPIReplicaImport(ctx, receipt), tx, msg.ID, MAPIMessageRevision(msg)); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

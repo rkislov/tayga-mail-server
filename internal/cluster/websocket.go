@@ -26,6 +26,7 @@ type WebSocketFrontend struct {
 	PublicURL    string
 	Context      context.Context
 	Authenticate func(context.Context, string) (string, error)
+	DeviceCookie string
 }
 
 const (
@@ -124,6 +125,11 @@ func (f *WebSocketFrontend) serve(client *websocket.Conn, r *http.Request) {
 	tlsConfig.ServerName = target.Hostname()
 	headers := make(http.Header)
 	headers.Set("Authorization", "Bearer "+token)
+	if f.DeviceCookie != "" {
+		if cookie, err := r.Cookie(f.DeviceCookie); err == nil {
+			headers.Set("Cookie", cookie.String())
+		}
+	}
 	headers.Set("Origin", origin)
 	SetRouteHeaders(headers, route)
 	headers.Set(clientAddressHeader, r.RemoteAddr)

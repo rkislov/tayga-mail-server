@@ -118,3 +118,38 @@ func (s *API) channelCallBindings(w http.ResponseWriter, r *http.Request, u *sto
 	}
 	write(w, http.StatusOK, bindings)
 }
+
+func (s *API) webChannelCall(w http.ResponseWriter, r *http.Request, u *storage.User) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		wrongMethod(w)
+		return
+	}
+	channelID := r.URL.Query().Get("channel_id")
+	if _, err := s.chat.Channel(r.Context(), u, channelID); err != nil {
+		s.failure(w, err)
+		return
+	}
+	allowed := false
+	if s.startChannelCall != nil && s.canStartChannelCall != nil {
+		var err error
+		allowed, err = s.canStartChannelCall(r.Context(), u)
+		if err != nil {
+			s.failure(w, err)
+			return
+		}
+	}
+	if r.Method == http.MethodGet {
+		write(w, 200, map[string]bool{"available": allowed})
+		return
+	}
+	if !allowed {
+		s.failure(w, chat.ErrForbidden)
+		return
+	}
+	link, err := s.publishChannelCall(r.Context(), u, channelID)
+	if err != nil {
+		s.failure(w, err)
+		return
+	}
+	write(w, 200, map[string]string{"url": link})
+}

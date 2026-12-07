@@ -336,7 +336,7 @@ func (s *Service) Posts(ctx context.Context, u *storage.User, channelID string, 
 	if limit < 1 || limit > 200 || offset < 0 {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT `+postColumns+` FROM chat_posts WHERE channel_id=? AND created_at>? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`), channelID, since, limit, offset)
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT `+postColumns+` FROM chat_posts WHERE channel_id=?`+rootHistoryFilter(ctx)+` AND created_at>? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`), channelID, since, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -456,6 +456,11 @@ func (s *Service) send(ctx context.Context, u *storage.User, channelID, rootID, 
 			return Post{}, err
 		}
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE chat_posts SET attachments=? WHERE id=?"), string(attachments), p.ID); err != nil {
+			return Post{}, err
+		}
+	}
+	if p.RootID != "" {
+		if err = s.followThreadAfterReply(ctx, tx, p); err != nil {
 			return Post{}, err
 		}
 	}

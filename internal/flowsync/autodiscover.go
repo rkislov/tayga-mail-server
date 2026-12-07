@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,7 @@ type autodiscover struct {
 	hostname  string
 	cfg       *config.Config
 	store     storage.Driver
+	mapiBase  *url.URL
 }
 
 type protoEndpoints struct {
@@ -124,11 +126,27 @@ func wantsWindowsOutlookMail(r *http.Request) bool {
 	return capability > 0 || strings.Contains(agent, "windows") && strings.Contains(agent, "outlook")
 }
 
+func wantsExperimentalMAPIProfile(r *http.Request) bool {
+	capability, _ := strconv.Atoi(strings.TrimSpace(r.Header.Get("X-MapiHttpCapability")))
+	return capability > 0 && wantsWindowsOutlookMail(r)
+}
+
 func (a *autodiscover) handlePOX(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	email, domain, known := a.resolveEmail(string(body), r)
 	ep := a.endpoints()
 	windows := wantsWindowsOutlookMail(r)
+	var mapiUser *storage.User
+	if a.mapiBase != nil && r.TLS != nil && wantsExperimentalMAPIProfile(r) {
+		if user, ok := userFrom(r.Context()); ok && user.Enabled && user.AuthSource != "resource" &&
+			(email == "" || strings.EqualFold(email, user.Email)) && storage.ServiceAllowed(r.Context(), a.store, user, "imap") {
+			mapiUser = user
+			if email == "" {
+				email, known = user.Email, true
+				_, domain, _ = strings.Cut(email, "@")
+			}
+		}
+	}
 	sslOnOff := "Off"
 	smtpLast := "on"
 	if ep.SSL {
@@ -173,9 +191,25 @@ func (a *autodiscover) handlePOX(w http.ResponseWriter, r *http.Request) {
 	default:
 		b.WriteString(`<Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">`)
 		b.WriteString(`<User>`)
-		fmt.Fprintf(&b, `<DisplayName>%s</DisplayName>`, xmlEscape(displayName(email)))
+		name := displayName(email)
+		if mapiUser != nil && mapiUser.DisplayName != "" {
+			name = mapiUser.DisplayName
+		}
+		fmt.Fprintf(&b, `<DisplayName>%s</DisplayName>`, xmlEscape(name))
 		fmt.Fprintf(&b, `<EMailAddress>%s</EMailAddress>`, xmlEscape(loginName))
+		if mapiUser != nil {
+			fmt.Fprintf(&b, `<LegacyDN>%s</LegacyDN><AutoDiscoverSMTPAddress>%s</AutoDiscoverSMTPAddress>`,
+				xmlEscape(mapiRecipientPrefix+mapiUser.ID), xmlEscape(mapiUser.Email))
+		}
 		b.WriteString(`</User><Account><AccountType>email</AccountType><Action>settings</Action>`)
+		if mapiUser != nil {
+			b.WriteString(`<Protocol Type="mapiHttp" Version="1">`)
+			for _, endpoint := range []struct{ tag, path string }{{"MailStore", mapiMailboxPath}, {"AddressBook", mapiAddressPath}} {
+				address := xmlEscape(mapiEndpointURL(a.mapiBase, endpoint.path+"/", mapiUser))
+				fmt.Fprintf(&b, "<%s><InternalUrl>%s</InternalUrl><ExternalUrl>%s</ExternalUrl></%s>", endpoint.tag, address, address, endpoint.tag)
+			}
+			b.WriteString(`</Protocol>`)
+		}
 
 		// Provide the EWS profile to Windows Outlook as well as Mac clients.
 		for _, kind := range []string{"EXPR", "EXCH"} {
