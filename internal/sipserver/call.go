@@ -229,6 +229,7 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 			s.log.Warn("cannot record SIP call", "error", err)
 		}
 	}()
+	releaseCaller := func() {}
 	if record.CallerID != "" {
 		if !s.reserveFor(record.CallerID, "", req.Recipient.User) {
 			traceProblem(tx, "line_busy")
@@ -236,7 +237,8 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 			respond(req, tx, 486, "Busy Here")
 			return
 		}
-		defer s.releaseUser(record.CallerID)
+		releaseCaller = sync.OnceFunc(func() { s.releaseUser(record.CallerID) })
+		defer releaseCaller()
 	}
 
 	callerURI, err := flowURI(req.Contact().Address.User, req.Source(), req.Transport())
@@ -290,6 +292,9 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 			s.voicemail(req, tx, &record, to.trunk, in, nil) {
 			return
 		}
+		// Once the call has no remaining route, its line can immediately
+		// accept a new INVITE while the previous transaction waits for ACK.
+		releaseCaller()
 		_ = in.Respond(failure.code, failure.reason, nil)
 		return
 	}
