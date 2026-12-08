@@ -666,6 +666,9 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 		case 0x35e40102: // PidTagIpmSentMailEntryId
 			return mapiBinaryProperty(b.folderEntryID(b.tree.special[6]))
 		}
+		if tag == mapiAdditionalRenEntryIDsEx {
+			return b.readFolderProperty(ctx, b.tree.special[0], tag)
+		}
 	case mapiFolderObject:
 		return b.folderProperty(ctx, folder, tag)
 	case mapiMessageObject:
@@ -707,6 +710,9 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 }
 
 func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, tag uint32) []byte {
+	if b.folderPropertyWritable(folder, tag) {
+		return b.readFolderProperty(ctx, folder.fid, tag)
+	}
 	kind := uint16(tag)
 	switch tag {
 	case fxSourceKey:

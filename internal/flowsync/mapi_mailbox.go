@@ -168,6 +168,7 @@ type mapiROPBatch struct {
 	pimIDs         map[uint64][]string
 	pimVersions    map[uint32]string
 	cachedMessages map[string]uint64
+	folderEdits    map[uint64]map[uint32][]byte
 }
 
 func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, mail *mailstore.Store, sender *mailSubmission, user *storage.User, input []byte, maxOutput uint32, now time.Time, notifier *mapiNotifications) []byte {
@@ -300,6 +301,13 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 	case ropCreateMessage:
 		return b.createDraft(ctx, r, object, now), 0
 	case ropSetProperties:
+		if object.kind == mapiFolderObject || object.kind == mapiLogonObject {
+			return b.setFolderProperties(ctx, r, index, object), 0
+		}
+		if object.kind == 0 {
+			r.take(int(r.number(2)))
+			return mapiROPResult(op, index, mapiInvalidObject), 0
+		}
 		if object.kind == mapiOutAttachmentObject {
 			return b.setOutAttachmentProperties(r, handle, index, object), 0
 		}

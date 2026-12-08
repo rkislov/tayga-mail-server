@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+package flowsync
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+)
+
+const (
+	mapiAdditionalRenEntryIDsEx = 0x36d90102
+	mapiComputedProperty        = 0x8004011a
+	mapiMaxFolderPropertySize   = 12 << 10
+)
+
+type mapiFolderPropertyStore interface {
+	MAPIFolderProperty(context.Context, string, uint64, uint32) ([]byte, error)
+	SetMAPIFolderProperties(context.Context, string, uint64, map[uint32][]byte) error
+}
+
+func (b *mapiROPBatch) folderPropertyWritable(folder mapiFolder, tag uint32) bool {
+	if folder.shared || folder.fid == 0 {
+		return false
+	}
+	switch tag {
+	case 0x36da0102: // PidTagExtendedFolderFlags
+		return true
+	case 0x36d81102, mapiAdditionalRenEntryIDsEx, 0x36e41102:
+		// Additional folder references and free/busy EntryIDs.
+		return folder.fid == b.tree.special[0] || folder.fid == b.tree.special[4]
+	default:
+		return false
+	}
+}
+
+func (b *mapiROPBatch) readFolderProperty(ctx context.Context, folder uint64, tag uint32) []byte {
+	if value, ok := b.folderEdits[folder][tag]; ok {
+		return value
+	}
+	if store, ok := b.store.(mapiFolderPropertyStore); ok {
+		value, err := store.MAPIFolderProperty(ctx, b.user.ID, folder, tag)
+		if err == nil {
+			return value
+		}
+	}
+	return nil
+}
+
+func (b *mapiROPBatch) setFolderProperties(ctx context.Context, r *mapiReader, index int, object mapiObject) []byte {
+	block := mapiReader{data: r.take(int(r.number(2)))}
+	fid := object.folder
+	if object.kind == mapiLogonObject {
+		fid = b.tree.special[0]
+	}
+	folder := b.tree.folders[fid]
+	if !b.folderAllowed(ctx, folder) {
+		return mapiROPResult(ropSetProperties, index, mapiAccessDenied)
+	}
+	count := int(block.number(2))
+	if count > mapiMaxColumns || count > len(block.data)/4 {
+		return mapiROPResult(ropSetProperties, index, mapiBadROP)
+	}
+	store, canWrite := b.store.(mapiFolderPropertyStore)
+	writes := make(map[uint32][]byte)
+	out := binary.LittleEndian.AppendUint16(mapiROPResult(ropSetProperties, index, 0), 0)
+	problems := uint16(0)
+	for i := range count {
+		tag := uint32(block.number(4))
+		input := block.data
+		mapiReadFolderProperty(&block, uint16(tag))
+		if block.bad {
+			return mapiROPResult(ropSetProperties, index, mapiBadROP)
+		}
+		value := input[:len(input)-len(block.data)]
+		status := uint32(0)
+		switch {
+		case b.folderPropertyWritable(folder, tag) && (object.kind == mapiFolderObject || tag == mapiAdditionalRenEntryIDsEx):
+			switch {
+			case !canWrite:
+				status = mapiCallFailed
+			case len(value) > mapiMaxFolderPropertySize:
+				status = mapiOutOfMemory
+			default:
+				writes[tag] = bytes.Clone(value)
+			}
+		case folder.shared:
+			status = mapiAccessDenied
+		default:
+			current := b.property(ctx, object, tag)
+			if current == nil {
+				status = mapiNotSupported
+			} else if !bytes.Equal(value, current) {
+				status = mapiComputedProperty
+			}
+		}
+		if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && len(trace.MAPIFolderProperties) < 16 {
+			trace.MAPIFolderProperties = append(trace.MAPIFolderProperties, fmt.Sprintf("0x%08x:0x%08x", tag, status))
+		}
+		if status != 0 {
+			out = binary.LittleEndian.AppendUint16(out, uint16(i))
+			out = append(out, mapiWords(tag, status)...)
+			problems++
+		}
+	}
+	if block.bad || len(block.data) != 0 {
+		return mapiROPResult(ropSetProperties, index, mapiBadROP)
+	}
+	if len(writes) != 0 {
+		if b.folderEdits == nil {
+			b.folderEdits = make(map[uint64]map[uint32][]byte)
+		}
+		if b.folderEdits[fid] == nil {
+			b.folderEdits[fid] = make(map[uint32][]byte)
+		}
+		for tag, value := range writes {
+			b.folderEdits[fid][tag] = value
+		}
+		b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) uint32 {
+			if err := store.SetMAPIFolderProperties(ctx, b.user.ID, fid, writes); err != nil {
+				return mapiCallFailed
+			}
+			return 0
+		}})
+	}
+	binary.LittleEndian.PutUint16(out[6:], problems)
+	return out
+}
+
+func mapiReadFolderProperty(r *mapiReader, kind uint16) {
+	if kind&0x1000 == 0 {
+		mapiReadDraftValue(r, kind, 1252)
+		return
+	}
+	count := r.number(4)
+	if count > uint64(len(r.data)/2) {
+		r.bad = true
+		return
+	}
+	for range count {
+		mapiReadDraftValue(r, kind&^0x1000, 1252)
+		if r.bad {
+			return
+		}
+	}
+}

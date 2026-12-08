@@ -321,6 +321,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	inboxID := binary.LittleEndian.Uint64(rops[39:])
 	outboxID := binary.LittleEndian.Uint64(rops[47:])
 	sentID := binary.LittleEndian.Uint64(rops[55:])
+	verifyMAPIFolderProperties(t, execute, logonHandle, inboxID)
 	readFolders := binary.LittleEndian.AppendUint64([]byte{0x02, 0, 0, 1}, foldersRoot)
 	readFolders = append(readFolders, 0, 0x04, 0, 1, 2, 0, 0x12, 0, 2, 0, 1, 0)
 	readFolders = binary.LittleEndian.AppendUint32(readFolders, 0x3001001f)
