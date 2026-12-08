@@ -19,6 +19,8 @@ const (
 	nspiGAL             = 0
 	nspiMember          = 0x8009000d
 	nspiPublicDelegates = 0x8015000d
+	nspiProxyAddresses  = 0x800f101f
+	nspiObjectGUID      = 0x8c6d0102
 	nspiUserCert        = 0x3a701102
 	nspiBookCert        = 0x8c6a1102
 )
@@ -26,7 +28,7 @@ const (
 var nspiColumns = []uint32{
 	0x0fff0102, 0x3001001f, 0x3002001f, 0x3003001f, 0x39fe001f, 0x0ffe0003, 0x39000003,
 	0x39ff001f, 0x8c92001f, 0x3a00001f, 0x39050003, 0x3004001f, 0x300b0102, 0xfffd0003,
-	nspiMember, nspiPublicDelegates, nspiUserCert, nspiBookCert,
+	nspiMember, nspiPublicDelegates, nspiUserCert, nspiBookCert, nspiObjectGUID, nspiProxyAddresses,
 }
 
 type nspiEntry struct {
@@ -58,6 +60,15 @@ func (e nspiEntry) email() string {
 func (e nspiEntry) dn() string {
 	return mapiRecipientPrefix + e.key()
 }
+func (e nspiEntry) objectGUID() []byte {
+	key := e.key()
+	id, err := uuid.Parse(key)
+	if err != nil {
+		id = uuid.NewSHA1(uuid.NameSpaceOID, []byte("tayga:mapi:directory:"+key))
+	}
+	return mapiGUID(nil, id)
+}
+
 func (e nspiEntry) displayType() uint32 {
 	if e.group != nil {
 		return 1
@@ -256,9 +267,9 @@ func nspiColumnList(unicode, skipObjects bool) []uint32 {
 	tags := make([]uint32, 0, len(nspiColumns))
 	for _, tag := range nspiColumns {
 		switch uint16(tag) {
-		case 0x001f:
+		case 0x001f, 0x101f:
 			if !unicode {
-				tag = tag&0xffff0000 | 0x001e
+				tag-- // Use the corresponding String8 type, preserving the multi-value flag.
 			}
 		case 0x000d:
 			if skipObjects {
@@ -358,6 +369,10 @@ func (s *mapiDirectorySession) value(ctx context.Context, store storage.Driver, 
 			return mapiWords(nspiGAL)
 		case 0x300b0102:
 			return nspiBinary(mapiASCII(nil, "EX:"+strings.ToUpper(entry.dn())))
+		case nspiObjectGUID:
+			return nspiBinary(entry.objectGUID())
+		case nspiProxyAddresses, nspiProxyAddresses - 1:
+			return nspiProxyAddressValues(ctx, store, entry, page, uint16(tag)&^0x1000)
 		case nspiMember:
 			if entry.group != nil {
 				return mapiWords(0)
@@ -379,6 +394,34 @@ func (s *mapiDirectorySession) value(ctx context.Context, store storage.Driver, 
 		return nil
 	}
 	return nspiString(text, uint16(tag), page)
+}
+
+func nspiProxyAddressValues(ctx context.Context, store storage.Driver, entry nspiEntry, page uint32, format uint16) []byte {
+	primary := entry.email()
+	addresses := []string{"SMTP:" + primary, "X500:" + entry.dn()}
+	if entry.user != nil {
+		aliases, err := store.ListAliases(ctx, entry.user.ID)
+		if err != nil {
+			return nil
+		}
+		seen := map[string]bool{strings.ToLower(primary): true}
+		for _, alias := range aliases {
+			key := strings.ToLower(alias.Email)
+			if !seen[key] {
+				addresses = append(addresses, "smtp:"+alias.Email)
+				seen[key] = true
+			}
+		}
+	}
+	wire := binary.LittleEndian.AppendUint32([]byte{0xff}, uint32(len(addresses)))
+	for _, address := range addresses {
+		value := nspiString(address, format, page)
+		if value == nil || len(wire)+len(value) > nspiMaxResponse {
+			return nil
+		}
+		wire = append(wire, value...)
+	}
+	return wire
 }
 
 func (s *mapiDirectorySession) row(ctx context.Context, store storage.Driver, entry nspiEntry, tags []uint32, page, flags uint32) []byte {

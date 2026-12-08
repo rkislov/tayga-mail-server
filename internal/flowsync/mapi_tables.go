@@ -673,7 +673,18 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	}
 	switch object.kind {
 	case mapiLogonObject:
+		owner := nspiEntry{user: b.user}
 		switch tag {
+		case 0x661b0102: // PidTagMailboxOwnerEntryId
+			return mapiBinaryProperty(nspiPermanentID(owner.dn(), owner.displayType()))
+		case 0x661c001e, 0x661c001f: // PidTagMailboxOwnerName
+			return mapiTextProperty(kind, owner.name())
+		case 0x67070102: // PR_USER_GUID
+			return mapiBinaryProperty(owner.objectGUID())
+		case 0x341d001f: // PR_SERVER_TYPE_DISPLAY_NAME
+			return mapiTextProperty(kind, "Tayga")
+		case 0x0e5c000b: // PR_CI_SEARCH_ENABLED
+			return []byte{0}
 		case 0x35e20102: // PidTagIpmOutboxEntryId
 			return mapiBinaryProperty(b.folderEntryID(b.tree.special[5]))
 		case 0x35e40102: // PidTagIpmSentMailEntryId

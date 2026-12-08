@@ -320,6 +320,23 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 		t.Fatalf("own RopLogon = %x, handles = %v", rops, handles)
 	}
 	logonHandle := handles[0]
+	mailboxProperties := mapiTestTags(0x07, 0, 0x661c001f, 0x661b0102, 0x67070102, 0x341d001f, 0x0e5c000b)
+	ownerReply, _ := mapiTestROPs(t, execute(mapiTestExecuteRequest(mailboxProperties, 0x8008, false, logonHandle)))
+	name := mapiTestUTF16(owner.DisplayName)
+	if len(ownerReply) < 7+len(name)+2 || binary.LittleEndian.Uint32(ownerReply[2:]) != 0 || ownerReply[6] != 0 || !bytes.Equal(ownerReply[7:7+len(name)], name) {
+		t.Fatalf("mailbox owner name unavailable: %x", ownerReply)
+	}
+	ownerFields := ownerReply[7+len(name):]
+	entrySize := int(binary.LittleEndian.Uint16(ownerFields))
+	if len(ownerFields) != 2+entrySize+2+16+len(mapiTestUTF16("Tayga"))+1 || !bytes.HasSuffix(ownerFields, append(mapiTestUTF16("Tayga"), 0)) {
+		t.Fatalf("invalid Outlook mailbox metadata: %x", ownerFields)
+	}
+	ownerEntryID := ownerFields[2 : 2+entrySize]
+	ownerGUID := ownerFields[2+entrySize:]
+	if binary.LittleEndian.Uint16(ownerGUID) != 16 {
+		t.Fatalf("invalid mailbox user GUID: %x", ownerGUID)
+	}
+	ownerGUID = ownerGUID[2:18]
 	rootID := binary.LittleEndian.Uint64(rops[7:])
 	foldersRoot := binary.LittleEndian.Uint64(rops[31:])
 	inboxID := binary.LittleEndian.Uint64(rops[39:])
@@ -566,6 +583,44 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	sequence(resp)
 	if len(data) < 22 || binary.LittleEndian.Uint64(data) != 0 || !bytes.Contains(data, mapiTestUTF16(peer.Email)) {
 		t.Fatalf("GetProps after domain user lookup: %x", data)
+	}
+	if _, err := store.SaveAlias(ctx, &storage.Alias{UserID: owner.ID, DomainID: owner.DomainID, LocalPart: "extra"}); err != nil {
+		t.Fatal(err)
+	}
+	identityProps := append([]byte(nil), properties[:41]...)
+	binary.LittleEndian.PutUint32(identityProps[13:], ownerMID)
+	identityProps = binary.LittleEndian.AppendUint32(append(identityProps, 0xff), 3)
+	identityProps = binary.LittleEndian.AppendUint32(identityProps, 0x8c6d0102)
+	identityProps = binary.LittleEndian.AppendUint32(identityProps, 0x0fff0102)
+	identityProps = binary.LittleEndian.AppendUint32(identityProps, 0x800f101f)
+	identityProps = binary.LittleEndian.AppendUint32(identityProps, 0)
+	resp, identityReply := call(addressBook, "GetProps", owner.Email, identityProps, cookies...)
+	expect(resp, "0")
+	sequence(resp)
+	if len(identityReply) < 17 || binary.LittleEndian.Uint64(identityReply) != 0 || binary.LittleEndian.Uint32(identityReply[13:]) != 3 {
+		t.Fatalf("invalid NSPI identity reply: %x", identityReply)
+	}
+	identityReply = identityReply[17:]
+	for _, property := range []struct {
+		tag   uint32
+		value []byte
+	}{{0x8c6d0102, ownerGUID}, {0x0fff0102, ownerEntryID}} {
+		want := binary.LittleEndian.AppendUint32(nil, property.tag)
+		want = binary.LittleEndian.AppendUint32(append(want, 0xff), uint32(len(property.value)))
+		want = append(want, property.value...)
+		if !bytes.HasPrefix(identityReply, want) {
+			t.Fatalf("address book identity 0x%08x differs from mailbox metadata: %x", property.tag, identityReply)
+		}
+		identityReply = identityReply[len(want):]
+	}
+	proxyAddresses := binary.LittleEndian.AppendUint32(nil, 0x800f101f)
+	proxyAddresses = binary.LittleEndian.AppendUint32(append(proxyAddresses, 0xff), 3)
+	for _, address := range []string{"SMTP:" + owner.Email, "X500:/o=Tayga/ou=FlowSync/cn=Recipients/cn=" + owner.ID, "smtp:extra@example.test"} {
+		proxyAddresses = append(append(proxyAddresses, 0xff), mapiTestUTF16(address)...)
+	}
+	proxyAddresses = binary.LittleEndian.AppendUint32(proxyAddresses, 0)
+	if !bytes.Equal(identityReply, proxyAddresses) {
+		t.Fatalf("incorrect address book proxy addresses: %x", identityReply)
 	}
 	verifyNSPIHTTP(t, func(op string, payload []byte, status string) []byte {
 		t.Helper()
