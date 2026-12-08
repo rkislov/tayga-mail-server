@@ -17,6 +17,7 @@ type requestTrace struct {
 	MAPIEndpoint                   string
 	MAPIOperations                 []string
 	MAPIFolderProperties           []string
+	MAPICreateFolders              []string
 	ItemCount                      int
 	RecoveredMIMEItems             int
 	DeleteMode                     string
@@ -110,6 +111,9 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			}
 			if len(t.MAPIFolderProperties) > 0 {
 				fields = append(fields, "mapi_folder_properties", t.MAPIFolderProperties)
+			}
+			if len(t.MAPICreateFolders) > 0 {
+				fields = append(fields, "mapi_create_folders", t.MAPICreateFolders)
 			}
 			log.Log(r.Context(), level, "flowsync request", fields...)
 			if debugEnabled {

@@ -102,6 +102,8 @@ type mapiFolder struct {
 	kind        collectionKind
 	collection  string
 	shared      bool
+	folderType  byte
+	plannedName string
 }
 
 type mapiFolderTree struct {
@@ -150,25 +152,26 @@ type mapiMailboxSession struct {
 
 type mapiROPBatch struct {
 	mapiMailboxSession
-	store          storage.Driver
-	user           *storage.User
-	indices        []byte
-	maxReply       int
-	mail           *mailstore.Store
-	sender         *mailSubmission
-	body           *messageContent
-	bodyID         string
-	bodyReads      int
-	bodyText       []byte
-	bodyHTML       []byte
-	effects        []mapiWriteEffect
-	revisions      map[uint32]*storage.Message
-	pending        map[uint32]bool
-	visible        map[uint64]bool
-	pimIDs         map[uint64][]string
-	pimVersions    map[uint32]string
-	cachedMessages map[string]uint64
-	folderEdits    map[uint64]map[uint32][]byte
+	store           storage.Driver
+	user            *storage.User
+	indices         []byte
+	maxReply        int
+	mail            *mailstore.Store
+	sender          *mailSubmission
+	body            *messageContent
+	bodyID          string
+	bodyReads       int
+	bodyText        []byte
+	bodyHTML        []byte
+	effects         []mapiWriteEffect
+	revisions       map[uint32]*storage.Message
+	pending         map[uint32]bool
+	visible         map[uint64]bool
+	pimIDs          map[uint64][]string
+	pimVersions     map[uint32]string
+	cachedMessages  map[string]uint64
+	folderEdits     map[uint64]map[uint32][]byte
+	creatingFolders bool
 }
 
 func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, mail *mailstore.Store, sender *mailSubmission, user *storage.User, input []byte, maxOutput uint32, now time.Time, notifier *mapiNotifications) []byte {
@@ -216,6 +219,7 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 		effects := len(batch.effects)
 		op := request.data[0]
 		result, status := batch.operation(ctx, &request, now, batch.maxReply-len(response))
+		var logOperation int
 		if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && len(trace.MAPIOperations) < 16 {
 			switch {
 			case request.bad:
@@ -227,6 +231,7 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 			default:
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x", op))
 			}
+			logOperation = len(trace.MAPIOperations)
 		}
 		if request.bad {
 			return mapiWords(mapiBadROP, 0)
@@ -240,6 +245,7 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 		if len(batch.effects) != effects {
 			effect := &batch.effects[effects]
 			effect.offset, effect.length = len(response), len(result)
+			effect.logOperation = logOperation
 		}
 		response = append(response, result...)
 	}
@@ -298,6 +304,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return nil, 0
 	case ropOpenFolder:
 		return b.openFolder(ctx, r, object), 0
+	case ropCreateFolder:
+		return b.createFolder(ctx, r, object), 0
 	case ropCreateMessage:
 		return b.createDraft(ctx, r, object, now), 0
 	case ropSetProperties:
@@ -596,6 +604,22 @@ func loadMAPIFolders(ctx context.Context, store storage.Driver, user *storage.Us
 	if err := tree.addCollections(ctx, store, user); err != nil {
 		return nil, err
 	}
+	if online, ok := store.(mapiOnlineFolderStore); ok {
+		private, err := online.ListMAPIPrivateFolders(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, folder := range private {
+			if _, found := tree.folders[folder.ID]; !found {
+				tree.folders[folder.ID] = mapiFolder{fid: folder.ID, parent: folder.Parent, name: folder.Name, folderType: folder.Type}
+			}
+		}
+	}
+	tree.sortFolders()
+	return tree, nil
+}
+
+func (tree *mapiFolderTree) sortFolders() {
 	tree.order = slices.Collect(maps.Keys(tree.folders))
 	slices.SortFunc(tree.order, func(left, right uint64) int {
 		order := strings.Compare(tree.folders[left].name, tree.folders[right].name)
@@ -609,7 +633,6 @@ func loadMAPIFolders(ctx context.Context, store storage.Driver, user *storage.Us
 		}
 		return order
 	})
-	return tree, nil
 }
 
 func (b *mapiROPBatch) openFolder(ctx context.Context, r *mapiReader, object mapiObject) []byte {

@@ -12,6 +12,7 @@ const (
 	mapiAdditionalRenEntryIDsEx = 0x36d90102
 	mapiComputedProperty        = 0x8004011a
 	mapiMaxFolderPropertySize   = 12 << 10
+	mapiOSTID                   = 0x7c040102
 )
 
 type mapiFolderPropertyStore interface {
@@ -24,7 +25,7 @@ func (b *mapiROPBatch) folderPropertyWritable(folder mapiFolder, tag uint32) boo
 		return false
 	}
 	switch tag {
-	case 0x36da0102: // PidTagExtendedFolderFlags
+	case 0x36da0102, 0x3004001f, mapiOSTID: // ExtendedFolderFlags, Comment, Outlook OST identifier
 		return true
 	case 0x36d81102, mapiAdditionalRenEntryIDsEx, 0x36e41102:
 		// Additional folder references and free/busy EntryIDs.
@@ -45,6 +46,18 @@ func (b *mapiROPBatch) readFolderProperty(ctx context.Context, folder uint64, ta
 		}
 	}
 	return nil
+}
+
+func (b *mapiROPBatch) stageFolderProperties(folder uint64, properties map[uint32][]byte) {
+	if b.folderEdits == nil {
+		b.folderEdits = make(map[uint64]map[uint32][]byte)
+	}
+	if b.folderEdits[folder] == nil {
+		b.folderEdits[folder] = make(map[uint32][]byte)
+	}
+	for tag, value := range properties {
+		b.folderEdits[folder][tag] = value
+	}
 }
 
 func (b *mapiROPBatch) setFolderProperties(ctx context.Context, r *mapiReader, index int, object mapiObject) []byte {
@@ -75,7 +88,8 @@ func (b *mapiROPBatch) setFolderProperties(ctx context.Context, r *mapiReader, i
 		value := input[:len(input)-len(block.data)]
 		status := uint32(0)
 		switch {
-		case b.folderPropertyWritable(folder, tag) && (object.kind == mapiFolderObject || tag == mapiAdditionalRenEntryIDsEx):
+		case b.folderPropertyWritable(folder, tag) &&
+			(object.kind == mapiFolderObject || tag == mapiAdditionalRenEntryIDsEx || tag == mapiOSTID):
 			switch {
 			case !canWrite:
 				status = mapiCallFailed
@@ -107,16 +121,11 @@ func (b *mapiROPBatch) setFolderProperties(ctx context.Context, r *mapiReader, i
 		return mapiROPResult(ropSetProperties, index, mapiBadROP)
 	}
 	if len(writes) != 0 {
-		if b.folderEdits == nil {
-			b.folderEdits = make(map[uint64]map[uint32][]byte)
-		}
-		if b.folderEdits[fid] == nil {
-			b.folderEdits[fid] = make(map[uint32][]byte)
-		}
-		for tag, value := range writes {
-			b.folderEdits[fid][tag] = value
-		}
+		b.stageFolderProperties(fid, writes)
 		b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) uint32 {
+			if _, found := b.tree.folders[fid]; !found {
+				return mapiNotFound
+			}
 			if err := store.SetMAPIFolderProperties(ctx, b.user.ID, fid, writes); err != nil {
 				return mapiCallFailed
 			}

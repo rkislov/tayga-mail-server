@@ -21,19 +21,23 @@ func (s *Store) CreateMAPIReplicaMailbox(ctx context.Context, mailbox *Mailbox, 
 		return err
 	}
 	defer tx.Rollback()
-	if err := s.checkMAPIFolderParent(ctx, tx, mailbox.UserID, parent); err != nil {
+	if err := s.insertMAPIMailbox(ctx, tx, mailbox, parent); err != nil {
 		return err
-	}
-	now := time.Now().UTC()
-	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO mailboxes(id,user_id,name,path,uidnext,uidvalidity,created_at)
-		VALUES(?,?,?,?,1,?,?)`), mailbox.ID, mailbox.UserID, mailbox.Name, mailbox.Path, now.Unix(), now)
-	if err != nil {
-		return mapErr(err)
 	}
 	if err := s.recordMAPIReplicaTx(ctx, tx, mailbox.ID, revision); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) insertMAPIMailbox(ctx context.Context, tx *sql.Tx, mailbox *Mailbox, parent string) error {
+	if err := s.checkMAPIFolderParent(ctx, tx, mailbox.UserID, parent); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO mailboxes(id,user_id,name,path,uidnext,uidvalidity,created_at)
+		VALUES(?,?,?,?,1,?,?)`), mailbox.ID, mailbox.UserID, mailbox.Name, mailbox.Path, now.Unix(), now)
+	return mapErr(err)
 }
 
 func (s *Store) checkMAPIFolderParent(ctx context.Context, tx *sql.Tx, owner, parent string) error {

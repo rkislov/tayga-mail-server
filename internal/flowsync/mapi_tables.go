@@ -666,7 +666,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 		case 0x35e40102: // PidTagIpmSentMailEntryId
 			return mapiBinaryProperty(b.folderEntryID(b.tree.special[6]))
 		}
-		if tag == mapiAdditionalRenEntryIDsEx {
+		if tag == mapiAdditionalRenEntryIDsEx || tag == mapiOSTID {
 			return b.readFolderProperty(ctx, b.tree.special[0], tag)
 		}
 	case mapiFolderObject:
@@ -729,6 +729,9 @@ func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, ta
 		if folder.parent == 0 {
 			return mapiWords(0)
 		}
+		if folder.folderType != 0 {
+			return mapiWords(uint32(folder.folderType))
+		}
 		return mapiWords(1)
 	case 0x36020003: // PidTagContentCount
 		if count, ok := b.messageCount(ctx, folder.fid); ok {
@@ -763,6 +766,13 @@ func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, ta
 	}
 	if tag>>16 == 0x3613 { // PidTagContainerClass
 		return mapiTextProperty(kind, mapiCollectionClass(folder.kind, true))
+	}
+	if tag == 0x3004001e { // PidTagComment, String8
+		value := b.readFolderProperty(ctx, folder.fid, 0x3004001f)
+		if value != nil {
+			r := mapiReader{data: value}
+			return mapiASCII(nil, mapiDraftString(&r, true, 1252))
+		}
 	}
 	return nil
 }

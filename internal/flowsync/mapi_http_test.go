@@ -317,6 +317,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 		t.Fatalf("own RopLogon = %x, handles = %v", rops, handles)
 	}
 	logonHandle := handles[0]
+	rootID := binary.LittleEndian.Uint64(rops[7:])
 	foldersRoot := binary.LittleEndian.Uint64(rops[31:])
 	inboxID := binary.LittleEndian.Uint64(rops[39:])
 	outboxID := binary.LittleEndian.Uint64(rops[47:])
@@ -455,6 +456,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	}
 	_ = mail.Delete(path)
 	_ = execute(mapiTestExecuteRequest([]byte{1, 0, 0}, 0x8008, false, notification))
+	searchID := verifyMAPICreateFolder(t, execute, store, owner.ID, logonHandle, rootID, foldersRoot)
 
 	resp, data = call(mailbox, "Disconnect", owner.Email, make([]byte, 4), cookies...)
 	expect(resp, "0")
@@ -476,6 +478,13 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	rops, handles = mapiTestROPs(t, execute(mapiTestExecuteRequest(logon(owner.Email), 0x8008, false, unused)))
 	if len(rops) != 166 || len(handles) != 1 || handles[0] == unused {
 		t.Fatalf("reconnect logon: %x", rops)
+	}
+	search := append(binary.LittleEndian.AppendUint64([]byte{0x02, 0, 0, 1}, searchID), 0)
+	search = append(search, 0x07, 0, 1, 0, 0, 1, 0, 1, 0)
+	search = binary.LittleEndian.AppendUint32(search, 0x36010003)
+	searchResult, _ := mapiTestROPs(t, execute(mapiTestExecuteRequest(search, 0x8008, false, handles[0], unused)))
+	if len(searchResult) != 19 || binary.LittleEndian.Uint32(searchResult[15:]) != 2 {
+		t.Fatalf("persisted search folder after new logon = %x", searchResult)
 	}
 	fromCache := binary.LittleEndian.AppendUint64([]byte{0x03, 0, 0, 1, 0xff, 0x0f}, inboxID)
 	fromCache = binary.LittleEndian.AppendUint64(append(fromCache, 0), messageID)

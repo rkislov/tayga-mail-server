@@ -62,6 +62,7 @@ type mapiWriteEffect struct {
 	offset, length int
 	apply          func(context.Context) uint32
 	answer         []byte
+	logOperation   int
 }
 
 type mapiDraftStore interface {
@@ -363,6 +364,9 @@ func (b *mapiROPBatch) commitWrites(ctx context.Context, response []byte) []byte
 		out = append(out, response[previous:effect.offset]...)
 		result := response[effect.offset : effect.offset+effect.length]
 		if status := effect.apply(ctx); status != 0 {
+			if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && effect.logOperation != 0 {
+				trace.MAPIOperations[effect.logOperation-1] = fmt.Sprintf("0x%02x:0x%08x", result[0], status)
+			}
 			out = append(out, mapiROPResult(result[0], int(result[1]), status)...)
 		} else if effect.answer != nil {
 			out = append(out, effect.answer...)
