@@ -7,8 +7,8 @@
     chat: ["Чат", "Chat"], workspace: ["Приложения", "Apps"],
     contacts: ["Контакты", "Contacts"], tasks: ["Задачи", "Tasks"],
     notes: ["Заметки", "Notes"], files: ["Файлы", "Files"],
-    travel: ["Поездки", "Trips"], meetings: ["Встречи", "Meetings"],
-    phone: ["Телефон", "Phone"], videoCall: ["Видеовызов", "Video call"], profile: ["Профиль", "Profile"],
+    travel: ["Поездки", "Trips"],
+    phone: ["Телефон", "Phone"], videoCall: ["Видеоконференции", "Video conferences"], profile: ["Профиль", "Profile"],
     offline: ["Офлайн-почта", "Offline mail"], lock: ["Блокировка", "Lock"],
   };
   const notices = {
@@ -21,10 +21,10 @@
   const icons = {
     mail: "mail", calendar: "cal", chat: "chat", workspace: "workspace-grid",
     contacts: "people", tasks: "workspace-task", notes: "notes", files: "files",
-    travel: "workspace-travel", meetings: "cal", videoCall: "workspace-video", phone: "workspace-phone",
+    travel: "workspace-travel", videoCall: "workspace-video", phone: "workspace-phone",
     profile: "user", offline: "mail", lock: "lock",
   };
-  const nativeTriggers = {phone: "sip-phone-open"};
+  const phoneTrigger = $("sip-phone-open");
   const core = ["mail", "calendar", "chat", "workspace"];
   const badgeViews = new Map();
   const counts = {};
@@ -72,21 +72,15 @@
   function shortcut(module, classes) {
     const control = button(classes, "", () => {
       if (module === "lock") location.reload();
-      else if (module === "meetings") showApp("vks");
-      else if (module === "videoCall") {
-        showApp("vks");
-        const title = $("vks-title");
-        if (!title.value) title.value = local(captions.videoCall);
-        $("vks-participants").focus();
-      }
+      else if (module === "videoCall") showApp("vks");
       else if (module === "offline") window.TaygaOfflineMail?.open();
-      else if (nativeTriggers[module]) $(nativeTriggers[module])?.click();
+      else if (module === "phone") phoneTrigger.click();
       else showApp(module);
     });
     control.dataset.workspaceApp = module;
     const icon = element("span", "nav-ico workspace-icon");
     icon.dataset.ico = icons[module];
-    icon.innerHTML = workspaceIcon(({cal: "calendar", people: "contacts", "workspace-grid": "monitor", "workspace-task": "tasks", "workspace-travel": "migration", "workspace-video": "chat", "workspace-phone": "phone", lock: "security"})[icons[module]] || icons[module]);
+    icon.innerHTML = workspaceIcon(({cal: "calendar", people: "contacts", "workspace-grid": "monitor", "workspace-task": "tasks", "workspace-travel": "migration", "workspace-video": "video", "workspace-phone": "phone", lock: "security"})[icons[module]] || icons[module]);
     icon.setAttribute("aria-hidden", "true");
     const label = element("span", "workspace-label", local(captions[module]));
     control.append(icon, label);
@@ -108,8 +102,8 @@
   const apps = element("section", "app-page workspace-apps hidden");
   apps.id = "app-workspace";
   const groups = [
+    [["Связь", "Communications"], ["videoCall", "phone"]],
     [["Совместная работа", "Collaboration"], ["contacts", "tasks", "notes", "files", "travel"]],
-    [["Связь", "Communications"], ["videoCall", "meetings", "phone"]],
     [["Аккаунт", "Account"], ["profile", "offline", "lock"]],
   ];
   for (const [label, modules] of groups) {
@@ -155,7 +149,7 @@
     if (event.clientX > rect.right || event.clientX < rect.left) closeDrawer();
   });
   drawerContent.addEventListener("click", event => {
-    if (event.target.closest(".folder-btn, [data-cal-properties], #btn-cal-add, #btn-cal-new, #btn-org-structure, #btn-mail-folders")
+    if (event.target.closest(".folder-btn, [data-cal-properties], #btn-cal-add, #btn-cal-new, #btn-compose, #btn-org-structure, #btn-mail-folders")
         && !event.target.closest("input, label, [data-cal-visible]")) closeDrawer();
   });
 
@@ -238,7 +232,9 @@
   function chooseMode(next) {
     mode = next;
     if (next === "day") {
-      openCalDay(calState.selectedDay || calDayKey(new Date()));
+      const today = new Date();
+      const inCurrentMonth = +calMonthStart(today) === +calState.month;
+      openCalDay(calState.selectedDay || calDayKey(inCurrentMonth ? today : calState.month));
     } else {
       calState.view = "month";
       if (next === "list") calState.selectedDay = "";
@@ -334,19 +330,10 @@
     nextRefresh = setTimeout(refreshBadges, 300);
   }
 
-  function setCapabilities() {
-    const communication = apps.querySelectorAll(".workspace-group")[1];
-    let available = !apps.querySelector('[data-workspace-app="meetings"]').hidden;
-    for (const [key, id] of Object.entries(nativeTriggers)) {
-      const enabled = !$(id).classList.contains("hidden");
-      apps.querySelector(`[data-workspace-app="${key}"]`).hidden = !enabled;
-      available ||= enabled;
-    }
-    communication.hidden = !available;
-  }
-  const availability = new MutationObserver(setCapabilities);
-  for (const id of Object.values(nativeTriggers)) availability.observe($(id), {attributes:true, attributeFilter:["class"]});
-  setCapabilities();
+  const phoneTile = apps.querySelector('[data-workspace-app="phone"]');
+  const syncPhone = () => { phoneTile.hidden = phoneTrigger.classList.contains("hidden"); };
+  new MutationObserver(syncPhone).observe(phoneTrigger, {attributes:true, attributeFilter:["class"]});
+  syncPhone();
 
   document.addEventListener("tayga:workspace-section", ({detail}) => {
     closeDrawer();
@@ -356,7 +343,7 @@
       if (current) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
-    if (["workspace", "travel"].includes(active)) $("app-topbar-title").textContent = local(captions[active]);
+    if (["workspace", "travel", "vks"].includes(active)) $("app-topbar-title").textContent = local(captions[active === "vks" ? "videoCall" : active]);
     menu.setAttribute("aria-label", local(sectionMenus[active] || ["Меню аккаунта", "Account menu"]));
     main.scrollTop = 0;
     syncCalendar();

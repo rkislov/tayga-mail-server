@@ -3,7 +3,9 @@ package frontend
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -26,6 +28,15 @@ func Handler() http.Handler {
 	if err != nil {
 		return static
 	}
+	mobileAsset := func(name string) string {
+		path := "mobile/" + name
+		content, err := fs.ReadFile(sub, path)
+		if err != nil {
+			return "/" + path
+		}
+		hash := sha256.Sum256(content)
+		return "/" + path + "?v=" + hex.EncodeToString(hash[:8])
+	}
 	mobileIndex := []byte(strings.NewReplacer(
 		`<html `, `<html data-tayga-workspace="mobile" `,
 		`width=device-width, initial-scale=1`, `width=device-width, initial-scale=1, viewport-fit=cover`,
@@ -33,10 +44,10 @@ func Handler() http.Handler {
 		`href="/manifest.webmanifest"`, `href="/mobile/manifest.webmanifest"`,
 		`content="#375d2c"`, `content="#f1f7f3"`,
 		`</head>`, `  <link rel="apple-touch-icon" href="/mobile/icon-180.png">
-  <link rel="stylesheet" href="/mobile/workspace.css">
+  <link rel="stylesheet" href="`+mobileAsset("workspace.css")+`">
 </head>`,
-		`</body>`, `  <script src="/mobile/workspace.js"></script>
-  <script src="/mobile/offline.js"></script>
+		`</body>`, `  <script src="`+mobileAsset("workspace.js")+`"></script>
+  <script src="`+mobileAsset("offline.js")+`"></script>
 </body>`,
 	).Replace(string(index)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +65,7 @@ func Handler() http.Handler {
 		case "/mobile/manifest.webmanifest", "/manifest.webmanifest":
 			w.Header().Set("Content-Type", "application/manifest+json")
 			static.ServeHTTP(w, r)
-		case "/mobile/sw.js":
+		case "/mobile/sw.js", "/mobile/launch.js", "/mobile/workspace.js", "/mobile/offline.js", "/mobile/workspace.css":
 			w.Header().Set("Cache-Control", "no-cache")
 			static.ServeHTTP(w, r)
 		default:

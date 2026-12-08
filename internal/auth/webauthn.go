@@ -220,7 +220,7 @@ func (s *WebAuthnService) FinishRegistration(ctx context.Context, u *storage.Use
 }
 
 // BeginLogin starts assertion for MFA after a password challenge.
-func (s *WebAuthnService) BeginLogin(ctx context.Context, challenge string) (options any, sessionID string, err error) {
+func (s *WebAuthnService) BeginLogin(ctx context.Context, challenge string, verifyDevice bool) (options any, sessionID string, err error) {
 	if !s.Enabled() {
 		return nil, "", ErrWebAuthnDisabled
 	}
@@ -235,7 +235,11 @@ func (s *WebAuthnService) BeginLogin(ctx context.Context, challenge string) (opt
 	if len(wu.creds) == 0 {
 		return nil, "", ErrInvalidCredentials
 	}
-	assertion, sd, err := s.WA.BeginLogin(wu)
+	var optionsList []webauthn.LoginOption
+	if verifyDevice {
+		optionsList = append(optionsList, webauthn.WithUserVerification(protocol.VerificationRequired))
+	}
+	assertion, sd, err := s.WA.BeginLogin(wu, optionsList...)
 	if err != nil {
 		return nil, "", err
 	}

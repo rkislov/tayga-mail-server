@@ -8,7 +8,7 @@
   <script src="/mobile/launch.js"></script>
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.3.21-phone.1" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.3.22" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -40,12 +40,13 @@
           <input class="field-input" id="totp" inputmode="numeric" autocomplete="one-time-code" />
           <div class="actions">
             <button type="submit" class="btn" data-i18n="verify">Проверить</button>
-            <button type="button" class="btn-secondary" id="btn-back-login" data-i18n="back">Назад</button>
           </div>
         </form>
         <div class="actions hidden" id="mfa-webauthn-actions">
-          <button type="button" id="btn-webauthn-login" class="btn-spray">Passkey</button>
+          <button type="button" id="btn-webauthn-login" class="btn-spray" data-i18n="passkey_verify">Подтвердить ключом доступа</button>
         </div>
+        <p id="mfa-device-hint" class="field-hint" data-i18n="passkey_device_hint" hidden>Если на устройстве настроен ключ доступа, используйте Touch ID, Face ID или код устройства.</p>
+        <button type="button" class="btn-secondary" id="btn-back-login" data-i18n="back">Назад</button>
         <p id="mfa-msg" class="msg" role="status"></p>
       </section>
     </main>
@@ -835,7 +836,7 @@
           <h3 class="heading">Passkeys (WebAuthn)</h3>
           <p class="field-hint" data-i18n="passkey_web_only">Passkey используется только для входа в веб-интерфейс. Добавление ключа не меняет вход по паролю в FlowSync (ActiveSync/EWS), почтовых, календарных и XMPP-клиентах. Для TOTP действует отдельная политика администратора.</p>
           <div class="actions">
-            <button type="button" class="btn-spray" id="btn-passkey-add">Добавить</button>
+            <button type="button" class="btn-spray" id="btn-passkey-add" data-i18n="passkey_add">Добавить ключ доступа</button>
             <button type="button" class="btn-secondary" id="btn-passkey-refresh" data-i18n="refresh">Обновить</button>
           </div>
           <ul class="creds" id="cred-list"></ul>
@@ -1519,6 +1520,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.3.21-phone.1"></script>
+  <script src="/assets/app.js?v=1.3.22"></script>
 </body>
 </html>

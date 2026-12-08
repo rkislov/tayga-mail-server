@@ -9,6 +9,7 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
     await cache.addAll([start, ...assets].map(url => new Request(url, {cache: 'reload', credentials: 'omit'})));
+    await self.skipWaiting();
   })());
 });
 
@@ -25,7 +26,11 @@ self.addEventListener('fetch', event => {
   const {request} = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  const key = request.mode === 'navigate' && url.pathname === start ? start : url.pathname + url.search;
-  if (key !== start && !paths.has(key)) return;
+  if (request.mode === 'navigate' && url.pathname === start) {
+    event.respondWith(fetch(request).catch(async () => (await (await caches.open(cacheName)).match(start)) || Response.error()));
+    return;
+  }
+  const key = url.pathname + url.search;
+  if (!paths.has(key)) return;
   event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(key)) || fetch(request)));
 });

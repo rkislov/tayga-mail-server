@@ -138,7 +138,7 @@
     const ringing = live && call.direction === "inbound" && call.state === "ringing";
     $("sip-phone-extension").textContent = extension ? `${t("sip_extension")} ${extension}` : "";
     const phoneEnabled = !!state.me?.sip_web_enabled;
-    let status = t(session ? "sip_ready" : webAvailable ? "sip_offline"
+    let status = t(session ? "sip_ready" : webAvailable ? (pending ? "sip_connecting" : "sip_offline")
       : phoneEnabled ? (browserSupportsWebRTC() ? "sip_extension_required" : "sip_browser_required") : "sip_offline");
     if (call) {
       let label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
@@ -158,7 +158,7 @@
     $("sip-phone-enable").classList.toggle("hidden", !webAvailable || !!session);
     $("sip-phone-disable").classList.toggle("hidden", !session);
     const tones = call?.state === "active" && call.direction === "outbound";
-    $("sip-phone-dial").classList.toggle("hidden", !session || (!!live && !tones));
+    $("sip-phone-dial").classList.toggle("hidden", !webAvailable || (!!live && !tones));
     $("sip-phone-dial").classList.toggle("is-tones", !!tones);
     $("sip-phone-call-button").hidden = !!tones;
     numberInput.required = !tones;
@@ -187,8 +187,11 @@
     sections.querySelector('[data-phone-section="dial"]').hidden = onlyTools;
     if (onlyTools && layout.dataset.section === "dial") selectSection("tools");
     dialog.querySelectorAll("button:not(#sip-phone-close), input").forEach(control => {
-      if (!control.closest("#sip-phone-queues, #sip-phone-wrapups")) control.disabled = pending;
+      if (control.closest("#sip-phone-queues, #sip-phone-wrapups")) return;
+      const dialing = control.closest("#sip-phone-keys, .sip-phone-number-row");
+      control.disabled = pending && (!dialing || live);
     });
+    $("sip-phone-call-button").disabled = pending || !session;
   }
 
   function apply(result, selectedID = call?.id) {
@@ -388,28 +391,38 @@
     if (session && (!call || call.state === "ended")) numberInput.focus();
   }
 
-  function openPhone(number) {
+  function openPhone(number, activate = false) {
     if (!dialog.open) dialog.showModal();
-    if (webAvailable) selectSection("dial");
+    if (webAvailable) {
+      selectSection("dial");
+      if (activate) startPhone();
+      if (!mobileWorkspace && !isMobilePane() && (!call || call.state === "ended")) {
+        numberInput.focus({preventScroll:true});
+      }
+    }
     if (number) setNumber(number);
   }
 
-  $("sip-phone-open").addEventListener("click", () => openPhone());
-  $("sip-phone-close").addEventListener("click", () => dialog.close());
-  $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
-  ringtoneButton.addEventListener("click", enableRingtone);
-  $("sip-phone-enable").addEventListener("click", () => {
+  function startPhone() {
+    if (!webAvailable) return;
     enableRingtone();
+    if (session) return;
     run(async ticket => {
       const result = await command("start");
       if (ticket !== generation) return;
       apply(result);
       if (session) poll(ticket);
     });
-  });
+  }
+
+  $("sip-phone-open").addEventListener("click", () => openPhone("", true));
+  $("sip-phone-close").addEventListener("click", () => dialog.close());
+  $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
+  ringtoneButton.addEventListener("click", enableRingtone);
+  $("sip-phone-enable").addEventListener("click", startPhone);
   $("sip-phone-dial").addEventListener("submit", event => {
     event.preventDefault();
-    if (call && call.state !== "ended") return;
+    if (!session || (call && call.state !== "ended")) return;
     const number = numberInput.value.replace(/[\s()-]/g, "");
     run(ticket => connect(ticket, "dial", { number }));
   });
@@ -449,14 +462,23 @@
     syncAudio();
     render();
   });
-  $("sip-phone-keys").addEventListener("click", event => {
-    const digit = event.target.closest("button[data-digit]")?.dataset.digit;
-    if (!digit) return;
+  function dialDigit(digit) {
     if (call?.state === "active" && call.direction === "outbound") {
       command("dtmf", {call_id:call.id, digit}).catch(failure => { error = failure.message; render(); });
     } else if (numberInput.value.length < numberInput.maxLength) {
       numberInput.value += digit;
     }
+  }
+  $("sip-phone-keys").addEventListener("click", event => {
+    const digit = event.target.closest("button[data-digit]")?.dataset.digit;
+    if (digit) dialDigit(digit);
+  });
+  dialog.addEventListener("keydown", event => {
+    if (layout.dataset.section !== "dial" || $("sip-phone-dial").classList.contains("hidden")
+        || event.ctrlKey || event.altKey || event.metaKey || event.target === numberInput) return;
+    if (!/^[0-9*#]$/.test(event.key)) return;
+    event.preventDefault();
+    dialDigit(event.key);
   });
   $("sip-phone-erase").addEventListener("click", () => setNumber(numberInput.value.slice(0, -1)));
   let directory = [];

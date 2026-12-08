@@ -12,7 +12,14 @@ for (const name of mobileFiles) fs.copyFileSync(path.join(source, name), path.jo
 const index = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
 const embeddedAssets = [...index.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g)]
   .map(match => match[1]).filter(url => /\.(css|js|svg)(?:\?|$)/.test(url));
-const urls = [...new Set([...mobileFiles.map(name => '/mobile/' + name), ...embeddedAssets])];
+const versioned = ['workspace.css', 'workspace.js', 'offline.js'];
+const mobileUrls = mobileFiles.map(name => {
+  const url = '/mobile/' + name;
+  if (!versioned.includes(name)) return url;
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(target, name)));
+  return url + '?v=' + hash.digest('hex').slice(0, 16);
+});
+const urls = [...new Set([...mobileUrls, ...embeddedAssets])];
 const worker = fs.readFileSync(path.join(source, 'sw.js'), 'utf8');
 const revision = crypto.createHash('sha256').update(index).update(worker);
 for (const url of urls) revision.update(fs.readFileSync(path.join(dist, url.split('?')[0])));

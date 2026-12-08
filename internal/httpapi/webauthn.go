@@ -17,7 +17,8 @@ type webauthnSessionBody struct {
 }
 
 type webauthnChallengeBody struct {
-	Challenge string `json:"challenge"`
+	Challenge    string `json:"challenge"`
+	VerifyDevice bool   `json:"verify_device"`
 }
 
 func (s *Server) handleWebAuthnRegisterBegin(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +105,7 @@ func (s *Server) handleWebAuthnLoginBegin(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	opts, sid, err := s.authn.WebAuthn.BeginLogin(r.Context(), req.Challenge)
+	opts, sid, err := s.authn.WebAuthn.BeginLogin(r.Context(), req.Challenge, req.VerifyDevice)
 	if err != nil {
 		writeAuthError(w, err)
 		return

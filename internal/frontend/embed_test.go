@@ -3,6 +3,7 @@ package frontend
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -75,6 +76,15 @@ func TestMobileWorkspaceHasItsOwnShell(t *testing.T) {
 	for _, content := range []string{`data-tayga-workspace="mobile"`, "viewport-fit=cover", "/mobile/manifest.webmanifest", "/mobile/workspace.js", "/mobile/offline.js"} {
 		if !strings.Contains(request.Body.String(), content) {
 			t.Errorf("mobile page missing %q", content)
+		}
+	}
+	worker := httptest.NewRecorder()
+	handler.ServeHTTP(worker, httptest.NewRequest(http.MethodGet, "/mobile/sw.js", nil))
+	for _, path := range []string{"/mobile/workspace.css", "/mobile/workspace.js", "/mobile/offline.js"} {
+		pattern := regexp.MustCompile(regexp.QuoteMeta(path) + `\?v=[0-9a-f]{16}`)
+		versioned := pattern.FindString(request.Body.String())
+		if versioned == "" || !strings.Contains(worker.Body.String(), `"`+versioned+`"`) {
+			t.Errorf("mobile asset %s must have the same version in the page and the offline cache", path)
 		}
 	}
 	for _, path := range []string{"/mobile/", "/mobile/icon-192.png", "/mobile/icon-512.png", "/mobile/sw.js"} {

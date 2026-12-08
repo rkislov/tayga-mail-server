@@ -658,6 +658,12 @@ contacts_search: "Поиск контактов…",
     security_title: "Безопасность",
     passkey_web_only: "Passkey используется только для входа в веб-интерфейс. Добавление ключа не меняет вход по паролю в FlowSync (ActiveSync/EWS), почтовых, календарных и XMPP-клиентах. Для TOTP действует отдельная политика администратора.",
     passkey_registered: "Passkey добавлен для входа в веб-интерфейс.",
+    passkey_add: "Добавить ключ доступа",
+    passkey_verify: "Подтвердить ключом доступа",
+    passkey_device_hint: "Если на устройстве настроен ключ доступа, используйте Touch ID, Face ID или код устройства.",
+    passkey_unavailable: "В этом браузере ключи доступа недоступны.",
+    passkey_pending: "Подтвердите вход на устройстве…",
+    passkey_cancelled: "Подтверждение отменено. Попробуйте ещё раз или используйте код.",
     appearance_title: "Внешний вид",
     appearance_hint: "Выберите фон рабочего стола — превью обновляется сразу.",
     theme: "Тема",
@@ -1334,6 +1340,12 @@ contacts_search: "Search contacts…",
     security_title: "Security",
     passkey_web_only: "Passkeys protect web sign-in only. Adding a key does not change password sign-in in FlowSync (ActiveSync/EWS), mail, calendar or XMPP clients. TOTP follows a separate administrator policy.",
     passkey_registered: "Passkey registered for web sign-in.",
+    passkey_add: "Add passkey",
+    passkey_verify: "Verify with a passkey",
+    passkey_device_hint: "If you've set up a passkey on this device, use Touch ID, Face ID, or your device PIN.",
+    passkey_unavailable: "This browser does not support passkeys.",
+    passkey_pending: "Confirm sign-in on your device…",
+    passkey_cancelled: "Verification was cancelled. Try again or use a code.",
     appearance_title: "Appearance",
     theme: "Theme",
     language_title: "Language",
@@ -4207,6 +4219,30 @@ if (certificateLogin && location.protocol === "https:") {
   });
 }
 
+const mfaPasskey = $("btn-webauthn-login");
+const supportsPasskeys = !!(window.PublicKeyCredential && navigator.credentials);
+let mobilePasskeyOptions;
+let mfaPasskeyPrompt;
+
+function requestMfaPasskey(challenge) {
+  return api("/api/v1/auth/webauthn/login/begin", {
+    method: "POST",
+    body: JSON.stringify({challenge, verify_device: mobileWorkspace}),
+  });
+}
+
+function prepareMobilePasskey(challenge) {
+  mobilePasskeyOptions = null;
+  mfaPasskey.disabled = true;
+  requestMfaPasskey(challenge).then(options => {
+    if (state.challenge === challenge) mobilePasskeyOptions = options;
+  }).catch(error => {
+    if (state.challenge === challenge) setMsg($("mfa-msg"), error.message, "err");
+  }).finally(() => {
+    if (state.challenge === challenge) mfaPasskey.disabled = false;
+  });
+}
+
 function renderMfaMethods() {
   const wrap = $("mfa-methods");
   wrap.innerHTML = state.methods.map((m) => `<span class="chip">${m}</span>`).join(" ");
@@ -4214,6 +4250,10 @@ function renderMfaMethods() {
   const hasWA = state.methods.includes("webauthn");
   $("form-totp").classList.toggle("hidden", !hasTotp);
   $("mfa-webauthn-actions").classList.toggle("hidden", !hasWA);
+  $("mfa-device-hint").hidden = !mobileWorkspace || !hasWA || !supportsPasskeys;
+  setMsg($("mfa-msg"), hasWA && !supportsPasskeys ? t("passkey_unavailable") : "");
+  mfaPasskey.disabled = !supportsPasskeys;
+  if (mobileWorkspace && hasWA && supportsPasskeys) prepareMobilePasskey(state.challenge);
 }
 
 $("form-totp").addEventListener("submit", async (e) => {
@@ -4230,30 +4270,48 @@ $("form-totp").addEventListener("submit", async (e) => {
   }
 });
 
-$("btn-webauthn-login").addEventListener("click", async () => {
-  setMsg($("mfa-msg"), "Waiting for authenticator…");
+mfaPasskey.addEventListener("click", async () => {
+  const challenge = state.challenge;
+  if (mobileWorkspace && !mobilePasskeyOptions) {
+    prepareMobilePasskey(challenge);
+    return;
+  }
+  const prompt = mfaPasskeyPrompt = new AbortController();
+  mfaPasskey.disabled = true;
+  setMsg($("mfa-msg"), t("passkey_pending"));
   try {
-    const begin = await api("/api/v1/auth/webauthn/login/begin", {
-      method: "POST",
-      body: JSON.stringify({ challenge: state.challenge }),
-    });
+    const begin = mobileWorkspace ? mobilePasskeyOptions : await requestMfaPasskey(challenge);
+    mobilePasskeyOptions = null;
     const publicKey = reviveRequest(begin.options.publicKey);
-    const cred = await navigator.credentials.get({ publicKey });
+    const cred = await navigator.credentials.get({publicKey, signal: prompt.signal});
+    if (prompt.signal.aborted || state.challenge !== challenge || $("view-mfa").classList.contains("hidden")) return;
     const tokens = await api("/api/v1/auth/webauthn/login/finish", {
       method: "POST",
       body: JSON.stringify({
-        challenge: state.challenge,
+        challenge,
         session_id: begin.session_id,
         credential: credentialToJSON(cred),
       }),
     });
-    enterAccount(tokens, state.email);
+    if (!prompt.signal.aborted && state.challenge === challenge && !$("view-mfa").classList.contains("hidden")) enterAccount(tokens, state.email);
   } catch (err) {
-    setMsg($("mfa-msg"), err.message, "err");
+    if (prompt.signal.aborted || state.challenge !== challenge) return;
+    setMsg($("mfa-msg"), err.name === "NotAllowedError" ? t("passkey_cancelled") : err.message, "err");
+    if (mobileWorkspace) prepareMobilePasskey(challenge);
+  } finally {
+    if (mfaPasskeyPrompt === prompt) {
+      mfaPasskeyPrompt = null;
+      if (!mobileWorkspace) mfaPasskey.disabled = false;
+    }
   }
 });
 
-$("btn-back-login").addEventListener("click", () => show("view-login"));
+$("btn-back-login").addEventListener("click", () => {
+  mfaPasskeyPrompt?.abort();
+  mobilePasskeyOptions = null;
+  state.challenge = "";
+  show("view-login");
+});
 
 $("btn-logout").addEventListener("click", () => forceLogin());
 $("btn-refresh-me").addEventListener("click", loadMe);
@@ -4319,6 +4377,10 @@ function escapeHtml(s) {
 $("btn-passkey-refresh").addEventListener("click", refreshPasskeys);
 
 $("btn-passkey-add").addEventListener("click", async () => {
+  if (!supportsPasskeys) {
+    setMsg($("passkey-msg"), t("passkey_unavailable"), "err");
+    return;
+  }
   setMsg($("passkey-msg"), "Creating passkey…");
   try {
     const begin = await api("/api/v1/auth/webauthn/register/begin", { method: "POST", body: "{}" });
@@ -4445,6 +4507,10 @@ async function refreshMail() {
         mailState.messageID = "";
         mailState.searchQ = "";
         mailState.offset = 0;
+        if (mobileWorkspace) {
+          mailState.filter = "all";
+          showMailReader(null);
+        }
         if ($("mail-search")) $("mail-search").value = "";
         refreshMailMessages();
         list.querySelectorAll(".folder-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.mb === mailState.mailboxID));
@@ -5497,7 +5563,7 @@ function openCalDay(day) {
   calState.view = "day";
   selectCalDay(day);
   renderCalDay();
-  $("btn-cal-month-view")?.focus();
+  $("btn-cal-month-view")?.focus({preventScroll: mobileWorkspace});
 }
 
 function renderCalDay() {
@@ -5507,20 +5573,30 @@ function renderCalDay() {
   if (!daily) return;
   const day = calState.selectedDay || calDayKey(new Date());
   const date = new Date(day + "T12:00");
+  const schedule = $("cal-day-schedule");
+  const previousScroll = schedule.dataset.day === day ? schedule.scrollTop : null;
   $("cal-day-title").textContent = date.toLocaleDateString(calLocale(), {weekday:"long",day:"numeric",month:"long"});
   const events = calState.events.filter(event => calEventOccursOnDay(event,day));
   const allDay=events.filter(event=>event.all_day);
   const allDayHTML=allDay.length ? `<div class="cal-hour-row"><span class="meta">${escapeHtml(mailImageText('Весь день','All day'))}</span><div class="cal-hour-events">${allDay.map(event=>`<button type="button" class="cal-agenda-event" data-ev="${escapeHtml(event.id)}"><strong>${escapeHtml(calendarEventLabel(event))}</strong></button>`).join('')}</div></div>` : '';
-  $("cal-day-schedule").innerHTML = allDayHTML+Array.from({length:24}, (_, hour) => {
+  schedule.innerHTML = allDayHTML+Array.from({length:24}, (_, hour) => {
     const time = String(hour).padStart(2,"0") + ":00";
     const matching = events.filter(event => !event.all_day && (calEventDayKey(event)===day ? new Date(event.start).getHours()===hour : hour===0));
     return `<div class="cal-hour-row"><button type="button" class="cal-hour-slot" data-hour="${hour}" aria-label="${escapeHtml(t("new_event") + " · " + day + " " + time)}"><time>${time}</time><span>${escapeHtml(t("cal_hour_add"))}</span></button><div class="cal-hour-events">${matching.map(event => `<button type="button" class="cal-agenda-event" data-ev="${escapeHtml(event.id)}"><strong>${escapeHtml(calendarEventLabel(event))}</strong><span>${escapeHtml(fmtCalTime(event.start))}–${escapeHtml(fmtCalTime(event.end))}${event.location ? " · " + escapeHtml(event.location) : ""}</span></button>`).join("")}</div></div>`;
   }).join("");
-  $("cal-day-schedule").querySelectorAll("[data-hour]").forEach(slot => {
-    slot.addEventListener("dblclick", () => startNewCalEvent(day, Number(slot.dataset.hour)));
-    slot.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") {event.preventDefault();startNewCalEvent(day,Number(slot.dataset.hour));} });
+  schedule.querySelectorAll("[data-hour]").forEach(slot => {
+    if (mobileWorkspace) slot.addEventListener("click", () => startNewCalEvent(day, Number(slot.dataset.hour)));
+    else {
+      slot.addEventListener("dblclick", () => startNewCalEvent(day, Number(slot.dataset.hour)));
+      slot.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") {event.preventDefault();startNewCalEvent(day,Number(slot.dataset.hour));} });
+    }
   });
-  $("cal-day-schedule").querySelectorAll("[data-ev]").forEach(button => button.addEventListener("click", () => openCalEvent(button.dataset.ev)));
+  schedule.querySelectorAll("[data-ev]").forEach(button => button.addEventListener("click", () => openCalEvent(button.dataset.ev)));
+  if (mobileWorkspace) {
+    schedule.dataset.day = day;
+    const hour = day === calDayKey(new Date()) ? Math.max(0, new Date().getHours() - 1) : 8;
+    schedule.scrollTop = previousScroll ?? (schedule.querySelector(`[data-hour="${hour}"]`)?.parentElement.offsetTop || 0);
+  }
 }
 
 function startNewCalEvent(day = calState.selectedDay || calDayKey(new Date()), hour = 10) {
@@ -11699,7 +11775,7 @@ function openSIPHoldMusic(tenant, domain) {
     const ringing = live && call.direction === "inbound" && call.state === "ringing";
     $("sip-phone-extension").textContent = extension ? `${t("sip_extension")} ${extension}` : "";
     const phoneEnabled = !!state.me?.sip_web_enabled;
-    let status = t(session ? "sip_ready" : webAvailable ? "sip_offline"
+    let status = t(session ? "sip_ready" : webAvailable ? (pending ? "sip_connecting" : "sip_offline")
       : phoneEnabled ? (browserSupportsWebRTC() ? "sip_extension_required" : "sip_browser_required") : "sip_offline");
     if (call) {
       let label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
@@ -11719,7 +11795,7 @@ function openSIPHoldMusic(tenant, domain) {
     $("sip-phone-enable").classList.toggle("hidden", !webAvailable || !!session);
     $("sip-phone-disable").classList.toggle("hidden", !session);
     const tones = call?.state === "active" && call.direction === "outbound";
-    $("sip-phone-dial").classList.toggle("hidden", !session || (!!live && !tones));
+    $("sip-phone-dial").classList.toggle("hidden", !webAvailable || (!!live && !tones));
     $("sip-phone-dial").classList.toggle("is-tones", !!tones);
     $("sip-phone-call-button").hidden = !!tones;
     numberInput.required = !tones;
@@ -11748,8 +11824,11 @@ function openSIPHoldMusic(tenant, domain) {
     sections.querySelector('[data-phone-section="dial"]').hidden = onlyTools;
     if (onlyTools && layout.dataset.section === "dial") selectSection("tools");
     dialog.querySelectorAll("button:not(#sip-phone-close), input").forEach(control => {
-      if (!control.closest("#sip-phone-queues, #sip-phone-wrapups")) control.disabled = pending;
+      if (control.closest("#sip-phone-queues, #sip-phone-wrapups")) return;
+      const dialing = control.closest("#sip-phone-keys, .sip-phone-number-row");
+      control.disabled = pending && (!dialing || live);
     });
+    $("sip-phone-call-button").disabled = pending || !session;
   }
 
   function apply(result, selectedID = call?.id) {
@@ -11949,28 +12028,38 @@ function openSIPHoldMusic(tenant, domain) {
     if (session && (!call || call.state === "ended")) numberInput.focus();
   }
 
-  function openPhone(number) {
+  function openPhone(number, activate = false) {
     if (!dialog.open) dialog.showModal();
-    if (webAvailable) selectSection("dial");
+    if (webAvailable) {
+      selectSection("dial");
+      if (activate) startPhone();
+      if (!mobileWorkspace && !isMobilePane() && (!call || call.state === "ended")) {
+        numberInput.focus({preventScroll:true});
+      }
+    }
     if (number) setNumber(number);
   }
 
-  $("sip-phone-open").addEventListener("click", () => openPhone());
-  $("sip-phone-close").addEventListener("click", () => dialog.close());
-  $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
-  ringtoneButton.addEventListener("click", enableRingtone);
-  $("sip-phone-enable").addEventListener("click", () => {
+  function startPhone() {
+    if (!webAvailable) return;
     enableRingtone();
+    if (session) return;
     run(async ticket => {
       const result = await command("start");
       if (ticket !== generation) return;
       apply(result);
       if (session) poll(ticket);
     });
-  });
+  }
+
+  $("sip-phone-open").addEventListener("click", () => openPhone("", true));
+  $("sip-phone-close").addEventListener("click", () => dialog.close());
+  $("sip-phone-disable").addEventListener("click", () => { disconnect(); check(); });
+  ringtoneButton.addEventListener("click", enableRingtone);
+  $("sip-phone-enable").addEventListener("click", startPhone);
   $("sip-phone-dial").addEventListener("submit", event => {
     event.preventDefault();
-    if (call && call.state !== "ended") return;
+    if (!session || (call && call.state !== "ended")) return;
     const number = numberInput.value.replace(/[\s()-]/g, "");
     run(ticket => connect(ticket, "dial", { number }));
   });
@@ -12010,14 +12099,23 @@ function openSIPHoldMusic(tenant, domain) {
     syncAudio();
     render();
   });
-  $("sip-phone-keys").addEventListener("click", event => {
-    const digit = event.target.closest("button[data-digit]")?.dataset.digit;
-    if (!digit) return;
+  function dialDigit(digit) {
     if (call?.state === "active" && call.direction === "outbound") {
       command("dtmf", {call_id:call.id, digit}).catch(failure => { error = failure.message; render(); });
     } else if (numberInput.value.length < numberInput.maxLength) {
       numberInput.value += digit;
     }
+  }
+  $("sip-phone-keys").addEventListener("click", event => {
+    const digit = event.target.closest("button[data-digit]")?.dataset.digit;
+    if (digit) dialDigit(digit);
+  });
+  dialog.addEventListener("keydown", event => {
+    if (layout.dataset.section !== "dial" || $("sip-phone-dial").classList.contains("hidden")
+        || event.ctrlKey || event.altKey || event.metaKey || event.target === numberInput) return;
+    if (!/^[0-9*#]$/.test(event.key)) return;
+    event.preventDefault();
+    dialDigit(event.key);
   });
   $("sip-phone-erase").addEventListener("click", () => setNumber(numberInput.value.slice(0, -1)));
   let directory = [];
@@ -16453,6 +16551,7 @@ function workspaceWords(ru,en){const pair={ru,en};workspaceLexicon.set(ru,pair);
    Application controllers continue to own their data and actions. */
 function workspaceIcon(name){
  if(name==='phone')return designIcon('phone');
+ if(name==='video')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>';
  if(name==='tree')return '<svg viewBox="0 0 32 40" fill="none" aria-hidden="true"><use href="/assets/tayga-tree.svg?v=1.0.0#tayga-tree"/></svg>';
  const paths={plus:'M12 4v16M4 12h16',save:'M4 3h13l3 3v15H4zM8 3v7h8V3M8 21v-7h8v7',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',upload:'M12 20V4m-6 6 6-6 6 6M3 17v5h18v-5',download:'M12 3v14m-6-6 6 6 6-6M3 17v5h18v-5',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',send:'m3 3 19 9-19 9 4-9zM7 12h15',reply:'m9 5-7 7 7 7M2 12h12a7 7 0 0 1 7 7',tree:'m12 1-6 7h4L3 16h6l-7 7h20l-7-7h6l-7-8h4zM12 23v3',mail:'M3 5h18v14H3zM3 6l9 7 9-7',calendar:'M4 5h16v16H4zM8 2v6m8-6v6M4 10h16',contacts:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-2a8 8 0 0 1 16 0v2',tasks:'M4 3h16v18H4zM8 12l3 3 5-6',notes:'M5 3h14v18H5zM8 7h8M8 11h8M8 15h5',files:'M3 5h6l2 3h10v13H3z',chat:'M3 4h18v14H9l-6 4z',settings:'m9 3 6 0 1 4 4 1v6l-4 1-1 4H9l-1-4-4-1V8l4-1zM9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0',admin:'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6zM9 12l2 2 4-5',compose:'m16 3 5 5-12 12H4v-5zM14 5l5 5',collapse:'m12 7-5 5 5 5m6-10-5 5 5 5',back:'m9 5-7 7 7 7M2 12h20',search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',more:'M12 4v.01M12 12v.01M12 20v.01',monitor:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',queue:'M4 3h16v18H4zM7 7h10M7 12h10M7 17h6',migration:'M3 7h16l-4-4m6 14H5l4 4',certificate:'M12 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14M7 14l-2 8 7-4 7 4-2-8',server:'M3 3h18v7H3zM3 14h18v7H3zM7 6h1m-1 11h1',cos:'m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',language:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',signature:'m15 3 6 6-12 12H3v-6zM3 21h18',security:'M6 10V7a6 6 0 0 1 12 0v3M4 10h16v12H4zM12 14v4',appearance:'M3 4h18v14H3zM8 22h8M12 18v4',filter:'M3 4h18l-7 8v8l-4-2v-6z',inbox:'M3 5h18v14H3zM3 12h5l2 3h4l2-3h5',sent:'m3 3 19 9-19 9 4-9zM7 12h15',drafts:'M6 3h8l4 4v14H6zM14 3v5h4',archive:'M3 3h18v5H3zM5 8v13h14V8M9 12h6',trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',junk:'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM12 8v5m0 3h.01'};
  return '<svg viewBox="0 0 24 '+(name==='tree'?'27':'24')+'" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[name]||paths.settings)+'"/></svg>';
@@ -16471,7 +16570,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const apps=document.createElement('nav');apps.className='workspace-app-links';const admins=document.createElement('nav');admins.id='nav-admin';admins.className='hidden workspace-admin-links';nav.append(apps,admins);
  function button(parent,app,ru,en,icon){const b=document.createElement('button');b.type='button';b.className='nav-btn';if(app)b.dataset.app=app;b.innerHTML='<span class="nav-ico">'+workspaceIcon(icon)+'</span><span>'+words(ru,en)+'</span>';b.onclick=()=>{showApp(app);setNavOpen(false)};parent.append(b);return b}
  const compose=button(apps,'mail','Написать','Compose','compose');compose.id='workspace-compose';compose.classList.add('workspace-compose');compose.removeAttribute('data-app');compose.onclick=()=>{setNavOpen(false);openCompose()};
- button(apps,'mail','Почта','Mail','mail');if(folders){folders.className='workspace-mail-folders';apps.append(folders)}
+ button(apps,'mail','Почта','Mail','mail');if(folders&&!mobileWorkspace){folders.className='workspace-mail-folders';apps.append(folders)}
  for(const row of [['calendar','Календарь','Calendar','calendar'],['contacts','Контакты','Contacts','contacts'],['tasks','Задачи','Tasks','tasks'],['notes','Заметки','Notes','notes'],['files','Файлы','Files','files'],['chat','Чат','Chat','chat']])button(apps,...row);
  const appFooter=document.createElement('div');appFooter.className='workspace-nav-footer';apps.append(appFooter);const settings=button(appFooter,'profile','Настройки','Settings','settings');settings.id='workspace-settings-entry';const adminEntry=button(appFooter,'monitor','Администрирование','Administration','admin');adminEntry.id='workspace-admin-entry';
  for(const row of [['monitor','Обзор','Overview','monitor'],['backups','Резервные копии','Backups','download'],['sessions','Сессии','Sessions','key'],['devices','Устройства','Devices','contacts'],['tenants','Домены и пользователи','Domains & users','contacts'],['telephony','Телефония','Telephony','phone'],['sfu','Tayga SFU','Tayga SFU','server'],['outbound','Очередь','Mail queue','queue'],['antispam','Антиспам','Antispam','admin'],['maillog','Лог писем','Mail log','notes'],['migration','Миграция','Migration','migration'],['tls','Сертификаты','Certificates','certificate'],['mattermost','Mattermost','Mattermost','chat'],['server','Сервер','Server','server'],['cos','CoS','CoS','cos']])button(admins,...row);

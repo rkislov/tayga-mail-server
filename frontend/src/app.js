@@ -2820,6 +2820,30 @@ if (certificateLogin && location.protocol === "https:") {
   });
 }
 
+const mfaPasskey = $("btn-webauthn-login");
+const supportsPasskeys = !!(window.PublicKeyCredential && navigator.credentials);
+let mobilePasskeyOptions;
+let mfaPasskeyPrompt;
+
+function requestMfaPasskey(challenge) {
+  return api("/api/v1/auth/webauthn/login/begin", {
+    method: "POST",
+    body: JSON.stringify({challenge, verify_device: mobileWorkspace}),
+  });
+}
+
+function prepareMobilePasskey(challenge) {
+  mobilePasskeyOptions = null;
+  mfaPasskey.disabled = true;
+  requestMfaPasskey(challenge).then(options => {
+    if (state.challenge === challenge) mobilePasskeyOptions = options;
+  }).catch(error => {
+    if (state.challenge === challenge) setMsg($("mfa-msg"), error.message, "err");
+  }).finally(() => {
+    if (state.challenge === challenge) mfaPasskey.disabled = false;
+  });
+}
+
 function renderMfaMethods() {
   const wrap = $("mfa-methods");
   wrap.innerHTML = state.methods.map((m) => `<span class="chip">${m}</span>`).join(" ");
@@ -2827,6 +2851,10 @@ function renderMfaMethods() {
   const hasWA = state.methods.includes("webauthn");
   $("form-totp").classList.toggle("hidden", !hasTotp);
   $("mfa-webauthn-actions").classList.toggle("hidden", !hasWA);
+  $("mfa-device-hint").hidden = !mobileWorkspace || !hasWA || !supportsPasskeys;
+  setMsg($("mfa-msg"), hasWA && !supportsPasskeys ? t("passkey_unavailable") : "");
+  mfaPasskey.disabled = !supportsPasskeys;
+  if (mobileWorkspace && hasWA && supportsPasskeys) prepareMobilePasskey(state.challenge);
 }
 
 $("form-totp").addEventListener("submit", async (e) => {
@@ -2843,30 +2871,48 @@ $("form-totp").addEventListener("submit", async (e) => {
   }
 });
 
-$("btn-webauthn-login").addEventListener("click", async () => {
-  setMsg($("mfa-msg"), "Waiting for authenticator…");
+mfaPasskey.addEventListener("click", async () => {
+  const challenge = state.challenge;
+  if (mobileWorkspace && !mobilePasskeyOptions) {
+    prepareMobilePasskey(challenge);
+    return;
+  }
+  const prompt = mfaPasskeyPrompt = new AbortController();
+  mfaPasskey.disabled = true;
+  setMsg($("mfa-msg"), t("passkey_pending"));
   try {
-    const begin = await api("/api/v1/auth/webauthn/login/begin", {
-      method: "POST",
-      body: JSON.stringify({ challenge: state.challenge }),
-    });
+    const begin = mobileWorkspace ? mobilePasskeyOptions : await requestMfaPasskey(challenge);
+    mobilePasskeyOptions = null;
     const publicKey = reviveRequest(begin.options.publicKey);
-    const cred = await navigator.credentials.get({ publicKey });
+    const cred = await navigator.credentials.get({publicKey, signal: prompt.signal});
+    if (prompt.signal.aborted || state.challenge !== challenge || $("view-mfa").classList.contains("hidden")) return;
     const tokens = await api("/api/v1/auth/webauthn/login/finish", {
       method: "POST",
       body: JSON.stringify({
-        challenge: state.challenge,
+        challenge,
         session_id: begin.session_id,
         credential: credentialToJSON(cred),
       }),
     });
-    enterAccount(tokens, state.email);
+    if (!prompt.signal.aborted && state.challenge === challenge && !$("view-mfa").classList.contains("hidden")) enterAccount(tokens, state.email);
   } catch (err) {
-    setMsg($("mfa-msg"), err.message, "err");
+    if (prompt.signal.aborted || state.challenge !== challenge) return;
+    setMsg($("mfa-msg"), err.name === "NotAllowedError" ? t("passkey_cancelled") : err.message, "err");
+    if (mobileWorkspace) prepareMobilePasskey(challenge);
+  } finally {
+    if (mfaPasskeyPrompt === prompt) {
+      mfaPasskeyPrompt = null;
+      if (!mobileWorkspace) mfaPasskey.disabled = false;
+    }
   }
 });
 
-$("btn-back-login").addEventListener("click", () => show("view-login"));
+$("btn-back-login").addEventListener("click", () => {
+  mfaPasskeyPrompt?.abort();
+  mobilePasskeyOptions = null;
+  state.challenge = "";
+  show("view-login");
+});
 
 $("btn-logout").addEventListener("click", () => forceLogin());
 $("btn-refresh-me").addEventListener("click", loadMe);
@@ -2932,6 +2978,10 @@ function escapeHtml(s) {
 $("btn-passkey-refresh").addEventListener("click", refreshPasskeys);
 
 $("btn-passkey-add").addEventListener("click", async () => {
+  if (!supportsPasskeys) {
+    setMsg($("passkey-msg"), t("passkey_unavailable"), "err");
+    return;
+  }
   setMsg($("passkey-msg"), "Creating passkey…");
   try {
     const begin = await api("/api/v1/auth/webauthn/register/begin", { method: "POST", body: "{}" });
@@ -3058,6 +3108,10 @@ async function refreshMail() {
         mailState.messageID = "";
         mailState.searchQ = "";
         mailState.offset = 0;
+        if (mobileWorkspace) {
+          mailState.filter = "all";
+          showMailReader(null);
+        }
         if ($("mail-search")) $("mail-search").value = "";
         refreshMailMessages();
         list.querySelectorAll(".folder-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.mb === mailState.mailboxID));
@@ -4110,7 +4164,7 @@ function openCalDay(day) {
   calState.view = "day";
   selectCalDay(day);
   renderCalDay();
-  $("btn-cal-month-view")?.focus();
+  $("btn-cal-month-view")?.focus({preventScroll: mobileWorkspace});
 }
 
 function renderCalDay() {
@@ -4120,20 +4174,30 @@ function renderCalDay() {
   if (!daily) return;
   const day = calState.selectedDay || calDayKey(new Date());
   const date = new Date(day + "T12:00");
+  const schedule = $("cal-day-schedule");
+  const previousScroll = schedule.dataset.day === day ? schedule.scrollTop : null;
   $("cal-day-title").textContent = date.toLocaleDateString(calLocale(), {weekday:"long",day:"numeric",month:"long"});
   const events = calState.events.filter(event => calEventOccursOnDay(event,day));
   const allDay=events.filter(event=>event.all_day);
   const allDayHTML=allDay.length ? `<div class="cal-hour-row"><span class="meta">${escapeHtml(mailImageText('Весь день','All day'))}</span><div class="cal-hour-events">${allDay.map(event=>`<button type="button" class="cal-agenda-event" data-ev="${escapeHtml(event.id)}"><strong>${escapeHtml(calendarEventLabel(event))}</strong></button>`).join('')}</div></div>` : '';
-  $("cal-day-schedule").innerHTML = allDayHTML+Array.from({length:24}, (_, hour) => {
+  schedule.innerHTML = allDayHTML+Array.from({length:24}, (_, hour) => {
     const time = String(hour).padStart(2,"0") + ":00";
     const matching = events.filter(event => !event.all_day && (calEventDayKey(event)===day ? new Date(event.start).getHours()===hour : hour===0));
     return `<div class="cal-hour-row"><button type="button" class="cal-hour-slot" data-hour="${hour}" aria-label="${escapeHtml(t("new_event") + " · " + day + " " + time)}"><time>${time}</time><span>${escapeHtml(t("cal_hour_add"))}</span></button><div class="cal-hour-events">${matching.map(event => `<button type="button" class="cal-agenda-event" data-ev="${escapeHtml(event.id)}"><strong>${escapeHtml(calendarEventLabel(event))}</strong><span>${escapeHtml(fmtCalTime(event.start))}–${escapeHtml(fmtCalTime(event.end))}${event.location ? " · " + escapeHtml(event.location) : ""}</span></button>`).join("")}</div></div>`;
   }).join("");
-  $("cal-day-schedule").querySelectorAll("[data-hour]").forEach(slot => {
-    slot.addEventListener("dblclick", () => startNewCalEvent(day, Number(slot.dataset.hour)));
-    slot.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") {event.preventDefault();startNewCalEvent(day,Number(slot.dataset.hour));} });
+  schedule.querySelectorAll("[data-hour]").forEach(slot => {
+    if (mobileWorkspace) slot.addEventListener("click", () => startNewCalEvent(day, Number(slot.dataset.hour)));
+    else {
+      slot.addEventListener("dblclick", () => startNewCalEvent(day, Number(slot.dataset.hour)));
+      slot.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") {event.preventDefault();startNewCalEvent(day,Number(slot.dataset.hour));} });
+    }
   });
-  $("cal-day-schedule").querySelectorAll("[data-ev]").forEach(button => button.addEventListener("click", () => openCalEvent(button.dataset.ev)));
+  schedule.querySelectorAll("[data-ev]").forEach(button => button.addEventListener("click", () => openCalEvent(button.dataset.ev)));
+  if (mobileWorkspace) {
+    schedule.dataset.day = day;
+    const hour = day === calDayKey(new Date()) ? Math.max(0, new Date().getHours() - 1) : 8;
+    schedule.scrollTop = previousScroll ?? (schedule.querySelector(`[data-hour="${hour}"]`)?.parentElement.offsetTop || 0);
+  }
 }
 
 function startNewCalEvent(day = calState.selectedDay || calDayKey(new Date()), hour = 10) {

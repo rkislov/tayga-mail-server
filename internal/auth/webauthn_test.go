@@ -2,11 +2,14 @@ package auth_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/storage"
@@ -91,7 +94,7 @@ func TestWebAuthnBeginRegistrationUsesUUIDSession(t *testing.T) {
 		UserID:         u.ID,
 		CredentialID:   storage.EncodeCredentialID([]byte("cred-bytes")),
 		Name:           "YubiKey",
-		CredentialJSON: `{"id":"Y3JlZC1ieXRlcw","publicKey":"AA","attestationType":"none","flags":{},"authenticator":{}}`,
+		CredentialJSON: `{"id":"Y3JlZC1ieXRlcw==","publicKey":"AA==","attestationType":"none","flags":{},"authenticator":{}}`,
 		SignCount:      0,
 	})
 	if err != nil {
@@ -123,5 +126,24 @@ func TestWebAuthnBeginRegistrationUsesUUIDSession(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected webauthn in methods %v", res.Methods)
+	}
+
+	assertion, sid, err := layer.WebAuthn.BeginLogin(ctx, res.Challenge, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assertion.(*protocol.CredentialAssertion).Response.UserVerification != protocol.VerificationRequired {
+		t.Fatal("expected device verification in the browser request")
+	}
+	sess, err = store.GetWebAuthnSession(ctx, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var login webauthn.SessionData
+	if err := json.Unmarshal([]byte(sess.SessionJSON), &login); err != nil {
+		t.Fatal(err)
+	}
+	if login.UserVerification != protocol.VerificationRequired {
+		t.Fatal("expected device verification to be enforced when validating the assertion")
 	}
 }

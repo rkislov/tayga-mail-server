@@ -254,12 +254,58 @@ html[data-tayga-workspace="mobile"][data-color-mode="dark"] {
 [data-tayga-workspace="mobile"] #app-calendar #btn-cal-new-mobile {
   display: none !important;
 }
-.workspace-drawer .folder-list { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.workspace-drawer .folder-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 6px; }
+.workspace-drawer .folder-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  color: var(--workspace-ink);
+  text-align: start;
+}
+.workspace-drawer .folder-btn.is-active { background: var(--workspace-selected); color: var(--workspace-accent); font-weight: 700; }
+.workspace-drawer .workspace-folder-icon { flex: 0 0 18px; width: 18px; height: 18px; }
+.workspace-drawer .workspace-folder-count { margin-inline-start: auto; }
 .workspace-folder-heading { color: var(--workspace-muted); margin: 8px 4px 2px; font-size: 13px; font-weight: 700; }
 [data-tayga-workspace="mobile"] #app-calendar .cal-month-toolbar { gap: 6px; padding: 10px 8px; }
 [data-tayga-workspace="mobile"] .cal-month-nav { gap: 3px; }
 [data-tayga-workspace="mobile"] .cal-month-label { min-width: 108px; font-size: 13px; }
-[data-tayga-workspace="mobile"] #app-calendar #cal-day-schedule { position: relative; max-height: min(52dvh, 550px); overflow: auto; overscroll-behavior: contain; }
+[data-tayga-workspace="mobile"] #cal-day-view { padding: 0 8px 12px; }
+[data-tayga-workspace="mobile"] .cal-day-view-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 4px 12px; }
+[data-tayga-workspace="mobile"] #cal-day-schedule {
+  position: relative;
+  max-height: min(58dvh, 550px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--workspace-line);
+  border-radius: 12px;
+  background: var(--workspace-paper);
+}
+[data-tayga-workspace="mobile"] .cal-hour-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  min-height: 52px;
+  border-bottom: 1px solid var(--workspace-line);
+}
+[data-tayga-workspace="mobile"] .cal-hour-row:last-child { border-bottom: 0; }
+[data-tayga-workspace="mobile"] .cal-hour-row > :first-child { padding: 6px 8px; color: var(--workspace-muted); }
+[data-tayga-workspace="mobile"] .cal-hour-slot { display: grid; align-content: center; gap: 2px; text-align: start; font-variant-numeric: tabular-nums; touch-action: manipulation; }
+[data-tayga-workspace="mobile"] .cal-hour-slot span { font-size: 11px; color: var(--workspace-accent); }
+[data-tayga-workspace="mobile"] .cal-hour-events { display: grid; align-content: start; gap: 4px; padding: 5px; border-inline-start: 1px solid var(--workspace-line); }
+[data-tayga-workspace="mobile"] .cal-agenda-event {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--workspace-selected);
+  color: var(--workspace-ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+[data-tayga-workspace="mobile"] .cal-agenda-event span { font-size: 12px; }
 [data-tayga-workspace="mobile"] #app-calendar .cal-day { min-height: 45px; padding: 4px; }
 
 /* The mobile Workspace keeps the same layout in Safari and in an installed window. */
