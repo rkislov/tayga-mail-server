@@ -59,8 +59,8 @@ func (s *Store) DisposeMessages(ctx context.Context, userID string, ids []string
 	var result []*Message
 	// Bound SQL parameters for both SQLite and PostgreSQL. A single transaction
 	// avoids one fsync and one full FTS scan per message during Outlook cleanup.
-	for start := 0; start < len(unique); start += 500 {
-		end := min(start+500, len(unique))
+	for start := 0; start < len(unique); start += 250 {
+		end := min(start+250, len(unique))
 		marks := strings.TrimSuffix(strings.Repeat("?,", end-start), ",")
 		args := []any{userID}
 		for _, id := range unique[start:end] {
@@ -120,17 +120,32 @@ func (s *Store) DisposeMessages(ctx context.Context, userID string, ids []string
 			if e = tx.QueryRowContext(ctx, s.rebind(query), destinationID).Scan(&next); e != nil {
 				return nil, mapErr(e)
 			}
+			var uidCases strings.Builder
+			moveArgs := []any{destinationID}
+			moveIDs := make([]any, 0, len(messages))
 			for _, msg := range messages {
 				if msg.MailboxID == destinationID {
 					continue
 				}
-				if _, e = tx.ExecContext(ctx, s.rebind(`UPDATE messages SET mailbox_id=?,uid=? WHERE id=?`), destinationID, next, msg.ID); e != nil {
+				uidCases.WriteString(" WHEN ? THEN ?")
+				moveArgs = append(moveArgs, msg.ID, next)
+				moveIDs = append(moveIDs, msg.ID)
+				next++
+			}
+			if len(moveIDs) != 0 {
+				marks := strings.TrimSuffix(strings.Repeat("?,", len(moveIDs)), ",")
+				move := `UPDATE messages SET mailbox_id=?, uid=CASE id` + uidCases.String() + ` ELSE uid END WHERE id IN (` + marks + `)`
+				if _, e = tx.ExecContext(ctx, s.rebind(move), append(moveArgs, moveIDs...)...); e != nil {
 					return nil, e
+				}
+			}
+			for _, msg := range messages {
+				if msg.MailboxID == destinationID {
+					continue
 				}
 				if e = s.queueSpamLearning(ctx, tx, msg.ID, msg.MailboxID, destinationID); e != nil {
 					return nil, e
 				}
-				next++
 			}
 			if _, e = tx.ExecContext(ctx, s.rebind(`UPDATE mailboxes SET uidnext=? WHERE id=?`), next, destinationID); e != nil {
 				return nil, e

@@ -27,6 +27,7 @@ const (
 	Capacity     = meetingmedia.StageSize
 	MaxOfferSize = meetingmedia.MaxOfferSize
 	roomLifetime = 2 * time.Hour
+	roomIdle     = 5 * time.Minute
 	memberLease  = 30 * time.Second
 )
 
@@ -99,7 +100,7 @@ type State struct {
 
 type meetingRoom struct {
 	id, title, tenant, owner string
-	expires                  time.Time
+	expires, emptySince      time.Time
 	members                  map[string]*member
 	byUser                   map[string]*member
 	lobby                    map[string]*lobbyEntry
@@ -215,7 +216,7 @@ func (s *Service) create(account Account, id string, input CreateOptions) (Room,
 			return existing.view(), nil
 		}
 		for _, member := range existing.members {
-			s.detach(existing, member)
+			s.detach(existing, member, time.Now())
 		}
 		delete(s.rooms, id)
 	}
@@ -238,8 +239,9 @@ func (s *Service) create(account Account, id string, input CreateOptions) (Room,
 	if input.Webinar {
 		mediaSlots = meetingmedia.WebinarStageSize
 	}
+	now := time.Now()
 	room := &meetingRoom{id: id, title: title, tenant: account.TenantID, owner: account.UserID, mediaSlots: mediaSlots,
-		expires: time.Now().Add(roomLifetime), members: make(map[string]*member), byUser: make(map[string]*member), webinar: input.Webinar, speakers: speakers}
+		expires: now.Add(roomLifetime), emptySince: now, members: make(map[string]*member), byUser: make(map[string]*member), webinar: input.Webinar, speakers: speakers}
 	s.rooms[room.id] = room
 	return room.view(), nil
 }
@@ -399,7 +401,7 @@ func (s *Service) Negotiate(ctx context.Context, account Account, id, session, o
 	if errors.Is(err, meetingmedia.ErrUnavailable) && setup.Err() == nil {
 		p.node.unavailableUntil = time.Now().Add(5 * time.Second)
 	}
-	s.detach(r, p)
+	s.detach(r, p, time.Now())
 	s.mu.Unlock()
 	s.release(r.id, p)
 	if errors.Is(err, meetingmedia.ErrInvalid) {
@@ -429,7 +431,7 @@ func (s *Service) State(ctx context.Context, account Account, id, session string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r.members[p.id] != p || errors.Is(err, meetingmedia.ErrNotFound) {
-		s.detach(r, p)
+		s.detach(r, p, time.Now())
 		return State{}, ErrNotFound
 	}
 	if err != nil {
@@ -459,7 +461,7 @@ func (s *Service) Leave(account Account, id, session string) error {
 		s.mu.Unlock()
 		return ErrNotFound
 	}
-	s.detach(r, p)
+	s.detach(r, p, time.Now())
 	s.mu.Unlock()
 	s.release(r.id, p)
 	return nil
@@ -480,7 +482,7 @@ func (s *Service) RevokeGuests(tenantID, roomID, invite string) {
 		}
 		for _, p := range room.members {
 			if p.guestInvite == invite {
-				s.detach(room, p)
+				s.detach(room, p, time.Now())
 				removed = append(removed, p)
 			}
 		}
@@ -536,7 +538,7 @@ func (s *Service) iceServers(r *meetingRoom, p *member) []ICEServer {
 	return []ICEServer{{URLs: slices.Clone(s.turnURLs), Username: username, Credential: base64.StdEncoding.EncodeToString(mac.Sum(nil))}}
 }
 
-func (s *Service) detach(r *meetingRoom, p *member) {
+func (s *Service) detach(r *meetingRoom, p *member, now time.Time) {
 	if r.members[p.id] != p {
 		return
 	}
@@ -550,9 +552,12 @@ func (s *Service) detach(r *meetingRoom, p *member) {
 	} else {
 		p.node.used--
 	}
-	if r.reserved && len(r.members) == 0 {
-		r.stage.reserved -= r.stageSize()
-		r.reserved = false
+	if len(r.members) == 0 {
+		r.emptySince = now
+		if r.reserved {
+			r.stage.reserved -= r.stageSize()
+			r.reserved = false
+		}
 	}
 	p.cancel()
 }
@@ -587,13 +592,12 @@ func (s *Service) reap(now time.Time, shutdown bool) {
 		expired := shutdown || !now.Before(r.expires)
 		for _, p := range r.members {
 			if expired || !now.Before(p.expires) {
-				s.detach(r, p)
+				s.detach(r, p, now)
 			}
 		}
-		if expired {
+		r.pruneLobby(now)
+		if expired || len(r.members) == 0 && len(r.lobby) == 0 && !now.Before(r.emptySince.Add(roomIdle)) {
 			delete(s.rooms, id)
-		} else {
-			r.pruneLobby(now)
 		}
 	}
 }

@@ -2565,7 +2565,11 @@ function enterAccount(tokens, email) {
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
-    if (state.tokens === tokens && state.me && new URL(location.href).searchParams.get('app') === 'vks') showApp('vks');
+    const params = new URL(location.href).searchParams;
+    if (state.tokens !== tokens || !state.me || params.get('app') !== 'vks') return;
+    const room = params.get('room');
+    if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
+    else showApp('vks');
   });
   if (!openAndroidModule()) showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
   applyLang(lang);

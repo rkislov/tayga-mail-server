@@ -305,20 +305,20 @@ func (r *conference) updateRoutes() {
 
 func (n *Node) remove(room *conference, p *peer) {
 	n.mu.Lock()
-	pc := n.detach(room, p)
+	pc := n.detach(room, p, time.Now())
 	n.mu.Unlock()
 	if pc != nil {
 		_ = pc.Close()
 	}
 }
 
-func (n *Node) detach(room *conference, p *peer) *webrtc.PeerConnection {
+func (n *Node) detach(room *conference, p *peer, now time.Time) *webrtc.PeerConnection {
 	if room.peers[p.id] != p {
 		return nil
 	}
 	delete(room.peers, p.id)
 	n.peers--
-	room.keepUntil = time.Now().Add(peerLease)
+	room.keepUntil = now.Add(peerLease)
 	room.updateRoutes()
 	return p.pc
 }
@@ -346,7 +346,7 @@ func (n *Node) reap(now time.Time, shutdown bool) {
 	for id, room := range n.rooms {
 		for _, p := range room.peers {
 			if shutdown || !now.Before(p.expires) {
-				if pc := n.detach(room, p); pc != nil {
+				if pc := n.detach(room, p, now); pc != nil {
 					closePeers = append(closePeers, pc)
 				}
 			}

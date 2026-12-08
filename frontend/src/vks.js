@@ -156,8 +156,8 @@ $('vks-create')?.addEventListener('submit',async event=>{
  const meeting=await api('/api/v1/vks/meetings',{method:'POST',body:JSON.stringify({title:$('vks-title').value,participants:resolved,webinar:$('vks-webinar').checked}),_guard:guard});await refreshVKS();await joinVKS(meeting.room);
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
 });
-async function joinVKS(room){
- const epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
+async function joinVKS(room, {direct = false} = {}){
+ let epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
  try{
   const out=await api('/api/v1/vks/join/'+encodeURIComponent(room),{method:'POST',_guard:guard});
   if(out.provider==='tayga_sfu'){
@@ -166,13 +166,14 @@ async function joinVKS(room){
    $('vks-conference-title').textContent='';
    $('vks-conference').replaceChildren();
    $('vks-leave').classList.add('hidden');
-   await window.TaygaMeetings.open(out.room);
+   await window.TaygaMeetings.open(out.room, {direct});
    return;
   }
   if(out.provider==='kontur_talk'){
    const destination=new URL(out.join_url);
    if(destination.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
    guard();vksMeetingAPI?.dispose();vksMeetingAPI=null;
+   if(direct){location.assign(destination.href);return;}
    const open=document.createElement('a');
    open.className='btn-spray';open.textContent='Открыть встречу в Контур.Толке';
    open.href=destination.href;open.target='_blank';open.rel='noopener noreferrer';
@@ -181,12 +182,19 @@ async function joinVKS(room){
    $('vks-leave').classList.remove('hidden');open.focus();
    return;
   }
+  if(direct){
+   const url=new URL(location.href);
+   url.searchParams.delete('join');url.searchParams.delete('room');
+   history.replaceState(history.state,'',url);
+   showApp('vks');
+   epoch=vksEpoch;guard=vksGuard(epoch,state.me?.id);
+  }
   const host=new URL(out.public_url);if(host.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
   if(!window.JitsiMeetExternalAPI){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=host.origin+'/external_api.js';script.onload=resolve;script.onerror=()=>reject(new Error('Не удалось загрузить Jitsi'));document.head.append(script);});}
   guard();vksMeetingAPI?.dispose();$('vks-conference').replaceChildren();$('vks-conference-title').textContent=out.branding?.name||'Видеоконференция';
-  vksMeetingAPI=new JitsiMeetExternalAPI(host.host,{roomName:out.room,jwt:out.jwt,parentNode:$('vks-conference'),width:'100%',height:640,configOverwrite:{disableDeepLinking:true},interfaceConfigOverwrite:{APP_NAME:out.branding?.name||'TMS',NATIVE_APP_NAME:out.branding?.name||'TMS'}});
+  vksMeetingAPI=new JitsiMeetExternalAPI(host.host,{roomName:out.room,jwt:out.jwt,parentNode:$('vks-conference'),width:'100%',height:640,configOverwrite:{disableDeepLinking:true,...(direct?{prejoinConfig:{enabled:false},startWithAudioMuted:true,startWithVideoMuted:true}:{})},interfaceConfigOverwrite:{APP_NAME:out.branding?.name||'TMS',NATIVE_APP_NAME:out.branding?.name||'TMS'}});
   $('vks-leave').classList.remove('hidden');
- }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
+ }catch(e){if(epoch===vksEpoch){if(direct)showToast({kind:'system',title:t('nav_vks'),body:e.message});else setMsg($('vks-msg'),e.message,'err');}}
 }
 $('vks-leave')?.addEventListener('click',()=>{vksMeetingAPI?.dispose();vksMeetingAPI=null;$('vks-conference').replaceChildren();$('vks-leave').classList.add('hidden');});
 $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMeetingAPI?.dispose();vksMeetingAPI=null;window.TaygaMeetings?.close();});

@@ -71,7 +71,7 @@
     if (videoGuestPage) guestName.focus();
   }
 
-  async function preview(id) {
+  async function preview(id, {direct = false} = {}) {
     stopLobby();
     stopConnection();
     const version = ++viewVersion;
@@ -84,7 +84,19 @@
         throw new Error('meeting_not_found');
       }
       const entry = await meetingRequest(endpoint + '/' + encodeURIComponent(id));
-      if (version === viewVersion && dialog.open) showPreview(entry);
+      if (version !== viewVersion || !dialog.open) return;
+      if (!direct || videoGuestPage) {
+        showPreview(entry);
+        return;
+      }
+      room = entry;
+      show('loading');
+      if (!checkWebRTC()) {
+        showPreview(entry);
+        notice(t('meetings_secure'), 'err');
+        return;
+      }
+      await join();
     } catch (error) {
       if (version === viewVersion && dialog.open) displayError(error);
     }
@@ -440,7 +452,7 @@
     } catch (error) {
       if (connection === current) {
         stopConnection();
-        if (videoGuestPage) showPreview(room);
+        showPreview(room);
         displayError(error);
       }
     } finally { joinButton.disabled = false; }
@@ -528,6 +540,7 @@
     const url = new URL(location.href);
     if (!videoGuestPage && room && url.searchParams.get('room') === room.id) {
       url.searchParams.delete('room');
+      url.searchParams.delete('join');
       history.replaceState(history.state, '', url);
     }
     room = null;

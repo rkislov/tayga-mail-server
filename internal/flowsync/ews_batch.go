@@ -23,7 +23,7 @@ func (h *ewsHandler) batchItems(ctx context.Context, u *storage.User, op, body s
 		return ewsOperationError(op, "ErrorInvalidRequest", "missing items"), nil
 	}
 	limit := 512
-	if op == "MoveItem" {
+	if op == "MoveItem" || op == "UpdateItem" && readFlagsOnly(ids.Children) {
 		limit = maxEWSDeleteItems
 	}
 	if len(ids.Children) > limit {
@@ -56,13 +56,11 @@ func (h *ewsHandler) batchItems(ctx context.Context, u *storage.User, op, body s
 	fmt.Fprintf(&out, `<m:%sResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><m:ResponseMessages>`, op)
 	for _, id := range children {
 		ids.Children = []*protocolNode{id}
-		var result string
-		var err error
 		if op == "MoveItem" && id.Name.Local == "ItemId" && moved[nodeAttr(id, "Id")] {
-			result = ewsNotificationSuccess("MoveItem", fmt.Sprintf(`<m:Items><t:Message><t:ItemId Id="%s"/></t:Message></m:Items>`, xmlEscape(nodeAttr(id, "Id"))))
-		} else {
-			result, err = fn(ctx, u, doc.render())
+			fmt.Fprintf(&out, `<m:MoveItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:Items><t:Message><t:ItemId Id="%s"/></t:Message></m:Items></m:MoveItemResponseMessage>`, xmlEscape(nodeAttr(id, "Id")))
+			continue
 		}
+		result, err := fn(ctx, u, doc.render())
 		if err != nil {
 			result = ewsOperationError(op, "ErrorInternalServerError", "operation failed")
 			if errors.Is(err, errExchangeRecurrence) {
@@ -90,4 +88,20 @@ func (h *ewsHandler) batchItems(ctx context.Context, u *storage.User, op, body s
 	}
 	fmt.Fprintf(&out, `</m:ResponseMessages></m:%sResponse>`, op)
 	return out.String(), nil
+}
+
+func readFlagsOnly(changes []*protocolNode) bool {
+	for _, change := range changes {
+		id := change.child("ItemId")
+		updates := change.child("Updates")
+		if change.Name.Local != "ItemChange" || id == nil || nodeAttr(id, "Id") == "" ||
+			updates == nil || len(updates.Children) != 1 {
+			return false
+		}
+		field := updates.Children[0]
+		if field.Name.Local != "SetItemField" || nodeAttr(field.child("FieldURI"), "FieldURI") != "message:IsRead" {
+			return false
+		}
+	}
+	return true
 }

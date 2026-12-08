@@ -87,6 +87,44 @@ func testService(t *testing.T) *Service {
 	return s
 }
 
+func TestEmptyRoomsReleaseMeetingSlot(t *testing.T) {
+	s := testService(t)
+	account := Account{TenantID: "tenant", UserID: "host"}
+	input := CreateOptions{Title: "Meeting"}
+	room, err := s.Create(account, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := s.Join(account, room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	runtime := s.rooms[room.ID]
+	created := runtime.emptySince
+	runtime.members[joined.Session].expires = created.Add(roomIdle + time.Minute)
+	s.mu.Unlock()
+	s.reap(created.Add(roomIdle), false)
+	if _, err := s.Room(account, room.ID); err != nil {
+		t.Fatalf("active room expired: %v", err)
+	}
+	s.reap(created.Add(roomIdle+time.Minute), false)
+	s.mu.Lock()
+	stale := runtime.emptySince
+	s.mu.Unlock()
+	s.reap(stale.Add(roomIdle-time.Second), false)
+	if _, err := s.Room(account, room.ID); err != nil {
+		t.Fatalf("empty-room grace period ended early: %v", err)
+	}
+	s.reap(stale.Add(roomIdle), false)
+	if _, err := s.Room(account, room.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty room survived its idle timeout: %v", err)
+	}
+	if _, err := s.EnsureRoom(account, room.ID, input); err != nil {
+		t.Fatalf("an existing meeting link cannot reopen the room: %v", err)
+	}
+}
+
 func TestWebinarPlacementAtRoomLimit(t *testing.T) {
 	s := testService(t)
 	owner := Account{TenantID: "same", UserID: "owner", Email: "owner@example.test"}

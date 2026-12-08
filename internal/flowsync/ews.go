@@ -66,6 +66,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		t.Folders = ewsFolderReferences(body)
 		if ids := doc.find("ItemIds"); ids != nil {
 			t.ItemCount = len(ids.Children)
+		} else if changes := doc.find("ItemChanges"); op == "UpdateItem" && changes != nil {
+			t.ItemCount = len(changes.Children)
 		}
 		if root := doc.find(op); root != nil {
 			switch mode := nodeAttr(root, "DeleteType"); mode {

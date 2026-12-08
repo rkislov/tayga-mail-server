@@ -62,7 +62,7 @@ func TestEWSMoveAllLargeFolder(t *testing.T) {
 	}
 	trash, _ := st.GetMailbox(ctx, u.ID, "Trash")
 	var ids strings.Builder
-	const count = 1808
+	const count = 6963
 	for i := 0; i < count; i++ {
 		m, e := st.InsertMessage(ctx, &storage.Message{MailboxID: box.ID, FilePath: "retained-source", Flags: `\Seen \Flagged`, Size: 12})
 		if e != nil {
@@ -70,7 +70,7 @@ func TestEWSMoveAllLargeFolder(t *testing.T) {
 		}
 		ids.WriteString(`<ItemId Id="` + m.ID + `"/>`)
 	}
-	body := `<MoveItem><ToFolderId><DistinguishedFolderId Id="deleteditems"/></ToFolderId><ItemIds>` + ids.String() + `</ItemIds></MoveItem>`
+	body := `<MoveItem><ToFolderId><DistinguishedFolderId Id="deleteditems"/></ToFolderId><ItemIds>` + ids.String() + `<ItemId Id="missing"/></ItemIds></MoveItem>`
 	out, err := h.batchItems(ctx, u, "MoveItem", body, h.moveItem)
 	if err != nil {
 		t.Fatal(err)
@@ -80,13 +80,19 @@ func TestEWSMoveAllLargeFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	responses := doc.find("ResponseMessages")
-	if responses == nil || len(responses.Children) != count {
+	if responses == nil || len(responses.Children) != count+1 {
 		t.Fatalf("missing per-item results: %s", out[:min(len(out), 400)])
 	}
-	for _, response := range responses.Children {
+	for _, response := range responses.Children[:count] {
 		if code := response.find("ResponseCode"); code == nil || code.Text != "NoError" {
 			t.Fatalf("large move failed: %s", response.render())
 		}
+	}
+	if code := responses.Children[count].find("ResponseCode"); code == nil || code.Text != "ErrorItemNotFound" {
+		t.Fatal("stale item did not receive its own result")
+	}
+	if len(out) > 2<<20 {
+		t.Fatalf("batch response should reuse namespaces, got %d bytes", len(out))
 	}
 	remaining, err := st.ListMessages(ctx, box.ID)
 	if err != nil || len(remaining) != 0 {
@@ -99,6 +105,53 @@ func TestEWSMoveAllLargeFolder(t *testing.T) {
 	for _, m := range moved {
 		if m.FilePath != "retained-source" || m.Flags != `\Seen \Flagged` {
 			t.Fatal("move lost file or flags")
+		}
+	}
+}
+
+func TestEWSBulkReadFlagsAcrossBasicBatchLimit(t *testing.T) {
+	ctx, st, u, eas, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, ms: eas.ms}
+	if err := h.ensureStandardMailFolders(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := st.GetMailbox(ctx, u.ID, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changes strings.Builder
+	const count = 520
+	for range count {
+		msg, err := st.InsertMessage(ctx, &storage.Message{MailboxID: inbox.ID, FilePath: "test-message", Flags: `\Flagged`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes.WriteString(`<ItemChange><ItemId Id="` + msg.ID + `"/><Updates><SetItemField><FieldURI FieldURI="message:IsRead"/><Message><IsRead>true</IsRead></Message></SetItemField></Updates></ItemChange>`)
+	}
+	out, err := h.batchItems(ctx, u, "UpdateItem", "<UpdateItem><ItemChanges>"+changes.String()+"</ItemChanges></UpdateItem>", h.updateItem)
+	if err != nil {
+		t.Fatalf("large read batch failed: %v %s", err, out[:min(len(out), 400)])
+	}
+	doc, err := parseProtocolXML([]byte(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := doc.find("ResponseMessages")
+	if results == nil || len(results.Children) != count {
+		t.Fatalf("missing read results: %s", out[:min(len(out), 400)])
+	}
+	for _, response := range results.Children {
+		if code := response.find("ResponseCode"); code == nil || code.Text != "NoError" {
+			t.Fatalf("read flag update failed: %s", response.render())
+		}
+	}
+	msgs, err := st.ListMessages(ctx, inbox.ID)
+	if err != nil || len(msgs) != count {
+		t.Fatalf("inbox: %d %v", len(msgs), err)
+	}
+	for _, msg := range msgs {
+		if !storage.HasFlag(msg.Flags, `\Seen`) || !storage.HasFlag(msg.Flags, `\Flagged`) {
+			t.Fatalf("unexpected flags %q", msg.Flags)
 		}
 	}
 }

@@ -3964,7 +3964,11 @@ function enterAccount(tokens, email) {
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
-    if (state.tokens === tokens && state.me && new URL(location.href).searchParams.get('app') === 'vks') showApp('vks');
+    const params = new URL(location.href).searchParams;
+    if (state.tokens !== tokens || !state.me || params.get('app') !== 'vks') return;
+    const room = params.get('room');
+    if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
+    else showApp('vks');
   });
   if (!openAndroidModule()) showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
   applyLang(lang);
@@ -8527,8 +8531,13 @@ const mmChat = (() => {
       const text = document.createElement(renderMarkdown ? 'div' : 'p');
       if (callURL) {
         const link = document.createElement('a');
-        link.href = callURL;
+        link.href = callURL.href;
         link.textContent = 'Присоединиться к видеозвонку';
+        link.addEventListener('click', event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          void joinVKS(callURL.searchParams.get('room'), {direct:true});
+        });
         text.append(link);
       } else {
         text.hidden = !post.message;
@@ -8728,7 +8737,8 @@ const mmChat = (() => {
       const url = new URL(value);
       if (url.origin === location.origin && url.pathname === '/' &&
           url.searchParams.get('app') === 'vks' && /^tms-[0-9a-f]{32}$/.test(url.searchParams.get('room'))) {
-        return url.href;
+        url.searchParams.set('join', '1');
+        return url;
       }
     } catch {}
     return '';
@@ -8745,7 +8755,7 @@ const mmChat = (() => {
       check();
       const link = meetingURL(result.goto_location);
       if (!link) throw new Error('Не удалось открыть звонок');
-      if (selected === channel) location.assign(link);
+      if (selected === channel) await joinVKS(link.searchParams.get('room'), {direct:true});
     } catch (error) { report(error); }
     finally { button.disabled = false; }
   }
@@ -9129,8 +9139,8 @@ $('vks-create')?.addEventListener('submit',async event=>{
  const meeting=await api('/api/v1/vks/meetings',{method:'POST',body:JSON.stringify({title:$('vks-title').value,participants:resolved,webinar:$('vks-webinar').checked}),_guard:guard});await refreshVKS();await joinVKS(meeting.room);
  }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
 });
-async function joinVKS(room){
- const epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
+async function joinVKS(room, {direct = false} = {}){
+ let epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
  try{
   const out=await api('/api/v1/vks/join/'+encodeURIComponent(room),{method:'POST',_guard:guard});
   if(out.provider==='tayga_sfu'){
@@ -9139,13 +9149,14 @@ async function joinVKS(room){
    $('vks-conference-title').textContent='';
    $('vks-conference').replaceChildren();
    $('vks-leave').classList.add('hidden');
-   await window.TaygaMeetings.open(out.room);
+   await window.TaygaMeetings.open(out.room, {direct});
    return;
   }
   if(out.provider==='kontur_talk'){
    const destination=new URL(out.join_url);
    if(destination.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
    guard();vksMeetingAPI?.dispose();vksMeetingAPI=null;
+   if(direct){location.assign(destination.href);return;}
    const open=document.createElement('a');
    open.className='btn-spray';open.textContent='Открыть встречу в Контур.Толке';
    open.href=destination.href;open.target='_blank';open.rel='noopener noreferrer';
@@ -9154,12 +9165,19 @@ async function joinVKS(room){
    $('vks-leave').classList.remove('hidden');open.focus();
    return;
   }
+  if(direct){
+   const url=new URL(location.href);
+   url.searchParams.delete('join');url.searchParams.delete('room');
+   history.replaceState(history.state,'',url);
+   showApp('vks');
+   epoch=vksEpoch;guard=vksGuard(epoch,state.me?.id);
+  }
   const host=new URL(out.public_url);if(host.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
   if(!window.JitsiMeetExternalAPI){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=host.origin+'/external_api.js';script.onload=resolve;script.onerror=()=>reject(new Error('Не удалось загрузить Jitsi'));document.head.append(script);});}
   guard();vksMeetingAPI?.dispose();$('vks-conference').replaceChildren();$('vks-conference-title').textContent=out.branding?.name||'Видеоконференция';
-  vksMeetingAPI=new JitsiMeetExternalAPI(host.host,{roomName:out.room,jwt:out.jwt,parentNode:$('vks-conference'),width:'100%',height:640,configOverwrite:{disableDeepLinking:true},interfaceConfigOverwrite:{APP_NAME:out.branding?.name||'TMS',NATIVE_APP_NAME:out.branding?.name||'TMS'}});
+  vksMeetingAPI=new JitsiMeetExternalAPI(host.host,{roomName:out.room,jwt:out.jwt,parentNode:$('vks-conference'),width:'100%',height:640,configOverwrite:{disableDeepLinking:true,...(direct?{prejoinConfig:{enabled:false},startWithAudioMuted:true,startWithVideoMuted:true}:{})},interfaceConfigOverwrite:{APP_NAME:out.branding?.name||'TMS',NATIVE_APP_NAME:out.branding?.name||'TMS'}});
   $('vks-leave').classList.remove('hidden');
- }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
+ }catch(e){if(epoch===vksEpoch){if(direct)showToast({kind:'system',title:t('nav_vks'),body:e.message});else setMsg($('vks-msg'),e.message,'err');}}
 }
 $('vks-leave')?.addEventListener('click',()=>{vksMeetingAPI?.dispose();vksMeetingAPI=null;$('vks-conference').replaceChildren();$('vks-leave').classList.add('hidden');});
 $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMeetingAPI?.dispose();vksMeetingAPI=null;window.TaygaMeetings?.close();});
@@ -9236,7 +9254,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     if (videoGuestPage) guestName.focus();
   }
 
-  async function preview(id) {
+  async function preview(id, {direct = false} = {}) {
     stopLobby();
     stopConnection();
     const version = ++viewVersion;
@@ -9249,7 +9267,19 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
         throw new Error('meeting_not_found');
       }
       const entry = await meetingRequest(endpoint + '/' + encodeURIComponent(id));
-      if (version === viewVersion && dialog.open) showPreview(entry);
+      if (version !== viewVersion || !dialog.open) return;
+      if (!direct || videoGuestPage) {
+        showPreview(entry);
+        return;
+      }
+      room = entry;
+      show('loading');
+      if (!checkWebRTC()) {
+        showPreview(entry);
+        notice(t('meetings_secure'), 'err');
+        return;
+      }
+      await join();
     } catch (error) {
       if (version === viewVersion && dialog.open) displayError(error);
     }
@@ -9605,7 +9635,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     } catch (error) {
       if (connection === current) {
         stopConnection();
-        if (videoGuestPage) showPreview(room);
+        showPreview(room);
         displayError(error);
       }
     } finally { joinButton.disabled = false; }
@@ -9693,6 +9723,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     const url = new URL(location.href);
     if (!videoGuestPage && room && url.searchParams.get('room') === room.id) {
       url.searchParams.delete('room');
+      url.searchParams.delete('join');
       history.replaceState(history.state, '', url);
     }
     room = null;

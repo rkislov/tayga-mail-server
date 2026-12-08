@@ -61,6 +61,44 @@ func TestTwentyParticipantMeeting(t *testing.T) {
 	expectMeetingTracks(t, ctx, tracks, received, 19, last, first)
 }
 
+func TestMediaNodeClosesInactiveRoom(t *testing.T) {
+	node, err := Start(t.Context(), Options{Listen: "127.0.0.1:0", Token: "test-token-with-at-least-thirty-two-characters", Capacity: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(node.Close)
+	id := uuid.NewString()
+	connectMeetingPeer(t, t.Context(), node, id, 0, 20, "")
+	node.mu.Lock()
+	room := node.rooms[id]
+	now := time.Now()
+	for _, peer := range room.peers {
+		peer.expires = now.Add(peerLease)
+	}
+	node.mu.Unlock()
+	node.reap(now.Add(peerLease-time.Second), false)
+	node.mu.Lock()
+	count := len(room.peers)
+	node.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("active peers: %d", count)
+	}
+	node.reap(now.Add(peerLease), false)
+	node.mu.Lock()
+	count = len(room.peers)
+	node.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("inactive peer retained: %d", count)
+	}
+	node.reap(now.Add(2*peerLease), false)
+	node.mu.Lock()
+	_, exists := node.rooms[id]
+	node.mu.Unlock()
+	if exists || room.ctx.Err() == nil {
+		t.Fatal("idle room survived or its media context was not cancelled")
+	}
+}
+
 func expectMeetingTracks(t *testing.T, ctx context.Context, tracks [mediaCount]*webrtc.TrackLocalStaticRTP, received <-chan meetingPacket, slot int, source, sink *webrtc.PeerConnection) {
 	t.Helper()
 	ticker := time.NewTicker(30 * time.Millisecond)

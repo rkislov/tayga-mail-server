@@ -252,8 +252,13 @@ const mmChat = (() => {
       const text = document.createElement(renderMarkdown ? 'div' : 'p');
       if (callURL) {
         const link = document.createElement('a');
-        link.href = callURL;
+        link.href = callURL.href;
         link.textContent = 'Присоединиться к видеозвонку';
+        link.addEventListener('click', event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          void joinVKS(callURL.searchParams.get('room'), {direct:true});
+        });
         text.append(link);
       } else {
         text.hidden = !post.message;
@@ -453,7 +458,8 @@ const mmChat = (() => {
       const url = new URL(value);
       if (url.origin === location.origin && url.pathname === '/' &&
           url.searchParams.get('app') === 'vks' && /^tms-[0-9a-f]{32}$/.test(url.searchParams.get('room'))) {
-        return url.href;
+        url.searchParams.set('join', '1');
+        return url;
       }
     } catch {}
     return '';
@@ -470,7 +476,7 @@ const mmChat = (() => {
       check();
       const link = meetingURL(result.goto_location);
       if (!link) throw new Error('Не удалось открыть звонок');
-      if (selected === channel) location.assign(link);
+      if (selected === channel) await joinVKS(link.searchParams.get('room'), {direct:true});
     } catch (error) { report(error); }
     finally { button.disabled = false; }
   }

@@ -43,7 +43,7 @@ func (s *Server) startMattermostChannelCall(ctx context.Context, u *storage.User
 	link.Path = "/"
 	link.RawPath = ""
 	link.Fragment = ""
-	link.RawQuery = url.Values{"app": {"vks"}, "room": {meeting.Room}}.Encode()
+	link.RawQuery = url.Values{"app": {"vks"}, "room": {meeting.Room}, "join": {"1"}}.Encode()
 	return link.String(), nil
 }
 

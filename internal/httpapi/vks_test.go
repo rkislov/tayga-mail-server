@@ -153,7 +153,8 @@ func TestVKSAuthenticatedRoomBrandingAndICE(t *testing.T) {
 		t.Fatal(result)
 	}
 	link, e := url.Parse(result["navigate_to_url"].(string))
-	if e != nil || link.Host != "mail.example.test" || link.Query().Get("app") != "vks" || link.Query().Has("jwt") {
+	if e != nil || link.Host != "mail.example.test" || link.Query().Get("app") != "vks" ||
+		link.Query().Get("join") != "1" || link.Query().Has("jwt") {
 		t.Fatal("invalid call link")
 	}
 	callRoom := link.Query().Get("room")
