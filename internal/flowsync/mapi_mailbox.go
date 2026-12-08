@@ -423,9 +423,9 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.editDraftStream(r, op, handle, index, object), 0
 	case ropGetProperties:
 		size := int(r.number(2))
-		_ = r.number(2) // String encoding follows the requested property type.
+		wantUnicode := uint16(r.number(2)) // String encoding follows the requested property type.
 		tags := mapiReadTags(r, int(r.number(2)))
-		return b.getProperties(ctx, index, object, tags, size), 0
+		return b.getProperties(ctx, index, object, tags, size, wantUnicode), 0
 	case ropIDsFromNames:
 		return mapiIDsFromNames(r, index, accessible), 0
 	case ropNamesFromIDs:
@@ -635,8 +635,16 @@ func (tree *mapiFolderTree) sortFolders() {
 	})
 }
 
-func (b *mapiROPBatch) openFolder(ctx context.Context, r *mapiReader, object mapiObject) []byte {
+func (b *mapiROPBatch) openFolder(ctx context.Context, r *mapiReader, object mapiObject) (response []byte) {
 	output, fid, flags := int(r.number(1)), r.number(8), r.number(1)
+	if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIFolderOpens) < mapiMaxLoggedReads {
+		defer func() {
+			if !r.bad && len(response) >= 6 {
+				role := b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: fid})
+				trace.MAPIFolderOpens = append(trace.MAPIFolderOpens, fmt.Sprintf("%s:0x%08x", role, binary.LittleEndian.Uint32(response[2:6])))
+			}
+		}()
+	}
 	switch {
 	case object.kind != mapiLogonObject && object.kind != mapiFolderObject:
 		return mapiROPResult(ropOpenFolder, output, mapiInvalidObject)

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -130,7 +131,9 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	mux = http.NewServeMux()
 	var sendAttempts atomic.Int32
 	submitted := make(chan mapiTestSubmission, 4)
-	flowsync.Mount(mux, cfg, slog.Default(), store, layer, mail, func(_ context.Context, user *storage.User, recipients []string, raw []byte) error {
+	var requestLog bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&requestLog, nil))
+	flowsync.Mount(mux, cfg, logger, store, layer, mail, func(_ context.Context, user *storage.User, recipients []string, raw []byte) error {
 		if sendAttempts.Add(1) == 1 {
 			return errors.New("temporary submission failure")
 		}
@@ -593,6 +596,42 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	expect(resp, "0")
 	resp, _ = call(mailbox, "PING", owner.Email, nil, cookies...)
 	expect(resp, "10")
+	server.Close()
+	var mailboxRead, directoryRead, missingDirectoryEntry bool
+	for _, line := range bytes.Split(requestLog.Bytes(), []byte{'\n'}) {
+		if !bytes.Contains(line, []byte(`"mapi_property_reads"`)) {
+			continue
+		}
+		var logged struct {
+			PayloadStatus string `json:"mapi_payload_status"`
+			Reads         []struct {
+				Operation, Object, Status string
+				Tags                      []string
+			} `json:"mapi_property_reads"`
+		}
+		if err := json.Unmarshal(line, &logged); err != nil {
+			t.Fatal(err)
+		}
+		for _, read := range logged.Reads {
+			for _, tag := range read.Tags {
+				if strings.Contains(tag, peer.Email) || strings.Contains(tag, subject) || strings.Contains(tag, messageBody) {
+					t.Fatal("MAPI property value appeared in request log")
+				}
+				if read.Operation == "RopGetPropertiesSpecific" && read.Object == "inbox" && read.Status == "0x00000000" && tag == "0x36d00102:0x00000000:48" {
+					mailboxRead = true
+				}
+				if read.Operation == "GetProps" && read.Object == "directory_user" && read.Status == "0x00000000" && strings.HasPrefix(tag, "0x39fe001f:0x00000000:") {
+					directoryRead = true
+				}
+			}
+			if read.Operation == "GetProps" && read.Object == "directory_entry" && read.Status == "0x8004010f" && logged.PayloadStatus == read.Status {
+				missingDirectoryEntry = true
+			}
+		}
+	}
+	if !mailboxRead || !directoryRead || !missingDirectoryEntry {
+		t.Fatalf("missing property traces: mailbox=%t directory=%t missing entry=%t", mailboxRead, directoryRead, missingDirectoryEntry)
+	}
 }
 
 func mapiTestExecuteRequest(rops []byte, maxOutput uint32, xor bool, handles ...uint32) []byte {

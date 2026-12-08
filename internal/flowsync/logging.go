@@ -15,7 +15,11 @@ type traceKey struct{}
 type requestTrace struct {
 	User, Command, Result, Folders string
 	MAPIEndpoint                   string
-	MAPIFolderReads                []string
+	MAPIPropertyReads              []*mapiPropertyRead
+	MAPIPropertyReadsTruncated     bool
+	MAPIPayloadStatus              string
+	MAPIFolderOpens                []string
+	mapiReadTags                   int
 	MAPIOperations                 []string
 	MAPIFolderProperties           []string
 	MAPICreateFolders              []string
@@ -62,8 +66,12 @@ func (w *loggedResponse) Write(p []byte) (int, error) {
 }
 func (w *loggedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func traceRequest(r *http.Request) *requestTrace {
-	t, _ := r.Context().Value(traceKey{}).(*requestTrace)
-	return t
+	return traceRequestFromContext(r.Context())
+}
+
+func traceRequestFromContext(ctx context.Context) *requestTrace {
+	trace, _ := ctx.Value(traceKey{}).(*requestTrace)
+	return trace
 }
 func boundedLog(s string) string {
 	if len(s) > 256 {
@@ -110,8 +118,17 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			if len(t.MAPIOperations) > 0 {
 				fields = append(fields, "mapi_operations", t.MAPIOperations)
 			}
-			if len(t.MAPIFolderReads) > 0 {
-				fields = append(fields, "mapi_folder_reads", t.MAPIFolderReads)
+			if len(t.MAPIPropertyReads) > 0 {
+				fields = append(fields, "mapi_property_reads", t.MAPIPropertyReads)
+			}
+			if t.MAPIPropertyReadsTruncated {
+				fields = append(fields, "mapi_property_reads_truncated", true)
+			}
+			if t.MAPIPayloadStatus != "" {
+				fields = append(fields, "mapi_payload_status", t.MAPIPayloadStatus)
+			}
+			if len(t.MAPIFolderOpens) > 0 {
+				fields = append(fields, "mapi_folder_opens", t.MAPIFolderOpens)
 			}
 			if len(t.MAPIFolderProperties) > 0 {
 				fields = append(fields, "mapi_folder_properties", t.MAPIFolderProperties)

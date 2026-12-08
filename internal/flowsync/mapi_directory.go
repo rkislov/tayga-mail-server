@@ -134,8 +134,17 @@ func mapiDirectoryRecipientAddress(ctx context.Context, store storage.Driver, ow
 	return user.Email, err
 }
 
-func (s *mapiDirectorySession) properties(ctx context.Context, store storage.Driver, owner *storage.User, query mapiDirectoryQuery) []byte {
-	absent := func(code uint32) []byte { return nspiAppendAux(append(mapiWords(0, code, query.codePage), 0)) }
+func (s *mapiDirectorySession) properties(ctx context.Context, store storage.Driver, owner *storage.User, query mapiDirectoryQuery) (response []byte) {
+	read := startMAPIPropertyRead(ctx, "GetProps", "directory_entry", query.tags)
+	var code uint32
+	if read != nil {
+		read.CodePage = query.codePage
+		defer func() { read.finish(code, len(response)) }()
+	}
+	absent := func(status uint32) []byte {
+		code = status
+		return nspiAppendAux(append(mapiWords(0, status, query.codePage), 0))
+	}
 	d, err := nspiLoadDirectory(ctx, store, owner)
 	if err != nil {
 		return absent(mapiCallFailed)
@@ -145,13 +154,21 @@ func (s *mapiDirectorySession) properties(ctx context.Context, store storage.Dri
 		return absent(mapiNotFound)
 	}
 	props := make([]nspiTaggedValue, 0, len(query.tags))
-	var code uint32
-	for _, tag := range query.tags {
+	if read != nil {
+		if entry.group != nil {
+			read.Object = "directory_group"
+		} else {
+			read.Object = "directory_user"
+		}
+	}
+	for i, tag := range query.tags {
 		tag = nspiTypedTag(tag)
 		if value := s.value(ctx, store, entry, tag, query.codePage, query.flags); value != nil {
 			props = append(props, nspiTaggedValue{tag, value})
+			read.property(i, 0, len(value))
 		} else {
 			props = append(props, nspiTaggedValue{tag&0xffff0000 | 0xa, mapiWords(mapiNotFound)})
+			read.property(i, mapiNotFound, 0)
 			code = nspiErrorsReturned
 		}
 	}

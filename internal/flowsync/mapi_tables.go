@@ -6,7 +6,6 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
-	"fmt"
 	"io"
 	"maps"
 	"math"
@@ -189,7 +188,7 @@ func (b *mapiROPBatch) queryRows(ctx context.Context, r *mapiReader, handle uint
 		}
 	}
 	for _, row := range rows {
-		data := b.propertyRow(ctx, row, object.columns, 0, nil)
+		data := b.propertyRow(ctx, row, object.columns, 0, nil, nil)
 		if len(data) > budget-len(out) {
 			if numRows == 0 {
 				return nil, mapiBufferSmall
@@ -483,13 +482,22 @@ func mapiLimitText(value string) string {
 
 const mapiFolderClass = "IPF.Note"
 
-func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapiObject, tags []uint32, size int) []byte {
+func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapiObject, tags []uint32, size int, wantUnicode uint16) []byte {
+	read := startMAPIPropertyRead(ctx, "RopGetPropertiesSpecific", b.propertyObjectRole(object), tags)
+	if read != nil {
+		read.HandleIndex, read.SizeLimit, read.WantUnicode = &index, &size, &wantUnicode
+	}
+	respond := func(status uint32, row []byte) []byte {
+		response := append(mapiROPResult(ropGetProperties, index, status), row...)
+		read.finish(status, len(response))
+		return response
+	}
 	if object.kind != mapiLogonObject && object.kind != mapiFolderObject && object.kind != mapiMessageObject &&
 		object.kind != mapiAttachmentObject && object.kind != mapiDraftObject && object.kind != mapiPIMObject && object.kind != mapiOutAttachmentObject {
-		return mapiROPResult(ropGetProperties, index, mapiInvalidObject)
+		return respond(mapiInvalidObject, nil)
 	}
 	if object.kind != mapiLogonObject && !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
-		return mapiROPResult(ropGetProperties, index, mapiAccessDenied)
+		return respond(mapiAccessDenied, nil)
 	}
 	if object.kind == mapiPIMObject {
 		object.pim = b.loadPIM(ctx, b.tree.folders[object.folder], object.pimID)
@@ -497,14 +505,14 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 			object.pim = &mapiPIMRecord{id: object.pimID}
 		}
 		if object.pim == nil {
-			return mapiROPResult(ropGetProperties, index, mapiNotFound)
+			return respond(mapiNotFound, nil)
 		}
 	}
 	var content *messageContent
 	if object.kind == mapiMessageObject || object.kind == mapiAttachmentObject {
 		message, err := b.store.GetMessageByID(ctx, object.message.ID)
 		if err != nil || message.MailboxID != b.tree.folders[object.folder].mailbox {
-			return mapiROPResult(ropGetProperties, index, mapiNotFound)
+			return respond(mapiNotFound, nil)
 		}
 		object.message = message
 		for _, tag := range tags {
@@ -515,7 +523,7 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 			}
 		}
 	}
-	return append(mapiROPResult(ropGetProperties, index, 0), b.propertyRow(ctx, object, tags, size, content)...)
+	return respond(0, b.propertyRow(ctx, object, tags, size, content, read))
 }
 
 func (b *mapiROPBatch) readBody(message *storage.Message) *messageContent {
@@ -547,7 +555,7 @@ type mapiProperty struct {
 	err  uint32
 }
 
-func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags []uint32, valueLimit int, content *messageContent) []byte {
+func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags []uint32, valueLimit int, content *messageContent, read *mapiPropertyRead) []byte {
 	values := make([]mapiProperty, len(tags))
 	flags := byte(0)
 	for i, tag := range tags {
@@ -589,14 +597,10 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 		default:
 			values[i].wire = value
 		}
-		if object.kind == mapiFolderObject || object.kind == mapiLogonObject {
-			switch tag {
-			case mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiDraftsEntryID:
-				if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && len(trace.MAPIFolderReads) < 16 {
-					trace.MAPIFolderReads = append(trace.MAPIFolderReads, fmt.Sprintf("0x%08x:0x%08x", tag, values[i].err))
-				}
-			}
-		}
+		read.property(i, values[i].err, len(values[i].wire))
+	}
+	if read != nil {
+		read.RowLayout = &flags
 	}
 	out := []byte{flags}
 	for _, value := range values {

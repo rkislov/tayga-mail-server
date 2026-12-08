@@ -5,6 +5,7 @@ package flowsync
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"html"
@@ -232,6 +233,13 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 			h.mu.Unlock()
 		}()
 		result = run(session)
+	}
+	if trace := traceRequest(r); trace != nil && len(result) >= 4 {
+		status := binary.LittleEndian.Uint32(result)
+		if endpoint == mapiAddressPath && status == 0 && len(result) >= 8 {
+			status = binary.LittleEndian.Uint32(result[4:])
+		}
+		trace.MAPIPayloadStatus = fmt.Sprintf("0x%08x", status)
 	}
 	respond(0, "", result)
 }
