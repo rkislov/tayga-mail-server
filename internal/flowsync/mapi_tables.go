@@ -6,6 +6,7 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"maps"
 	"math"
@@ -588,6 +589,14 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 		default:
 			values[i].wire = value
 		}
+		if object.kind == mapiFolderObject || object.kind == mapiLogonObject {
+			switch tag {
+			case mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiDraftsEntryID:
+				if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && len(trace.MAPIFolderReads) < 16 {
+					trace.MAPIFolderReads = append(trace.MAPIFolderReads, fmt.Sprintf("0x%08x:0x%08x", tag, values[i].err))
+				}
+			}
+		}
 	}
 	out := []byte{flags}
 	for _, value := range values {
@@ -750,18 +759,9 @@ func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, ta
 		if folder.parent != 0 {
 			return mapiBinaryProperty(b.folderEntryID(folder.parent))
 		}
-	case 0x36d00102, 0x36d10102, 0x36d30102, 0x36d70102:
-		if folder.fid == b.tree.special[0] || folder.fid == b.tree.special[4] {
-			fid := b.tree.drafts
-			switch tag {
-			case 0x36d00102:
-				fid = b.tree.defaults[kindCalendar]
-			case 0x36d10102:
-				fid = b.tree.defaults[kindContacts]
-			case 0x36d30102:
-				fid = b.tree.defaults[kindNotes]
-			}
-			return mapiBinaryProperty(b.folderEntryID(fid))
+	case mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiDraftsEntryID:
+		if id := b.specialFolderEntryID(folder, tag); id != nil {
+			return mapiBinaryProperty(id)
 		}
 	}
 	if tag>>16 == 0x3613 { // PidTagContainerClass

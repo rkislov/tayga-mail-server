@@ -15,6 +15,7 @@ type traceKey struct{}
 type requestTrace struct {
 	User, Command, Result, Folders string
 	MAPIEndpoint                   string
+	MAPIFolderReads                []string
 	MAPIOperations                 []string
 	MAPIFolderProperties           []string
 	MAPICreateFolders              []string
@@ -108,6 +109,9 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			}
 			if len(t.MAPIOperations) > 0 {
 				fields = append(fields, "mapi_operations", t.MAPIOperations)
+			}
+			if len(t.MAPIFolderReads) > 0 {
+				fields = append(fields, "mapi_folder_reads", t.MAPIFolderReads)
 			}
 			if len(t.MAPIFolderProperties) > 0 {
 				fields = append(fields, "mapi_folder_properties", t.MAPIFolderProperties)

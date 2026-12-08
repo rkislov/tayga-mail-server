@@ -160,6 +160,11 @@ func (b *mapiROPBatch) syncChangeFragment(s *mapiSyncContext, item mapiSyncItem)
 		if !slices.Contains(s.tags, 0x36130000|textKind) {
 			f.property(0x36130000|textKind, mapiTextProperty(uint16(textKind), mapiCollectionClass(folder.kind, true)))
 		}
+		for _, tag := range []uint32{mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiDraftsEntryID} {
+			if s.flags&mapiSyncOnly != 0 || !slices.Contains(s.tags, tag) {
+				f.property(tag, b.specialFolderEntryID(folder, tag))
+			}
+		}
 		if !slices.Contains(s.tags, 0x360a000b) {
 			var hasChild byte
 			if item.childFolders {

@@ -9,11 +9,36 @@ import (
 )
 
 const (
+	mapiAppointmentEntryID      = 0x36d00102
+	mapiContactEntryID          = 0x36d10102
+	mapiNoteEntryID             = 0x36d30102
+	mapiDraftsEntryID           = 0x36d70102
 	mapiAdditionalRenEntryIDsEx = 0x36d90102
 	mapiComputedProperty        = 0x8004011a
 	mapiMaxFolderPropertySize   = 12 << 10
 	mapiOSTID                   = 0x7c040102
 )
+
+func (b *mapiROPBatch) specialFolderEntryID(folder mapiFolder, tag uint32) []byte {
+	if folder.fid != b.tree.special[0] && folder.fid != b.tree.special[4] {
+		return nil
+	}
+	var fid uint64
+	switch tag {
+	case mapiAppointmentEntryID:
+		fid = b.tree.defaults[kindCalendar]
+	case mapiContactEntryID:
+		fid = b.tree.defaults[kindContacts]
+	case mapiNoteEntryID:
+		fid = b.tree.defaults[kindNotes]
+	case mapiDraftsEntryID:
+		fid = b.tree.drafts
+	}
+	if fid == 0 {
+		return nil
+	}
+	return b.folderEntryID(fid)
+}
 
 type mapiFolderPropertyStore interface {
 	MAPIFolderProperty(context.Context, string, uint64, uint32) ([]byte, error)

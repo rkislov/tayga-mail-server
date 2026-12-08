@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"testing"
 	"time"
 
@@ -120,8 +121,54 @@ func verifyMAPISynchronization(t *testing.T, execute func([]byte) []byte, store 
 		len(state[0x67960102]) == 0 || len(state[0x67d20102]) != 0 || len(state[0x67da0102]) != 0 {
 		t.Fatalf("invalid hierarchy stream: %x", hierarchy)
 	}
+	// Cached Outlook locates its default calendar through the Inbox property
+	// from the hierarchy stream and converts that EntryID to an openable FID.
+	inboxHandle := open(inboxID)
+	props, _ := call(mapiTestTags(0x07, 0, 0x65e00102, 0x36d00102), inboxHandle)
+	success(props, 0x07)
+	if len(props) != 7+2+22+2+46 || props[6] != 0 {
+		t.Fatalf("invalid Inbox source key or calendar EntryID: %x", props)
+	}
+	cachedInbox := mapiTestFolderTransfer(t, hierarchy, props[9:31])
+	entry := mapiTestSyncBinary(t, cachedInbox, 0x36d00102)
+	if !bytes.Equal(entry, props[33:]) {
+		t.Fatalf("cached Calendar EntryID %x differs from online %x", entry, props[33:])
+	}
+	converted, _ := call(append([]byte{0x44, 0, 0}, entry[22:]...), logon)
+	success(converted, 0x44)
+	calendarFID := binary.LittleEndian.Uint64(converted[6:])
+	if calendarFID != mapiTestSyncFID(owner, "special", "Calendar") {
+		t.Fatalf("converted Calendar ID %x points to a different folder", calendarFID)
+	}
+	calendarHandle := open(calendarFID)
+	class, _ := call(mapiTestTags(0x07, 0, 0x3613001f), calendarHandle)
+	success(class, 0x07)
+	if class[6] != 0 || !bytes.Equal(class[7:], mapiTestUTF16("IPF.Appointment")) {
+		t.Fatalf("cached Calendar EntryID resolves to the wrong class: %x", class)
+	}
+	release(calendarHandle)
+	release(inboxHandle)
 	if before, _ := syncFolder(rootHandle, 2, state); len(before) != 0 {
 		t.Fatalf("unchanged hierarchy was resent: %x", before)
+	}
+	// Keep Outlook's checkpoint and restore the old server revision for the Inbox.
+	// The next delta must repair the cache without resending the full hierarchy.
+	updatedRevision, err := store.(*storage.Store).DB().ExecContext(ctx, fmt.Sprintf(`UPDATE mapi_sync_versions
+		SET revision=REPLACE(revision, ':special-folder-entryids', '') WHERE object_id='%016x'`, inboxID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := updatedRevision.RowsAffected(); count != 1 || err != nil {
+		t.Fatalf("expected one observed Inbox revision, got %d: %v", count, err)
+	}
+	var repaired []byte
+	repaired, state = syncFolder(rootHandle, 2, state)
+	if bytes.Count(repaired, []byte{3, 0, 0x12, 0x40}) != 1 {
+		t.Fatalf("expected one repaired folder in the hierarchy delta: %x", repaired)
+	}
+	repairedInbox := mapiTestFolderTransfer(t, repaired, props[9:31])
+	if !bytes.Equal(mapiTestSyncBinary(t, repairedInbox, 0x36d00102), entry) {
+		t.Fatal("repair did not preserve the Calendar EntryID")
 	}
 	if _, err := store.EnsureMailbox(ctx, owner.ID, "New Sync Folder", disk.UserRoot(owner.Email)); err != nil {
 		t.Fatal(err)
