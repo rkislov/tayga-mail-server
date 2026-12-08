@@ -93,8 +93,7 @@ func mapiBindStatus(body []byte) int {
 	return 0
 }
 
-func mapiBindResponse(public, tenantID string) []byte {
-	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(public+"/mapi/nspi/"+tenantID))
+func mapiBindResponse(id uuid.UUID) []byte {
 	// The first three fields of the Microsoft GUID structure are little-endian.
 	response := mapiGUID(mapiWords(0, 0), id)
 	return binary.LittleEndian.AppendUint32(response, 0)

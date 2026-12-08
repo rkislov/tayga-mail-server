@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/storage"
@@ -204,6 +205,12 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 				return s.directory.properties(r.Context(), h.store, user, query)
 			}
 		}
+	case endpoint == mapiAddressPath && nspiRequestType(operation):
+		if query, valid := nspiReadRequest(operation, body); valid {
+			run = func(s *mapiSession) []byte {
+				return h.runNSPI(r.Context(), s, operation, user, query)
+			}
+		}
 	default:
 		respond(mapiInvalidOperation, "operation unavailable on this endpoint", nil)
 		return
@@ -245,12 +252,16 @@ func mapiLogOperation(operation string) string {
 func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage.User, endpoint, operation string, body []byte, now time.Time) {
 	var code int
 	var response []byte
+	var directory mapiDirectorySession
 	if operation == "Connect" {
 		code = mapiConnectStatus(body, user)
 		response = mapiConnectResponse(user)
 	} else {
 		code = mapiBindStatus(body)
-		response = mapiBindResponse(h.public.String(), user.TenantID)
+		if code == 0 {
+			directory.guid = uuid.New()
+			response = mapiBindResponse(directory.guid)
+		}
 	}
 	if code != 0 {
 		mapiRespond(w, r, now, code, "invalid identity or binary request", nil)
@@ -278,7 +289,7 @@ func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage
 	}
 	h.sessions[token] = &mapiSession{
 		user: user.ID, tenant: user.TenantID, endpoint: endpoint,
-		sequence: sequence, expires: now.Add(mapiIdleTimeout),
+		sequence: sequence, expires: now.Add(mapiIdleTimeout), directory: directory,
 	}
 	h.mu.Unlock()
 	mapiSetCookie(w, endpoint, mapiContextCookie, token, 0)
@@ -351,7 +362,7 @@ func (h *mapiHTTP) referenceURL(user *storage.User, operation string, body []byt
 		allowed = strings.EqualFold(dn, mapiServerDN) || strings.EqualFold(dn, h.public.Hostname())
 	}
 	if !allowed {
-		return mapiWords(0x8004010F, 0) // MAPI_E_NOT_FOUND, no address resolution outside this account.
+		return nspiAppendAux(mapiUnicode(mapiWords(0, mapiNotFound), ""))
 	}
 	out := mapiUnicode(mapiWords(0, 0), mapiEndpointURL(h.public, endpoint, user))
 	return append(out, 0, 0, 0, 0)

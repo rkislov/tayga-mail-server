@@ -522,6 +522,19 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 		t.Fatal("missing updated sequence")
 	}
 	cookies[1] = rotated[0]
+	resp, data = call(addressBook, "GetMailboxUrl", owner.Email, lookup("/o=Tayga/ou=FlowSync/cn=Configuration/cn=Servers/cn=Tayga"), cookies...)
+	expect(resp, "0")
+	sequence(resp)
+	want = lookup("https://mail.example.test/mapi/emsmdb?MailboxId=" + url.QueryEscape(owner.ID+"@example.test"))
+	if !bytes.Equal(data, append(make([]byte, 4), want...)) {
+		t.Fatalf("invalid GetMailboxUrl response: %x", data)
+	}
+	resp, data = call(addressBook, "GetMailboxUrl", owner.Email, lookup(other.Email), cookies...)
+	expect(resp, "0")
+	sequence(resp)
+	if len(data) != 14 || binary.LittleEndian.Uint32(data[4:]) != 0x8004010f {
+		t.Fatalf("GetMailboxUrl exposed a different mailbox: %x", data)
+	}
 	if err := store.PutSetting(ctx, "domain.gal."+owner.DomainID, "true"); err != nil {
 		t.Fatal(err)
 	}
@@ -538,6 +551,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 		binary.LittleEndian.Uint32(data[17:]) == 0 || binary.LittleEndian.Uint32(data[21:]) != 0 {
 		t.Fatalf("DNToMId did not limit lookup to the domain: %x", data)
 	}
+	ownerMID, peerMID := binary.LittleEndian.Uint32(data[13:]), binary.LittleEndian.Uint32(data[17:])
 	properties := append([]byte{0, 0, 0, 0, 0xff}, make([]byte, 36)...)
 	binary.LittleEndian.PutUint32(properties[5+8:], binary.LittleEndian.Uint32(data[17:]))
 	binary.LittleEndian.PutUint32(properties[5+24:], 1252)
@@ -550,6 +564,15 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	if len(data) < 22 || binary.LittleEndian.Uint64(data) != 0 || !bytes.Contains(data, mapiTestUTF16(peer.Email)) {
 		t.Fatalf("GetProps after domain user lookup: %x", data)
 	}
+	verifyNSPIHTTP(t, func(op string, payload []byte, status string) []byte {
+		t.Helper()
+		response, body := call(addressBook, op, owner.Email, payload, cookies...)
+		expect(response, status)
+		if status == "0" {
+			sequence(response)
+		}
+		return body
+	}, store, owner, peer, other, ownerMID, peerMID)
 	if err := store.PutSetting(ctx, "domain.gal."+owner.DomainID, "false"); err != nil {
 		t.Fatal(err)
 	}

@@ -318,11 +318,9 @@ func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tag
 		if err != nil {
 			return mail.Address{}, false
 		}
-		target, err := mapiFindDirectoryUser(ctx, b.store, b.user, dn, gal)
-		if err != nil || target == nil {
+		if addr, err = mapiDirectoryRecipientAddress(ctx, b.store, b.user, dn, gal); err != nil || addr == "" {
 			return mail.Address{}, false
 		}
-		addr = target.Email
 	} else if smtp != "" {
 		addr = smtp
 	} else if addrType != "" && !strings.EqualFold(addrType, "SMTP") {
