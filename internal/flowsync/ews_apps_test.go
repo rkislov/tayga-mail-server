@@ -250,7 +250,7 @@ func TestOutlookArchiveFolderDiscovery(t *testing.T) {
 	h := &ewsHandler{store: st, ms: ms.ms}
 	result := calendarSOAP(t, h, ctx, u, `<m:GetFolder><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape><m:FolderIds><t:DistinguishedFolderId Id="inbox"/><t:DistinguishedFolderId Id="archive"/><t:DistinguishedFolderId Id="syncissues"/><t:DistinguishedFolderId Id="archivemsgfolderroot"/><t:DistinguishedFolderId Id="scheduled"/></m:FolderIds></m:GetFolder>`)
 	group := result.find("ResponseMessages")
-	want := []string{"NoError", "NoError", "NoError", "ErrorArchiveMailboxNotEnabled", "ErrorFolderNotFound"}
+	want := []string{"NoError", "NoError", "NoError", "ErrorFolderNotFound", "NoError"}
 	if len(group.Children) != len(want) {
 		t.Fatal(result.render())
 	}
@@ -259,10 +259,16 @@ func TestOutlookArchiveFolderDiscovery(t *testing.T) {
 			t.Fatal(result.render())
 		}
 	}
-	for _, name := range []string{"Archive", "Sync Issues"} {
+	for _, name := range []string{"Archive", "Sync Issues", "Scheduled"} {
 		folder, err := st.GetMailbox(ctx, u.ID, name)
 		if err != nil || folder == nil {
 			t.Fatalf("%s has no mailbox backing: %v", name, err)
+		}
+	}
+	for _, i := range []int{0, 1, 2, 4} {
+		folder := group.Children[i].find("Folder")
+		if folder == nil || folder.Children[2].Name.Local != "FolderClass" || folder.Children[3].Name.Local != "DisplayName" {
+			t.Fatalf("folder properties are not in EWS schema order: %s", result.render())
 		}
 	}
 }

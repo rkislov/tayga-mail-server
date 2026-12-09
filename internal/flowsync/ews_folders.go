@@ -4,6 +4,7 @@ package flowsync
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tayga/tms/internal/storage"
@@ -50,8 +51,13 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 		id, err := h.resolveEWSFolder(ctx, u, ref.render())
 		f := folders[id]
 		if err == nil && id == "root:"+u.ID {
-			f = &protocolNode{}
-			raw := fmt.Sprintf(`<t:Folder><t:FolderId Id="%s"/><t:DisplayName>Mailbox</t:DisplayName><t:ChildFolderCount>%d</t:ChildFolderCount></t:Folder>`, xmlEscape(id), len(folders))
+			children := 0
+			for _, child := range folders {
+				if nodeAttr(child.child("ParentFolderId"), "Id") == id {
+					children++
+				}
+			}
+			raw := fmt.Sprintf(`<t:Folder><t:FolderId Id="%s" ChangeKey="0"/><t:FolderClass>IPF.Note</t:FolderClass><t:DisplayName>Mailbox</t:DisplayName><t:TotalCount>0</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount><t:UnreadCount>0</t:UnreadCount></t:Folder>`, xmlEscape(id), children)
 			parsed, _ := parseProtocolXML([]byte(raw))
 			f = parsed.Children[0]
 		}
@@ -64,18 +70,23 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 		}
 		if err != nil || f == nil {
 			name := nodeAttr(ref, "Id")
-			code, message := "ErrorFolderNotFound", "Folder unavailable"
 			if ref.Name.Local != "DistinguishedFolderId" {
 				name = "FolderId"
-			} else if strings.EqualFold(name, "archivemsgfolderroot") && ref.child("Mailbox") == nil {
-				code, message = "ErrorArchiveMailboxNotEnabled", "An online archive mailbox is not enabled"
 			}
 			if t := traceRequestFromContext(ctx); t != nil && len(t.EWSFolderErrors) < 32 {
-				t.EWSFolderErrors = append(t.EWSFolderErrors, boundedLog(name)+":"+code)
+				t.EWSFolderErrors = append(t.EWSFolderErrors, boundedLog(name)+":ErrorFolderNotFound")
 			}
-			out.WriteString(folderWriteMessage("GetFolder", code, message, ""))
+			out.WriteString(folderWriteMessage("GetFolder", "ErrorFolderNotFound", "Folder unavailable", ""))
 			continue
 		}
+		// BaseFolderType is an XML sequence. In particular FolderClass precedes
+		// DisplayName, and fields from FolderType follow the base fields.
+		ordered := *f
+		ordered.Children = slices.Clone(f.Children)
+		slices.SortStableFunc(ordered.Children, func(a, b *protocolNode) int {
+			return ewsFolderPropertyOrder(a.Name.Local) - ewsFolderPropertyOrder(b.Name.Local)
+		})
+		f = &ordered
 		raw := ewsTypeNodeXML(f)
 		if capabilities.Len() > 0 {
 			at := strings.LastIndex(raw, "</")
@@ -84,6 +95,14 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 		out.WriteString(`<m:GetFolderResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:Folders>` + raw + `</m:Folders></m:GetFolderResponseMessage>`)
 	}
 	return `<m:GetFolderResponse` + ewsNamespaces + `><m:ResponseMessages>` + out.String() + `</m:ResponseMessages></m:GetFolderResponse>`, nil
+}
+
+func ewsFolderPropertyOrder(name string) int {
+	order := []string{"FolderId", "ParentFolderId", "FolderClass", "DisplayName", "TotalCount", "ChildFolderCount", "ExtendedProperty", "ManagedFolderInformation", "EffectiveRights", "DistinguishedFolderId", "PolicyTag", "ArchiveTag", "PermissionSet", "UnreadCount"}
+	if i := slices.Index(order, name); i >= 0 {
+		return i
+	}
+	return len(order)
 }
 
 // Keep stable EWS prefixes on serialized type elements, including legacy clients

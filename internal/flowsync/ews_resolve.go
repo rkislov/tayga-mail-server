@@ -91,7 +91,7 @@ func (h *ewsHandler) resolveEWSFolder(ctx context.Context, u *storage.User, body
 		}
 		return n.ID, nil
 	}
-	name, ok := map[string]string{"inbox": "INBOX", "sentitems": "Sent", "deleteditems": "Trash", "drafts": "Drafts", "junkemail": "Junk", "outbox": "Outbox", "archive": "Archive", "syncissues": "Sync Issues"}[distinguished]
+	name, ok := map[string]string{"inbox": "INBOX", "sentitems": "Sent", "deleteditems": "Trash", "drafts": "Drafts", "junkemail": "Junk", "outbox": "Outbox", "archive": "Archive", "syncissues": "Sync Issues", "scheduled": "Scheduled"}[distinguished]
 	if !ok {
 		return "", storage.ErrNotFound
 	}
@@ -103,7 +103,7 @@ func (h *ewsHandler) resolveEWSFolder(ctx context.Context, u *storage.User, body
 }
 
 func (h *ewsHandler) ensureStandardMailFolders(ctx context.Context, u *storage.User) error {
-	for _, name := range []string{"INBOX", "Sent", "Trash", "Drafts", "Junk", "Outbox", "Archive", "Sync Issues"} {
+	for _, name := range []string{"INBOX", "Sent", "Trash", "Drafts", "Junk", "Outbox", "Archive", "Sync Issues", "Scheduled"} {
 		if _, err := h.store.GetMailbox(ctx, u.ID, name); err == nil {
 			continue
 		} else if err != storage.ErrNotFound {
