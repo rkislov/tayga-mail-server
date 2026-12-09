@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/tayga/tms/internal/storage"
@@ -124,31 +123,16 @@ func (h *ewsHandler) findGALItems(ctx context.Context, u *storage.User, body str
 		}
 		items = filtered
 	}
-	total, start, end := len(items), 0, len(items)
-	nextOffset, last := len(items), true
-	if page := doc.find("IndexedPageItemView"); page != nil {
-		offset, e := strconv.Atoi(nodeAttr(page, "Offset"))
-		limit, le := strconv.Atoi(nodeAttr(page, "MaxEntriesReturned"))
-		base := nodeAttr(page, "BasePoint")
-		if e != nil || le != nil || offset < 0 || limit < 1 || (base != "Beginning" && base != "End") {
-			return ewsFault("ErrorInvalidRequest", "Invalid directory page"), nil
-		}
-		limit = min(limit, 512)
-		if base == "End" {
-			end = max(0, total-offset)
-			start = max(0, end-limit)
-			nextOffset, last = offset+(end-start), start == 0
-		} else {
-			start = min(offset, total)
-			end = min(start+limit, total)
-			nextOffset, last = end, end == total
-		}
+	total := len(items)
+	page, ok := parseEWSIndexedItemPage(doc.find("IndexedPageItemView"), total)
+	if !ok {
+		return ewsFault("ErrorInvalidRequest", "Invalid directory page"), nil
 	}
 	var b strings.Builder
-	for _, item := range items[start:end] {
+	for _, item := range items[page.start:page.end] {
 		b.WriteString(galContactXML(item))
 	}
-	return fmt.Sprintf(`<m:FindItemResponse%s><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:RootFolder TotalItemsInView="%d" IndexedPagingOffset="%d" IncludesLastItemInRange="%t"><t:Items>%s</t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse>`, ewsNamespaces, total, nextOffset, last, b.String()), nil
+	return fmt.Sprintf(`<m:FindItemResponse%s><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:RootFolder %s><t:Items>%s</t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse>`, ewsNamespaces, page.attributes(total), b.String()), nil
 }
 
 func galMatches(n *protocolNode, item *storage.AddressObject) (bool, bool) {

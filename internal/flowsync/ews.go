@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -367,18 +368,42 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 		return "", err
 	}
 	wantConversation := false
+	findRequest := false
+	var view *protocolNode
 	if len(requests) > 0 {
 		shape, err := parseEWSMailShape(requests[0])
 		if err != nil {
 			return "", err
 		}
 		wantConversation = shape.fields["item:ConversationId"] || shape.fields["message:ConversationIndex"] || shape.fields["message:ConversationTopic"] || extractTag(requests[0], "BaseShape") == "AllProperties"
+		doc, err := parseProtocolXML([]byte(requests[0]))
+		if err != nil {
+			return "", err
+		}
+		view = doc.find("IndexedPageItemView")
+		findRequest = doc.find("FindItem") != nil
+		if sort := doc.find("SortOrder"); sort != nil && len(sort.Children) > 0 {
+			fieldOrder := sort.Children[0]
+			if nodeAttr(fieldOrder.child("FieldURI"), "FieldURI") == "item:DateTimeReceived" {
+				descending := nodeAttr(fieldOrder, "Order") == "Descending"
+				slices.SortStableFunc(msgs, func(a, b *storage.Message) int {
+					if descending {
+						return b.InternalDate.Compare(a.InternalDate)
+					}
+					return a.InternalDate.Compare(b.InternalDate)
+				})
+			}
+		}
+	}
+	page, ok := parseEWSIndexedItemPage(view, len(msgs))
+	if !ok {
+		return ewsOperationError("FindItem", "ErrorInvalidRequest", "Invalid mail page"), nil
 	}
 	var b strings.Builder
 	b.WriteString(`<m:FindItemResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types">`)
-	b.WriteString(`<m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:RootFolder IncludesLastItemInRange="true">`)
+	b.WriteString(`<m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:RootFolder ` + page.attributes(len(msgs)) + `>`)
 	b.WriteString(`<t:Items>`)
-	for _, m := range msgs {
+	for _, m := range msgs[page.start:page.end] {
 		hdr := indexedMsgHeaders(h.ms, m)
 		metadata, exists := mailMetadata[m.ID]
 		if !exists {
@@ -397,8 +422,12 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 			}
 		}
 		sensitivity, early, extended, flag := metadataFields(metadata, m.Flags)
-		fmt.Fprintf(&b, `<t:Message><t:ItemId Id="%s" ChangeKey="%s"/><t:Subject>%s</t:Subject>%s<t:DateTimeSent>%s</t:DateTimeSent><t:DateTimeReceived>%s</t:DateTimeReceived>%s%s%s<t:IsRead>%t</t:IsRead>%s%s</t:Message>`,
-			xmlEscape(m.ID), digest(m.ID+m.Flags+metadata), xmlEscape(hdr.Subject), sensitivity, ewsMailSentDate(hdr.SentDate, m.InternalDate), m.InternalDate.UTC().Format("2006-01-02T15:04:05Z"), early, extended, flag, storage.HasFlag(m.Flags, `\Seen`), ewsMailThreadFields(hdr.MessageID, hdr.References, hdr.InReplyTo), conversation)
+		fmt.Fprintf(&b, `<t:Message><t:ItemId Id="%s" ChangeKey="%s"/>`, xmlEscape(m.ID), digest(m.ID+m.Flags+metadata))
+		if findRequest {
+			fmt.Fprintf(&b, `<t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Note</t:ItemClass>`, xmlEscape(m.MailboxID))
+		}
+		fmt.Fprintf(&b, `<t:Subject>%s</t:Subject>%s<t:DateTimeSent>%s</t:DateTimeSent><t:DateTimeReceived>%s</t:DateTimeReceived>%s%s%s<t:IsRead>%t</t:IsRead>%s%s</t:Message>`,
+			xmlEscape(hdr.Subject), sensitivity, ewsMailSentDate(hdr.SentDate, m.InternalDate), m.InternalDate.UTC().Format("2006-01-02T15:04:05Z"), early, extended, flag, storage.HasFlag(m.Flags, `\Seen`), ewsMailThreadFields(hdr.MessageID, hdr.References, hdr.InReplyTo), conversation)
 	}
 	b.WriteString(`</t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse>`)
 	return b.String(), nil

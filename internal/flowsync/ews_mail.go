@@ -128,7 +128,7 @@ func (h *ewsHandler) getMailItem(ctx context.Context, u *storage.User, msg *stor
 	if shape.mime {
 		fmt.Fprintf(&out, `<t:MimeContent CharacterSet="UTF-8">%s</t:MimeContent>`, base64.StdEncoding.EncodeToString(raw))
 	}
-	fmt.Fprintf(&out, `<t:ItemId Id="%s" ChangeKey="%s"/><t:ItemClass>IPM.Note</t:ItemClass><t:Subject>%s</t:Subject>%s`, xmlEscape(msg.ID), digest(msg.ID+msg.Flags+metadata), xmlEscape(content.Subject), sensitivity)
+	fmt.Fprintf(&out, `<t:ItemId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Note</t:ItemClass><t:Subject>%s</t:Subject>%s`, xmlEscape(msg.ID), digest(msg.ID+msg.Flags+metadata), xmlEscape(msg.MailboxID), xmlEscape(content.Subject), sensitivity)
 	if shape.wants("item:Body") {
 		fmt.Fprintf(&out, `<t:Body BodyType="%s">%s</t:Body>`, kind, xmlEscape(body))
 	}
