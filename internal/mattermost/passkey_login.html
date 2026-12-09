@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход в Tayga Chat</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; box-sizing: border-box; }
+    main { width: min(100%, 24rem); }
+    form, label { display: grid; gap: .5rem; }
+    form { gap: 1rem; }
+    input, button { font: inherit; padding: .65rem .8rem; border: 1px solid GrayText; border-radius: .4rem; }
+    button { cursor: pointer; }
+    [hidden] { display: none; }
+    p { line-height: 1.5; }
+  </style>
+  <script defer src="/mattermost/tayga-passkey.js"></script>
+</head>
+<body>
+  <main>
+    <a href="/mattermost/login">Вернуться к входу в Mattermost</a>
+    <h1>Вход в Tayga Chat</h1>
+    <form id="credentials">
+      <label>Почта <input name="email" type="email" required maxlength="254" autocomplete="username"></label>
+      <label>Пароль <input name="password" type="password" required autocomplete="current-password"></label>
+      <button id="continue" type="submit">Продолжить</button>
+    </form>
+    <button id="confirm" type="button" hidden>Подтвердить ключом доступа</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

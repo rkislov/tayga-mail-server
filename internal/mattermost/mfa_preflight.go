@@ -42,12 +42,6 @@ func (s *API) mfaRequired(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			required = e == nil && mfa.TOTPEnabled
-			n, e := s.store.CountWebAuthnCredentials(r.Context(), u.ID)
-			if e != nil {
-				s.failure(w, e)
-				return
-			}
-			required = required || n > 0
 		}
 	}
 	write(w, 200, map[string]bool{"mfa_required": required})

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -230,6 +231,10 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.login(w, r)
 		return
 	}
+	if path == "/users/login/passkey/begin" || path == "/users/login/passkey/finish" {
+		s.passkeyLogin(w, r, strings.HasSuffix(path, "/finish"))
+		return
+	}
 	if path == "/websocket" && r.Method == http.MethodGet {
 		s.websocket(w, r)
 		return
@@ -332,7 +337,7 @@ func (s *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.failure(w, err)
 			return
 		}
-		browserCookies(w, r, "", "")
+		browserCookies(w, r, "", "", time.Time{})
 		write(w, 200, map[string]string{"status": "OK"})
 		return
 	}
@@ -417,6 +422,10 @@ func (s *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	pair := res.Tokens
 	if res.MFARequired {
+		if !slices.Contains(res.Methods, "totp") {
+			fail(w, 401, "tms.mattermost.passkey_required", "This account uses a passkey. Select Sign in with a Tayga passkey in Mattermost on the web or desktop.")
+			return
+		}
 		if req.Token == "" {
 			s.log.Warn("mattermost login rejected", "stage", "mfa_required", "user_agent", r.UserAgent())
 			fail(w, 401, "mfa.validate_token.authenticate.app_error", "MFA token required")
@@ -428,31 +437,51 @@ func (s *API) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u, err := s.authenticate(r.Context(), pair.AccessToken)
+	s.completeLogin(w, r, pair.AccessToken, req.DeviceID)
+}
+
+func (s *API) completeLogin(w http.ResponseWriter, r *http.Request, token, deviceID string) {
+	ctx := r.Context()
+	signedIn := false
+	defer func() {
+		if !signedIn {
+			_ = s.auth.Tokens.RevokeAccess(context.WithoutCancel(ctx), token)
+		}
+	}()
+	u, err := s.auth.AuthenticateToken(ctx, "", token)
 	if err != nil {
 		s.failure(w, err)
 		return
 	}
-	if err = s.chat.EnsureDefault(r.Context(), u); err != nil {
-		_ = s.auth.Tokens.RevokeAccess(r.Context(), pair.AccessToken)
+	resolved, err := s.policy.Resolve(ctx, userScope(u))
+	if err != nil {
 		s.failure(w, err)
 		return
 	}
-	resolved, e := s.policy.Resolve(r.Context(), userScope(u))
-	if e != nil || !resolved.Enabled || !storage.ServiceAllowed(r.Context(), s.store, u, "mattermost") {
-		_ = s.auth.Tokens.RevokeAccess(r.Context(), pair.AccessToken)
-		if e != nil {
-			s.failure(w, e)
-		} else {
-			fail(w, 403, "tms.mattermost.scope_disabled", "Mattermost is disabled for this tenant or domain")
-		}
+	if !resolved.Enabled || !storage.ServiceAllowed(ctx, s.store, u, "mattermost") {
+		fail(w, 403, "tms.mattermost.scope_disabled", "Mattermost is disabled for this tenant or domain")
 		return
 	}
+	if err = s.chat.EnsureDefault(ctx, u); err != nil {
+		s.failure(w, err)
+		return
+	}
+	backing, err := s.store.GetOAuthTokenByAccess(ctx, token)
+	if err != nil {
+		s.failure(w, err)
+		return
+	}
+	expires := backing.CreatedAt.Add(mattermostLoginTTL)
+	if err = s.chat.RegisterSession(ctx, backing.ID, u.TenantID, u.DomainID, expires.UnixMilli()); err != nil {
+		s.failure(w, err)
+		return
+	}
+	signedIn = true
 	s.log.Info("mattermost login accepted", "user_agent", r.UserAgent())
-	browserCookies(w, r, pair.AccessToken, chat.ID(u.ID))
-	w.Header().Set("Token", pair.AccessToken)
-	if req.DeviceID != "" && pushDeviceID.MatchString(req.DeviceID) {
-		_ = s.registerPushDevice(r.Context(), u, pair.AccessToken, req.DeviceID, false)
+	browserCookies(w, r, token, chat.ID(u.ID), expires)
+	w.Header().Set("Token", token)
+	if deviceID != "" && pushDeviceID.MatchString(deviceID) {
+		_ = s.registerPushDevice(r.Context(), u, token, deviceID, false)
 	}
 	model := userModel(u, true)
 	if mode, e := s.notificationMode(r.Context(), u); e == nil {
@@ -460,6 +489,7 @@ func (s *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 200, model)
 }
+
 func userModel(u *storage.User, self bool) map[string]any {
 	username := strings.TrimSpace(u.LocalPart)
 	if local, _, ok := strings.Cut(strings.TrimSpace(u.Email), "@"); ok && local != "" && u.AuthSource != "bot" && u.AuthSource != "federated" {

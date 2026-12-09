@@ -16,6 +16,7 @@ var chatOfficeWebPlugin []byte
 
 // Keep the pinned application's product switcher and channel layout intact.
 const webAppBrandingStyle = `<style>
+.tms-passkey-link { display: inline-block; margin-top: 12px; font-weight: 600; }
 #global-header button[aria-controls="product-switcher-menu"] > span[tabindex="-1"] > svg[viewBox="0 0 182 30"] + span:last-child,
 #global-header button[aria-controls="product-switcher-menu"]:has(> .tms-channels-brand) > span[tabindex="-1"]:has(> svg[viewBox="0 0 182 30"]) {
     display: none;
@@ -183,10 +184,40 @@ func WebApp(dir string, api http.Handler) http.Handler {
 				}
 			}
 			api.ServeHTTP(w, clone)
+		case r.URL.Path == "/mattermost/tayga-passkey" || r.URL.Path == "/mattermost/tayga-passkey.js":
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				wrongMethod(w)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			if r.URL.Path == "/mattermost/tayga-passkey.js" {
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				_, _ = w.Write(passkeyLoginScript)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			_, _ = w.Write(passkeyLoginPage)
 		case r.URL.Path == "/mattermost/bootstrap.js":
 			w.Header().Set("Content-Type", "application/javascript")
 			w.Header().Set("Cache-Control", "no-store")
-			_, _ = w.Write([]byte(`window.publicPath="/mattermost/static/";`))
+			_, _ = w.Write([]byte(`window.publicPath="/mattermost/static/";
+(function () {
+    function updatePasskeyLink() {
+        const form = /^\/mattermost\/login(?:\/|$)/.test(window.location.pathname) && document.querySelector('#root form, #app-content form');
+        if (!form || form.nextElementSibling?.classList.contains('tms-passkey-link')) return;
+        const link = document.createElement('a');
+        link.className = 'tms-passkey-link';
+        link.href = '/mattermost/tayga-passkey';
+        link.textContent = (navigator.language || '').startsWith('ru') ? 'Войти с ключом доступа Tayga' : 'Sign in with a Tayga passkey';
+        form.after(link);
+    }
+    document.addEventListener('DOMContentLoaded', function () {
+        updatePasskeyLink();
+        new MutationObserver(updatePasskeyLink).observe(document.body, {subtree:true, childList:true});
+    });
+})();`))
 		case strings.HasPrefix(r.URL.Path, "/mattermost/plugins/"):
 			a, ok := api.(*API)
 			if !ok {

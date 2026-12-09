@@ -13,6 +13,8 @@ import (
 	"github.com/tayga/tms/internal/storage"
 )
 
+const mattermostLoginTTL = 60 * 24 * time.Hour
+
 // Native Mattermost clients retain a session token, not an OAuth refresh pair.
 // Its persisted authorization is specific to this adapter. General TMS OAuth
 // validation keeps the original access expiry and never accepts this fallback.
