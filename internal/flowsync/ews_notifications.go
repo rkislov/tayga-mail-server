@@ -303,6 +303,9 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 		var notifications strings.Builder
 		for _, idNode := range ids.Children {
 			id := strings.TrimSpace(idNode.Text)
+			if id == "" || len(id) > 256 {
+				return ewsOperationError("GetStreamingEvents", "ErrorInvalidRequest", "Invalid subscription ID"), nil
+			}
 			h.subsMu.Lock()
 			s := h.subs[id]
 			valid := s != nil && s.user == u.ID && time.Now().Before(s.expires)
@@ -311,7 +314,12 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 			}
 			h.subsMu.Unlock()
 			if !valid {
-				return ewsOperationError("GetStreamingEvents", "ErrorInvalidSubscription", "Subscription unavailable"), nil
+				// Identify the failed subscription so clients can discard its
+				// ID and re-subscribe instead of retrying a closed connection.
+				return `<m:GetStreamingEventsResponse` + ewsNamespaces + `><m:ResponseMessages><m:GetStreamingEventsResponseMessage ResponseClass="Error">` +
+					`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorInvalidSubscription</m:ResponseCode>` +
+					`<m:ErrorSubscriptionIds><m:SubscriptionId>` + xmlEscape(id) + `</m:SubscriptionId></m:ErrorSubscriptionIds>` +
+					`<m:ConnectionStatus>Closed</m:ConnectionStatus></m:GetStreamingEventsResponseMessage></m:ResponseMessages></m:GetStreamingEventsResponse>`, nil
 			}
 			s.mu.Lock()
 			current, e := h.notificationSnapshot(ctx, u, s)
