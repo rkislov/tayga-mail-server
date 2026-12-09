@@ -34,13 +34,30 @@ type ewsHandler struct {
 func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-FlowSync", "Tayga-FlowSync")
 	w.Header().Set("X-FlowSync-Engine", "FlowSync/1.0")
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	u, ok := userFrom(r.Context())
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Allow", "GET, HEAD, POST")
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		// Outlook for Mac probes the authenticated service with GET before SOAP.
+		// A 405 at this point is presented as an account login failure.
+		const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tayga FlowSync EWS</title></head><body><h1>Exchange Web Services</h1><p>Tayga FlowSync EWS service is available. Use HTTP POST for supported SOAP operations.</p></body></html>`
+		if t := traceRequest(r); t != nil {
+			t.Command = "ServiceProbe"
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Content-Length", fmt.Sprint(len(page)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, page)
+		}
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	body, readErr := io.ReadAll(io.LimitReader(r.Body, maxEWSAttachmentRequestBytes+1))

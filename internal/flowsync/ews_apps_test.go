@@ -189,3 +189,27 @@ func TestOutlookAppAutodiscoverVersionAndEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestOutlookAuthenticatedEWSServiceProbe(t *testing.T) {
+	ctx, st, u, _, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st}
+	for _, method := range []string{"GET", "HEAD"} {
+		r := httptest.NewRequest(method, "/EWS/Exchange.asmx", nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 401 {
+			t.Fatalf("anonymous %s: %d", method, w.Code)
+		}
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r.WithContext(withUser(ctx, u)))
+		if w.Code != 200 || !strings.Contains(w.Header().Get("Allow"), "POST") {
+			t.Fatalf("authenticated %s: %d", method, w.Code)
+		}
+		if method == "HEAD" && w.Body.Len() != 0 {
+			t.Fatal("HEAD returned a body")
+		}
+		if strings.Contains(w.Body.String(), u.Email) || strings.Contains(w.Body.String(), u.ID) {
+			t.Fatal("service probe exposed mailbox data")
+		}
+	}
+}
