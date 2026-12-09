@@ -113,7 +113,11 @@ func appOperationResponse(op, code, message, content string) string {
 	if code != "NoError" {
 		class = "Error"
 	}
-	return fmt.Sprintf(`<m:%sResponse%s ResponseClass="%s"><m:MessageText>%s</m:MessageText><m:ResponseCode>%s</m:ResponseCode>%s</m:%sResponse>`, op, ewsNamespaces, class, xmlEscape(message), code, content, op)
+	messageXML := ""
+	if message != "" {
+		messageXML = "<m:MessageText>" + xmlEscape(message) + "</m:MessageText>"
+	}
+	return fmt.Sprintf(`<m:%sResponse%s ResponseClass="%s">%s<m:ResponseCode>%s</m:ResponseCode>%s</m:%sResponse>`, op, ewsNamespaces, class, messageXML, code, content, op)
 }
 func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body string) (string, error) {
 	fail := func(code, message string) (string, error) { return appOperationResponse(op, code, message, ""), nil }
