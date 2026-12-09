@@ -440,6 +440,15 @@ type Driver interface {
 	GetWebAuthnSession(ctx context.Context, id string) (*WebAuthnSession, error)
 	DeleteWebAuthnSession(ctx context.Context, id string) error
 
+	QueueScheduledMail(context.Context, ScheduledMail, []ScheduledMailTarget, []byte) (string, error)
+	GetScheduledMail(ctx context.Context, id string) (ScheduledMail, error)
+	ListScheduledMail(ctx context.Context, user string) ([]ScheduledMail, error)
+	CancelScheduledMail(ctx context.Context, user, id string) error
+	SnoozeMail(ctx context.Context, user, message, folder string, until time.Time) error
+	SnoozedUntil(ctx context.Context, user, message, folder string) (time.Time, error)
+	WakeSnoozedMail(ctx context.Context, user, message string) error
+	WakeDueMail(context.Context, int) ([]WokenMail, error)
+
 	EnqueueOutbound(ctx context.Context, item *OutboundItem) (*OutboundItem, error)
 	ClaimOutboundDue(ctx context.Context, limit int) ([]*OutboundItem, error)
 	RenewOutboundLease(context.Context, *OutboundItem) error

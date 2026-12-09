@@ -234,11 +234,7 @@ func (s *Store) moveMessage(ctx context.Context, messageID, dstMailboxID string,
 		return nil, err
 	}
 	defer tx.Rollback()
-	query := `SELECT ` + msgCols + ` FROM messages WHERE id = ?`
-	if s.dialect == DialectPostgres {
-		query += ` FOR UPDATE`
-	}
-	msg, err := s.scanMessage(tx.QueryRowContext(ctx, s.rebind(query), messageID))
+	msg, err := s.messageForMove(ctx, tx, messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -267,25 +263,8 @@ func (s *Store) moveMessage(ctx context.Context, messageID, dstMailboxID string,
 			return nil, ErrUnauthorized
 		}
 	}
-	if msg.MailboxID != dstMailboxID {
-		var uid int64
-		lockQ := `SELECT uidnext FROM mailboxes WHERE id = ?`
-		if s.dialect == DialectPostgres {
-			lockQ += ` FOR UPDATE`
-		}
-		if err := tx.QueryRowContext(ctx, s.rebind(lockQ), dstMailboxID).Scan(&uid); err != nil {
-			return nil, mapErr(err)
-		}
-		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE mailboxes SET uidnext = ? WHERE id = ?`), uid+1, dstMailboxID); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE messages SET mailbox_id = ?, uid = ? WHERE id = ?`), dstMailboxID, uid, messageID); err != nil {
-			return nil, err
-		}
-		if err := s.queueSpamLearning(ctx, tx, messageID, msg.MailboxID, dstMailboxID); err != nil {
-			return nil, err
-		}
-		msg.MailboxID, msg.UID = dstMailboxID, uid
+	if err := s.moveMessageToMailbox(ctx, tx, msg, dstMailboxID); err != nil {
+		return nil, err
 	}
 	if before != nil {
 		arch := 0
@@ -307,6 +286,38 @@ func (s *Store) moveMessage(ctx context.Context, messageID, dstMailboxID string,
 		return nil, err
 	}
 	return msg, nil
+}
+
+func (s *Store) messageForMove(ctx context.Context, tx *sql.Tx, messageID string) (*Message, error) {
+	query := `SELECT ` + msgCols + ` FROM messages WHERE id = ?`
+	if s.dialect == DialectPostgres {
+		query += ` FOR UPDATE`
+	}
+	return s.scanMessage(tx.QueryRowContext(ctx, s.rebind(query), messageID))
+}
+
+func (s *Store) moveMessageToMailbox(ctx context.Context, tx *sql.Tx, msg *Message, dstMailboxID string) error {
+	if msg.MailboxID != dstMailboxID {
+		var uid int64
+		lockQ := `SELECT uidnext FROM mailboxes WHERE id = ?`
+		if s.dialect == DialectPostgres {
+			lockQ += ` FOR UPDATE`
+		}
+		if err := tx.QueryRowContext(ctx, s.rebind(lockQ), dstMailboxID).Scan(&uid); err != nil {
+			return mapErr(err)
+		}
+		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE mailboxes SET uidnext = ? WHERE id = ?`), uid+1, dstMailboxID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE messages SET mailbox_id = ?, uid = ? WHERE id = ?`), dstMailboxID, uid, msg.ID); err != nil {
+			return err
+		}
+		if err := s.queueSpamLearning(ctx, tx, msg.ID, msg.MailboxID, dstMailboxID); err != nil {
+			return err
+		}
+		msg.MailboxID, msg.UID = dstMailboxID, uid
+	}
+	return nil
 }
 
 func (s *Store) DeleteMessage(ctx context.Context, messageID string) error {

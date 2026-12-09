@@ -11,7 +11,10 @@ function resetComposeAttachments() {
 function renderComposeAttachments() {
   const editorBusy=typeof composeRichEditor!=='undefined'&&(!!composeRichEditorBoot||mailEditorPending(composeRichEditor));
  const items=composeAttachments.entries, busy=composeAttachments.sending||!!composeAttachments.preparing||editorBusy;
-  const send=$('btn-compose-send');if(send)send.disabled=busy||!!$('compose-from')?.disabled||items.some(item=>item.status!=='ready');
+  for (const id of ['btn-compose-send', 'btn-compose-schedule']) {
+    const button = $(id);
+    if (button) button.disabled = busy || !!$('compose-from')?.disabled || items.some(item => item.status !== 'ready');
+  }
   if($('compose-attach'))$('compose-attach').disabled=composeAttachments.sending;
   const list=$('compose-uploads');if(!list)return;list.replaceChildren();list.hidden=!items.length;
   for(const item of items){

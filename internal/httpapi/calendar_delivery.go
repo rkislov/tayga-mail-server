@@ -16,6 +16,9 @@ func (s *Server) runCalendarDeliveries(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
+		if err := s.drainSnoozedMail(ctx); err != nil && ctx.Err() == nil {
+			s.log.Warn("snoozed mail", "error", err)
+		}
 		if err := s.drainCalendarDeliveries(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("local delivery queue", "error", err)
 		}
@@ -55,6 +58,11 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 		return storage.ErrUnauthorized
 	}
 	if job.State == "pending" {
+		if job.MailScheduleID != "" {
+			if err := s.validateScheduledMail(ctx, job.MailScheduleID); err != nil {
+				return err
+			}
+		}
 		if job.RecipientUserID != "" {
 			if s.ms == nil {
 				return fmt.Errorf("mail storage unavailable")
@@ -128,7 +136,7 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 		}
 		if s.notify != nil && job.TargetMailbox != "Sent" {
 			ev := notify.Event{ID: job.ID, Kind: notify.KindCalendar, Title: job.Subject, Body: job.Sender, Href: "calendar", Mailbox: "INBOX", CreatedAt: time.Unix(0, job.CreatedAt).UTC()}
-			if job.Kind == "welcome" || job.OriginJSON == storage.OutboundDSNOrigin {
+			if job.Kind == "welcome" || job.MailScheduleID != "" || job.OriginJSON == storage.OutboundDSNOrigin {
 				ev.Kind = notify.KindMail
 				ev.Href = "mail"
 			}

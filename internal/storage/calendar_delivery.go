@@ -21,7 +21,7 @@ type CalendarDelivery struct {
 	Owner                                                              *BackgroundOwner
 	ID, Sender, Recipient, RecipientUserID, Subject, State, LeaseToken string
 	TargetMailbox                                                      string
-	Kind, OriginJSON                                                   string
+	Kind, OriginJSON, MailScheduleID                                   string
 	Data                                                               []byte
 	Attempts                                                           int
 	CreatedAt                                                          int64
@@ -177,8 +177,8 @@ func (s *Store) ClaimCalendarDeliveryByID(ctx context.Context, id string, owner 
 		return nil, err
 	}
 	defer tx.Rollback()
-	q := `SELECT id,sender,recipient,recipient_user_id,subject,data,state,attempts,created_at,target_mailbox,kind,origin_json FROM calendar_deliveries WHERE (kind<>'welcome' OR EXISTS(SELECT 1 FROM users WHERE users.id=calendar_deliveries.welcome_user_id AND users.enabled=TRUE)) AND state<>'done' AND next_attempt<=` + clock + ` AND lease_until<=` + clock + filter + ` ORDER BY created_at,id LIMIT 1`
-	if err = tx.QueryRowContext(ctx, s.rebind(q), args...).Scan(&job.ID, &job.Sender, &job.Recipient, &job.RecipientUserID, &job.Subject, &job.Data, &job.State, &job.Attempts, &job.CreatedAt, &job.TargetMailbox, &job.Kind, &job.OriginJSON); err != nil {
+	q := `SELECT id,sender,recipient,recipient_user_id,subject,COALESCE((SELECT data FROM mail_send_schedules WHERE id=calendar_deliveries.mail_schedule_id),data),state,attempts,created_at,target_mailbox,kind,origin_json,COALESCE(mail_schedule_id,'') FROM calendar_deliveries WHERE (kind<>'welcome' OR EXISTS(SELECT 1 FROM users WHERE users.id=calendar_deliveries.welcome_user_id AND users.enabled=TRUE)) AND state<>'done' AND next_attempt<=` + clock + ` AND lease_until<=` + clock + filter + ` ORDER BY created_at,id LIMIT 1`
+	if err = tx.QueryRowContext(ctx, s.rebind(q), args...).Scan(&job.ID, &job.Sender, &job.Recipient, &job.RecipientUserID, &job.Subject, &job.Data, &job.State, &job.Attempts, &job.CreatedAt, &job.TargetMailbox, &job.Kind, &job.OriginJSON, &job.MailScheduleID); err != nil {
 		return nil, mapErr(err)
 	}
 	if err = s.checkJobOwnerTx(ctx, tx, owner, job.RecipientUserID); err != nil {
@@ -294,6 +294,12 @@ func (s *Store) commitLocalOrRemoteDelivery(ctx context.Context, job *CalendarDe
 			return err
 		}
 	}
+	messageID := "<" + job.ID + "@tayga>"
+	if job.MailScheduleID != "" {
+		if err = tx.QueryRowContext(ctx, s.rebind("SELECT message_id FROM mail_send_schedules WHERE id=?"), job.MailScheduleID).Scan(&messageID); err != nil {
+			return err
+		}
+	}
 	if job.RecipientUserID != "" {
 		if message == nil {
 			return fmt.Errorf("local calendar mail is missing")
@@ -313,14 +319,14 @@ func (s *Store) commitLocalOrRemoteDelivery(ctx context.Context, job *CalendarDe
 		}
 		message.ID = job.ID
 		if job.OriginJSON != OutboundDSNOrigin {
-			message.MessageID = "<" + job.ID + "@tayga>"
+			message.MessageID = messageID
 		}
 		if _, err = s.insertMessageTx(ctx, tx, message, ""); err != nil {
 			return err
 		}
 	} else {
 		now := time.Now().UTC()
-		_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO outbound_queue(id,envelope_from,envelope_to,message_id,data,attempts,max_attempts,next_attempt_at,last_error,created_at,updated_at) VALUES(?,?,?,?,?,0,8,?,'',?,?)`), job.ID, job.Sender, job.Recipient, "<"+job.ID+"@tayga>", job.Data, now, now, now)
+		_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO outbound_queue(id,envelope_from,envelope_to,message_id,data,attempts,max_attempts,next_attempt_at,last_error,created_at,updated_at) VALUES(?,?,?,?,?,0,8,?,'',?,?)`), job.ID, job.Sender, job.Recipient, messageID, job.Data, now, now, now)
 		if err != nil {
 			return err
 		}
@@ -337,12 +343,24 @@ func (s *Store) CompleteCalendarDelivery(ctx context.Context, job *CalendarDeliv
 	if err = s.checkJobOwnerTx(ctx, tx, job.Owner, job.RecipientUserID); err != nil {
 		return err
 	}
+	if job.MailScheduleID != "" {
+		// Serialize completion of the jobs sharing one immutable MIME payload.
+		if _, err := tx.ExecContext(ctx, s.rebind("UPDATE mail_send_schedules SET send_at=send_at WHERE id=?"), job.MailScheduleID); err != nil {
+			return err
+		}
+	}
 	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE calendar_deliveries SET state='done',data=?,completed_at=`+s.jobClock()+`,lease_until=0,lease_token='',last_error='' WHERE id=? AND lease_token=? AND state='notifying' AND lease_until>`+s.jobClock()), []byte{}, job.ID, job.LeaseToken)
 	if err = jobLeaseResult(result, err); err != nil {
 		if errors.Is(err, ErrJobLease) {
 			return ErrCalendarConflict
 		}
 		return err
+	}
+	if job.MailScheduleID != "" {
+		q := "UPDATE mail_send_schedules SET data=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM calendar_deliveries WHERE mail_schedule_id=? AND state<>'done')"
+		if _, err := tx.ExecContext(ctx, s.rebind(q), []byte{}, job.MailScheduleID, job.MailScheduleID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

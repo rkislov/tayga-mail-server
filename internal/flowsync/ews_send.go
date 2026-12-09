@@ -209,7 +209,14 @@ func (h *ewsHandler) createMailItem(ctx context.Context, u *storage.User, body s
 			}
 		}
 	}
+	at, pending, err := ewsDeferredSendProperties(item.Children)
+	if err != nil {
+		return ewsOperationError("CreateItem", "ErrorInvalidPropertySet", "Invalid deferred send time"), nil
+	}
 	if disposition != "SaveOnly" {
+		if at.After(time.Now()) {
+			return ewsOperationError("CreateItem", "ErrorNotSupported", "Schedule this message in Tayga Mail"), nil
+		}
 		if err = h.sender.send(ctx, u, "", raw, disposition == "SendAndSaveCopy"); err != nil {
 			return ewsOperationError("CreateItem", "ErrorMessageSubmissionBlocked", "message was not accepted"), nil
 		}
@@ -238,6 +245,11 @@ func (h *ewsHandler) createMailItem(ctx context.Context, u *storage.User, body s
 	inserted, err := h.store.InsertMessage(ctx, record)
 	if err != nil {
 		return "", err
+	}
+	if len(pending) > 0 && storage.HasFlag(inserted.Flags, "\\Draft") {
+		if err = h.store.UpdateEWSMailMetadata(ctx, inserted.ID, inserted.Flags, string(pending), u.ID, "w"); err != nil {
+			return "", err
+		}
 	}
 	_ = mailsearch.Index(ctx, h.store, inserted.ID, raw)
 	return ewsCreateResponse("Message", inserted.ID), nil
@@ -361,6 +373,13 @@ func (h *ewsHandler) sendItem(ctx context.Context, u *storage.User, body string)
 		}
 	}
 	save := extractAttr(body, "SendItem", "SaveItemToFolder") == "true"
+	at, err := h.ewsDraftSendTime(ctx, msg.ID)
+	if err != nil {
+		return ewsOperationError("SendItem", "ErrorInvalidPropertySet", "Invalid deferred send time"), nil
+	}
+	if at.After(time.Now()) {
+		return ewsOperationError("SendItem", "ErrorNotSupported", "Schedule this message in Tayga Mail"), nil
+	}
 	if err = h.sender.send(ctx, u, "ews-draft:"+id, raw, save); err != nil {
 		return ewsOperationError("SendItem", "ErrorMessageSubmissionBlocked", "message was not accepted"), nil
 	}

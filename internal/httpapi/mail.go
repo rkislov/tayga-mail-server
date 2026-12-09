@@ -105,6 +105,12 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 		s.mailArchiveMessage(w, r, au, parts[1])
 	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "messages":
 		s.mailDeleteMessage(w, r, au, parts[1])
+	case len(parts) == 3 && parts[0] == "messages" && parts[2] == "snooze" && (r.Method == http.MethodPost || r.Method == http.MethodDelete):
+		s.mailSnooze(w, r, au, parts[1])
+	case path == "scheduled" && r.Method == http.MethodGet:
+		s.mailScheduledList(w, r, au)
+	case len(parts) == 2 && parts[0] == "scheduled" && r.Method == http.MethodDelete:
+		s.mailScheduledCancel(w, r, au, parts[1])
 	case r.Method == http.MethodPost && len(parts) == 1 && parts[0] == "send":
 		s.mailSend(w, r, au)
 	case len(parts) > 0 && parts[0] == "vacation":
@@ -405,9 +411,16 @@ func (s *Server) mailGetMessage(w http.ResponseWriter, r *http.Request, au *auth
 		_ = s.store.UpdateMessageFlags(r.Context(), msg.ID, flags)
 		msg.Flags = flags
 	}
+	var snoozedUntil *time.Time
+	if mb.UserID == au.ID && mb.Name == storage.SnoozedMailbox {
+		if when, err := s.store.SnoozedUntil(r.Context(), au.ID, msg.ID, mb.ID); err == nil {
+			snoozedUntil = &when
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": msg.ID, "mailbox_id": msg.MailboxID, "uid": msg.UID, "owner_id": mb.UserID, "can_manage": s.mailboxAllows(r, au, mb, "t"),
-		"size": msg.Size, "flags": msg.Flags, "color": messageColor(msg.Flags),
+		"snoozed_until": snoozedUntil,
+		"size":          msg.Size, "flags": msg.Flags, "color": messageColor(msg.Flags),
 		"internal_date": msg.InternalDate.UTC().Format(time.RFC3339),
 		"message_id":    msg.MessageID,
 		"subject":       parsed.Subject,
@@ -662,10 +675,15 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 		Text        string               `json:"text"`
 		HTML        string               `json:"html"`
 		Attachments []outgoingAttachment `json:"attachments"`
+		SendAt      *time.Time           `json:"send_at,omitempty"`
 		SMIME       *smime.SendOptions   `json:"smime,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if req.SendAt != nil && !req.SendAt.After(time.Now()) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "scheduled time must be in the future"})
 		return
 	}
 	to := normalizeAddrs(req.To)
@@ -748,6 +766,7 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 	// Resolve the complete envelope before saving or delivering anything.
 	all := append(append(append([]string{}, to...), cc...), bcc...)
 	var local, remote []string
+	var scheduledTargets []storage.ScheduledMailTarget
 	seen := map[string]bool{}
 	for _, addr := range all {
 		users, err := s.store.ResolveRecipients(r.Context(), addr)
@@ -769,6 +788,9 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 						address = addr
 					}
 					local = append(local, address)
+					if req.SendAt != nil {
+						scheduledTargets = append(scheduledTargets, storage.ScheduledMailTarget{Address: address, UserID: recipient.ID, Mailbox: "INBOX"})
+					}
 					seen[key] = true
 				}
 			}
@@ -783,6 +805,9 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 
 			if !seen["remote:"+addr] {
 				remote = append(remote, addr)
+				if req.SendAt != nil {
+					scheduledTargets = append(scheduledTargets, storage.ScheduledMailTarget{Address: addr, Mailbox: "INBOX"})
+				}
 				seen["remote:"+addr] = true
 			}
 		} else {
@@ -815,6 +840,21 @@ func (s *Server) mailSend(w http.ResponseWriter, r *http.Request, au *authUser) 
 	if owner.ID != user.ID {
 		sentOwners = append(sentOwners, owner)
 	}
+	if req.SendAt != nil {
+		for _, sentOwner := range sentOwners {
+			scheduledTargets = append(scheduledTargets, storage.ScheduledMailTarget{Address: sentOwner.Email, UserID: sentOwner.ID, Mailbox: "Sent"})
+		}
+		id, err := s.store.QueueScheduledMail(r.Context(), storage.ScheduledMail{
+			UserID: user.ID, Sender: from, SenderUserID: owner.ID, SenderMode: req.SenderMode, MessageID: msgid, Subject: req.Subject, SendAt: req.SendAt.UTC(),
+		}, scheduledTargets, raw)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scheduled mail unavailable"})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"status": "scheduled", "id": id, "send_at": req.SendAt.UTC()})
+		return
+	}
+
 	for _, sentOwner := range sentOwners {
 		sentPath, _ := s.ms.EnsureFolder(sentOwner.Email, "Sent")
 		sentMB, err := s.store.EnsureMailbox(r.Context(), sentOwner.ID, "Sent", sentPath)

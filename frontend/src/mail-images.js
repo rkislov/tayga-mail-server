@@ -237,6 +237,8 @@ function createMailActionBar(message, dialog=null) {
       }catch(error){button.disabled=false;if(dialog){const message=document.createElement("p");message.className="msg";message.setAttribute("role","alert");message.textContent=error.message;bar.append(message)}else await askAlert(error.message)}
     });bar.append(button);
   }
+  const scheduled = mailSnoozeAction(message, dialog);
+  if (scheduled) bar.append(scheduled);
   return bar;
 }
 function renderMailActions(message) {
@@ -249,7 +251,7 @@ function renderMailActions(message) {
   old?.remove();footer.replaceChildren();
   for(const action of ['reply','forward']){const item=bar.querySelector('[data-mail-action="'+action+'"]');if(item){item.classList.remove('action-icon');const label=document.createElement('span');label.textContent=item.getAttribute('aria-label');item.append(label);footer.append(item)}}
   const more=document.createElement('details');more.className='workspace-reader-more';const trigger=document.createElement('summary');trigger.textContent='⋮';trigger.setAttribute('aria-label',mailImageText('Другие действия','More actions'));const menu=document.createElement('div');
-  for(const action of ['reply-all','spam','trip']){const item=bar.querySelector('[data-mail-action="'+action+'"]');if(item){const label=document.createElement('span');label.textContent=item.getAttribute('aria-label');item.classList.remove('action-icon');item.append(label);menu.append(item)}}
+  for(const action of ['reply-all','spam','trip','snooze']){const item=bar.querySelector('[data-mail-action="'+action+'"]');if(item){const label=document.createElement('span');label.textContent=item.getAttribute('aria-label');item.classList.remove('action-icon');if(action!=='snooze')item.append(label);menu.append(item)}}
   more.append(trigger,menu);bar.append(more);footer.append(bar);reader.prepend(footer);
   window.tmsProductActions?.appendActions(menu,{title:message.subject||'',discuss:()=>mmChat.discussMail(message.subject||'')});
 }

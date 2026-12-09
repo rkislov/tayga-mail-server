@@ -3089,6 +3089,7 @@ $("btn-passkey-add").addEventListener("click", async () => {
 
 /* —— Mail —— */
 function mailFolderLabel(mb) {
+  if (mb.name === "Scheduled") return mailImageText("Отложенные", "Snoozed");
   const role = mb.role || (["inbox", "sent", "drafts", "trash", "junk", "archive"].includes(mb.name?.toLowerCase()) ? mb.name.toLowerCase() : "");
   const name = role ? t("mail_folder_" + role) : mb.name;
   return name + (mb.shared ? " · " + (mb.owner_email || t("mail_shared")) : "");
@@ -3635,7 +3636,7 @@ $("btn-compose-close")?.addEventListener("click", () => $("compose-backdrop")?.c
 $("compose-backdrop")?.addEventListener("click", (e) => {
   if (e.target === $("compose-backdrop")) $("compose-backdrop").classList.add("hidden");
 });
-$("btn-compose-send")?.addEventListener("click", async () => {
+async function submitComposeMessage(sendAt = null) {
   if (typeof mailEditorPending === "function" && (composeRichEditorBoot || mailEditorPending(composeRichEditor))) return;
   if (composeAttachments.sending || $("compose-from")?.disabled || composeAttachments.entries.some(item=>item.status!=="ready")) return;
   composeAttachments.sending = true;
@@ -3643,6 +3644,9 @@ $("btn-compose-send")?.addEventListener("click", async () => {
   const to = ($("compose-to").value || "").split(/[,;]/).map((s) => s.trim()).filter(Boolean);
   setMsg($("compose-msg"), "…");
   try {
+    if (sendAt && composeAttachments.entries.some(item => item.share && new Date(item.share.expires_at) <= sendAt)) {
+      throw new Error(mailImageText("Срок действия ссылки на вложение истекает до отправки.", "An attachment link expires before the scheduled send."));
+    }
     await prepareComposeAttachments();
     const protection = await composeSMIMEOptions();
     const text = getComposeText(), html = getComposeHTML();
@@ -3658,6 +3662,7 @@ $("btn-compose-send")?.addEventListener("click", async () => {
     };
     if (html && /<[a-z][\s\S]*>/i.test(html)) payload.html = html;
     if (protection) payload.smime = protection;
+    if (sendAt) payload.send_at = sendAt.toISOString();
     await api("/api/v1/mail/send", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -3671,6 +3676,14 @@ $("btn-compose-send")?.addEventListener("click", async () => {
   } finally {
     composeAttachments.sending = false;
     renderComposeAttachments();
+  }
+}
+$("btn-compose-send")?.addEventListener("click", () => submitComposeMessage());
+$("btn-compose-schedule")?.addEventListener("click", async () => {
+  const identity = state.me?.id;
+  const sendAt = await mailScheduleTime(mailImageText("Отправить позже", "Send later"));
+  if (sendAt && state.me?.id === identity && !$("compose-backdrop")?.classList.contains("hidden")) {
+    await submitComposeMessage(sendAt);
   }
 });
 $("btn-mail-delete")?.addEventListener("click", async () => {

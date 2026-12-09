@@ -529,6 +529,8 @@ const I18N = {
     mail_folder_archive: "Архив",
     mail_shared: "Общая папка",
     mail_manage_folders: "Управление папками",
+    mail_scheduled_send: "Запланированные письма",
+    mail_send_later: "Отправить позже",
     mail_folder_help: "Меняйте порядок стрелками. Входящие всегда сверху. Системные папки нельзя переименовать или удалить.",
     mail_folder_up: "Переместить выше",
     mail_folder_down: "Переместить ниже",
@@ -1213,6 +1215,8 @@ contacts_search: "Поиск контактов…",
     mail_folder_archive: "Archive",
     mail_shared: "Shared folder",
     mail_manage_folders: "Manage folders",
+    mail_scheduled_send: "Scheduled messages",
+    mail_send_later: "Send later",
     mail_folder_help: "Use the arrows to reorder folders. Inbox stays first. System folders cannot be renamed or deleted.",
     mail_folder_up: "Move up",
     mail_folder_down: "Move down",
@@ -4492,6 +4496,7 @@ $("btn-passkey-add").addEventListener("click", async () => {
 
 /* —— Mail —— */
 function mailFolderLabel(mb) {
+  if (mb.name === "Scheduled") return mailImageText("Отложенные", "Snoozed");
   const role = mb.role || (["inbox", "sent", "drafts", "trash", "junk", "archive"].includes(mb.name?.toLowerCase()) ? mb.name.toLowerCase() : "");
   const name = role ? t("mail_folder_" + role) : mb.name;
   return name + (mb.shared ? " · " + (mb.owner_email || t("mail_shared")) : "");
@@ -5038,7 +5043,7 @@ $("btn-compose-close")?.addEventListener("click", () => $("compose-backdrop")?.c
 $("compose-backdrop")?.addEventListener("click", (e) => {
   if (e.target === $("compose-backdrop")) $("compose-backdrop").classList.add("hidden");
 });
-$("btn-compose-send")?.addEventListener("click", async () => {
+async function submitComposeMessage(sendAt = null) {
   if (typeof mailEditorPending === "function" && (composeRichEditorBoot || mailEditorPending(composeRichEditor))) return;
   if (composeAttachments.sending || $("compose-from")?.disabled || composeAttachments.entries.some(item=>item.status!=="ready")) return;
   composeAttachments.sending = true;
@@ -5046,6 +5051,9 @@ $("btn-compose-send")?.addEventListener("click", async () => {
   const to = ($("compose-to").value || "").split(/[,;]/).map((s) => s.trim()).filter(Boolean);
   setMsg($("compose-msg"), "…");
   try {
+    if (sendAt && composeAttachments.entries.some(item => item.share && new Date(item.share.expires_at) <= sendAt)) {
+      throw new Error(mailImageText("Срок действия ссылки на вложение истекает до отправки.", "An attachment link expires before the scheduled send."));
+    }
     await prepareComposeAttachments();
     const protection = await composeSMIMEOptions();
     const text = getComposeText(), html = getComposeHTML();
@@ -5061,6 +5069,7 @@ $("btn-compose-send")?.addEventListener("click", async () => {
     };
     if (html && /<[a-z][\s\S]*>/i.test(html)) payload.html = html;
     if (protection) payload.smime = protection;
+    if (sendAt) payload.send_at = sendAt.toISOString();
     await api("/api/v1/mail/send", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -5074,6 +5083,14 @@ $("btn-compose-send")?.addEventListener("click", async () => {
   } finally {
     composeAttachments.sending = false;
     renderComposeAttachments();
+  }
+}
+$("btn-compose-send")?.addEventListener("click", () => submitComposeMessage());
+$("btn-compose-schedule")?.addEventListener("click", async () => {
+  const identity = state.me?.id;
+  const sendAt = await mailScheduleTime(mailImageText("Отправить позже", "Send later"));
+  if (sendAt && state.me?.id === identity && !$("compose-backdrop")?.classList.contains("hidden")) {
+    await submitComposeMessage(sendAt);
   }
 });
 $("btn-mail-delete")?.addEventListener("click", async () => {
@@ -12994,6 +13011,8 @@ function createMailActionBar(message, dialog=null) {
       }catch(error){button.disabled=false;if(dialog){const message=document.createElement("p");message.className="msg";message.setAttribute("role","alert");message.textContent=error.message;bar.append(message)}else await askAlert(error.message)}
     });bar.append(button);
   }
+  const scheduled = mailSnoozeAction(message, dialog);
+  if (scheduled) bar.append(scheduled);
   return bar;
 }
 function renderMailActions(message) {
@@ -13006,7 +13025,7 @@ function renderMailActions(message) {
   old?.remove();footer.replaceChildren();
   for(const action of ['reply','forward']){const item=bar.querySelector('[data-mail-action="'+action+'"]');if(item){item.classList.remove('action-icon');const label=document.createElement('span');label.textContent=item.getAttribute('aria-label');item.append(label);footer.append(item)}}
   const more=document.createElement('details');more.className='workspace-reader-more';const trigger=document.createElement('summary');trigger.textContent='⋮';trigger.setAttribute('aria-label',mailImageText('Другие действия','More actions'));const menu=document.createElement('div');
-  for(const action of ['reply-all','spam','trip']){const item=bar.querySelector('[data-mail-action="'+action+'"]');if(item){const label=document.createElement('span');label.textContent=item.getAttribute('aria-label');item.classList.remove('action-icon');item.append(label);menu.append(item)}}
+  for(const action of ['reply-all','spam','trip','snooze']){const item=bar.querySelector('[data-mail-action="'+action+'"]');if(item){const label=document.createElement('span');label.textContent=item.getAttribute('aria-label');item.classList.remove('action-icon');if(action!=='snooze')item.append(label);menu.append(item)}}
   more.append(trigger,menu);bar.append(more);footer.append(bar);reader.prepend(footer);
   window.tmsProductActions?.appendActions(menu,{title:message.subject||'',discuss:()=>mmChat.discussMail(message.subject||'')});
 }
@@ -13019,6 +13038,147 @@ function renderMailQuickFilters() {
     button.addEventListener('click',()=>{mailState.filter=value;mailState.offset=0;mailState.messageID='';refreshMailMessages()});bar.append(button);
   }
 }
+function createMailScheduleDialog(title) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'recipient-dialog';
+  dialog.setAttribute('aria-label', title);
+
+  const header = document.createElement('header');
+  const label = document.createElement('strong');
+  label.textContent = title;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'btn-secondary btn-sm';
+  close.textContent = t('close');
+  close.onclick = () => dialog.close();
+  header.append(label, close);
+  dialog.append(header);
+  dialog.addEventListener('close', () => dialog.remove(), {once: true});
+  document.body.append(dialog);
+  return dialog;
+}
+
+function mailScheduleTime(title) {
+  const dialog = createMailScheduleDialog(title);
+  const form = document.createElement('form');
+  const label = document.createElement('label');
+  label.textContent = mailImageText('Дата и время', 'Date and time');
+  const input = document.createElement('input');
+  input.type = 'datetime-local';
+  input.className = 'field-input';
+  input.min = calendarLocalInput(Date.now() + 60000);
+  input.value = calendarLocalInput(Date.now() + 3600000);
+  input.required = true;
+  label.append(input);
+  const footer = document.createElement('footer');
+  const submit = document.createElement('button');
+  submit.className = 'btn-spray';
+  submit.textContent = t('ok');
+  footer.append(submit);
+  form.append(label, footer);
+  dialog.append(form);
+  return new Promise(resolve => {
+    let result = null;
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const when = new Date(input.value);
+      if (Number.isNaN(when.getTime()) || when <= new Date()) {
+        input.setCustomValidity(mailImageText('Выберите время в будущем.', 'Choose a future time.'));
+        input.reportValidity();
+        return;
+      }
+      result = when;
+      dialog.close();
+    });
+    input.addEventListener('input', () => input.setCustomValidity(''));
+    dialog.addEventListener('close', () => resolve(result), {once: true});
+    dialog.showModal();
+  });
+}
+
+function mailSnoozeAction(message, readerDialog) {
+  const folder = mailState.mailboxes.find(item => item.id === message.mailbox_id);
+  if (message.owner_id !== state.me?.id || !['INBOX', 'Scheduled'].includes(folder?.name)) return null;
+
+  const wake = folder.name === 'Scheduled';
+  if (wake && !message.snoozed_until) return null;
+  const label = wake ? mailImageText('Вернуть во «Входящие»', 'Return to Inbox') : mailImageText('Отложить письмо', 'Snooze message');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn-secondary btn-sm';
+  button.dataset.mailAction = 'snooze';
+  button.textContent = label;
+  button.setAttribute('aria-label', label);
+  if (wake) button.title = mailImageText('Запланированный возврат: ', 'Scheduled return: ') + new Date(message.snoozed_until).toLocaleString(calLocale());
+  button.onclick = async () => {
+    const identity = state.me?.id;
+    const when = wake ? null : await mailScheduleTime(label);
+    if (state.me?.id !== identity || (!wake && !when)) return;
+    button.disabled = true;
+    try {
+      await api('/api/v1/mail/messages/' + encodeURIComponent(message.id) + '/snooze', wake ? {method: 'DELETE'} : {
+        method: 'POST', body: JSON.stringify({until: when.toISOString()}),
+      });
+      if (readerDialog?.open) readerDialog.close();
+      if (mailState.messageID === message.id) mailState.messageID = '';
+      await refreshMail();
+    } catch (error) {
+      button.disabled = false;
+      if (readerDialog?.open) readerDialog.close();
+      await askAlert(error.message);
+    }
+  };
+  return button;
+}
+
+$('btn-mail-scheduled')?.addEventListener('click', async () => {
+  const dialog = createMailScheduleDialog(t('mail_scheduled_send'));
+  const list = document.createElement('div');
+  list.className = 'recipient-list';
+  const status = document.createElement('p');
+  status.className = 'meta';
+  status.setAttribute('role', 'status');
+  status.textContent = mailImageText('Загрузка…', 'Loading…');
+  dialog.append(status, list);
+  dialog.showModal();
+
+  async function refresh() {
+    try {
+      const result = await api('/api/v1/mail/scheduled');
+      if (!dialog.open) return;
+      list.replaceChildren();
+      status.textContent = result.messages.length ? '' : mailImageText('Запланированных писем нет.', 'No scheduled messages.');
+      for (const job of result.messages) {
+        const row = document.createElement('div');
+        row.className = 'actions';
+        const subject = document.createElement('strong');
+        subject.textContent = job.subject || mailImageText('Без темы', 'No subject');
+        const when = document.createElement('time');
+        when.dateTime = job.send_at;
+        when.textContent = new Date(job.send_at).toLocaleString(calLocale());
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn-secondary btn-sm';
+        cancel.textContent = mailImageText('Отменить отправку', 'Cancel send');
+        cancel.onclick = async () => {
+          cancel.disabled = true;
+          try {
+            await api('/api/v1/mail/scheduled/' + encodeURIComponent(job.id), {method: 'DELETE'});
+            await refresh();
+          } catch (error) {
+            status.textContent = error.message;
+            cancel.disabled = false;
+          }
+        };
+        row.append(subject, when, cancel);
+        list.append(row);
+      }
+    } catch (error) {
+      if (dialog.open) status.textContent = error.message;
+    }
+  }
+  await refresh();
+});
 function mountEditorDialog(id, className) {
   const old=$(id);if(!old)return null;if(old.tagName==='DIALOG')return old;
   const dialog=document.createElement('dialog');dialog.id=id;dialog.className=className;
@@ -14886,7 +15046,10 @@ function resetComposeAttachments() {
 function renderComposeAttachments() {
   const editorBusy=typeof composeRichEditor!=='undefined'&&(!!composeRichEditorBoot||mailEditorPending(composeRichEditor));
  const items=composeAttachments.entries, busy=composeAttachments.sending||!!composeAttachments.preparing||editorBusy;
-  const send=$('btn-compose-send');if(send)send.disabled=busy||!!$('compose-from')?.disabled||items.some(item=>item.status!=='ready');
+  for (const id of ['btn-compose-send', 'btn-compose-schedule']) {
+    const button = $(id);
+    if (button) button.disabled = busy || !!$('compose-from')?.disabled || items.some(item => item.status !== 'ready');
+  }
   if($('compose-attach'))$('compose-attach').disabled=composeAttachments.sending;
   const list=$('compose-uploads');if(!list)return;list.replaceChildren();list.hidden=!items.length;
   for(const item of items){

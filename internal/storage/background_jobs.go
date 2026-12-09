@@ -158,7 +158,11 @@ func (s *Store) beginJobWrite(ctx context.Context, table string) (*sql.Tx, error
 	if s.dialect == DialectSQLite {
 		// Reserve the SQLite writer before reading a candidate; two process-local
 		// handles must not both upgrade a read snapshot to a writer.
-		if _, err = tx.ExecContext(ctx, `UPDATE `+table+` SET lease_until=lease_until WHERE 1=0`); err != nil {
+		column := "lease_until"
+		if table == "mail_snoozes" {
+			column = "wake_at"
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE "+table+" SET "+column+"="+column+" WHERE 1=0"); err != nil {
 			tx.Rollback()
 			return nil, err
 		}
