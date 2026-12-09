@@ -28,6 +28,7 @@ type ewsSubscription struct {
 type ewsNotificationObject struct {
 	parent, hash  string
 	folder, inbox bool
+	calendar      bool
 }
 
 func ewsNotificationSuccess(op, content string) string {
@@ -51,9 +52,13 @@ func (h *ewsHandler) subscribeEWS(ctx context.Context, u *storage.User, body str
 	}
 	if events := req.child("EventTypes"); events != nil {
 		for _, e := range events.Children {
-			switch e.Text {
-			case "CreatedEvent", "DeletedEvent", "ModifiedEvent", "MovedEvent", "CopiedEvent", "NewMailEvent":
-				s.events[e.Text] = true
+			name := strings.TrimSpace(e.Text)
+			if t := traceRequestFromContext(ctx); t != nil && len(t.EWSSubscriptionEvents) < 16 {
+				t.EWSSubscriptionEvents = append(t.EWSSubscriptionEvents, boundedLog(name))
+			}
+			switch name {
+			case "CreatedEvent", "DeletedEvent", "ModifiedEvent", "MovedEvent", "CopiedEvent", "NewMailEvent", "FreeBusyChangedEvent", "StatusEvent":
+				s.events[name] = true
 			default:
 				return ewsOperationError("Subscribe", "ErrorInvalidEvent", "Unsupported event type"), nil
 			}
@@ -137,7 +142,7 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 		}
 		out[id] = ewsNotificationObject{parent: extractAttr(f.render(), "ParentFolderId", "Id"), hash: digest(f.render()), folder: true}
 		add := func(item, hash string) {
-			out[item] = ewsNotificationObject{parent: id, hash: hash, inbox: f.value("DisplayName") == "INBOX"}
+			out[item] = ewsNotificationObject{parent: id, hash: hash, inbox: f.value("DisplayName") == "INBOX", calendar: f.value("FolderClass") == "IPF.Appointment"}
 		}
 		switch f.value("FolderClass") {
 		case "IPF.Appointment":
@@ -249,6 +254,9 @@ func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationO
 		if kind == "CreatedEvent" && v.inbox && !v.folder {
 			kinds = append(kinds, "NewMailEvent")
 		}
+		if v.calendar {
+			kinds = append(kinds, "FreeBusyChangedEvent")
+		}
 		for _, event := range kinds {
 			if !s.events[event] {
 				continue
@@ -320,13 +328,16 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 			}
 		}
 		if notifications.Len() > 0 {
-			return ewsNotificationSuccess("GetStreamingEvents", `<m:Notifications>`+notifications.String()+`</m:Notifications><m:ConnectionStatus>Closed</m:ConnectionStatus>`), nil
+			return ewsNotificationSuccess("GetStreamingEvents", `<m:Notifications>`+notifications.String()+`</m:Notifications>`), nil
 		}
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-deadline.C:
-			return ewsNotificationSuccess("GetStreamingEvents", `<m:ConnectionStatus>Closed</m:ConnectionStatus>`), nil
+			for _, idNode := range ids.Children {
+				fmt.Fprintf(&notifications, `<m:Notification><t:SubscriptionId>%s</t:SubscriptionId><t:StatusEvent/></m:Notification>`, xmlEscape(strings.TrimSpace(idNode.Text)))
+			}
+			return ewsNotificationSuccess("GetStreamingEvents", `<m:Notifications>`+notifications.String()+`</m:Notifications>`), nil
 		case <-ticker.C:
 		}
 	}

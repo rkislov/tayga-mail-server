@@ -115,6 +115,9 @@ func (h *ewsHandler) getMailItem(ctx context.Context, u *storage.User, msg *stor
 			trace.RecoveredMIMEItems++
 		}
 	}
+	if content.Subject == "" {
+		content.Subject = msg.Subject
+	}
 	body, kind := content.Text, "Text"
 	if content.HTML != "" && extractTag(request, "BodyType") != "Text" {
 		body, kind = content.HTML, "HTML"
@@ -139,7 +142,7 @@ func (h *ewsHandler) getMailItem(ctx context.Context, u *storage.User, msg *stor
 		}
 		out.WriteString(`</t:Attachments>`)
 	}
-	fmt.Fprintf(&out, `<t:DateTimeSent>%s</t:DateTimeSent><t:DateTimeReceived>%s</t:DateTimeReceived><t:Size>%d</t:Size>%s<t:HasAttachments>%t</t:HasAttachments>%s%s`, ewsMailSentDate(content.SentDate, msg.InternalDate), msg.InternalDate.UTC().Format("2006-01-02T15:04:05Z"), msg.Size, early, len(content.Attachments) > 0, extended, flag)
+	fmt.Fprintf(&out, `<t:DateTimeReceived>%s</t:DateTimeReceived><t:Size>%d</t:Size><t:DateTimeSent>%s</t:DateTimeSent>%s<t:HasAttachments>%t</t:HasAttachments>%s%s%s`, msg.InternalDate.UTC().Format("2006-01-02T15:04:05Z"), msg.Size, ewsMailSentDate(content.SentDate, msg.InternalDate), early, len(content.Attachments) > 0, extended, shape.subjectProperties(content.Subject), flag)
 	if shape.wants("item:ConversationId") || shape.wants("message:ConversationIndex") || shape.wants("message:ConversationTopic") {
 		fields, err := h.ewsConversationFields(ctx, u, msg, content)
 		if err != nil {

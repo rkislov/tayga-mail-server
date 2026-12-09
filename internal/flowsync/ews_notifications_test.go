@@ -4,6 +4,7 @@ package flowsync
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -39,8 +40,8 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 		t.Fatalf("new contact notification: %s %v", response, err)
 	}
 	requireXML(t, response)
-	if !strings.Contains(response, `<m:ConnectionStatus>Closed</m:ConnectionStatus>`) {
-		t.Fatal("missing stream closure")
+	if strings.Contains(response, `<m:ConnectionStatus>Closed</m:ConnectionStatus>`) {
+		t.Fatal("event response contains a stream closure")
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -56,6 +57,39 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	response, _ = h.streamingEventsEWS(ctx, u, get)
 	if !strings.Contains(response, "ErrorInvalidSubscription") {
 		t.Fatal("unsubscribed ID remains valid")
+	}
+}
+
+func TestOutlookNewMailStreamingFrames(t *testing.T) {
+	ctx, st, u, eas, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, ms: eas.ms}
+	inbox, err := st.EnsureMailbox(ctx, u.ID, "INBOX", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := `<Subscribe><StreamingSubscriptionRequest SubscribeToAllFolders="true"><EventTypes><EventType>NewMailEvent</EventType><EventType>FreeBusyChangedEvent</EventType></EventTypes></StreamingSubscriptionRequest></Subscribe>`
+	res, err := h.subscribeEWS(ctx, u, sub)
+	if err != nil || extractTag(res, "ResponseCode") != "NoError" {
+		t.Fatalf("subscribe: %s %v", res, err)
+	}
+	item, err := st.InsertMessage(ctx, &storage.Message{MailboxID: inbox.ID, FilePath: "unused", Size: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := `<GetStreamingEvents><SubscriptionIds><SubscriptionId>` + extractTag(res, "SubscriptionId") + `</SubscriptionId></SubscriptionIds><ConnectionTimeout>1</ConnectionTimeout></GetStreamingEvents>`
+	req := httptest.NewRequest("POST", "/EWS/Exchange.asmx", strings.NewReader(soapEnvelope(get))).WithContext(withUser(ctx, u))
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	parts := strings.Split(out.Body.String(), `<?xml version="1.0" encoding="utf-8"?>`)
+	if len(parts) != 3 || !out.Flushed || out.Code != 200 {
+		t.Fatalf("invalid stream: %s", out.Body.String())
+	}
+	first, err := parseProtocolXML([]byte(parts[1]))
+	if err != nil || nodeAttr(first.find("NewMailEvent").child("ItemId"), "Id") != item.ID {
+		t.Fatalf("invalid event SOAP frame: %s %v", parts[1], err)
+	}
+	if first.find("ConnectionStatus") != nil || extractTag(parts[2], "ConnectionStatus") != "Closed" {
+		t.Fatal("closure must follow the event in a separate frame")
 	}
 }
 

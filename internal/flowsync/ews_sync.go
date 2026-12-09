@@ -94,6 +94,13 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 			op = "Update"
 		}
 		if item.Name.Local == "Message" {
+			if props := shape.subjectProperties(item.value("Subject")); props != "" {
+				// Add requested computed properties after hashing the item, so
+				// a client requesting a different shape cannot reset its cursor.
+				if extensions, parseErr := parseProtocolXML([]byte(`<Properties xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types">` + props + `</Properties>`)); parseErr == nil {
+					item.Children = append(item.Children, extensions.Children[0].Children...)
+				}
+			}
 			shape.projectMessage(item)
 		}
 		fmt.Fprintf(&out, `<t:%s>%s</t:%s>`, op, item.render(), op)

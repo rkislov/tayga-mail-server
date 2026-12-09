@@ -83,13 +83,15 @@ func (h *ewsHandler) findRequestedFolder(ctx context.Context, u *storage.User, b
 		return ewsOperationError("FindFolder", "ErrorAccessDenied", "Folder unavailable"), nil
 	}
 	var out strings.Builder
+	count := 0
+	deep := extractAttr(body, "FindFolder", "Traversal") == "Deep"
 	for _, f := range visible.Children {
 		key := nodeAttr(f.child("FolderId"), "Id")
 		parent := parents[key]
-		deep := extractAttr(body, "FindFolder", "Traversal") == "Deep"
 		for steps := 0; parent != "" && steps < len(parents); steps++ {
 			if parent == id {
-				out.WriteString(f.render())
+				out.WriteString(ewsTypeNodeXML(f))
+				count++
 				break
 			}
 			if !deep {
@@ -98,5 +100,5 @@ func (h *ewsHandler) findRequestedFolder(ctx context.Context, u *storage.User, b
 			parent = parents[parent]
 		}
 	}
-	return ewsNotificationSuccess("FindFolder", `<m:RootFolder IncludesLastItemInRange="true"><t:Folders>`+out.String()+`</t:Folders></m:RootFolder>`), nil
+	return ewsNotificationSuccess("FindFolder", fmt.Sprintf(`<m:RootFolder TotalItemsInView="%d" IncludesLastItemInRange="true"><t:Folders>%s</t:Folders></m:RootFolder>`, count, out.String())), nil
 }

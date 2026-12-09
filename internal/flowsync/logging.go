@@ -14,6 +14,8 @@ import (
 type traceKey struct{}
 type requestTrace struct {
 	EWSFolderErrors                                    []string
+	EWSSubscriptionEvents                              []string
+	EWSItemProjection                                  []string
 	AppRequestFields                                   []string
 	AppAPIVersion, AppSchemaVersion, AppDiscoveryError string
 	User, Command, Result, Folders                     string
@@ -114,6 +116,12 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			fields := []any{"request_id", requestID, "protocol", protocol, "method", r.Method, "command", t.Command, "user_id", t.User, "device_id", boundedLog(r.URL.Query().Get("DeviceId")), "client", boundedLog(r.UserAgent()), "peer", r.RemoteAddr, "version", boundedLog(r.Header.Get("MS-ASProtocolVersion")), "status", status, "result", t.Result, "folders", t.Folders, "item_count", t.ItemCount, "delete_mode", t.DeleteMode, "request_content_length", r.ContentLength, "request_bytes", t.RequestBytes, "request_limit_bytes", t.RequestLimit, "response_bytes", rw.bytes, "duration_ms", time.Since(start).Milliseconds()}
 			if len(t.EWSFolderErrors) > 0 {
 				fields = append(fields, "ews_folder_errors", t.EWSFolderErrors)
+			}
+			if len(t.EWSSubscriptionEvents) > 0 {
+				fields = append(fields, "ews_subscription_events", t.EWSSubscriptionEvents)
+			}
+			if len(t.EWSItemProjection) > 0 {
+				fields = append(fields, "ews_item_projection", t.EWSItemProjection)
 			}
 			if len(t.AppRequestFields) > 0 || t.AppDiscoveryError != "" {
 				fields = append(fields, "app_request_fields", t.AppRequestFields, "app_api_version", t.AppAPIVersion, "app_schema_version", t.AppSchemaVersion, "app_discovery_error", t.AppDiscoveryError)

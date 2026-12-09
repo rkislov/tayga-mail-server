@@ -82,6 +82,24 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if t := traceRequest(r); t != nil {
 		t.Command = boundedLog(op)
 		t.Folders = ewsFolderReferences(body)
+		if strings.Contains(r.UserAgent(), "MacOutlook/") && (op == "GetItem" || op == "FindItem" || op == "SyncFolderItems") {
+			shape := doc.find("ItemShape")
+			if mode := shape.value("BaseShape"); mode == "IdOnly" || mode == "Default" || mode == "AllProperties" {
+				t.EWSItemProjection = append(t.EWSItemProjection, mode)
+			}
+			if properties := shape.child("AdditionalProperties"); properties != nil {
+				for _, field := range properties.Children {
+					if len(t.EWSItemProjection) >= 40 {
+						break
+					}
+					if tag, ok := ewsNumericPropertyTag(nodeAttr(field, "PropertyTag")); ok {
+						t.EWSItemProjection = append(t.EWSItemProjection, fmt.Sprintf("0x%04x", tag))
+					} else if uri := nodeAttr(field, "FieldURI"); strings.HasPrefix(uri, "item:") || strings.HasPrefix(uri, "message:") {
+						t.EWSItemProjection = append(t.EWSItemProjection, boundedLog(uri))
+					}
+				}
+			}
+		}
 		if ids := doc.find("ItemIds"); ids != nil {
 			t.ItemCount = len(ids.Children)
 		} else if changes := doc.find("ItemChanges"); op == "UpdateItem" && changes != nil {
@@ -196,7 +214,14 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(soapEnvelope(soap)))
+	_, writeErr := io.WriteString(w, soapEnvelope(soap))
+	if op == "GetStreamingEvents" && writeErr == nil && strings.Contains(soap, "<m:Notifications>") {
+		// An EWS stream uses one SOAP document for events, followed by a
+		// separate terminal document. A Closed status in the event frame
+		// can make clients discard the accompanying notifications.
+		_ = http.NewResponseController(w).Flush()
+		_, _ = io.WriteString(w, soapEnvelope(ewsNotificationSuccess(op, `<m:ConnectionStatus>Closed</m:ConnectionStatus>`)))
+	}
 }
 
 func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, error) {
@@ -287,10 +312,26 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 		fmt.Fprintf(&b, `<t:Folder><t:FolderId Id="%s" ChangeKey="0"/><t:ParentFolderId Id="%s"/><t:DisplayName>%s</t:DisplayName><t:FolderClass>IPF.Note</t:FolderClass><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount><t:UnreadCount>%d</t:UnreadCount></t:Folder>`,
 			xmlEscape(mb.ID), xmlEscape(parent), xmlEscape(displayName), count.Total, children, count.Unread)
 	}
+	defaultCalendar := make(map[string]string)
+	for _, cal := range cals {
+		if cal.Name == "default" {
+			defaultCalendar[cal.UserID] = cal.ID
+		}
+	}
+	calendarParents := make(map[string]string, len(cals))
+	calendarChildren := make(map[string]int)
+	for _, cal := range cals {
+		parent := "root:" + cal.UserID
+		if id := defaultCalendar[cal.UserID]; id != "" && id != cal.ID {
+			parent = id
+		}
+		calendarParents[cal.ID] = parent
+		calendarChildren[parent]++
+	}
 	for _, cal := range cals {
 		name := calendarClientName(ctx, cal)
-		fmt.Fprintf(&b, `<t:CalendarFolder><t:FolderId Id="%s" ChangeKey="0"/><t:ParentFolderId Id="%s"/><t:DisplayName>%s</t:DisplayName><t:FolderClass>IPF.Appointment</t:FolderClass><t:TotalCount>0</t:TotalCount></t:CalendarFolder>`,
-			xmlEscape(cal.ID), xmlEscape("root:"+cal.UserID), xmlEscape(name))
+		fmt.Fprintf(&b, `<t:CalendarFolder><t:FolderId Id="%s" ChangeKey="0"/><t:ParentFolderId Id="%s"/><t:FolderClass>IPF.Appointment</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>0</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount></t:CalendarFolder>`,
+			xmlEscape(cal.ID), xmlEscape(calendarParents[cal.ID]), xmlEscape(name), calendarChildren[cal.ID])
 	}
 	for _, ab := range abs {
 		name := ab.DisplayName
@@ -370,16 +411,14 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 	wantConversation := false
 	findRequest := false
 	var view *protocolNode
+	var shape ewsMailShape
 	if len(requests) > 0 {
-		shape, err := parseEWSMailShape(requests[0])
-		if err != nil {
-			return "", err
-		}
-		wantConversation = shape.fields["item:ConversationId"] || shape.fields["message:ConversationIndex"] || shape.fields["message:ConversationTopic"] || extractTag(requests[0], "BaseShape") == "AllProperties"
 		doc, err := parseProtocolXML([]byte(requests[0]))
 		if err != nil {
 			return "", err
 		}
+		shape = ewsMailShapeFromXML(doc.find("ItemShape"))
+		wantConversation = shape.fields["item:ConversationId"] || shape.fields["message:ConversationIndex"] || shape.fields["message:ConversationTopic"] || extractTag(requests[0], "BaseShape") == "AllProperties"
 		view = doc.find("IndexedPageItemView")
 		findRequest = doc.find("FindItem") != nil
 		if sort := doc.find("SortOrder"); sort != nil && len(sort.Children) > 0 {
@@ -425,6 +464,7 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 		fmt.Fprintf(&b, `<t:Message><t:ItemId Id="%s" ChangeKey="%s"/>`, xmlEscape(m.ID), digest(m.ID+m.Flags+metadata))
 		if findRequest {
 			fmt.Fprintf(&b, `<t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Note</t:ItemClass>`, xmlEscape(m.MailboxID))
+			extended += shape.subjectProperties(hdr.Subject)
 		}
 		fmt.Fprintf(&b, `<t:Subject>%s</t:Subject>%s<t:DateTimeSent>%s</t:DateTimeSent><t:DateTimeReceived>%s</t:DateTimeReceived>%s%s%s<t:IsRead>%t</t:IsRead>%s%s</t:Message>`,
 			xmlEscape(hdr.Subject), sensitivity, ewsMailSentDate(hdr.SentDate, m.InternalDate), m.InternalDate.UTC().Format("2006-01-02T15:04:05Z"), early, extended, flag, storage.HasFlag(m.Flags, `\Seen`), ewsMailThreadFields(hdr.MessageID, hdr.References, hdr.InReplyTo), conversation)
