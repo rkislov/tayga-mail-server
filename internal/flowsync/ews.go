@@ -623,7 +623,7 @@ func detectEWSOp(body string) string {
 func soapEnvelope(inner string) string {
 	return `<?xml version="1.0" encoding="utf-8"?>` +
 		`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">` +
-		`<s:Header><t:ServerVersionInfo xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" MajorVersion="15" MinorVersion="0" MajorBuildNumber="847" MinorBuildNumber="32" Version="Exchange2013_SP1"/></s:Header><s:Body>` + inner + `</s:Body></s:Envelope>`
+		`<s:Header><t:ServerVersionInfo xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" MajorVersion="15" MinorVersion="1" MajorBuildNumber="2507" MinorBuildNumber="6" Version="Exchange2016"/></s:Header><s:Body>` + inner + `</s:Body></s:Envelope>`
 }
 
 func ewsFault(code, msg string) string {
