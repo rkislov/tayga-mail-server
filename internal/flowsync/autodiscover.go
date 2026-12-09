@@ -209,19 +209,27 @@ func (a *autodiscover) handlePOX(w http.ResponseWriter, r *http.Request) {
 				fmt.Fprintf(&b, "<%s><InternalUrl>%s</InternalUrl><ExternalUrl>%s</ExternalUrl></%s>", endpoint.tag, address, address, endpoint.tag)
 			}
 			b.WriteString(`</Protocol>`)
+			// MS-OXDSCLI places EWS service URLs under WEB when MAPI/HTTP is selected.
+			ewsURL := xmlEscape(ep.Base + "/EWS/Exchange.asmx")
+			b.WriteString(`<Protocol><Type>WEB</Type>`)
+			for _, scope := range []struct{ tag, kind string }{{"External", "EXPR"}, {"Internal", "EXCH"}} {
+				fmt.Fprintf(&b, `<%s><Protocol><Type>%s</Type><ServerVersion>73C189CB</ServerVersion><ASUrl>%s</ASUrl><EwsUrl>%s</EwsUrl><OOFUrl>%s</OOFUrl></Protocol></%s>`,
+					scope.tag, scope.kind, ewsURL, ewsURL, ewsURL, scope.tag)
+			}
+			b.WriteString(`</Protocol>`)
+		} else {
+			// Clients without a MAPI/HTTP profile discover EWS through the Exchange profiles.
+			for _, kind := range []string{"EXPR", "EXCH"} {
+				fmt.Fprintf(&b, `<Protocol><Type>%s</Type><Server>%s</Server><SSL>%s</SSL><AuthPackage>Basic</AuthPackage>`,
+					kind, xmlEscape(a.hostname), ewsSSL)
+				// Match ServerVersionInfo so new profiles can discover add-in capabilities.
+				b.WriteString(`<ServerVersion>73C189CB</ServerVersion>`)
+				fmt.Fprintf(&b, `<ASUrl>%s/EWS/Exchange.asmx</ASUrl><EwsUrl>%s/EWS/Exchange.asmx</EwsUrl><OOFUrl>%s/EWS/Exchange.asmx</OOFUrl></Protocol>`,
+					xmlEscape(ep.Base), xmlEscape(ep.Base), xmlEscape(ep.Base))
+			}
 		}
 
-		// Provide the EWS profile to Windows Outlook as well as Mac clients.
-		for _, kind := range []string{"EXPR", "EXCH"} {
-			fmt.Fprintf(&b, `<Protocol><Type>%s</Type><Server>%s</Server><SSL>%s</SSL><AuthPackage>Basic</AuthPackage>`,
-				kind, xmlEscape(a.hostname), ewsSSL)
-			// Match ServerVersionInfo so new profiles can discover add-in capabilities.
-			b.WriteString(`<ServerVersion>73C189CB</ServerVersion>`)
-			fmt.Fprintf(&b, `<ASUrl>%s/EWS/Exchange.asmx</ASUrl><EwsUrl>%s/EWS/Exchange.asmx</EwsUrl><OOFUrl>%s/EWS/Exchange.asmx</OOFUrl></Protocol>`,
-				xmlEscape(ep.Base), xmlEscape(ep.Base), xmlEscape(ep.Base))
-		}
-
-		if !windows || ep.IMAPSPort > 0 && ep.SMTPSPort > 0 {
+		if mapiUser == nil && (!windows || ep.IMAPSPort > 0 && ep.SMTPSPort > 0) {
 			// IMAP
 			fmt.Fprintf(&b, `<Protocol><Type>IMAP</Type><Server>%s</Server><Port>%d</Port><DomainRequired>off</DomainRequired>`+
 				`<LoginName>%s</LoginName><SPA>off</SPA><SSL>%s</SSL><AuthRequired>on</AuthRequired></Protocol>`,

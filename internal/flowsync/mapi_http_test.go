@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"log/slog"
@@ -759,12 +760,31 @@ func verifyMAPIProfile(t *testing.T, cfg *config.Config, store storage.Driver, a
 	if out.Code != http.StatusUnauthorized || out.Header().Get("WWW-Authenticate") == "" {
 		t.Fatalf("preview profile must authenticate the user: %d", out.Code)
 	}
-	out, xml := call("https", owner.Email, owner.Email, "Microsoft Outlook Windows", "2")
+	out, profileXML := call("https", owner.Email, owner.Email, "Microsoft Outlook Windows", "2")
 	mailbox := url.QueryEscape(owner.ID + "@example.test")
-	if out.Code != http.StatusOK || !strings.Contains(xml, `<Protocol Type="mapiHttp" Version="1">`) ||
-		!strings.Contains(xml, `/mapi/emsmdb/?MailboxId=`+mailbox) || !strings.Contains(xml, `/mapi/nspi/?MailboxId=`+mailbox) ||
-		!strings.Contains(xml, `/o=Tayga/ou=FlowSync/cn=Recipients/cn=`+owner.ID) {
-		t.Fatalf("authenticated preview response: %s", xml)
+	if out.Code != http.StatusOK || !strings.Contains(profileXML, `<Protocol Type="mapiHttp" Version="1">`) ||
+		!strings.Contains(profileXML, `/mapi/emsmdb/?MailboxId=`+mailbox) || !strings.Contains(profileXML, `/mapi/nspi/?MailboxId=`+mailbox) ||
+		!strings.Contains(profileXML, `/o=Tayga/ou=FlowSync/cn=Recipients/cn=`+owner.ID) {
+		t.Fatalf("authenticated preview response: %s", profileXML)
+	}
+	var response struct {
+		Protocols []struct {
+			Transport   string `xml:"Type,attr"`
+			Service     string `xml:"Type"`
+			ExternalEWS string `xml:"External>Protocol>EwsUrl"`
+			InternalEWS string `xml:"Internal>Protocol>EwsUrl"`
+		} `xml:"Response>Account>Protocol"`
+	}
+	if err := xml.Unmarshal([]byte(profileXML), &response); err != nil {
+		t.Fatal(err)
+	}
+	protocols := response.Protocols
+	if len(protocols) != 2 || protocols[0].Transport != "mapiHttp" || protocols[1].Service != "WEB" {
+		t.Fatalf("want only MAPI/HTTP and WEB protocols: %+v", protocols)
+	}
+	wantEWS := "https://mail.example.test/EWS/Exchange.asmx"
+	if protocols[1].ExternalEWS != wantEWS || protocols[1].InternalEWS != wantEWS {
+		t.Fatalf("EWS URLs missing from the WEB protocol: %+v", protocols[1])
 	}
 	for _, parameters := range [][4]string{
 		{"https", foreign.Email, "Microsoft Outlook Windows", "1"},
@@ -772,9 +792,9 @@ func verifyMAPIProfile(t *testing.T, cfg *config.Config, store storage.Driver, a
 		{"https", owner.Email, "Microsoft Outlook Windows", "invalid"},
 		{"http", owner.Email, "Microsoft Outlook Windows", "1"},
 	} {
-		out, xml = call(parameters[0], owner.Email, parameters[1], parameters[2], parameters[3])
-		if out.Code != http.StatusOK || strings.Contains(xml, "mapiHttp") || !strings.Contains(xml, "/EWS/Exchange.asmx") {
-			t.Fatalf("MAPI profile leaked outside the authenticated HTTPS preview: %s", xml)
+		out, profileXML = call(parameters[0], owner.Email, parameters[1], parameters[2], parameters[3])
+		if out.Code != http.StatusOK || strings.Contains(profileXML, "mapiHttp") || !strings.Contains(profileXML, "/EWS/Exchange.asmx") {
+			t.Fatalf("MAPI profile leaked outside the authenticated HTTPS preview: %s", profileXML)
 		}
 	}
 }
