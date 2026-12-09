@@ -16,6 +16,7 @@ type requestTrace struct {
 	EWSFolderErrors                                    []string
 	EWSSubscriptionEvents                              []string
 	EWSItemProjection                                  []string
+	EWSItemDateFilter                                  string
 	AppRequestFields                                   []string
 	AppAPIVersion, AppSchemaVersion, AppDiscoveryError string
 	User, Command, Result, Folders                     string
@@ -122,6 +123,9 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			}
 			if len(t.EWSItemProjection) > 0 {
 				fields = append(fields, "ews_item_projection", t.EWSItemProjection)
+			}
+			if t.EWSItemDateFilter != "" {
+				fields = append(fields, "ews_item_date_filter", t.EWSItemDateFilter)
 			}
 			if len(t.AppRequestFields) > 0 || t.AppDiscoveryError != "" {
 				fields = append(fields, "app_request_fields", t.AppRequestFields, "app_api_version", t.AppAPIVersion, "app_schema_version", t.AppSchemaVersion, "app_discovery_error", t.AppDiscoveryError)

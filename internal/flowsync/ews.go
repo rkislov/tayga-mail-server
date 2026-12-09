@@ -419,6 +419,13 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 		wantConversation = shape.fields["item:ConversationId"] || shape.fields["message:ConversationIndex"] || shape.fields["message:ConversationTopic"] || extractTag(requests[0], "BaseShape") == "AllProperties"
 		view = doc.find("IndexedPageItemView")
 		findRequest = doc.find("FindItem") != nil
+		if findRequest {
+			var supported bool
+			msgs, supported = h.filterMailPage(ctx, msgs, doc.find("Restriction"))
+			if !supported {
+				return ewsOperationError("FindItem", "ErrorInvalidRestriction", "Unsupported mail restriction"), nil
+			}
+		}
 		if sort := doc.find("SortOrder"); sort != nil && len(sort.Children) > 0 {
 			fieldOrder := sort.Children[0]
 			if nodeAttr(fieldOrder.child("FieldURI"), "FieldURI") == "item:DateTimeReceived" {

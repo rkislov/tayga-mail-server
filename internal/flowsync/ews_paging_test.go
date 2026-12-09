@@ -47,3 +47,30 @@ func TestOutlookFindItemMailPaging(t *testing.T) {
 		}
 	}
 }
+
+func TestOutlookPagesRecoverableItemsAtDateBoundary(t *testing.T) {
+	ctx, st, user, eas, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, ms: eas.ms}
+	folder, err := h.recoveryMailbox(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Date(2026, 12, 9, 17, 0, 0, 0, time.UTC)
+	for i, delta := range []time.Duration{-time.Second, time.Millisecond, time.Second} {
+		if _, err := st.InsertMessage(ctx, &storage.Message{MailboxID: folder.ID, Subject: fmt.Sprint(i), InternalDate: cutoff.Add(delta)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for offset, subject := range []string{"1", "0", ""} {
+		wire := fmt.Sprintf(`<m:FindItem Traversal="Shallow"><m:IndexedPageItemView MaxEntriesReturned="1" Offset="%d" BasePoint="Beginning"/><m:SortOrder><t:FieldOrder Order="Descending"><t:FieldURI FieldURI="item:DateTimeReceived"/></t:FieldOrder></m:SortOrder><m:ParentFolderIds><t:FolderId Id="%s"/></m:ParentFolderIds><m:Restriction><t:IsLessThanOrEqualTo><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURIOrConstant><t:Constant Value="2026-12-09T20:00:00+03:00"/></t:FieldURIOrConstant></t:IsLessThanOrEqualTo></m:Restriction></m:FindItem>`, offset, folder.ID)
+		result := calendarSOAP(t, h, ctx, user, wire)
+		root := result.find("RootFolder")
+		if root == nil || nodeAttr(root, "TotalItemsInView") != "2" || nodeAttr(root, "IncludesLastItemInRange") != fmt.Sprint(offset >= 1) {
+			t.Fatal(result.render())
+		}
+		item := root.find("Message")
+		if (item == nil) != (subject == "") || (item != nil && item.value("Subject") != subject) {
+			t.Fatal(result.render())
+		}
+	}
+}
