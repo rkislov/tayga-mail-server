@@ -215,6 +215,8 @@ func (a *autodiscover) handlePOX(w http.ResponseWriter, r *http.Request) {
 		for _, kind := range []string{"EXPR", "EXCH"} {
 			fmt.Fprintf(&b, `<Protocol><Type>%s</Type><Server>%s</Server><SSL>%s</SSL><AuthPackage>Basic</AuthPackage>`,
 				kind, xmlEscape(a.hostname), ewsSSL)
+			// Match ServerVersionInfo so new profiles can discover add-in capabilities.
+			b.WriteString(`<ServerVersion>73C189CB</ServerVersion>`)
 			fmt.Fprintf(&b, `<ASUrl>%s/EWS/Exchange.asmx</ASUrl><EwsUrl>%s/EWS/Exchange.asmx</EwsUrl><OOFUrl>%s/EWS/Exchange.asmx</OOFUrl></Protocol>`,
 				xmlEscape(ep.Base), xmlEscape(ep.Base), xmlEscape(ep.Base))
 		}
@@ -323,6 +325,14 @@ func (a *autodiscover) handleJSON(w http.ResponseWriter, r *http.Request) {
 				"SSL":    ep.SSL,
 			},
 		},
+	}
+	switch strings.ToLower(r.URL.Query().Get("Protocol")) {
+	case "ews":
+		out["Protocol"] = "Ews"
+		out["Url"] = ep.Base + "/EWS/Exchange.asmx"
+	case "autodiscoverv1":
+		out["Protocol"] = "AutodiscoverV1"
+		out["Url"] = ep.Base + "/Autodiscover/Autodiscover.xml"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-FlowSync", "Tayga-FlowSync")

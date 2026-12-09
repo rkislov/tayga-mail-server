@@ -3,8 +3,10 @@ package flowsync
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -133,5 +135,57 @@ func TestOutlookAppsRejectInvalidRequests(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if !strings.Contains(w.Body.String(), "ErrorAccessDenied") {
 		t.Fatal(w.Body.String())
+	}
+}
+
+func TestOutlookAppAutodiscoverVersionAndEndpoints(t *testing.T) {
+	a := &autodiscover{publicURL: "https://mail.example.test", hostname: "mail.example.test"}
+	w := httptest.NewRecorder()
+	a.handlePOX(w, httptest.NewRequest("POST", "/Autodiscover/Autodiscover.xml", strings.NewReader(`<Autodiscover><Request><EMailAddress>alice@example.test</EMailAddress></Request></Autodiscover>`)))
+	doc, err := parseProtocolXML(w.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := doc.find("Account")
+	count := 0
+	header, _ := parseProtocolXML([]byte(soapEnvelope(`<m:GetAppManifests/>`)))
+	info := header.find("ServerVersionInfo")
+	for _, p := range account.Children {
+		if p.Name.Local != "Protocol" || (p.value("Type") != "EXCH" && p.value("Type") != "EXPR") {
+			continue
+		}
+		count++
+		v, err := strconv.ParseUint(p.value("ServerVersion"), 16, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, n := range map[string]uint64{"MajorVersion": v >> 22 & 63, "MinorVersion": v >> 16 & 63, "MajorBuildNumber": v & 32767} {
+			actual, err := strconv.ParseUint(nodeAttr(info, name), 10, 32)
+			if err != nil || actual != n {
+				t.Fatalf("Autodiscover and EWS disagree on %s", name)
+			}
+		}
+		if v>>22&63 != 15 || v>>16&63 < 1 {
+			t.Fatal("current Outlook add-ins require Exchange 2016 compatibility")
+		}
+	}
+	if count != 2 {
+		t.Fatal("missing Exchange profiles")
+	}
+	for _, test := range []struct{ query, protocol, path string }{
+		{"EWS", "Ews", "/EWS/Exchange.asmx"},
+		{"AutodiscoverV1", "AutodiscoverV1", "/Autodiscover/Autodiscover.xml"},
+		{"ActiveSync", "ActiveSync", "/Microsoft-Server-ActiveSync"},
+		{"", "ActiveSync", "/Microsoft-Server-ActiveSync"},
+	} {
+		w := httptest.NewRecorder()
+		a.handleJSON(w, httptest.NewRequest("GET", "/autodiscover/autodiscover.json?Email=alice@example.test&Protocol="+test.query, nil))
+		var result struct{ Protocol, Url string }
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Protocol != test.protocol || result.Url != a.publicURL+test.path {
+			t.Fatalf("wrong endpoint for %s: %+v", test.query, result)
+		}
 	}
 }

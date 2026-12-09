@@ -22,6 +22,9 @@ FlowSync хранит установки надстроек отдельно д�
 
 Профиль совместимости заголовка EWS ServerVersionInfo — Exchange2016
 (15.1.2507.6), минимальная версия сервера для текущих клиентов надстроек.
+Autodiscover EXCH/EXPR возвращает согласованный ServerVersion 73C189CB.
+JSON Autodiscover по Protocol=Ews и Protocol=AutodiscoverV1 возвращает
+соответствующую точку входа вместо адреса ActiveSync.
 Это профиль совместимости поддержанного подмножества EWS, а не заявление
 о поддержке всех возможностей Microsoft Exchange.
 `GetClientAccessToken` возвращает ErrorNotSupported: сервер не выдаёт Exchange
