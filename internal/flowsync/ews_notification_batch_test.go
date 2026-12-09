@@ -59,7 +59,7 @@ func TestEWSNotificationBatchMatchesIndividual(t *testing.T) {
 			spy := &notificationBatchSpy{notificationIndividualStore: notificationIndividualStore{st}}
 			fast := &ewsHandler{store: spy, ms: eas.ms}
 			previous := &ewsHandler{store: notificationIndividualStore{st}, ms: eas.ms}
-			sub := &ewsSubscription{folders: map[string]bool{cal: true}}
+			sub := &ewsSubscription{Folders: map[string]bool{cal: true}}
 			check := func() {
 				t.Helper()
 				want, e := previous.notificationSnapshot(ctx, u, sub)
@@ -92,7 +92,7 @@ func TestEWSNotificationBatchMatchesIndividual(t *testing.T) {
 			}
 			check()
 			after, err := fast.notificationSnapshot(ctx, u, sub)
-			if err != nil || before[objects[0].ID].hash == after[objects[0].ID].hash {
+			if err != nil || before[objects[0].ID].Hash == after[objects[0].ID].Hash {
 				t.Fatal("ContentType-only update lost", err)
 			}
 			if err = st.DeleteCalendarAttachment(ctx, files[0].ID); err != nil {
@@ -112,7 +112,7 @@ func TestEWSNotificationBatchInvitationFallback(t *testing.T) {
 	spy := &notificationBatchSpy{notificationIndividualStore: notificationIndividualStore{f.st}}
 	fast := &ewsHandler{store: spy, ms: f.h.ms}
 	previous := &ewsHandler{store: notificationIndividualStore{f.st}, ms: f.h.ms}
-	sub := &ewsSubscription{all: true}
+	sub := &ewsSubscription{All: true}
 	for _, user := range []*storage.User{f.owner, f.guest} {
 		want, e := previous.notificationSnapshot(f.ctx, user, sub)
 		if e != nil {
@@ -154,7 +154,7 @@ func TestEWSNotificationBatchSharedCalendarPrivacy(t *testing.T) {
 	spy := &notificationBatchSpy{notificationIndividualStore: notificationIndividualStore{st}}
 	fast := &ewsHandler{store: spy, ms: eas.ms}
 	previous := &ewsHandler{store: notificationIndividualStore{st}, ms: eas.ms}
-	sub := &ewsSubscription{folders: map[string]bool{cal.ID: true}}
+	sub := &ewsSubscription{Folders: map[string]bool{cal.ID: true}}
 	want, e := previous.notificationSnapshot(ctx, viewer, sub)
 	if e != nil {
 		t.Fatal(e)
@@ -201,7 +201,7 @@ func BenchmarkEWSNotificationAttachmentBatch(b *testing.B) {
 						}
 					}
 				}
-				sub := &ewsSubscription{folders: map[string]bool{cal: true}}
+				sub := &ewsSubscription{Folders: map[string]bool{cal: true}}
 				previous := &ewsHandler{store: notificationIndividualStore{eas.store}, ms: eas.ms}
 				want, e := previous.notificationSnapshot(ctx, u, sub)
 				if e != nil {

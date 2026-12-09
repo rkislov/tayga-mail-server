@@ -101,7 +101,7 @@ func BenchmarkEWSFolderReads(b *testing.B) {
 			for _, kind := range []string{"FindFolder", "NotificationSnapshot"} {
 				b.Run(fmt.Sprintf("%s/%d/%s", driver, count, kind), func(b *testing.B) {
 					ctx, h, u := ewsCountsBenchmarkFixture(b, driver, count)
-					sub := &ewsSubscription{all: true}
+					sub := &ewsSubscription{All: true}
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {

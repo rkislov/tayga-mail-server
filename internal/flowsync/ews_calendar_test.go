@@ -117,8 +117,8 @@ func TestEWSCalendarAttachmentsIncrementalDownloadAndRevocation(t *testing.T) {
 	}
 	initial := sync()
 	oldKey := extractAttr(initial.render(), "ItemId", "ChangeKey")
-	sub := &ewsSubscription{user: user.ID, folders: map[string]bool{cal.ID: true}, events: map[string]bool{"ModifiedEvent": true}}
-	sub.objects, err = h.notificationSnapshot(ctx, user, sub)
+	sub := &ewsSubscription{Folders: map[string]bool{cal.ID: true}, Events: map[string]bool{"ModifiedEvent": true}}
+	sub.Objects, err = h.notificationSnapshot(ctx, user, sub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestEWSCalendarAttachmentsIncrementalDownloadAndRevocation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		events := notificationChanges(sub, snapshot)
+		events, _ := notificationChanges(sub, snapshot)
 		if !strings.Contains(events, `<t:ModifiedEvent>`) || !strings.Contains(events, `Id="`+id+`"`) {
 			t.Fatal("file-only modification missing from streaming notifications", events)
 		}

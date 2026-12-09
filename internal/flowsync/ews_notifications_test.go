@@ -48,10 +48,10 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	if _, err = h.streamingEventsEWS(cancelled, u, get); err == nil {
 		t.Fatal("ignored cancellation or replayed already delivered events")
 	}
-	if got := h.unsubscribeEWS(&other, `<SubscriptionId>`+id+`</SubscriptionId>`); !strings.Contains(got, "ErrorInvalidSubscription") {
+	if got, err := h.unsubscribeEWS(ctx, &other, `<SubscriptionId>`+id+`</SubscriptionId>`); err != nil || !strings.Contains(got, "ErrorInvalidSubscription") {
 		t.Fatal("foreign unsubscribe accepted")
 	}
-	if got := h.unsubscribeEWS(u, `<SubscriptionId>`+id+`</SubscriptionId>`); !strings.Contains(got, "NoError") {
+	if got, err := h.unsubscribeEWS(ctx, u, `<SubscriptionId>`+id+`</SubscriptionId>`); err != nil || !strings.Contains(got, "NoError") {
 		t.Fatal(got)
 	}
 	response, _ = h.streamingEventsEWS(ctx, u, get)
@@ -76,6 +76,9 @@ func TestOutlookNewMailStreamingFrames(t *testing.T) {
 	if err != nil || extractTag(res, "ResponseCode") != "NoError" {
 		t.Fatalf("subscribe: %s %v", res, err)
 	}
+	// Drop the first handler before delivery. The original subscription must
+	// still deliver the new mail after Tayga starts serving requests again.
+	h = &ewsHandler{store: st, ms: eas.ms}
 	item, err := st.InsertMessage(ctx, &storage.Message{MailboxID: inbox.ID, FilePath: "unused", Size: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -98,25 +101,25 @@ func TestOutlookNewMailStreamingFrames(t *testing.T) {
 }
 
 func TestEWSNotificationWindowAndMove(t *testing.T) {
-	s := &ewsSubscription{events: map[string]bool{"CreatedEvent": true, "MovedEvent": true, "DeletedEvent": true}, objects: map[string]ewsNotificationObject{}}
+	s := &ewsSubscription{Events: map[string]bool{"CreatedEvent": true, "MovedEvent": true, "DeletedEvent": true}, Objects: map[string]ewsNotificationObject{}}
 	current := map[string]ewsNotificationObject{}
 	for i := 0; i < 60; i++ {
-		current[fmt.Sprint(i)] = ewsNotificationObject{parent: "inbox", hash: "1"}
+		current[fmt.Sprint(i)] = ewsNotificationObject{Parent: "inbox", Hash: "1"}
 	}
-	first := notificationChanges(s, current)
+	first, _ := notificationChanges(s, current)
 	if strings.Count(first, "<t:CreatedEvent>") != 50 {
 		t.Fatal("missing event window")
 	}
-	second := notificationChanges(s, current)
+	second, _ := notificationChanges(s, current)
 	if strings.Count(second, "<t:CreatedEvent>") != 10 {
 		t.Fatal("lost pending events")
 	}
-	if notificationChanges(s, current) != "" {
+	if repeated, dirty := notificationChanges(s, current); repeated != "" || dirty {
 		t.Fatal("repeated unchanged events")
 	}
-	current["1"] = ewsNotificationObject{parent: "archive", hash: "1"}
+	current["1"] = ewsNotificationObject{Parent: "archive", Hash: "1"}
 	delete(current, "2")
-	changed := notificationChanges(s, current)
+	changed, _ := notificationChanges(s, current)
 	if !strings.Contains(changed, "MovedEvent") || !strings.Contains(changed, `<t:OldParentFolderId Id="inbox"/>`) || !strings.Contains(changed, "DeletedEvent") {
 		t.Fatal(changed)
 	}

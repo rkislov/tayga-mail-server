@@ -424,6 +424,10 @@ type Driver interface {
 	PutFlowSyncState(ctx context.Context, userID, clientID, collectionID, state string) error
 	GetFlowSyncSyncKey(ctx context.Context, deviceRowID, collectionID string) (string, error)
 	SetFlowSyncSyncKey(ctx context.Context, deviceRowID, collectionID, syncKey string) error
+	CreateEWSStream(ctx context.Context, user, id string, state []byte) error
+	ReadEWSStream(ctx context.Context, user, id string) (EWSStreamCheckpoint, error)
+	AdvanceEWSStreams(ctx context.Context, user string, checkpoints []EWSStreamCheckpoint) (bool, error)
+	DeleteEWSStream(ctx context.Context, user, id string) error
 
 	CreateWebAuthnCredential(ctx context.Context, c *WebAuthnCredential) (*WebAuthnCredential, error)
 	ListWebAuthnCredentials(ctx context.Context, userID string) ([]*WebAuthnCredential, error)

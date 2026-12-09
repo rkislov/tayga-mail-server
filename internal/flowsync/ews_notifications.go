@@ -4,31 +4,32 @@ package flowsync
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tayga/tms/internal/storage"
 )
 
-// Subscriptions are ephemeral, like Exchange streaming subscriptions. After a
-// restart the client must subscribe again; durable item sync state is separate.
+// Store only the subscription's filters and the IDs and digests needed to
+// resume its notification stream after a server restart.
 type ewsSubscription struct {
-	mu      sync.Mutex
-	user    string
-	expires time.Time // guarded by ewsHandler.subsMu
-	all     bool
-	folders map[string]bool
-	events  map[string]bool
-	objects map[string]ewsNotificationObject
+	All     bool                             `json:"all,omitempty"`
+	Folders map[string]bool                  `json:"folders,omitempty"`
+	Events  map[string]bool                  `json:"events"`
+	Objects map[string]ewsNotificationObject `json:"objects"`
 }
 type ewsNotificationObject struct {
-	parent, hash  string
-	folder, inbox bool
-	calendar      bool
+	Parent   string `json:"p"`
+	Hash     string `json:"h"`
+	Folder   bool   `json:"f,omitempty"`
+	Inbox    bool   `json:"i,omitempty"`
+	Calendar bool   `json:"c,omitempty"`
 }
 
 func ewsNotificationSuccess(op, content string) string {
@@ -44,10 +45,10 @@ func (h *ewsHandler) subscribeEWS(ctx context.Context, u *storage.User, body str
 	if req == nil {
 		return ewsOperationError("Subscribe", "ErrorInvalidRequest", "Only streaming subscriptions are supported"), nil
 	}
-	s := &ewsSubscription{user: u.ID, folders: map[string]bool{}, events: map[string]bool{}}
+	s := &ewsSubscription{Folders: map[string]bool{}, Events: map[string]bool{}}
 	for _, a := range req.Attr {
 		if a.Name.Local == "SubscribeToAllFolders" && (a.Value == "true" || a.Value == "1") {
-			s.all = true
+			s.All = true
 		}
 	}
 	if events := req.child("EventTypes"); events != nil {
@@ -58,13 +59,13 @@ func (h *ewsHandler) subscribeEWS(ctx context.Context, u *storage.User, body str
 			}
 			switch name {
 			case "CreatedEvent", "DeletedEvent", "ModifiedEvent", "MovedEvent", "CopiedEvent", "NewMailEvent", "FreeBusyChangedEvent", "StatusEvent":
-				s.events[name] = true
+				s.Events[name] = true
 			default:
 				return ewsOperationError("Subscribe", "ErrorInvalidEvent", "Unsupported event type"), nil
 			}
 		}
 	}
-	if len(s.events) == 0 {
+	if len(s.Events) == 0 {
 		return ewsOperationError("Subscribe", "ErrorInvalidRequest", "Event types required"), nil
 	}
 	if folders := req.child("FolderIds"); folders != nil {
@@ -79,48 +80,40 @@ func (h *ewsHandler) subscribeEWS(ctx context.Context, u *storage.User, body str
 			if e = h.readableEWSCollection(ctx, u, id); e != nil && systemFolderName(u, id) != "tasks" {
 				return ewsOperationError("Subscribe", "ErrorAccessDenied", "Folder unavailable"), nil
 			}
-			s.folders[id] = true
+			s.Folders[id] = true
 		}
 	}
-	if !s.all && len(s.folders) == 0 {
+	if !s.All && len(s.Folders) == 0 {
 		return ewsOperationError("Subscribe", "ErrorInvalidRequest", "Folder scope required"), nil
 	}
-	s.objects, err = h.notificationSnapshot(ctx, u, s)
+	s.Objects, err = h.notificationSnapshot(ctx, u, s)
 	if err != nil {
 		return "", err
 	}
-	h.subsMu.Lock()
-	defer h.subsMu.Unlock()
-	if h.subs == nil {
-		h.subs = map[string]*ewsSubscription{}
-	}
-	count := 0
-	for id, existing := range h.subs {
-		if time.Now().After(existing.expires) {
-			delete(h.subs, id)
-		} else if existing.user == u.ID {
-			count++
-		}
-	}
-	if count >= 20 || len(h.subs) >= 2000 {
-		return ewsOperationError("Subscribe", "ErrorExceededSubscriptionCount", "Subscription limit reached"), nil
+	state, err := json.Marshal(s)
+	if err != nil {
+		return "", err
 	}
 	id := storage.NewID()
-	s.expires = time.Now().Add(30 * time.Minute)
-	h.subs[id] = s
+	if err = h.store.CreateEWSStream(ctx, u.ID, id, state); errors.Is(err, storage.ErrEWSStreamLimit) {
+		return ewsOperationError("Subscribe", "ErrorExceededSubscriptionCount", "Subscription limit reached"), nil
+	}
+	if err != nil {
+		return "", err
+	}
 	return ewsNotificationSuccess("Subscribe", `<m:SubscriptionId>`+xmlEscape(id)+`</m:SubscriptionId>`), nil
 }
 
-func (h *ewsHandler) unsubscribeEWS(u *storage.User, body string) string {
+func (h *ewsHandler) unsubscribeEWS(ctx context.Context, u *storage.User, body string) (string, error) {
 	id := extractTag(body, "SubscriptionId")
-	h.subsMu.Lock()
-	defer h.subsMu.Unlock()
-	s := h.subs[id]
-	if s == nil || s.user != u.ID {
-		return ewsOperationError("Unsubscribe", "ErrorInvalidSubscription", "Subscription unavailable")
+	err := h.store.DeleteEWSStream(ctx, u.ID, id)
+	if errors.Is(err, storage.ErrNotFound) {
+		return ewsOperationError("Unsubscribe", "ErrorInvalidSubscription", "Subscription unavailable"), nil
 	}
-	delete(h.subs, id)
-	return ewsNotificationSuccess("Unsubscribe", "")
+	if err != nil {
+		return "", err
+	}
+	return ewsNotificationSuccess("Unsubscribe", ""), nil
 }
 
 // Only IDs and change digests are retained. Mail bodies and attachments are never
@@ -137,12 +130,12 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 	}
 	for _, f := range doc.find("Folders").Children {
 		id := extractAttr(f.render(), "FolderId", "Id")
-		if !s.all && !s.folders[id] {
+		if !s.All && !s.Folders[id] {
 			continue
 		}
-		out[id] = ewsNotificationObject{parent: extractAttr(f.render(), "ParentFolderId", "Id"), hash: digest(f.render()), folder: true}
+		out[id] = ewsNotificationObject{Parent: extractAttr(f.render(), "ParentFolderId", "Id"), Hash: digest(f.render()), Folder: true}
 		add := func(item, hash string) {
-			out[item] = ewsNotificationObject{parent: id, hash: hash, inbox: f.value("DisplayName") == "INBOX", calendar: f.value("FolderClass") == "IPF.Appointment"}
+			out[item] = ewsNotificationObject{Parent: id, Hash: hash, Inbox: f.value("DisplayName") == "INBOX", Calendar: f.value("FolderClass") == "IPF.Appointment"}
 		}
 		switch f.value("FolderClass") {
 		case "IPF.Appointment":
@@ -223,14 +216,14 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 	return out, nil
 }
 
-func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationObject) string {
-	ids := make([]string, 0, len(current)+len(s.objects))
+func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationObject) (string, bool) {
+	ids := make([]string, 0, len(current)+len(s.Objects))
 	for id, v := range current {
-		if old, ok := s.objects[id]; !ok || old != v {
+		if old, ok := s.Objects[id]; !ok || old != v {
 			ids = append(ids, id)
 		}
 	}
-	for id := range s.objects {
+	for id := range s.Objects {
 		if _, ok := current[id]; !ok {
 			ids = append(ids, id)
 		}
@@ -239,7 +232,7 @@ func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationO
 	var b strings.Builder
 	count := 0
 	for _, id := range ids {
-		old, had := s.objects[id]
+		old, had := s.Objects[id]
 		v, exists := current[id]
 		kind := "ModifiedEvent"
 		if !exists {
@@ -247,41 +240,41 @@ func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationO
 			v = old
 		} else if !had {
 			kind = "CreatedEvent"
-		} else if old.parent != v.parent {
+		} else if old.Parent != v.Parent {
 			kind = "MovedEvent"
 		}
 		kinds := []string{kind}
-		if kind == "CreatedEvent" && v.inbox && !v.folder {
+		if kind == "CreatedEvent" && v.Inbox && !v.Folder {
 			kinds = append(kinds, "NewMailEvent")
 		}
-		if v.calendar {
+		if v.Calendar {
 			kinds = append(kinds, "FreeBusyChangedEvent")
 		}
 		for _, event := range kinds {
-			if !s.events[event] {
+			if !s.Events[event] {
 				continue
 			}
 			tag := "ItemId"
-			if v.folder {
+			if v.Folder {
 				tag = "FolderId"
 			}
-			fmt.Fprintf(&b, `<t:%s><t:TimeStamp>%s</t:TimeStamp><t:%s Id="%s"/><t:ParentFolderId Id="%s"/>`, event, time.Now().UTC().Format(time.RFC3339), tag, xmlEscape(id), xmlEscape(v.parent))
+			fmt.Fprintf(&b, `<t:%s><t:TimeStamp>%s</t:TimeStamp><t:%s Id="%s"/><t:ParentFolderId Id="%s"/>`, event, time.Now().UTC().Format(time.RFC3339), tag, xmlEscape(id), xmlEscape(v.Parent))
 			if event == "MovedEvent" {
-				fmt.Fprintf(&b, `<t:Old%s Id="%s"/><t:OldParentFolderId Id="%s"/>`, tag, xmlEscape(id), xmlEscape(old.parent))
+				fmt.Fprintf(&b, `<t:Old%s Id="%s"/><t:OldParentFolderId Id="%s"/>`, tag, xmlEscape(id), xmlEscape(old.Parent))
 			}
 			fmt.Fprintf(&b, `</t:%s>`, event)
 			count++
 		}
 		if exists {
-			s.objects[id] = v
+			s.Objects[id] = v
 		} else {
-			delete(s.objects, id)
+			delete(s.Objects, id)
 		}
 		if count >= 50 {
 			break
 		}
 	}
-	return b.String()
+	return b.String(), len(ids) != 0
 }
 
 func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, body string) (string, error) {
@@ -294,45 +287,90 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 	if ids == nil || len(ids.Children) == 0 || len(ids.Children) > 20 || e != nil || timeout < 1 || timeout > 30 {
 		return ewsOperationError("GetStreamingEvents", "ErrorInvalidRequest", "Invalid subscription IDs or timeout"), nil
 	}
+	subscriptionIDs := make([]string, 0, len(ids.Children))
+	for _, node := range ids.Children {
+		id := strings.TrimSpace(node.Text)
+		if id == "" || len(id) > 256 {
+			return ewsOperationError("GetStreamingEvents", "ErrorInvalidRequest", "Invalid subscription ID"), nil
+		}
+		subscriptionIDs = append(subscriptionIDs, id)
+	}
+	sort.Strings(subscriptionIDs)
+	// Lock database rows in a consistent order, even when clients request
+	// the same subscriptions in a different order.
+	subscriptionIDs = slices.Compact(subscriptionIDs)
+
 	// Close and let the client reconnect within the HTTP server's write timeout.
-	deadline := time.NewTimer(25 * time.Second)
+	until := time.Now().Add(25 * time.Second)
+	deadline := time.NewTimer(time.Until(until))
 	defer deadline.Stop()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
+		checkpoints := make([]storage.EWSStreamCheckpoint, len(subscriptionIDs))
+		subscriptions := make([]ewsSubscription, len(subscriptionIDs))
+		for i, id := range subscriptionIDs {
+			checkpoint, err := h.store.ReadEWSStream(ctx, u.ID, id)
+			if errors.Is(err, storage.ErrNotFound) {
+				return invalidEWSStream(id), nil
+			}
+			if err != nil {
+				return "", err
+			}
+			if err := json.Unmarshal(checkpoint.State, &subscriptions[i]); err != nil {
+				return "", err
+			}
+			checkpoint.State = nil
+			checkpoints[i] = checkpoint
+		}
+
+		response, err := h.waitEWSStream(ctx, u, checkpoints, subscriptions, ticker.C, deadline.C)
+		if err != nil {
+			return "", err
+		}
+		// No notification is sent unless every subscription is still owned by
+		// this user and the batch advances from the versions we read. A concurrent
+		// request or unsubscribe wins the race; reload rather than overwrite it.
+		applied, err := h.store.AdvanceEWSStreams(ctx, u.ID, checkpoints)
+		if err != nil {
+			return "", err
+		}
+		if applied {
+			return response, nil
+		}
+		// The timer may have fired before the competing update. Return a clean
+		// closure once the budget is spent, instead of waiting on a drained timer.
+		if !time.Now().Before(until) {
+			return ewsNotificationSuccess("GetStreamingEvents", `<m:ConnectionStatus>Closed</m:ConnectionStatus>`), nil
+		}
+	}
+}
+
+func invalidEWSStream(id string) string {
+	return `<m:GetStreamingEventsResponse` + ewsNamespaces + `><m:ResponseMessages><m:GetStreamingEventsResponseMessage ResponseClass="Error">` +
+		`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorInvalidSubscription</m:ResponseCode>` +
+		`<m:ErrorSubscriptionIds><m:SubscriptionId>` + xmlEscape(id) + `</m:SubscriptionId></m:ErrorSubscriptionIds>` +
+		`<m:ConnectionStatus>Closed</m:ConnectionStatus></m:GetStreamingEventsResponseMessage></m:ResponseMessages></m:GetStreamingEventsResponse>`
+}
+
+func (h *ewsHandler) waitEWSStream(ctx context.Context, u *storage.User, checkpoints []storage.EWSStreamCheckpoint, subscriptions []ewsSubscription, tick, deadline <-chan time.Time) (string, error) {
+	for {
 		var notifications strings.Builder
-		for _, idNode := range ids.Children {
-			id := strings.TrimSpace(idNode.Text)
-			if id == "" || len(id) > 256 {
-				return ewsOperationError("GetStreamingEvents", "ErrorInvalidRequest", "Invalid subscription ID"), nil
+		for i := range subscriptions {
+			subscription := &subscriptions[i]
+			current, err := h.notificationSnapshot(ctx, u, subscription)
+			if err != nil {
+				return "", err
 			}
-			h.subsMu.Lock()
-			s := h.subs[id]
-			valid := s != nil && s.user == u.ID && time.Now().Before(s.expires)
-			if valid {
-				s.expires = time.Now().Add(30 * time.Minute)
-			}
-			h.subsMu.Unlock()
-			if !valid {
-				// Identify the failed subscription so clients can discard its
-				// ID and re-subscribe instead of retrying a closed connection.
-				return `<m:GetStreamingEventsResponse` + ewsNamespaces + `><m:ResponseMessages><m:GetStreamingEventsResponseMessage ResponseClass="Error">` +
-					`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorInvalidSubscription</m:ResponseCode>` +
-					`<m:ErrorSubscriptionIds><m:SubscriptionId>` + xmlEscape(id) + `</m:SubscriptionId></m:ErrorSubscriptionIds>` +
-					`<m:ConnectionStatus>Closed</m:ConnectionStatus></m:GetStreamingEventsResponseMessage></m:ResponseMessages></m:GetStreamingEventsResponse>`, nil
-			}
-			s.mu.Lock()
-			current, e := h.notificationSnapshot(ctx, u, s)
-			changes := ""
-			if e == nil {
-				changes = notificationChanges(s, current)
-			}
-			s.mu.Unlock()
-			if e != nil {
-				return "", e
+			changes, advanced := notificationChanges(subscription, current)
+			if advanced {
+				checkpoints[i].State, err = json.Marshal(subscription)
+				if err != nil {
+					return "", err
+				}
 			}
 			if changes != "" {
-				fmt.Fprintf(&notifications, `<m:Notification><t:SubscriptionId>%s</t:SubscriptionId>%s</m:Notification>`, xmlEscape(id), changes)
+				fmt.Fprintf(&notifications, `<m:Notification><t:SubscriptionId>%s</t:SubscriptionId>%s</m:Notification>`, xmlEscape(checkpoints[i].ID), changes)
 			}
 		}
 		if notifications.Len() > 0 {
@@ -341,12 +379,12 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-deadline.C:
-			for _, idNode := range ids.Children {
-				fmt.Fprintf(&notifications, `<m:Notification><t:SubscriptionId>%s</t:SubscriptionId><t:StatusEvent/></m:Notification>`, xmlEscape(strings.TrimSpace(idNode.Text)))
+		case <-deadline:
+			for _, checkpoint := range checkpoints {
+				fmt.Fprintf(&notifications, `<m:Notification><t:SubscriptionId>%s</t:SubscriptionId><t:StatusEvent/></m:Notification>`, xmlEscape(checkpoint.ID))
 			}
 			return ewsNotificationSuccess("GetStreamingEvents", `<m:Notifications>`+notifications.String()+`</m:Notifications>`), nil
-		case <-ticker.C:
+		case <-tick:
 		}
 	}
 }

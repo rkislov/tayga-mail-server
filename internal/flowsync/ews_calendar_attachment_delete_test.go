@@ -34,7 +34,7 @@ func TestEWSDeleteCalendarAttachmentRevokesAccessAndUpdatesCopies(t *testing.T) 
 		t.Fatal(files, err)
 	}
 	removed, kept := files[0], files[1]
-	before, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{all: true})
+	before, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +98,8 @@ func TestEWSDeleteCalendarAttachmentRevokesAccessAndUpdatesCopies(t *testing.T) 
 			t.Fatal("deleted EWS file accessible")
 		}
 	}
-	after, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{all: true})
-	if err != nil || before[f.received.ID].hash == after[f.received.ID].hash {
+	after, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{All: true})
+	if err != nil || before[f.received.ID].Hash == after[f.received.ID].Hash {
 		t.Fatal("recipient change missing", err)
 	}
 	if calendarBlobCount(t, f.h.ms.Root) != 1 {

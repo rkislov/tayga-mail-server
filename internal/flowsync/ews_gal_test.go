@@ -2,6 +2,7 @@
 package flowsync
 
 import (
+	"encoding/json"
 	"github.com/tayga/tms/internal/storage"
 	"strings"
 	"testing"
@@ -133,16 +134,23 @@ func TestGALStreamingSubscription(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	id := extractTag(out, "SubscriptionId")
-	before := h.subs[id].objects
+	checkpoint, err := st.ReadEWSStream(ctx, u.ID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subscription ewsSubscription
+	if err := json.Unmarshal(checkpoint.State, &subscription); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.UpdateUserProfile(ctx, u.ID, "Updated"); err != nil {
 		t.Fatal(err)
 	}
-	after, err := h.notificationSnapshot(ctx, u, h.subs[id])
+	after, err := h.notificationSnapshot(ctx, u, &subscription)
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := galItemPrefix(u) + u.ID
-	if before[key].hash == after[key].hash {
+	if subscription.Objects[key].Hash == after[key].Hash {
 		t.Fatal("directory profile update is not notified")
 	}
 }

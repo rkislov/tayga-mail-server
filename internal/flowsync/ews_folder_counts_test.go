@@ -114,7 +114,7 @@ func TestEWSFolderCountsAndNotificationMetadataRemainEquivalent(t *testing.T) {
 	if spy.lists != 0 || spy.counts != 1 {
 		t.Fatalf("folder listing loaded message rows: %+v", spy)
 	}
-	sub := &ewsSubscription{all: true}
+	sub := &ewsSubscription{All: true}
 	wantSnapshot, e := legacy.notificationSnapshot(ctx, u, sub)
 	if e != nil {
 		t.Fatal(e)

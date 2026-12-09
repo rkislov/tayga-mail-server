@@ -16,7 +16,7 @@ func TestInvitedCalendarFilesSyncDownloadAndRevocation(t *testing.T) {
 	f := newMeetingFixture(t)
 	ctx := context.WithValue(f.ctx, easVersionKey{}, "16.1")
 	ews := &ewsHandler{store: f.st, ms: f.h.ms}
-	before, err := ews.notificationSnapshot(ctx, f.guest, &ewsSubscription{all: true})
+	before, err := ews.notificationSnapshot(ctx, f.guest, &ewsSubscription{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +34,11 @@ func TestInvitedCalendarFilesSyncDownloadAndRevocation(t *testing.T) {
 	}
 	ref := "calendar:" + f.received.ID + ":" + file.ID
 	// A file added after the invitation wakes Outlook and appears in EAS metadata.
-	after, err := ews.notificationSnapshot(ctx, f.guest, &ewsSubscription{all: true})
+	after, err := ews.notificationSnapshot(ctx, f.guest, &ewsSubscription{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after[f.received.ID].hash == before[f.received.ID].hash {
+	if after[f.received.ID].Hash == before[f.received.ID].Hash {
 		t.Fatal("attachment-only change did not notify guest")
 	}
 	xml, _, err := f.h.syncCalendar(ctx, f.guest, f.received.CalendarID, "key", false, nil)

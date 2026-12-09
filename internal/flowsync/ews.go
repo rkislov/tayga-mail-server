@@ -25,8 +25,6 @@ type ewsHandler struct {
 	sender    *mailSubmission
 	syncMu    sync.Mutex
 	syncLocks map[ewsSyncLockKey]*ewsSyncLock
-	subsMu    sync.Mutex
-	subs      map[string]*ewsSubscription
 	store     storage.Driver
 	ms        *mailstore.Store
 	publicURL string
@@ -132,7 +130,7 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "Subscribe":
 		soap, err = h.subscribeEWS(r.Context(), u, string(body))
 	case "Unsubscribe":
-		soap = h.unsubscribeEWS(u, string(body))
+		soap, err = h.unsubscribeEWS(r.Context(), u, string(body))
 	case "GetStreamingEvents":
 		soap, err = h.streamingEventsEWS(r.Context(), u, string(body))
 	case "FindItem":

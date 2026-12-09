@@ -43,7 +43,7 @@ func calendarBlobCount(t *testing.T, root string) int {
 func TestEWSCreateCalendarAttachmentsRoundTripAndSync(t *testing.T) {
 	f := newMeetingFixture(t)
 	h := &ewsHandler{store: f.st, ms: f.h.ms, publicURL: "https://mail.example.com"}
-	before, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{all: true})
+	before, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,8 +105,8 @@ func TestEWSCreateCalendarAttachmentsRoundTripAndSync(t *testing.T) {
 	if err != nil || !strings.Contains(copy.Data, "План & бюджет.pdf") {
 		t.Fatal(copy, err)
 	}
-	after, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{all: true})
-	if err != nil || before[f.received.ID].hash == after[f.received.ID].hash {
+	after, err := h.notificationSnapshot(f.ctx, f.guest, &ewsSubscription{All: true})
+	if err != nil || before[f.received.ID].Hash == after[f.received.ID].Hash {
 		t.Fatal("recipient not notified", err)
 	}
 	item := calendarSOAP(t, h, f.ctx, f.owner, `<m:GetItem><m:ItemIds><t:ItemId Id="`+saved.ID+`"/></m:ItemIds></m:GetItem>`)
