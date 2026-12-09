@@ -99,7 +99,7 @@ func (s *API) serveProductHTTP(w http.ResponseWriter, r *http.Request, rt *mmplu
 			return true
 		}
 		locale := productLocale(r)
-		profile := userModel(user, true)
+		profile := s.userModel(r.Context(), user, true)
 		profile["locale"] = locale
 		profiles := []any{}
 		for _, u := range users {
@@ -107,7 +107,7 @@ func (s *API) serveProductHTTP(w http.ResponseWriter, r *http.Request, rt *mmplu
 				if u.ID == user.ID {
 					profiles = append(profiles, profile)
 				} else {
-					profiles = append(profiles, userModel(u, false))
+					profiles = append(profiles, s.userModel(r.Context(), u, false))
 				}
 			}
 		}

@@ -69,7 +69,7 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 				return
 			}
 			if s.federatedUserVisible(r.Context(), u, user) {
-				out = append(out, userModel(user, user.ID == u.ID))
+				out = append(out, s.userModel(r.Context(), user, user.ID == u.ID))
 			}
 		}
 		write(w, 200, out)
@@ -147,7 +147,7 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 			if len(out) >= limit {
 				break
 			}
-			out = append(out, userModel(user, user.ID == u.ID))
+			out = append(out, s.userModel(r.Context(), user, user.ID == u.ID))
 		}
 		write(w, 200, out)
 		return
@@ -171,9 +171,11 @@ func (s *API) users(w http.ResponseWriter, r *http.Request, u *storage.User, pat
 			s.failure(w, storage.ErrNotFound)
 			return
 		}
-		model := userModel(target, self)
+		var model map[string]any
 		if self {
 			model = s.browserProfile(r, target)
+		} else {
+			model = s.userModel(r.Context(), target, self)
 		}
 		if self {
 			if mode, e := s.notificationMode(r.Context(), u); e == nil {

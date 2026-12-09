@@ -103,7 +103,7 @@ func (s *API) directoryUsers(w http.ResponseWriter, r *http.Request, u *storage.
 		if !s.federatedUserVisible(r.Context(), u, target) || target.TenantID != u.TenantID || target.AuthSource == "resource" {
 			continue
 		}
-		model := userModel(target, target.ID == u.ID)
+		model := s.userModel(r.Context(), target, target.ID == u.ID)
 		matches := func(name string) bool {
 			return strings.EqualFold(name, target.LocalPart) || strings.EqualFold(name, model["username"].(string))
 		}

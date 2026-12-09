@@ -477,6 +477,7 @@ type Driver interface {
 	CleanupAgentArtifacts(context.Context, int64) error
 
 	GetSetting(ctx context.Context, key string) (value string, ok bool, err error)
+	SettingUpdatedAt(ctx context.Context, key string) (time.Time, error)
 	ListSettings(ctx context.Context) (map[string]string, error)
 	PutSetting(ctx context.Context, key, value string) error
 	PutSettingIfAbsent(ctx context.Context, key, value string) (bool, error)

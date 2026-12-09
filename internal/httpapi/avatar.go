@@ -5,13 +5,22 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/hex"
-	"github.com/tayga/tms/internal/avatar"
+	"errors"
 	"image"
 	_ "image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/tayga/tms/internal/avatar"
+	"golang.org/x/image/draw"
+)
+
+const (
+	maxAvatarBytes  = 12 << 20
+	maxAvatarEdge   = 8192
+	maxAvatarPixels = 25_000_000
 )
 
 func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
@@ -55,14 +64,23 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(raw)
 	case http.MethodPut:
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAvatarBytes))
 		if err != nil {
-			writeJSON(w, 413, map[string]string{"error": "avatar exceeds 2 MiB"})
+			var limit *http.MaxBytesError
+			if errors.As(err, &limit) {
+				writeJSON(w, 413, map[string]string{"error": "avatar exceeds 12 MiB"})
+				return
+			}
+			writeJSON(w, 400, map[string]string{"error": "cannot read avatar"})
 			return
 		}
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
-		if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 4096 || cfg.Height > 4096 {
-			writeJSON(w, 400, map[string]string{"error": "PNG or JPEG up to 4096 pixels required"})
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+		if err != nil || format != "png" && format != "jpeg" {
+			writeJSON(w, 400, map[string]string{"error": "PNG or JPEG required"})
+			return
+		}
+		if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxAvatarEdge || cfg.Height > maxAvatarEdge || cfg.Width*cfg.Height > maxAvatarPixels {
+			writeJSON(w, 400, map[string]string{"error": "avatar dimensions exceed 8192 pixels per side or 25 megapixels"})
 			return
 		}
 		source, _, err := image.Decode(bytes.NewReader(raw))
@@ -70,7 +88,7 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "invalid image"})
 			return
 		}
-		size := 256
+		const size = 256
 		dest := image.NewRGBA(image.Rect(0, 0, size, size))
 		bounds := source.Bounds()
 		crop := bounds.Dx()
@@ -78,11 +96,7 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 			crop = bounds.Dy()
 		}
 		x, y := bounds.Min.X+(bounds.Dx()-crop)/2, bounds.Min.Y+(bounds.Dy()-crop)/2
-		for dy := 0; dy < size; dy++ {
-			for dx := 0; dx < size; dx++ {
-				dest.Set(dx, dy, source.At(x+dx*crop/size, y+dy*crop/size))
-			}
-		}
+		draw.BiLinear.Scale(dest, dest.Bounds(), source, image.Rect(x, y, x+crop, y+crop), draw.Src, nil)
 		var buf bytes.Buffer
 		if err = png.Encode(&buf, dest); err != nil {
 			writeJSON(w, 500, map[string]string{"error": "cannot encode image"})

@@ -1,8 +1,11 @@
 package mattermost
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -51,11 +54,11 @@ func (s *API) userMetadata(w http.ResponseWriter, r *http.Request, u *storage.Us
 			s.failure(w, err)
 			return true
 		}
-		w.Header().Set("Cache-Control", "private, max-age=60")
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Set("ETag", fmt.Sprintf("\"%x\"", sha256.Sum256(raw)))
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(200)
-		_, _ = w.Write(raw)
+		http.ServeContent(w, r, "avatar.png", time.Time{}, bytes.NewReader(raw))
 		return true
 	case "status":
 		status := map[string]any{"user_id": chat.ID(target.ID), "status": "offline", "manual": false, "last_activity_at": int64(0)}

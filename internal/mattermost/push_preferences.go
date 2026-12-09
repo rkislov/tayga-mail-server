@@ -32,7 +32,7 @@ func (s *API) pushPreferences(w http.ResponseWriter, r *http.Request, u *storage
 		s.failure(w, e)
 		return true
 	}
-	model := userModel(u, true)
+	model := s.userModel(r.Context(), u, true)
 	model["notify_props"].(map[string]string)["push"] = mode
 	write(w, 200, model)
 	return true

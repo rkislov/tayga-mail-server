@@ -20,6 +20,15 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error
 	return value, true, nil
 }
 
+func (s *Store) SettingUpdatedAt(ctx context.Context, key string) (time.Time, error) {
+	var updated time.Time
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT updated_at FROM settings WHERE key = ?`), key).Scan(&updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return updated, err
+}
+
 func (s *Store) ListSettings(ctx context.Context) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
 	if err != nil {

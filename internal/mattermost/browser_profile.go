@@ -8,7 +8,7 @@ import (
 )
 
 func (s *API) browserProfile(r *http.Request, u *storage.User) map[string]any {
-	m := userModel(u, true)
+	m := s.userModel(r.Context(), u, true)
 	if locale, exists, err := s.store.GetSetting(r.Context(), "mattermost.locale:"+u.TenantID+":"+u.ID); err == nil && exists {
 		m["locale"] = locale
 	}

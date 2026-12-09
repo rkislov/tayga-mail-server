@@ -18,6 +18,7 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/avatar"
 	"github.com/tayga/tms/internal/chat"
 	"github.com/tayga/tms/internal/mmfederation"
 	"github.com/tayga/tms/internal/mmplugins"
@@ -483,11 +484,20 @@ func (s *API) completeLogin(w http.ResponseWriter, r *http.Request, token, devic
 	if deviceID != "" && pushDeviceID.MatchString(deviceID) {
 		_ = s.registerPushDevice(r.Context(), u, token, deviceID, false)
 	}
-	model := userModel(u, true)
+	model := s.userModel(ctx, u, true)
 	if mode, e := s.notificationMode(r.Context(), u); e == nil {
 		model["notify_props"].(map[string]string)["push"] = mode
 	}
 	write(w, 200, model)
+}
+
+func (s *API) userModel(ctx context.Context, u *storage.User, self bool) map[string]any {
+	model := userModel(u, self)
+	updated, err := avatar.UpdatedAtMillis(ctx, s.store, u.ID)
+	if err == nil {
+		model["last_picture_update"] = updated
+	}
+	return model
 }
 
 func userModel(u *storage.User, self bool) map[string]any {
