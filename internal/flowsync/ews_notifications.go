@@ -349,7 +349,7 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 func invalidEWSStream(id string) string {
 	return `<m:GetStreamingEventsResponse` + ewsNamespaces + `><m:ResponseMessages><m:GetStreamingEventsResponseMessage ResponseClass="Error">` +
 		`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorInvalidSubscription</m:ResponseCode>` +
-		`<m:ErrorSubscriptionIds><m:SubscriptionId>` + xmlEscape(id) + `</m:SubscriptionId></m:ErrorSubscriptionIds>` +
+		`<m:ErrorSubscriptionIds><t:SubscriptionId>` + xmlEscape(id) + `</t:SubscriptionId></m:ErrorSubscriptionIds>` +
 		`<m:ConnectionStatus>Closed</m:ConnectionStatus></m:GetStreamingEventsResponseMessage></m:ResponseMessages></m:GetStreamingEventsResponse>`
 }
 

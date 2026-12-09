@@ -59,7 +59,11 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 		t.Fatal("unsubscribed ID remains valid")
 	}
 	closed, err := parseProtocolXML([]byte(response))
-	if err != nil || closed.find("ErrorSubscriptionIds").value("SubscriptionId") != id || closed.find("GetStreamingEventsResponseMessage").value("ConnectionStatus") != "Closed" {
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscription := closed.find("ErrorSubscriptionIds").child("SubscriptionId")
+	if subscription == nil || subscription.Name.Space != ewsTypesNS || subscription.Text != id || closed.find("GetStreamingEventsResponseMessage").value("ConnectionStatus") != "Closed" {
 		t.Fatal("invalid subscription response must identify the failed ID and close the stream", err)
 	}
 }
