@@ -57,13 +57,15 @@ func (h *ewsHandler) resolveEWSFolder(ctx context.Context, u *storage.User, body
 		return systemFolderID(u.ID, distinguished), nil
 	}
 	switch distinguished {
-	case "root", "msgfolderroot":
+	case "root":
+		return ewsStoreRootID(u), nil
+	case "msgfolderroot":
 		return "root:" + u.ID, nil
 	case "recoverableitemsroot", "recoverableitemsdeletions":
 		if _, e := h.recoveryMailbox(ctx, u); e != nil {
 			return "", e
 		}
-		name := "Recoverable Items"
+		name := ewsRecoveryRoot
 		if distinguished == "recoverableitemsdeletions" {
 			name = ewsRecoveryFolder
 		}

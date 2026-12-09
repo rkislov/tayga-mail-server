@@ -10,10 +10,17 @@ import (
 )
 
 const maxEWSDeleteItems = 10000
-const ewsRecoveryFolder = "Recoverable Items/Deletions"
+const ewsRecoveryRoot = "Recoverable Items"
+const ewsRecoveryFolder = ewsRecoveryRoot + "/Deletions"
+
+func isEWSRecoveryFolder(name string) bool {
+	name = strings.ToLower(name)
+	root := strings.ToLower(ewsRecoveryRoot)
+	return name == root || strings.HasPrefix(name, root+"/")
+}
 
 func (h *ewsHandler) recoveryMailbox(ctx context.Context, u *storage.User) (*storage.Mailbox, error) {
-	for _, name := range []string{"Recoverable Items", ewsRecoveryFolder} {
+	for _, name := range []string{ewsRecoveryRoot, ewsRecoveryFolder} {
 		path := ""
 		if h.ms != nil {
 			var err error

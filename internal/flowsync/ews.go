@@ -223,6 +223,15 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, error) {
+	return h.findFolderTree(ctx, u, false)
+}
+
+func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includeSystem bool) (string, error) {
+	if includeSystem {
+		if _, err := h.recoveryMailbox(ctx, u); err != nil {
+			return "", err
+		}
+	}
 	if err := h.store.EnsureDAVDefaults(ctx, u.ID); err != nil {
 		return "", err
 	}
@@ -241,6 +250,12 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 	if err != nil {
 		return "", err
 	}
+	mbs = slices.DeleteFunc(mbs, func(mb *storage.Mailbox) bool {
+		return !includeSystem && isEWSRecoveryFolder(mb.Name)
+	})
+	sharedMail = slices.DeleteFunc(sharedMail, func(mb *storage.Mailbox) bool {
+		return isEWSRecoveryFolder(mb.Name)
+	})
 	mbs = append(mbs, sharedMail...)
 	sharedCalendars, err := h.store.ListSharedCalendars(ctx, u.ID)
 	if err != nil {
@@ -274,10 +289,12 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 			owners[cal.UserID] = true
 		}
 	}
+	ipmChildren := 0
 	for ownerID := range owners {
 		if ownerID == u.ID {
 			continue
 		}
+		ipmChildren++
 		owner, e := h.store.GetUserByID(ctx, ownerID)
 		if e != nil {
 			return "", e
@@ -291,6 +308,9 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 	for _, mb := range mbs {
 		parent := "root:" + u.ID
 		displayName := mb.Name
+		if isEWSRecoveryFolder(mb.Name) {
+			parent = ewsStoreRootID(u)
+		}
 		if cut := strings.LastIndex(mb.Name, "/"); cut > 0 {
 			for _, candidate := range mbs {
 				if candidate.UserID == mb.UserID && candidate.Name == mb.Name[:cut] {
@@ -300,6 +320,9 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 				}
 			}
 		}
+		if parent == "root:"+u.ID {
+			ipmChildren++
+		}
 		count := counts[mb.ID]
 		children := 0
 		for _, child := range mbs {
@@ -307,8 +330,7 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 				children++
 			}
 		}
-		fmt.Fprintf(&b, `<t:Folder><t:FolderId Id="%s" ChangeKey="0"/><t:ParentFolderId Id="%s"/><t:DisplayName>%s</t:DisplayName><t:FolderClass>IPF.Note</t:FolderClass><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount><t:UnreadCount>%d</t:UnreadCount></t:Folder>`,
-			xmlEscape(mb.ID), xmlEscape(parent), xmlEscape(displayName), count.Total, children, count.Unread)
+		b.WriteString(ewsMailFolderXML(mb.ID, parent, displayName, count, children, ewsRecoveryFolderAlias(mb.Name), isEWSRecoveryFolder(mb.Name)))
 	}
 	defaultCalendar := make(map[string]string)
 	for _, cal := range cals {
@@ -361,6 +383,11 @@ func (h *ewsHandler) findFolder(ctx context.Context, u *storage.User) (string, e
 		return "", err
 	}
 	b.WriteString(taskFolder)
+
+	if includeSystem {
+		ipmChildren += calendarChildren["root:"+u.ID] + len(abs) + len(nfs) + 2 // GAL and Tasks.
+		b.WriteString(ewsMailFolderXML("root:"+u.ID, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, ipmChildren, "msgfolderroot", false))
+	}
 
 	b.WriteString(`</t:Folders></m:RootFolder></m:FindFolderResponseMessage></m:ResponseMessages></m:FindFolderResponse>`)
 	return b.String(), nil

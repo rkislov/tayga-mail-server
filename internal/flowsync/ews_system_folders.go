@@ -58,10 +58,7 @@ func (h *ewsHandler) findRequestedFolder(ctx context.Context, u *storage.User, b
 	if systemFolderName(u, id) != "" || id == galFolderID(u) {
 		return `<m:FindFolderResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><m:ResponseMessages><m:FindFolderResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:RootFolder TotalItemsInView="0" IncludesLastItemInRange="true"><t:Folders/></m:RootFolder></m:FindFolderResponseMessage></m:ResponseMessages></m:FindFolderResponse>`, nil
 	}
-	if id == "root:"+u.ID {
-		return h.findFolder(ctx, u)
-	}
-	listing, e := h.findFolder(ctx, u)
+	listing, e := h.findFolderTree(ctx, u, id == ewsStoreRootID(u) || h.isOwnedEWSRecoveryFolder(ctx, u, id))
 	if e != nil {
 		return "", e
 	}
@@ -71,7 +68,7 @@ func (h *ewsHandler) findRequestedFolder(ctx context.Context, u *storage.User, b
 	}
 	visible := doc.find("Folders")
 	parents := map[string]string{}
-	found := false
+	found := id == "root:"+u.ID || id == ewsStoreRootID(u)
 	for _, f := range visible.Children {
 		key := nodeAttr(f.child("FolderId"), "Id")
 		parents[key] = nodeAttr(f.child("ParentFolderId"), "Id")
@@ -87,17 +84,9 @@ func (h *ewsHandler) findRequestedFolder(ctx context.Context, u *storage.User, b
 	deep := extractAttr(body, "FindFolder", "Traversal") == "Deep"
 	for _, f := range visible.Children {
 		key := nodeAttr(f.child("FolderId"), "Id")
-		parent := parents[key]
-		for steps := 0; parent != "" && steps < len(parents); steps++ {
-			if parent == id {
-				out.WriteString(ewsTypeNodeXML(f))
-				count++
-				break
-			}
-			if !deep {
-				break
-			}
-			parent = parents[parent]
+		if ewsFolderDescendant(parents, key, id, deep) {
+			out.WriteString(ewsTypeNodeXML(f))
+			count++
 		}
 	}
 	return ewsNotificationSuccess("FindFolder", fmt.Sprintf(`<m:RootFolder TotalItemsInView="%d" IncludesLastItemInRange="true"><t:Folders>%s</t:Folders></m:RootFolder>`, count, out.String())), nil

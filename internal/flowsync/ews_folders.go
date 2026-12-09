@@ -43,6 +43,7 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 		}
 	}
 	var out strings.Builder
+	var systemFolders map[string]*protocolNode
 	for _, ref := range group.Children {
 		if ref.Name.Local != "FolderId" && ref.Name.Local != "DistinguishedFolderId" {
 			out.WriteString(folderWriteMessage("GetFolder", "ErrorInvalidFolderId", "Invalid folder reference", ""))
@@ -57,9 +58,31 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 					children++
 				}
 			}
-			raw := fmt.Sprintf(`<t:Folder><t:FolderId Id="%s" ChangeKey="0"/><t:FolderClass>IPF.Note</t:FolderClass><t:DisplayName>Mailbox</t:DisplayName><t:TotalCount>0</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount><t:UnreadCount>0</t:UnreadCount></t:Folder>`, xmlEscape(id), children)
+			raw := ewsMailFolderXML(id, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, children, "msgfolderroot", false)
 			parsed, _ := parseProtocolXML([]byte(raw))
 			f = parsed.Children[0]
+		}
+		if err == nil && id == ewsStoreRootID(u) {
+			raw := ewsMailFolderXML(id, "", "Root", storage.MailboxMessageCounts{}, 2, "root", false)
+			parsed, _ := parseProtocolXML([]byte(raw))
+			f = parsed.Children[0]
+		}
+		if err == nil && f == nil && h.isOwnedEWSRecoveryFolder(ctx, u, id) {
+			if systemFolders == nil {
+				systemFolders = make(map[string]*protocolNode)
+				full, err := h.findFolderTree(ctx, u, true)
+				if err != nil {
+					return "", err
+				}
+				parsed, err := parseProtocolXML([]byte(full))
+				if err != nil {
+					return "", err
+				}
+				for _, item := range parsed.find("Folders").Children {
+					systemFolders[nodeAttr(item.child("FolderId"), "Id")] = item
+				}
+			}
+			f = systemFolders[id]
 		}
 		if err == nil && systemFolderName(u, id) != "" && f == nil {
 			raw := systemFolderXML(u, systemFolderName(u, id))

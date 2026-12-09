@@ -120,7 +120,16 @@ func (h *ewsHandler) unsubscribeEWS(ctx context.Context, u *storage.User, body s
 // read to detect notifications. Folder enumeration rechecks the user's access.
 func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, s *ewsSubscription) (map[string]ewsNotificationObject, error) {
 	out := map[string]ewsNotificationObject{}
-	listing, err := h.findFolder(ctx, u)
+	includeSystem := false
+	if !s.All {
+		for id := range s.Folders {
+			if h.isOwnedEWSRecoveryFolder(ctx, u, id) {
+				includeSystem = true
+				break
+			}
+		}
+	}
+	listing, err := h.findFolderTree(ctx, u, includeSystem)
 	if err != nil {
 		return nil, err
 	}

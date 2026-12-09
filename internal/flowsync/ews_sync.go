@@ -113,6 +113,24 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 
 func (h *ewsHandler) syncEWSHierarchy(ctx context.Context, u *storage.User, body string) (string, error) {
 	folder := "hierarchy"
+	includeSystem := false
+	recoveryParent := ""
+	request, err := parseProtocolXML([]byte(body))
+	if err != nil {
+		return "", err
+	}
+	if ref := request.find("SyncFolderId"); ref != nil {
+		id, err := h.resolveEWSFolder(ctx, u, ref.render())
+		if err != nil {
+			return ewsOperationError("SyncFolderHierarchy", "ErrorFolderNotFound", "Folder unavailable"), nil
+		}
+		includeSystem = id == ewsStoreRootID(u)
+		if !includeSystem && h.isOwnedEWSRecoveryFolder(ctx, u, id) {
+			includeSystem = true
+			recoveryParent = id
+			folder += ":" + id
+		}
+	}
 	token := extractTag(body, "SyncState")
 	client, key := "ews:"+storage.NewID(), ""
 	if token != "" {
@@ -145,7 +163,7 @@ func (h *ewsHandler) syncEWSHierarchy(ctx context.Context, u *storage.User, body
 	if token != "" && (state.Key == "" || state.Key != key) {
 		return ewsOperationError("SyncFolderHierarchy", "ErrorInvalidSyncStateData", "invalid sync state"), nil
 	}
-	full, err := h.findFolder(ctx, u)
+	full, err := h.findFolderTree(ctx, u, includeSystem)
 	if err != nil {
 		return "", err
 	}
@@ -156,8 +174,17 @@ func (h *ewsHandler) syncEWSHierarchy(ctx context.Context, u *storage.User, body
 	nodes := map[string]*protocolNode{}
 	hashes := map[string]string{}
 	if items := doc.find("Folders"); items != nil {
+		parents := make(map[string]string, len(items.Children))
+		if recoveryParent != "" {
+			for _, item := range items.Children {
+				parents[nodeAttr(item.child("FolderId"), "Id")] = nodeAttr(item.child("ParentFolderId"), "Id")
+			}
+		}
 		for _, item := range items.Children {
-			id := extractAttr(item.render(), "FolderId", "Id")
+			id := nodeAttr(item.child("FolderId"), "Id")
+			if recoveryParent != "" && !ewsFolderDescendant(parents, id, recoveryParent, true) {
+				continue
+			}
 			nodes[id] = item
 			hashes[id] = ewsHierarchyHash(item)
 			// Upgrade an unchanged legacy full-XML snapshot without emitting a
@@ -200,11 +227,15 @@ func (h *ewsHandler) syncEWSHierarchy(ctx context.Context, u *storage.User, body
 // belong to item synchronization; treating them as folder renames can prevent
 // native clients from advancing their hierarchy cursor.
 func ewsHierarchyHash(folder *protocolNode) string {
-	return "hierarchy-v2:" + digest(strings.Join([]string{
-		folder.Name.Local, extractAttr(folder.render(), "FolderId", "Id"),
-		extractAttr(folder.render(), "ParentFolderId", "Id"),
+	fields := []string{
+		folder.Name.Local, nodeAttr(folder.child("FolderId"), "Id"),
+		nodeAttr(folder.child("ParentFolderId"), "Id"),
 		folder.value("DisplayName"), folder.value("FolderClass"),
-	}, "\x00"))
+	}
+	if alias := folder.value("DistinguishedFolderId"); alias != "" {
+		fields = append(fields, alias)
+	}
+	return "hierarchy-v2:" + digest(strings.Join(fields, "\x00"))
 }
 
 // A client creates folders in response order. Order the complete change set

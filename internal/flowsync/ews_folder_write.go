@@ -61,7 +61,7 @@ func (h *ewsHandler) writeEWSFolders(ctx context.Context, u *storage.User, op, b
 		}
 		parentID, e := h.resolveEWSFolder(ctx, u, parent.render())
 		prefix := ""
-		if e == nil && parentID != "root:"+u.ID {
+		if e == nil && parentID != "root:"+u.ID && parentID != ewsStoreRootID(u) {
 			mb, lookupErr := h.mailFolderForWrite(ctx, u, parent)
 			e = lookupErr
 			if e == nil {
@@ -79,6 +79,10 @@ func (h *ewsHandler) writeEWSFolders(ctx context.Context, u *storage.User, op, b
 				continue
 			}
 			full := prefix + name
+			if strings.EqualFold(full, ewsRecoveryRoot) {
+				results.WriteString(folderWriteMessage(op, "ErrorFolderExists", "System folder already reserved", ""))
+				continue
+			}
 			if _, err := h.store.GetMailbox(ctx, u.ID, full); err == nil {
 				results.WriteString(folderWriteMessage(op, "ErrorFolderExists", "Folder already exists", ""))
 				continue
@@ -150,7 +154,7 @@ func (h *ewsHandler) writeEWSFolders(ctx context.Context, u *storage.User, op, b
 		}
 		parentID, e := h.resolveEWSFolder(ctx, u, parent.render())
 		prefix := ""
-		if e == nil && parentID != "root:"+u.ID {
+		if e == nil && parentID != "root:"+u.ID && parentID != ewsStoreRootID(u) {
 			mb, lookupErr := h.mailFolderForWrite(ctx, u, parent)
 			e = lookupErr
 			if e == nil {
@@ -223,7 +227,7 @@ func (h *ewsHandler) writeEWSFolders(ctx context.Context, u *storage.User, op, b
 				if e = h.emptyEWSMailbox(ctx, u, target, mode); e != nil {
 					return "", e
 				}
-				if op == "DeleteFolder" || target.ID != mb.ID {
+				if (op == "DeleteFolder" || target.ID != mb.ID) && !protectedEWSMailbox(target.Name) {
 					if e = h.store.DeleteMailbox(ctx, u.ID, target.Name); e != nil {
 						return "", e
 					}
@@ -238,7 +242,7 @@ func (h *ewsHandler) writeEWSFolders(ctx context.Context, u *storage.User, op, b
 }
 
 func protectedEWSMailbox(name string) bool {
-	return storage.SystemMailboxRole(name) != "" || strings.EqualFold(name, "Outbox") || name == "Recoverable Items" || name == ewsRecoveryFolder
+	return storage.SystemMailboxRole(name) != "" || strings.EqualFold(name, "Outbox") || strings.EqualFold(name, ewsRecoveryRoot) || strings.EqualFold(name, ewsRecoveryFolder)
 }
 
 func (h *ewsHandler) renameEWSMailTree(ctx context.Context, u *storage.User, mb *storage.Mailbox, name string) (string, error) {
