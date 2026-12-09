@@ -63,14 +63,17 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 			}
 		}
 		if err != nil || f == nil {
-			if t := traceRequestFromContext(ctx); t != nil && len(t.EWSFolderErrors) < 32 {
-				name := nodeAttr(ref, "Id")
-				if ref.Name.Local != "DistinguishedFolderId" {
-					name = "FolderId"
-				}
-				t.EWSFolderErrors = append(t.EWSFolderErrors, boundedLog(name)+":ErrorFolderNotFound")
+			name := nodeAttr(ref, "Id")
+			code, message := "ErrorFolderNotFound", "Folder unavailable"
+			if ref.Name.Local != "DistinguishedFolderId" {
+				name = "FolderId"
+			} else if strings.EqualFold(name, "archivemsgfolderroot") && ref.child("Mailbox") == nil {
+				code, message = "ErrorArchiveMailboxNotEnabled", "An online archive mailbox is not enabled"
 			}
-			out.WriteString(folderWriteMessage("GetFolder", "ErrorFolderNotFound", "Folder unavailable", ""))
+			if t := traceRequestFromContext(ctx); t != nil && len(t.EWSFolderErrors) < 32 {
+				t.EWSFolderErrors = append(t.EWSFolderErrors, boundedLog(name)+":"+code)
+			}
+			out.WriteString(folderWriteMessage("GetFolder", code, message, ""))
 			continue
 		}
 		raw := ewsTypeNodeXML(f)

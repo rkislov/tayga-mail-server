@@ -19,6 +19,15 @@ var outlookAppGUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 var outlookVersionHint = regexp.MustCompile(`^[0-9][0-9.,; ]{0,127}$`)
 var outlookAPIVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,5}){0,2}$`)
 
+func outlookDiscoveryFlag(name string) bool {
+	switch name {
+	case "IncludeAllInstalledAddIns", "IncludeEntitlementData", "IncludeManifestData", "IncludeCustomAppsData", "IncludeGenericInfoData":
+		return true
+	default:
+		return false
+	}
+}
+
 func normalizeOutlookAppID(value string) (string, error) {
 	value = strings.Trim(strings.TrimSpace(value), "{}")
 	if !outlookAppGUID.MatchString(value) {
@@ -158,6 +167,8 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 	}
 	// Deliberately no Mailbox/UserId/Delegate selector. Every storage key uses u.ID.
 	seen := map[string]bool{}
+	manifestRequested := true
+	modernFlags := false
 	for _, c := range root.Children {
 		if seen[c.Name.Local] || len(c.Children) > 0 {
 			return fail("ErrorInvalidRequest", "Duplicate or structured argument")
@@ -167,6 +178,18 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		switch op {
 		case "GetAppManifests", "GetAppMarketplaceUrl":
 			allowed = c.Name.Local == "ApiVersionSupported" || c.Name.Local == "SchemaVersionSupported"
+			if op == "GetAppManifests" && outlookDiscoveryFlag(c.Name.Local) {
+				allowed, modernFlags = true, true
+				switch strings.TrimSpace(c.Text) {
+				case "true", "1":
+				case "false", "0":
+					if c.Name.Local == "IncludeManifestData" {
+						manifestRequested = false
+					}
+				default:
+					return fail("ErrorInvalidRequest", "Invalid discovery flag")
+				}
+			}
 		case "InstallApp":
 			allowed = c.Name.Local == "Manifest"
 		case "UninstallApp":
@@ -188,11 +211,14 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		if op == "GetAppMarketplaceUrl" {
 			return appOperationResponse(op, "NoError", "", `<m:AppMarketplaceUrl>https://appsource.microsoft.com/marketplace/apps?product=office%3Boutlook</m:AppMarketplaceUrl>`), nil
 		}
+		modern := modernFlags || root.child("ApiVersionSupported") != nil || root.child("SchemaVersionSupported") != nil
+		if !manifestRequested {
+			return appOperationResponse(op, "NoError", "", `<m:Apps/>`), nil
+		}
 		apps, err := h.store.ListOutlookApps(ctx, u.ID)
 		if err != nil {
 			return "", err
 		}
-		modern := root.child("ApiVersionSupported") != nil || root.child("SchemaVersionSupported") != nil
 		var content strings.Builder
 		if modern {
 			content.WriteString(`<m:Apps>`)
@@ -200,6 +226,8 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 			content.WriteString(`<m:Manifests>`)
 		}
 		for _, app := range apps {
+			// Only enabled manifests are eligible for activation. This store does
+			// not supply a separate entitlements or organization catalog.
 			if !app.Enabled {
 				continue
 			}

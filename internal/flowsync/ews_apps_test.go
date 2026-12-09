@@ -74,6 +74,21 @@ func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Drive
 	if err != nil || string(decoded) != string(manifest) {
 		t.Fatal("manifest changed", err)
 	}
+	discovery := `<m:GetAppManifests><m:ApiVersionSupported>1.14</m:ApiVersionSupported><m:SchemaVersionSupported>1.1</m:SchemaVersionSupported>` +
+		`<m:IncludeAllInstalledAddIns>true</m:IncludeAllInstalledAddIns><m:IncludeEntitlementData>false</m:IncludeEntitlementData>` +
+		`<m:IncludeManifestData>1</m:IncludeManifestData><m:IncludeCustomAppsData>true</m:IncludeCustomAppsData>` +
+		`<m:IncludeGenericInfoData>0</m:IncludeGenericInfoData></m:GetAppManifests>`
+	if got := call(alice, discovery, "NoError").find("Manifest"); got == nil || got.Text != base64.StdEncoding.EncodeToString(manifest) {
+		t.Fatal("modern Outlook discovery did not return the installed manifest")
+	}
+	if call(bob, discovery, "NoError").find("Manifest") != nil {
+		t.Fatal("modern discovery exposed another mailbox's manifest")
+	}
+	withoutManifest := strings.Replace(discovery, "<m:IncludeManifestData>1", "<m:IncludeManifestData>false", 1)
+	if call(alice, withoutManifest, "NoError").find("Manifest") != nil {
+		t.Fatal("discovery returned a manifest the client excluded")
+	}
+	call(alice, strings.Replace(discovery, "<m:IncludeManifestData>1", "<m:IncludeManifestData>maybe", 1), "ErrorInvalidRequest")
 	result = call(alice, `<m:GetAppManifests/>`, "NoError")
 	if result.find("Manifests") == nil || result.find("Apps") != nil {
 		t.Fatal(result.render())
@@ -233,18 +248,21 @@ func TestOutlookAppDiscoveryTraceExcludesValuesOtherThanVersions(t *testing.T) {
 func TestOutlookArchiveFolderDiscovery(t *testing.T) {
 	ctx, st, u, ms, _, _ := syncFixture(t)
 	h := &ewsHandler{store: st, ms: ms.ms}
-	result := calendarSOAP(t, h, ctx, u, `<m:GetFolder><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape><m:FolderIds><t:DistinguishedFolderId Id="inbox"/><t:DistinguishedFolderId Id="archive"/></m:FolderIds></m:GetFolder>`)
+	result := calendarSOAP(t, h, ctx, u, `<m:GetFolder><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape><m:FolderIds><t:DistinguishedFolderId Id="inbox"/><t:DistinguishedFolderId Id="archive"/><t:DistinguishedFolderId Id="syncissues"/><t:DistinguishedFolderId Id="archivemsgfolderroot"/><t:DistinguishedFolderId Id="scheduled"/></m:FolderIds></m:GetFolder>`)
 	group := result.find("ResponseMessages")
-	if len(group.Children) != 2 {
+	want := []string{"NoError", "NoError", "NoError", "ErrorArchiveMailboxNotEnabled", "ErrorFolderNotFound"}
+	if len(group.Children) != len(want) {
 		t.Fatal(result.render())
 	}
-	for _, r := range group.Children {
-		if r.value("ResponseCode") != "NoError" {
+	for i, r := range group.Children {
+		if r.value("ResponseCode") != want[i] {
 			t.Fatal(result.render())
 		}
 	}
-	folder, err := st.GetMailbox(ctx, u.ID, "Archive")
-	if err != nil || folder == nil {
-		t.Fatal("Archive has no mailbox backing", err)
+	for _, name := range []string{"Archive", "Sync Issues"} {
+		folder, err := st.GetMailbox(ctx, u.ID, name)
+		if err != nil || folder == nil {
+			t.Fatalf("%s has no mailbox backing: %v", name, err)
+		}
 	}
 }
