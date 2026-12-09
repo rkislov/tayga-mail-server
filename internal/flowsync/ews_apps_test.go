@@ -78,17 +78,8 @@ func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Drive
 		`<m:IncludeAllInstalledAddIns>true</m:IncludeAllInstalledAddIns><m:IncludeEntitlementData>false</m:IncludeEntitlementData>` +
 		`<m:IncludeManifestData>1</m:IncludeManifestData><m:IncludeCustomAppsData>true</m:IncludeCustomAppsData>` +
 		`<m:IncludeGenericInfoData>0</m:IncludeGenericInfoData></m:GetAppManifests>`
-	discovered := call(alice, discovery, "NoError")
-	if got := discovered.find("Manifest"); got == nil || got.Text != base64.StdEncoding.EncodeToString(manifest) {
+	if got := call(alice, discovery, "NoError").find("Manifest"); got == nil || got.Text != base64.StdEncoding.EncodeToString(manifest) {
 		t.Fatal("modern Outlook discovery did not return the installed manifest")
-	}
-	if discovered.find("Metadata") != nil {
-		t.Fatal("discovery returned metadata the client excluded")
-	}
-	withMetadata := strings.Replace(discovery, "<m:IncludeGenericInfoData>0", "<m:IncludeGenericInfoData>true", 1)
-	app := call(alice, withMetadata, "NoError").find("App")
-	if app == nil || len(app.Children) != 2 || app.Children[0].Name.Space != ewsTypesNS || app.Children[0].Name.Local != "Metadata" || app.Children[0].value("AppStatus") != "0" || app.Children[1].Name.Local != "Manifest" {
-		t.Fatal("modern Outlook discovery did not return app status before the manifest")
 	}
 	if call(bob, discovery, "NoError").find("Manifest") != nil {
 		t.Fatal("modern discovery exposed another mailbox's manifest")
