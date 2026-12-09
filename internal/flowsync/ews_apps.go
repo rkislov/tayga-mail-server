@@ -1,0 +1,241 @@
+package flowsync
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/tayga/tms/internal/storage"
+)
+
+const maxOutlookManifest = 256 << 10
+
+var outlookAppGUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var outlookAPIVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}$`)
+
+func normalizeOutlookAppID(value string) (string, error) {
+	value = strings.Trim(strings.TrimSpace(value), "{}")
+	if !outlookAppGUID.MatchString(value) {
+		return "", fmt.Errorf("invalid app ID")
+	}
+	return strings.ToLower(value), nil
+}
+func validateOutlookManifest(raw []byte) (string, error) {
+	if len(raw) == 0 || len(raw) > maxOutlookManifest || strings.Contains(strings.ToUpper(string(raw)), "<!DOCTYPE") {
+		return "", fmt.Errorf("invalid manifest size or document type")
+	}
+	doc, err := parseProtocolXML(raw)
+	if err != nil {
+		return "", err
+	}
+	root := doc.Children[0]
+	if root.Name.Local != "OfficeApp" || (root.Name.Space != "http://schemas.microsoft.com/office/appforoffice/1.1" && root.Name.Space != "http://schemas.microsoft.com/office/appforoffice/1.0") || nodeAttr(root, "type") != "MailApp" {
+		return "", fmt.Errorf("Outlook MailApp manifest required")
+	}
+	for _, name := range []string{"Id", "Version", "Permissions", "Hosts", "FormSettings"} {
+		count := 0
+		for _, c := range root.Children {
+			if c.Name.Local == name {
+				count++
+			}
+		}
+		if count != 1 {
+			return "", fmt.Errorf("one %s required", name)
+		}
+	}
+	id, err := normalizeOutlookAppID(root.value("Id"))
+	if err != nil {
+		return "", err
+	}
+	version := strings.Split(strings.TrimSpace(root.value("Version")), ".")
+	if len(version) != 4 {
+		return "", fmt.Errorf("four-part version required")
+	}
+	for _, part := range version {
+		if _, err := strconv.ParseUint(part, 10, 16); err != nil {
+			return "", fmt.Errorf("invalid manifest version")
+		}
+	}
+	switch strings.TrimSpace(root.value("Permissions")) {
+	case "Restricted", "ReadItem", "ReadWriteItem", "ReadWriteMailbox":
+	default:
+		return "", fmt.Errorf("unsupported Outlook permission")
+	}
+	hosts := root.child("Hosts")
+	if len(hosts.Children) != 1 || hosts.Children[0].Name.Local != "Host" || nodeAttr(hosts.Children[0], "Name") != "Mailbox" {
+		return "", fmt.Errorf("Mailbox host required")
+	}
+	sources := 0
+	var visit func(*protocolNode) error
+	visit = func(n *protocolNode) error {
+		if n.Name.Local == "SourceLocation" {
+			sources++
+		}
+		if n.Name.Local == "SourceLocation" || n.Name.Local == "Url" || n.Name.Local == "IconUrl" || n.Name.Local == "HighResolutionIconUrl" || n.Name.Local == "SupportUrl" {
+			value := nodeAttr(n, "DefaultValue")
+			if value != "" {
+				u, e := url.Parse(value)
+				if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+					return fmt.Errorf("HTTPS resource URL required")
+				}
+			}
+		}
+		for _, c := range n.Children {
+			if err := visit(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err = visit(root); err != nil {
+		return "", err
+	}
+	if sources == 0 {
+		return "", fmt.Errorf("read-form source required")
+	}
+	return id, nil
+}
+func isOutlookAppOperation(op string) bool {
+	switch op {
+	case "GetAppManifests", "GetAppMarketplaceUrl", "InstallApp", "DisableApp", "UninstallApp", "GetClientAccessToken":
+		return true
+	}
+	return false
+}
+
+func appOperationResponse(op, code, message, content string) string {
+	class := "Success"
+	if code != "NoError" {
+		class = "Error"
+	}
+	return fmt.Sprintf(`<m:%sResponse%s ResponseClass="%s"><m:MessageText>%s</m:MessageText><m:ResponseCode>%s</m:ResponseCode>%s</m:%sResponse>`, op, ewsNamespaces, class, xmlEscape(message), code, content, op)
+}
+func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body string) (string, error) {
+	fail := func(code, message string) (string, error) { return appOperationResponse(op, code, message, ""), nil }
+	doc, err := parseProtocolXML([]byte(body))
+	if err != nil {
+		return fail("ErrorInvalidRequest", "Invalid XML")
+	}
+	root := doc.find(op)
+	if root == nil {
+		return fail("ErrorInvalidRequest", "Missing request")
+	}
+	if doc.find("ExchangeImpersonation") != nil {
+		return fail("ErrorAccessDenied", "Add-ins belong to the authenticated mailbox")
+	}
+	// Deliberately no Mailbox/UserId/Delegate selector. Every storage key uses u.ID.
+	seen := map[string]bool{}
+	for _, c := range root.Children {
+		if seen[c.Name.Local] || len(c.Children) > 0 {
+			return fail("ErrorInvalidRequest", "Duplicate or structured argument")
+		}
+		seen[c.Name.Local] = true
+		allowed := false
+		switch op {
+		case "GetAppManifests", "GetAppMarketplaceUrl":
+			allowed = c.Name.Local == "ApiVersionSupported" || c.Name.Local == "SchemaVersionSupported"
+		case "InstallApp":
+			allowed = c.Name.Local == "Manifest"
+		case "UninstallApp":
+			allowed = c.Name.Local == "ID"
+		case "DisableApp":
+			allowed = c.Name.Local == "ID" || c.Name.Local == "DisableReason"
+		}
+		if !allowed {
+			return fail("ErrorInvalidRequest", "Unsupported argument")
+		}
+	}
+	switch op {
+	case "GetAppManifests", "GetAppMarketplaceUrl":
+		for _, name := range []string{"ApiVersionSupported", "SchemaVersionSupported"} {
+			if root.child(name) != nil && !outlookAPIVersion.MatchString(root.value(name)) {
+				return fail("ErrorInvalidRequest", "Invalid version")
+			}
+		}
+		if op == "GetAppMarketplaceUrl" {
+			return appOperationResponse(op, "NoError", "", `<m:AppMarketplaceUrl>https://appsource.microsoft.com/marketplace/apps?product=office%3Boutlook</m:AppMarketplaceUrl>`), nil
+		}
+		apps, err := h.store.ListOutlookApps(ctx, u.ID)
+		if err != nil {
+			return "", err
+		}
+		modern := root.child("ApiVersionSupported") != nil || root.child("SchemaVersionSupported") != nil
+		var content strings.Builder
+		if modern {
+			content.WriteString(`<m:Apps>`)
+		} else {
+			content.WriteString(`<m:Manifests>`)
+		}
+		for _, app := range apps {
+			if !app.Enabled {
+				continue
+			}
+			encoded := base64.StdEncoding.EncodeToString(app.Manifest)
+			if modern {
+				content.WriteString(`<t:App><t:Manifest>` + encoded + `</t:Manifest></t:App>`)
+			} else {
+				content.WriteString(`<m:Manifest>` + encoded + `</m:Manifest>`)
+			}
+		}
+		if modern {
+			content.WriteString(`</m:Apps>`)
+		} else {
+			content.WriteString(`</m:Manifests>`)
+		}
+		return appOperationResponse(op, "NoError", "", content.String()), nil
+	case "InstallApp":
+		encoded := strings.Join(strings.Fields(root.value("Manifest")), "")
+		if len(encoded) > base64.StdEncoding.EncodedLen(maxOutlookManifest) {
+			return fail("ErrorInvalidManifest", "Manifest too large")
+		}
+		raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+		if err != nil {
+			return fail("ErrorInvalidManifest", "Invalid manifest encoding")
+		}
+		id, err := validateOutlookManifest(raw)
+		if err != nil {
+			return fail("ErrorInvalidManifest", err.Error())
+		}
+		err = h.store.InstallOutlookApp(ctx, u.ID, id, raw)
+		if errors.Is(err, storage.ErrOutlookAppExists) {
+			return fail("ErrorExtensionAlreadyInstalled", "App already installed")
+		}
+		if errors.Is(err, storage.ErrOutlookAppLimit) {
+			return fail("ErrorExceededMaxAppsAllowed", "Mailbox app limit reached")
+		}
+		if err != nil {
+			return "", err
+		}
+	case "DisableApp", "UninstallApp":
+		id, err := normalizeOutlookAppID(root.value("ID"))
+		if err != nil {
+			return fail("ErrorInvalidRequest", "Invalid app ID")
+		}
+		if op == "DisableApp" {
+			switch root.value("DisableReason") {
+			case "NoReason", "OutlookClientPerformance", "OWAClientPerformance", "MobileClientPerformance":
+			default:
+				return fail("ErrorInvalidRequest", "Invalid disable reason")
+			}
+			err = h.store.DisableOutlookApp(ctx, u.ID, id)
+		} else {
+			err = h.store.UninstallOutlookApp(ctx, u.ID, id)
+		}
+		if errors.Is(err, storage.ErrNotFound) {
+			return fail("ErrorExtensionNotFound", "App is not installed in this mailbox")
+		}
+		if err != nil {
+			return "", err
+		}
+	case "GetClientAccessToken":
+		return fail("ErrorNotSupported", "Exchange callback tokens are not issued; add-ins must use their own authentication")
+	default:
+		return fail("ErrorInvalidRequest", "Unsupported app operation")
+	}
+	return appOperationResponse(op, "NoError", "", ""), nil
+}

@@ -1,0 +1,137 @@
+package flowsync
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/tayga/tms/internal/storage"
+	"github.com/tayga/tms/internal/testutil/postgresfixture"
+)
+
+func TestOutlookAppsMailboxIsolationLifecycle(t *testing.T) {
+	ctx, st, alice, _, _, _ := syncFixture(t)
+	runOutlookAppsLifecycle(t, ctx, st, alice)
+}
+
+func TestOutlookAppsPostgresMailboxIsolation(t *testing.T) {
+	st, _ := postgresfixture.Open(t)
+	ctx := context.Background()
+	tenant, err := st.CreateTenant(ctx, "Outlook apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, err := st.CreateDomain(ctx, tenant.ID, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, err := st.CreateUser(ctx, &storage.User{TenantID: tenant.ID, DomainID: domain.ID, Email: "alice@example.com", LocalPart: "alice", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runOutlookAppsLifecycle(t, ctx, st, alice)
+}
+
+func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Driver, alice *storage.User) {
+	t.Helper()
+	h := &ewsHandler{store: st}
+	bob, err := st.CreateUser(ctx, &storage.User{TenantID: alice.TenantID, DomainID: alice.DomainID, Email: "bob@example.com", LocalPart: "bob", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile("testdata/aiagent-outlook.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := validateOutlookManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := `<m:InstallApp><m:Manifest>` + base64.StdEncoding.EncodeToString(manifest) + `</m:Manifest></m:InstallApp>`
+	call := func(u *storage.User, body, code string) *protocolNode {
+		t.Helper()
+		result := calendarSOAP(t, h, ctx, u, body)
+		if result.find("ResponseCode").Text != code {
+			t.Fatal(result.render())
+		}
+		return result
+	}
+	modern := `<m:GetAppManifests><m:ApiVersionSupported>1.3</m:ApiVersionSupported><m:SchemaVersionSupported>1.1</m:SchemaVersionSupported></m:GetAppManifests>`
+	call(alice, install, "NoError")
+	call(alice, install, "ErrorExtensionAlreadyInstalled")
+	h = &ewsHandler{store: st} // new handler has no process-local add-in state
+	result := call(alice, modern, "NoError")
+	if result.find("App") == nil {
+		t.Fatal(result.render())
+	}
+	decoded, err := base64.StdEncoding.DecodeString(result.find("Manifest").Text)
+	if err != nil || string(decoded) != string(manifest) {
+		t.Fatal("manifest changed", err)
+	}
+	result = call(alice, `<m:GetAppManifests/>`, "NoError")
+	if result.find("Manifests") == nil || result.find("Apps") != nil {
+		t.Fatal(result.render())
+	}
+	if call(bob, modern, "NoError").find("Manifest") != nil {
+		t.Fatal("cross-mailbox manifest leak")
+	}
+	call(bob, `<m:DisableApp><m:ID>`+id+`</m:ID><m:DisableReason>NoReason</m:DisableReason></m:DisableApp>`, "ErrorExtensionNotFound")
+	call(bob, `<m:UninstallApp><m:ID>`+id+`</m:ID></m:UninstallApp>`, "ErrorExtensionNotFound")
+	if call(alice, modern, "NoError").find("Manifest") == nil {
+		t.Fatal("foreign mutation changed owner")
+	}
+	if err = st.UpsertMailboxDelegate(ctx, &storage.MailboxDelegate{OwnerID: alice.ID, DelegateID: bob.ID, CanRead: true, CanManageMail: true}); err != nil {
+		t.Fatal(err)
+	}
+	call(bob, `<m:GetAppManifests><m:Mailbox><t:EmailAddress>`+alice.Email+`</t:EmailAddress></m:Mailbox></m:GetAppManifests>`, "ErrorInvalidRequest")
+	if call(bob, modern, "NoError").find("Manifest") != nil {
+		t.Fatal("delegation exposed app")
+	}
+	call(bob, install, "NoError") // the same AppId is independent in another mailbox
+	call(alice, `<m:DisableApp><m:ID>`+strings.ToUpper(id)+`</m:ID><m:DisableReason>OutlookClientPerformance</m:DisableReason></m:DisableApp>`, "NoError")
+	if call(alice, modern, "NoError").find("Manifest") != nil {
+		t.Fatal("disabled app still loaded")
+	}
+	if call(bob, modern, "NoError").find("Manifest") == nil {
+		t.Fatal("owner disable changed peer")
+	}
+	call(alice, `<m:UninstallApp><m:ID>`+id+`</m:ID></m:UninstallApp>`, "NoError")
+	call(alice, install, "NoError")
+	call(alice, `<m:GetClientAccessToken/>`, "ErrorNotSupported")
+	marketplace := call(alice, `<m:GetAppMarketplaceUrl/>`, "NoError")
+	if !strings.HasPrefix(marketplace.find("AppMarketplaceUrl").Text, "https://") {
+		t.Fatal(marketplace.render())
+	}
+}
+func TestOutlookAppsRejectInvalidRequests(t *testing.T) {
+	ctx, st, u, _, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st}
+	raw, _ := os.ReadFile("testdata/aiagent-outlook.xml")
+	for _, manifest := range [][]byte{nil, []byte("<bad>"), []byte(strings.Repeat("a", maxOutlookManifest+1)), []byte(strings.Replace(string(raw), "ReadItem", "UnknownPermission", 1)), []byte(strings.ReplaceAll(string(raw), "https://ai.kislovs.ru", "http://ai.kislovs.ru")), []byte(strings.Replace(string(raw), "MailApp", "TaskPaneApp", 1)), []byte(`<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><OfficeApp>&x;</OfficeApp>`)} {
+		if _, err := validateOutlookManifest(manifest); err == nil {
+			t.Fatal("accepted invalid manifest")
+		}
+	}
+	for _, body := range []string{`<m:InstallApp><m:Manifest>%%%bad</m:Manifest></m:InstallApp>`, `<m:GetAppManifests><m:ApiVersionSupported>1.x</m:ApiVersionSupported></m:GetAppManifests>`, `<m:GetAppManifests><m:ApiVersionSupported>1.1</m:ApiVersionSupported><m:ApiVersionSupported>1.3</m:ApiVersionSupported></m:GetAppManifests>`, `<m:UninstallApp><m:ID>other.user.key</m:ID></m:UninstallApp>`} {
+		result := calendarSOAP(t, h, ctx, u, body)
+		if result.find("ResponseCode").Text == "NoError" {
+			t.Fatal(result.render())
+		}
+	}
+	r := httptest.NewRequest("POST", "/EWS/Exchange.asmx", strings.NewReader(`<GetAppManifests/>`))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	wire := `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Header><ExchangeImpersonation><ConnectingSID><PrimarySmtpAddress>other@example.com</PrimarySmtpAddress></ConnectingSID></ExchangeImpersonation></s:Header><s:Body><GetAppManifests/></s:Body></s:Envelope>`
+	r = httptest.NewRequest("POST", "/EWS/Exchange.asmx", strings.NewReader(wire)).WithContext(withUser(ctx, u))
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), "ErrorAccessDenied") {
+		t.Fatal(w.Body.String())
+	}
+}

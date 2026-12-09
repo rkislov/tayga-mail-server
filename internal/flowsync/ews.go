@@ -85,6 +85,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch op {
 	case "GetUserAvailabilityRequest":
 		soap, err = h.availabilityEWS(r.Context(), u, string(body))
+	case "GetAppManifests", "InstallApp", "DisableApp", "UninstallApp", "GetAppMarketplaceUrl", "GetClientAccessToken":
+		soap, err = h.outlookAppsEWS(r.Context(), u, op, string(body))
 	case "GetDelegate", "AddDelegate", "UpdateDelegate", "RemoveDelegate":
 		soap, err = h.delegatesEWS(r.Context(), u, op, string(body))
 	case "GetInboxRules", "UpdateInboxRules":
@@ -145,6 +147,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(soap, "<m:FaultResponse") && op != "" {
 		if op == "GetUserAvailabilityRequest" {
 			soap = availabilityError(extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"))
+		} else if isOutlookAppOperation(op) {
+			soap = appOperationResponse(op, extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"), "")
 		} else {
 			soap = ewsOperationError(op, extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"))
 		}
@@ -619,7 +623,7 @@ func detectEWSOp(body string) string {
 func soapEnvelope(inner string) string {
 	return `<?xml version="1.0" encoding="utf-8"?>` +
 		`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">` +
-		`<s:Header><t:ServerVersionInfo xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" MajorVersion="15" MinorVersion="0" MajorBuildNumber="0" MinorBuildNumber="0" Version="Exchange2013"/></s:Header><s:Body>` + inner + `</s:Body></s:Envelope>`
+		`<s:Header><t:ServerVersionInfo xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" MajorVersion="15" MinorVersion="0" MajorBuildNumber="847" MinorBuildNumber="32" Version="Exchange2013_SP1"/></s:Header><s:Body>` + inner + `</s:Body></s:Envelope>`
 }
 
 func ewsFault(code, msg string) string {
