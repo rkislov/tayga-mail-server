@@ -51,6 +51,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.siem != nil {
 		s.siem.EmitAuth(true, req.Email, src, "web")
 	}
+	res.Tokens = s.pwaAuthTokens(w, r, res.Tokens)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -83,7 +84,7 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pair)
+	writeJSON(w, http.StatusOK, s.pwaAuthTokens(w, r, pair))
 }
 
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {

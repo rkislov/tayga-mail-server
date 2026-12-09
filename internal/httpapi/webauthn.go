@@ -135,7 +135,7 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 		writeAuthError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pair)
+	writeJSON(w, http.StatusOK, s.pwaAuthTokens(w, r, pair))
 }
 
 func (s *Server) handleWebAuthnCredentials(w http.ResponseWriter, r *http.Request) {

@@ -660,6 +660,8 @@ contacts_search: "Поиск контактов…",
     passkey_registered: "Passkey добавлен для входа в веб-интерфейс.",
     passkey_add: "Добавить ключ доступа",
     passkey_verify: "Подтвердить ключом доступа",
+    passkey_sign_in: "Войти с ключом доступа",
+    passkey_ready: "Ключ доступа готов. Нажмите кнопку входа ещё раз.",
     passkey_device_hint: "Если на устройстве настроен ключ доступа, используйте Touch ID, Face ID или код устройства.",
     passkey_unavailable: "В этом браузере ключи доступа недоступны.",
     passkey_pending: "Подтвердите вход на устройстве…",
@@ -1342,6 +1344,8 @@ contacts_search: "Search contacts…",
     passkey_registered: "Passkey registered for web sign-in.",
     passkey_add: "Add passkey",
     passkey_verify: "Verify with a passkey",
+    passkey_sign_in: "Sign in with a passkey",
+    passkey_ready: "Your passkey is ready. Select the sign-in button again.",
     passkey_device_hint: "If you've set up a passkey on this device, use Touch ID, Face ID, or your device PIN.",
     passkey_unavailable: "This browser does not support passkeys.",
     passkey_pending: "Confirm sign-in on your device…",
@@ -1399,6 +1403,9 @@ function applyLang(next) {
 })();
 const videoGuestPage = location.pathname === "/meeting";
 const mobileWorkspace = document.documentElement.dataset.taygaWorkspace === "mobile";
+const persistentPWA = mobileWorkspace && !navigator.userAgent.includes("TaygaWorkspace/");
+const pwaSessionPath = "/api/v1/auth/pwa/session";
+const pwaAuthHeaders = {"X-Tayga-Workspace": "pwa"};
 const state = {
   tokens: null,
   email: "",
@@ -1983,6 +1990,7 @@ function isAuthPublicPath(path) {
     || path === "/api/v1/auth/token"
     || path === "/api/v1/auth/mfa/verify"
     || path.startsWith("/api/v1/auth/webauthn/login/")
+    || path.startsWith("/api/v1/auth/pwa/")
     || path.startsWith("/api/v1/auth/oidc/");
 }
 
@@ -2025,7 +2033,7 @@ function clearSession() {
 function forceLogin(msg) {
   window.dispatchEvent(new Event('tms-session-ended'));
   clearSession();
-  show("view-login");
+  showPWALogin();
   if (msg) setMsg($("login-msg"), msg, "err");
   else setMsg($("login-msg"), "");
 }
@@ -2033,14 +2041,29 @@ function forceLogin(msg) {
 let tokenRefreshPromise = null;
 let tokenRefreshSession = null;
 
+function requestPWASession(method = "POST") {
+  const request = () => fetch(pwaSessionPath, {
+    method, headers: pwaAuthHeaders, credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(6000),
+  });
+  return navigator.locks?.request("tayga-pwa-session", request) ?? request();
+}
+
+async function signOutPWA() {
+  if (persistentPWA) {
+    localStorage.setItem("tayga.pwa.locked", "1");
+    await requestPWASession("DELETE").catch(() => {});
+  }
+  forceLogin();
+}
+
 async function refreshAccessToken() {
   const sessionTokens = state.tokens;
   const refresh = sessionTokens?.refresh_token;
-  if (!refresh) return false;
+  if (!sessionTokens || (!persistentPWA && !refresh)) return false;
   if (!tokenRefreshPromise || tokenRefreshSession !== sessionTokens) {
     tokenRefreshSession = sessionTokens;
     const pending = (async () => {
-      const res = await fetch("/api/v1/auth/token", {
+      const res = persistentPWA ? await requestPWASession() : await fetch("/api/v1/auth/token", {
         method: "POST",
         cache: mobileWorkspace ? "no-store" : "default",
         headers: { "Content-Type": "application/json" },
@@ -2049,6 +2072,10 @@ async function refreshAccessToken() {
       const text = await res.text();
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+      if (persistentPWA) {
+        if (data?.email?.toLowerCase() !== state.email.toLowerCase()) return false;
+        data = data.tokens;
+      }
       if (!res.ok || !data?.access_token || state.tokens !== sessionTokens) return false;
       state.tokens = data;
       if (!mobileWorkspace) localStorage.setItem("tayga.tokens", JSON.stringify(data));
@@ -2071,6 +2098,7 @@ async function api(path, opts = {}) {
   _guard?.();
   if(filesState.ownerID&&/^\/api\/v1\/files(?:[/?]|$)/.test(path)&&!/^\/api\/v1\/files\/(?:access|shares|library|office)/.test(path))path+=(path.includes('?')?'&':'?')+'owner_id='+encodeURIComponent(filesState.ownerID);
   const headers = Object.assign(opts.body instanceof FormData ? {} : { "Content-Type": "application/json" }, opts.headers || {});
+  if (persistentPWA && isAuthPublicPath(path) && opts.method === "POST") Object.assign(headers, pwaAuthHeaders);
   if (state.tokens?.access_token) {
     headers.Authorization = "Bearer " + state.tokens.access_token;
   }
@@ -2081,7 +2109,7 @@ async function api(path, opts = {}) {
   try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
   if (!res.ok) {
     if (res.status === 401 && !opts._authRetry && !isAuthPublicPath(path)) {
-      const refreshed = state.tokens?.refresh_token && await refreshAccessToken();
+      const refreshed = await refreshAccessToken();
       _guard?.();
       if (refreshed) {
         return api(path, Object.assign({}, opts, { _authRetry: true }));
@@ -3957,6 +3985,10 @@ function enterAccount(tokens, email) {
   if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
   state.tokens = tokens;
   state.email = email || state.email;
+  if (persistentPWA) {
+    localStorage.removeItem("tayga.pwa.locked");
+    localStorage.setItem("tayga.pwa.email", state.email);
+  }
   if (!mobileWorkspace) {
     localStorage.setItem("tayga.tokens", JSON.stringify(tokens));
     localStorage.setItem("tayga.email", state.email);
@@ -4310,6 +4342,58 @@ mfaPasskey.addEventListener("click", async () => {
   }
 });
 
+const pwaPasskey = $("btn-pwa-passkey-login");
+const pwaPasskeyEmail = $("email");
+let pwaPasskeyReady;
+let pwaPasskeySequence = 0;
+
+async function preparePWAPasskey() {
+  if (!persistentPWA || !supportsPasskeys || !pwaPasskeyEmail.checkValidity()) return;
+  const email = pwaPasskeyEmail.value.trim();
+  const sequence = ++pwaPasskeySequence;
+  const result = await api("/api/v1/auth/pwa/passkey/begin", {method:"POST", body:JSON.stringify({email})});
+  if (sequence === pwaPasskeySequence && email === pwaPasskeyEmail.value.trim()) pwaPasskeyReady = {email, ...result};
+}
+
+function showPWALogin() {
+  show("view-login");
+  if (!persistentPWA || !pwaPasskey) return;
+  pwaPasskey.hidden = !supportsPasskeys;
+  pwaPasskeyEmail.value ||= localStorage.getItem("tayga.pwa.email") || "";
+  void preparePWAPasskey().catch(() => {});
+}
+
+if (persistentPWA && pwaPasskey) {
+  pwaPasskeyEmail.addEventListener("input", () => { pwaPasskeyReady = null; pwaPasskeySequence++; });
+  pwaPasskeyEmail.addEventListener("blur", () => void preparePWAPasskey().catch(() => {}));
+  pwaPasskey.addEventListener("click", async () => {
+    if (!pwaPasskeyEmail.reportValidity()) return;
+    pwaPasskey.disabled = true;
+    const email = pwaPasskeyEmail.value.trim();
+    try {
+      if (pwaPasskeyReady?.email !== email) {
+        await preparePWAPasskey();
+        if (pwaPasskeyReady?.email === email) setMsg($("login-msg"), t("passkey_ready"));
+        return;
+      }
+      const assertion = pwaPasskeyReady;
+      pwaPasskeyReady = null;
+      setMsg($("login-msg"), t("passkey_pending"));
+      const credential = await navigator.credentials.get({publicKey: reviveRequest(assertion.options.publicKey)});
+      if (!credential || email !== pwaPasskeyEmail.value.trim() || $("view-login").classList.contains("hidden")) return;
+      const result = await api("/api/v1/auth/pwa/passkey/finish", {method:"POST", body:JSON.stringify({
+        session_id: assertion.session_id, credential: credentialToJSON(credential),
+      })});
+      if (!$("view-login").classList.contains("hidden")) enterAccount(result.tokens, result.email);
+    } catch (error) {
+      setMsg($("login-msg"), error.name === "NotAllowedError" ? t("passkey_cancelled") : error.message, "err");
+      void preparePWAPasskey().catch(() => {});
+    } finally {
+      pwaPasskey.disabled = false;
+    }
+  });
+}
+
 $("btn-back-login").addEventListener("click", () => {
   mfaPasskeyPrompt?.abort();
   mobilePasskeyOptions = null;
@@ -4317,7 +4401,7 @@ $("btn-back-login").addEventListener("click", () => {
   show("view-login");
 });
 
-$("btn-logout").addEventListener("click", () => forceLogin());
+$("btn-logout").addEventListener("click", () => void signOutPWA());
 $("btn-refresh-me").addEventListener("click", loadMe);
 
 $("btn-totp-setup").addEventListener("click", async () => {
@@ -7305,7 +7389,22 @@ updateNavUser(state.email || localStorage.getItem("tayga.email") || "", false);
 // Restore session — invalid/expired tokens send user back to login
 (async function restoreSession() {
 if (mobileWorkspace) {
-  show("view-login");
+  if (persistentPWA && !localStorage.getItem("tayga.pwa.locked") && navigator.onLine) {
+    $("auth-layout")?.classList.add("hidden");
+    try {
+      const response = await requestPWASession();
+      if (response.ok && !localStorage.getItem("tayga.pwa.locked")) {
+        const data = await response.json();
+        if (data.tokens?.access_token) {
+          enterAccount(data.tokens, data.email);
+          return;
+        }
+      }
+    } catch (_) {
+      // A network failure leaves the offline workspace entry available.
+    }
+  }
+  showPWALogin();
   return;
 }
 if (videoGuestPage) {

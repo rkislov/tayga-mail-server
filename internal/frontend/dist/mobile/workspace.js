@@ -71,7 +71,10 @@
 
   function shortcut(module, classes) {
     const control = button(classes, "", () => {
-      if (module === "lock") location.reload();
+      if (module === "lock") {
+        if (persistentPWA) void signOutPWA();
+        else location.reload();
+      }
       else if (module === "videoCall") showApp("vks");
       else if (module === "offline") window.TaygaOfflineMail?.open();
       else if (module === "phone") phoneTrigger.click();

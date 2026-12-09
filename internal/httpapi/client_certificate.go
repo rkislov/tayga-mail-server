@@ -125,5 +125,6 @@ func (s *Server) handleClientCertificateLogin(w http.ResponseWriter, r *http.Req
 	if s.siem != nil {
 		s.siem.EmitAuth(true, result.UserEmail, requestIP(r), "web client certificate")
 	}
+	result.Tokens = s.pwaAuthTokens(w, r, result.Tokens)
 	writeJSON(w, http.StatusOK, result)
 }
