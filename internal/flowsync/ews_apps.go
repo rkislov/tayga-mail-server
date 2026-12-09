@@ -168,6 +168,7 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 	// Deliberately no Mailbox/UserId/Delegate selector. Every storage key uses u.ID.
 	seen := map[string]bool{}
 	manifestRequested := true
+	metadataRequested := false
 	modernFlags := false
 	for _, c := range root.Children {
 		if seen[c.Name.Local] || len(c.Children) > 0 {
@@ -182,6 +183,9 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 				allowed, modernFlags = true, true
 				switch strings.TrimSpace(c.Text) {
 				case "true", "1":
+					if c.Name.Local == "IncludeGenericInfoData" {
+						metadataRequested = true
+					}
 				case "false", "0":
 					if c.Name.Local == "IncludeManifestData" {
 						manifestRequested = false
@@ -233,7 +237,13 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 			}
 			encoded := base64.StdEncoding.EncodeToString(app.Manifest)
 			if modern {
-				content.WriteString(`<t:App><t:Manifest>` + encoded + `</t:Manifest></t:App>`)
+				content.WriteString(`<t:App>`)
+				if metadataRequested {
+					// AppStatus 0 indicates an enabled, healthy app. A mailbox
+					// installation has no Office Store URL or entitlement.
+					content.WriteString(`<t:Metadata><t:AppStatus>0</t:AppStatus></t:Metadata>`)
+				}
+				content.WriteString(`<t:Manifest>` + encoded + `</t:Manifest></t:App>`)
 			} else {
 				content.WriteString(`<m:Manifest>` + encoded + `</m:Manifest>`)
 			}
