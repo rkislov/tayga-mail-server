@@ -64,6 +64,7 @@ func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Drive
 	modern := `<m:GetAppManifests><m:ApiVersionSupported>1.3</m:ApiVersionSupported><m:SchemaVersionSupported>1.1</m:SchemaVersionSupported></m:GetAppManifests>`
 	call(alice, install, "NoError")
 	call(alice, install, "ErrorExtensionAlreadyInstalled")
+	call(alice, `<m:GetAppManifests><m:ApiVersionSupported>1.3.0.0</m:ApiVersionSupported><m:SchemaVersionSupported>1.1.0.0</m:SchemaVersionSupported></m:GetAppManifests>`, "NoError")
 	h = &ewsHandler{store: st} // new handler has no process-local add-in state
 	result := call(alice, modern, "NoError")
 	if result.find("App") == nil {
@@ -211,5 +212,39 @@ func TestOutlookAuthenticatedEWSServiceProbe(t *testing.T) {
 		if strings.Contains(w.Body.String(), u.Email) || strings.Contains(w.Body.String(), u.ID) {
 			t.Fatal("service probe exposed mailbox data")
 		}
+	}
+}
+
+func TestOutlookAppDiscoveryTraceExcludesValuesOtherThanVersions(t *testing.T) {
+	ctx, st, u, _, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st}
+	trace := &requestTrace{}
+	ctx = context.WithValue(ctx, traceKey{}, trace)
+	_, err := h.outlookAppsEWS(ctx, u, "GetAppManifests", `<GetAppManifests><ApiVersionSupported>private-secret-marker</ApiVersionSupported><SchemaVersionSupported>1.1.0.0</SchemaVersionSupported></GetAppManifests>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(trace)
+	if strings.Contains(string(raw), "private-secret-marker") || trace.AppSchemaVersion != "1.1.0.0" || len(trace.AppRequestFields) != 2 {
+		t.Fatal("unsafe or missing discovery diagnostics")
+	}
+}
+
+func TestOutlookArchiveFolderDiscovery(t *testing.T) {
+	ctx, st, u, ms, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, ms: ms.ms}
+	result := calendarSOAP(t, h, ctx, u, `<m:GetFolder><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape><m:FolderIds><t:DistinguishedFolderId Id="inbox"/><t:DistinguishedFolderId Id="archive"/></m:FolderIds></m:GetFolder>`)
+	group := result.find("ResponseMessages")
+	if len(group.Children) != 2 {
+		t.Fatal(result.render())
+	}
+	for _, r := range group.Children {
+		if r.value("ResponseCode") != "NoError" {
+			t.Fatal(result.render())
+		}
+	}
+	folder, err := st.GetMailbox(ctx, u.ID, "Archive")
+	if err != nil || folder == nil {
+		t.Fatal("Archive has no mailbox backing", err)
 	}
 }

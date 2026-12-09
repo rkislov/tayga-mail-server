@@ -63,6 +63,13 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 			}
 		}
 		if err != nil || f == nil {
+			if t := traceRequestFromContext(ctx); t != nil && len(t.EWSFolderErrors) < 32 {
+				name := nodeAttr(ref, "Id")
+				if ref.Name.Local != "DistinguishedFolderId" {
+					name = "FolderId"
+				}
+				t.EWSFolderErrors = append(t.EWSFolderErrors, boundedLog(name)+":ErrorFolderNotFound")
+			}
 			out.WriteString(folderWriteMessage("GetFolder", "ErrorFolderNotFound", "Folder unavailable", ""))
 			continue
 		}

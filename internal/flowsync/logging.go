@@ -13,20 +13,23 @@ import (
 
 type traceKey struct{}
 type requestTrace struct {
-	User, Command, Result, Folders string
-	MAPIEndpoint                   string
-	MAPIPropertyReads              []*mapiPropertyRead
-	MAPIPropertyReadsTruncated     bool
-	MAPIPayloadStatus              string
-	MAPIFolderOpens                []string
-	mapiReadTags                   int
-	MAPIOperations                 []string
-	MAPIFolderProperties           []string
-	MAPICreateFolders              []string
-	ItemCount                      int
-	RecoveredMIMEItems             int
-	DeleteMode                     string
-	RequestBytes, RequestLimit     int64
+	EWSFolderErrors                                    []string
+	AppRequestFields                                   []string
+	AppAPIVersion, AppSchemaVersion, AppDiscoveryError string
+	User, Command, Result, Folders                     string
+	MAPIEndpoint                                       string
+	MAPIPropertyReads                                  []*mapiPropertyRead
+	MAPIPropertyReadsTruncated                         bool
+	MAPIPayloadStatus                                  string
+	MAPIFolderOpens                                    []string
+	mapiReadTags                                       int
+	MAPIOperations                                     []string
+	MAPIFolderProperties                               []string
+	MAPICreateFolders                                  []string
+	ItemCount                                          int
+	RecoveredMIMEItems                                 int
+	DeleteMode                                         string
+	RequestBytes, RequestLimit                         int64
 }
 type loggedResponse struct {
 	http.ResponseWriter
@@ -109,6 +112,12 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 				level = slog.LevelWarn
 			}
 			fields := []any{"request_id", requestID, "protocol", protocol, "method", r.Method, "command", t.Command, "user_id", t.User, "device_id", boundedLog(r.URL.Query().Get("DeviceId")), "client", boundedLog(r.UserAgent()), "peer", r.RemoteAddr, "version", boundedLog(r.Header.Get("MS-ASProtocolVersion")), "status", status, "result", t.Result, "folders", t.Folders, "item_count", t.ItemCount, "delete_mode", t.DeleteMode, "request_content_length", r.ContentLength, "request_bytes", t.RequestBytes, "request_limit_bytes", t.RequestLimit, "response_bytes", rw.bytes, "duration_ms", time.Since(start).Milliseconds()}
+			if len(t.EWSFolderErrors) > 0 {
+				fields = append(fields, "ews_folder_errors", t.EWSFolderErrors)
+			}
+			if len(t.AppRequestFields) > 0 || t.AppDiscoveryError != "" {
+				fields = append(fields, "app_request_fields", t.AppRequestFields, "app_api_version", t.AppAPIVersion, "app_schema_version", t.AppSchemaVersion, "app_discovery_error", t.AppDiscoveryError)
+			}
 			if t.RecoveredMIMEItems > 0 {
 				fields = append(fields, "recovered_mime_items", t.RecoveredMIMEItems)
 			}

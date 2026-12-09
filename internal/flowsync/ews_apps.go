@@ -16,7 +16,8 @@ import (
 const maxOutlookManifest = 256 << 10
 
 var outlookAppGUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-var outlookAPIVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}$`)
+var outlookVersionHint = regexp.MustCompile(`^[0-9][0-9.,; ]{0,127}$`)
+var outlookAPIVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,5}){0,2}$`)
 
 func normalizeOutlookAppID(value string) (string, error) {
 	value = strings.Trim(strings.TrimSpace(value), "{}")
@@ -120,7 +121,14 @@ func appOperationResponse(op, code, message, content string) string {
 	return fmt.Sprintf(`<m:%sResponse%s ResponseClass="%s">%s<m:ResponseCode>%s</m:ResponseCode>%s</m:%sResponse>`, op, ewsNamespaces, class, messageXML, code, content, op)
 }
 func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body string) (string, error) {
-	fail := func(code, message string) (string, error) { return appOperationResponse(op, code, message, ""), nil }
+	fail := func(code, message string) (string, error) {
+		if op == "GetAppManifests" {
+			if t := traceRequestFromContext(ctx); t != nil {
+				t.AppDiscoveryError = message
+			}
+		}
+		return appOperationResponse(op, code, message, ""), nil
+	}
 	doc, err := parseProtocolXML([]byte(body))
 	if err != nil {
 		return fail("ErrorInvalidRequest", "Invalid XML")
@@ -128,6 +136,22 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 	root := doc.find(op)
 	if root == nil {
 		return fail("ErrorInvalidRequest", "Missing request")
+	}
+	if op == "GetAppManifests" {
+		if t := traceRequestFromContext(ctx); t != nil {
+			for i, c := range root.Children {
+				if i >= 16 {
+					break
+				}
+				t.AppRequestFields = append(t.AppRequestFields, boundedLog(c.Name.Local))
+			}
+			if v := root.value("ApiVersionSupported"); outlookVersionHint.MatchString(v) {
+				t.AppAPIVersion = v
+			}
+			if v := root.value("SchemaVersionSupported"); outlookVersionHint.MatchString(v) {
+				t.AppSchemaVersion = v
+			}
+		}
 	}
 	if doc.find("ExchangeImpersonation") != nil {
 		return fail("ErrorAccessDenied", "Add-ins belong to the authenticated mailbox")

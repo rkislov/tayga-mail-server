@@ -9,6 +9,7 @@ FlowSync хранит установки надстроек отдельно д�
 `ResponseClass` и `ResponseCode`, без стандартной обёртки `ResponseMessages`.
 `GetAppManifests` без параметров возвращает `Manifests/Manifest`; запрос с
 `ApiVersionSupported` или `SchemaVersionSupported` возвращает `Apps/App/Manifest`.
+Подсказки версий принимают двух-, трёх- и четырёхчастную запись.
 Манифест передаётся в base64 без изменений: Outlook выбирает применимые
 требования и VersionOverrides. URL ресурсов сервер не загружает.
 
@@ -45,3 +46,8 @@ GET/HEAD на EWS после аутентификации возвращает �
 - https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/installapp-operation
 - https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/disableapp-operation
 - https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/uninstallapp-operation
+
+Диагностика обнаружения в журнале FlowSync включает имена аргументов,
+числовые подсказки версий, причину отклонения запроса и отсутствующие
+стандартные папки. Токены, манифесты и содержимое писем в неё не записываются.
+Стандартная папка `archive` соответствует реальному почтовому ящику Archive.
