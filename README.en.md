@@ -9,7 +9,7 @@
 
 The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-media` SFU for WebRTC meetings and screen sharing.
 
-**Stable release: [1.3.13](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.13).** It includes built-in SIP telephony and the native Tayga SFU media server. [Release notes](docs/release-1.3.13.md) · [Installation and upgrade](docs/distribution-1.3.13.md). Screenshots were captured on an isolated demonstration instance of the 1.3.13 line.
+**Stable release 1.3.26.** FlowSync restores Outlook for Mac notifications after a server restart and refreshes folder counts. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.26) · [Release notes](docs/release-1.3.26.md) · [Installation](docs/setup.md). Screenshots were captured on an isolated demonstration instance of the 1.3.13 line.
 
 [Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/meetings.md)
 
@@ -154,7 +154,7 @@ To modify the interface, run `npm --prefix frontend ci` and `npm --prefix fronte
 - [Administrator guide](docs/admin-guide.md) — configuration and operation.
 - [Interface gallery](docs/screenshots/README.md) — personal workspace and administration.
 - [Platform components](docs/platform.md), [SIP](docs/sip.md) and [Tayga SFU](docs/meetings.md) — architecture and release components.
-- [Stable release 1.3.13](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.13) and [roadmap](docs/roadmap.md).
+- [Stable release 1.3.26](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.26) and [roadmap](docs/roadmap.md).
 - [Product comparison](docs/product-comparison.md) — a separate review with dates and sources.
 
 Most detailed guides are currently in Russian; the [architecture overview](docs/architecture.md) is in English. Screenshots show the running application with demonstration data. Roadmap items describe planned work, not features included in the current release.

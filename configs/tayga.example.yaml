@@ -24,6 +24,8 @@ seed:
   name: Administrator
 
 # Optional emergency overrides (also in Admin UI; restart to apply):
+# flowsync:
+#   ews_outlook_recovery_mailboxes: [] # Optional mailbox list for Mac Outlook EWS stream recovery.
 # http:
 #   listen: ":80"
 #   tls_listen: ":443"
