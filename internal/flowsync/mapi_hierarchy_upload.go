@@ -35,8 +35,21 @@ type mapiHierarchyChange struct {
 	client      mapiPCL
 }
 
-func (b *mapiROPBatch) syncImportHierarchy(r *mapiReader, index int, collector uint32, object mapiObject) []byte {
+type mapiHierarchyImportTrace struct {
+	HierarchyCount int      `json:"hierarchy_count"`
+	PropertyCount  int      `json:"property_count"`
+	HierarchyTags  []string `json:"hierarchy_tags,omitempty"`
+	PropertyTags   []string `json:"property_tags,omitempty"`
+	Stage          string   `json:"stage"`
+}
+
+func (b *mapiROPBatch) syncImportHierarchy(ctx context.Context, r *mapiReader, index int, collector uint32, object mapiObject) []byte {
 	count := int(r.number(2))
+	// Log only property tags, counts, and the stage at which decoding stopped.
+	trace := mapiHierarchyImportTrace{HierarchyCount: count, Stage: "hierarchy"}
+	if request := traceRequestFromContext(ctx); request != nil && len(request.MAPIHierarchyImports) < 8 {
+		defer func() { request.MAPIHierarchyImports = append(request.MAPIHierarchyImports, trace) }()
+	}
 	if count != 6 {
 		r.bad = true
 		return nil
@@ -45,6 +58,7 @@ func (b *mapiROPBatch) syncImportHierarchy(r *mapiReader, index int, collector u
 	var values [6]mapiDraftValue
 	for i, tag := range tags {
 		received := uint32(r.number(4))
+		trace.HierarchyTags = append(trace.HierarchyTags, fmt.Sprintf("0x%08x", received))
 		if received != tag && !(tag == 0x3001001f && received == 0x3001001e) {
 			r.bad = true
 			return nil
@@ -52,6 +66,8 @@ func (b *mapiROPBatch) syncImportHierarchy(r *mapiReader, index int, collector u
 		values[i] = mapiReadDraftValue(r, uint16(received), 1252)
 	}
 	propCount := int(r.number(2))
+	trace.PropertyCount = propCount
+	trace.Stage = "properties"
 	if propCount > mapiMaxColumns || propCount > len(r.data)/4 {
 		r.bad = true
 		return nil
@@ -59,7 +75,13 @@ func (b *mapiROPBatch) syncImportHierarchy(r *mapiReader, index int, collector u
 	supported := true
 	for range propCount {
 		tag := uint32(r.number(4))
+		if len(trace.PropertyTags) < 16 {
+			trace.PropertyTags = append(trace.PropertyTags, fmt.Sprintf("0x%08x", tag))
+		}
 		value := mapiReadDraftValue(r, uint16(tag), 1252)
+		if r.bad {
+			return nil
+		}
 		switch tag {
 		case 0x3613001f, 0x3613001e:
 			supported = supported && (value.text == "" || strings.EqualFold(value.text, "IPF.Note"))
@@ -68,14 +90,17 @@ func (b *mapiROPBatch) syncImportHierarchy(r *mapiReader, index int, collector u
 			supported = false
 		}
 	}
+	trace.Stage = "collector"
 	reply := func(code uint32) []byte { return mapiROPResult(ropSyncImportHierarchy, index, code) }
 	if object.kind != mapiSyncObject || !object.sync.collector || object.sync.kind != mapiSyncHierarchy ||
 		object.sync.upload.tag != 0 {
 		return reply(mapiInvalidObject)
 	}
 	if !supported {
+		trace.Stage = "unsupported_properties"
 		return reply(mapiNotSupported)
 	}
+	trace.Stage = "keys"
 	replica := b.syncReplica()
 	key, parent, change := values[1].raw, values[0].raw, values[3].raw
 	client, ok := mapiReadPCL(values[4].raw)
@@ -98,6 +123,7 @@ func (b *mapiROPBatch) syncImportHierarchy(r *mapiReader, index int, collector u
 		defer lock.Unlock()
 		return b.commitSyncHierarchy(ctx, object.folder, collector, update)
 	}})
+	trace.Stage = "accepted"
 	return append(reply(0), make([]byte, 8)...)
 }
 

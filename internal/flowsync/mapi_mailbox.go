@@ -355,7 +355,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 	case ropSyncImportMessage:
 		return b.syncImportMessage(ctx, r, handle, object, now), 0
 	case ropSyncImportHierarchy:
-		return b.syncImportHierarchy(r, index, handle, object), 0
+		return b.syncImportHierarchy(ctx, r, index, handle, object), 0
 	case ropSyncImportMove:
 		return b.syncImportMove(r, index, handle, object), 0
 	case ropSyncImportDeletes:
