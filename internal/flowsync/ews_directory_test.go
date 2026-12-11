@@ -50,6 +50,17 @@ func TestEWSDirectoryIsolationAndRooms(t *testing.T) {
 	if !strings.Contains(out, room.Email) {
 		t.Fatal(out)
 	}
+	peopleQuery := `<IndexedPageItemView BasePoint="Beginning" MaxEntriesReturned="10" Offset="0"/><ParentFolderId><DistinguishedFolderId Id="directory"/></ParentFolderId><QueryString>slava@example.com</QueryString>`
+	out = run("FindPeople", peopleQuery)
+	if !strings.Contains(out, `<m:FindPeopleResponse`) || !strings.Contains(out, `<m:ResponseCode>NoError</m:ResponseCode>`) ||
+		!strings.Contains(out, `<t:PersonaId Id="`) || !strings.Contains(out, peer.Email) ||
+		!strings.Contains(out, `<m:TotalNumberOfPeopleInView>1</m:TotalNumberOfPeopleInView>`) {
+		t.Fatal(out)
+	}
+	out = run("FindPeople", strings.Replace(peopleQuery, peer.Email, "slava@other.example", 1))
+	if !strings.Contains(out, `<m:TotalNumberOfPeopleInView>0</m:TotalNumberOfPeopleInView>`) {
+		t.Fatal(out)
+	}
 	for _, scope := range []string{"ActiveDirectory", "Contacts"} {
 		folders := ""
 		if scope == "Contacts" {
@@ -78,6 +89,9 @@ func TestEWSDirectoryIsolationAndRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out = run("ResolveNames", "<UnresolvedEntry>slava</UnresolvedEntry>"); !strings.Contains(out, "ErrorNameResolutionNoResults") {
+		t.Fatal(out)
+	}
+	if out = run("FindPeople", peopleQuery); strings.Contains(out, peer.Email) || !strings.Contains(out, `<m:TotalNumberOfPeopleInView>0</m:TotalNumberOfPeopleInView>`) {
 		t.Fatal(out)
 	}
 	if out = run("GetRoomLists", ""); strings.Contains(out, id) {

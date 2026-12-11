@@ -127,7 +127,7 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		soap, err = h.delegatesEWS(r.Context(), u, op, string(body))
 	case "GetInboxRules", "UpdateInboxRules":
 		soap, err = h.inboxRulesEWS(r.Context(), u, op, string(body))
-	case "ResolveNames", "GetRoomLists", "GetRooms", "ExpandDL":
+	case "ResolveNames", "FindPeople", "GetRoomLists", "GetRooms", "ExpandDL":
 		soap, err = h.directoryEWS(r.Context(), u, op, string(body))
 	case "Subscribe":
 		soap, err = h.subscribeEWS(r.Context(), u, string(body))

@@ -46,6 +46,7 @@ const (
 	ropModifyRecipients      = 0x0e
 	ropReadRecipients        = 0x0f
 	ropSetColumns            = 0x12
+	ropSortTable             = 0x13
 	ropQueryRows             = 0x15
 	ropQueryPosition         = 0x17
 	ropSeekRow               = 0x18
@@ -122,6 +123,7 @@ type mapiObject struct {
 	depth            bool
 	empty            bool
 	columns          []uint32
+	sort             []mapiSortKey
 	position         int
 	message          *storage.Message
 	part             int
@@ -377,6 +379,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		object.columns = tags
 		b.handles[handle] = object
 		return append(mapiROPResult(op, index, 0), 0), 0 // TBLSTAT_COMPLETE
+	case ropSortTable:
+		return b.sortTable(ctx, r, handle, index, object), 0
 	case ropQueryRows:
 		return b.queryRows(ctx, r, handle, index, object, budget)
 	case ropQueryPosition, ropSeekRow:

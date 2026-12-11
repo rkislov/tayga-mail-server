@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+package flowsync
+
+import (
+	"cmp"
+	"context"
+	"encoding/binary"
+	"math"
+	"slices"
+	"strings"
+)
+
+const (
+	mapiMaxSortKeys   = 16
+	mapiMaxSortedRows = 20_000
+)
+
+type mapiSortKey struct {
+	tag        uint32
+	descending bool
+}
+
+func (b *mapiROPBatch) sortTable(ctx context.Context, r *mapiReader, handle uint32, index int, object mapiObject) []byte {
+	flags, count, categories, expanded := r.number(1), int(r.number(2)), r.number(2), r.number(2)
+	data := r.take(count * 5)
+	if r.bad {
+		return nil
+	}
+	reply := func(status uint32) []byte { return mapiROPResult(ropSortTable, index, status) }
+	if !object.kind.isTable() {
+		return reply(mapiInvalidObject)
+	}
+	if !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
+		return reply(mapiAccessDenied)
+	}
+	if flags&^3 != 0 || count > mapiMaxSortKeys || categories > uint64(count) || expanded > categories {
+		return reply(mapiInvalidParameter)
+	}
+	if categories != 0 {
+		return reply(mapiNotSupported)
+	}
+	keys := make([]mapiSortKey, 0, count)
+	for len(data) != 0 {
+		tag := binary.LittleEndian.Uint32(data)
+		order := data[4]
+		data = data[5:]
+		if order > 1 {
+			return reply(mapiInvalidParameter)
+		}
+		switch uint16(tag) {
+		case 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x000b, 0x0014, 0x001e, 0x001f, 0x0040:
+		default:
+			return reply(mapiNotSupported)
+		}
+		keys = append(keys, mapiSortKey{tag, order == 1})
+	}
+	object.sort, object.position = keys, 0
+	b.handles[handle] = object
+	return append(reply(0), 0) // TBLSTAT_COMPLETE.
+}
+
+type mapiSortedRow struct {
+	object mapiObject
+	keys   []mapiSortValue
+}
+
+type mapiSortValue struct {
+	present  bool
+	text     string
+	number   int64
+	fraction float64
+}
+
+func (b *mapiROPBatch) sortedTablePage(ctx context.Context, table mapiObject, count int, forward bool) ([]mapiObject, int, int, bool) {
+	folder := b.tree.folders[table.folder]
+	var source []mapiObject
+	if table.kind == mapiContentsObject && folder.kind == kindMail && folder.mailbox != "" {
+		total, ok := b.messageCount(ctx, table.folder)
+		if !ok || total > mapiMaxSortedRows {
+			return nil, 0, 0, false
+		}
+		messages, err := b.store.ListMessages(ctx, folder.mailbox)
+		if err != nil || len(messages) > mapiMaxSortedRows {
+			return nil, 0, 0, false
+		}
+		for _, message := range messages {
+			if message.MailboxID != folder.mailbox {
+				return nil, 0, 0, false
+			}
+			source = append(source, mapiObject{kind: mapiMessageObject, folder: table.folder, message: message})
+		}
+	} else {
+		unsorted := table
+		unsorted.sort, unsorted.position = nil, 0
+		var total int
+		var ok bool
+		source, total, _, ok = b.tablePage(ctx, unsorted, mapiMaxSortedRows, true)
+		if !ok || len(source) != total {
+			return nil, 0, 0, false
+		}
+	}
+
+	rows := make([]mapiSortedRow, len(source))
+	for i, object := range source {
+		row := mapiSortedRow{object: object, keys: make([]mapiSortValue, len(table.sort))}
+		for k, key := range table.sort {
+			row.keys[k] = b.tableSortValue(ctx, object, key.tag)
+		}
+		rows[i] = row
+	}
+	slices.SortStableFunc(rows, func(a, b mapiSortedRow) int {
+		for i, key := range table.sort {
+			order := a.keys[i].compare(b.keys[i], uint16(key.tag))
+			if order != 0 {
+				if key.descending {
+					return -order
+				}
+				return order
+			}
+		}
+		return 0
+	})
+	position := min(table.position, len(rows))
+	low, high := mapiPageBounds(position, count, forward, len(rows))
+	out := make([]mapiObject, 0, high-low)
+	for _, row := range rows[low:high] {
+		out = append(out, row.object)
+	}
+	if !forward {
+		slices.Reverse(out)
+	}
+	return out, len(rows), position, true
+}
+
+func (b *mapiROPBatch) tableSortValue(ctx context.Context, object mapiObject, tag uint32) mapiSortValue {
+	// Sorting uses table metadata only. In particular it must never load MIME
+	// bodies, attachments, or arbitrary computed properties from disk.
+	switch tag >> 16 {
+	case 0x3001, 0x3007, 0x3008, 0x001a, 0x0037, 0x0039, 0x0c1a, 0x0c1f, 0x0e04,
+		0x0e06, 0x0e07, 0x0e08, 0x0e1d, 0x1035, 0x3601, 0x3613, 0x5d01, 0x6748, 0x6749, 0x674a,
+		0x6674, 0x6676, 0x6681, 0x6682, 0x8101, 0x8102, 0x8104, 0x8105, 0x810f, 0x811c:
+	default:
+		return mapiSortValue{}
+	}
+	kind := uint16(tag)
+	if kind == 0x001e {
+		kind = 0x001f
+		tag = tag&0xffff0000 | uint32(kind)
+	}
+	raw := b.property(ctx, object, tag)
+	value := mapiSortValue{present: len(raw) != 0}
+	if !value.present {
+		return value
+	}
+	r := mapiReader{data: raw}
+	switch kind {
+	case 0x001f:
+		value.text = strings.ToLower(mapiDraftString(&r, true, 1252))
+	case 0x000b:
+		value.number = int64(r.number(1))
+	case 0x0002:
+		value.number = int64(int16(r.number(2)))
+	case 0x0003:
+		value.number = int64(int32(r.number(4)))
+	case 0x0004:
+		value.fraction = float64(math.Float32frombits(uint32(r.number(4))))
+	case 0x0005, 0x0007:
+		value.fraction = math.Float64frombits(r.number(8))
+	default:
+		value.number = int64(r.number(8))
+	}
+	value.present = !r.bad
+	return value
+}
+
+func (a mapiSortValue) compare(b mapiSortValue, kind uint16) int {
+	if a.present != b.present {
+		if a.present {
+			return 1
+		}
+		return -1
+	}
+	switch kind {
+	case 0x001e, 0x001f:
+		return strings.Compare(a.text, b.text)
+	case 0x0004, 0x0005, 0x0007:
+		return cmp.Compare(a.fraction, b.fraction)
+	default:
+		return cmp.Compare(a.number, b.number)
+	}
+}

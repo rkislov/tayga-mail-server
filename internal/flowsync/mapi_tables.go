@@ -227,6 +227,12 @@ func (b *mapiROPBatch) queryRows(ctx context.Context, r *mapiReader, handle uint
 
 func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count int, forward bool) ([]mapiObject, int, int, bool) {
 	var rows []mapiObject
+	folder := b.tree.folders[object.folder]
+	dateOrder := object.kind == mapiContentsObject && folder.kind == kindMail && len(object.sort) == 1 &&
+		(object.sort[0].tag == 0x0e060040 || object.sort[0].tag == 0x00390040)
+	if len(object.sort) != 0 && !dateOrder {
+		return b.sortedTablePage(ctx, object, count, forward)
+	}
 	if object.kind == mapiRulesTableObject {
 		rules, err := b.inboxRuleRows(ctx)
 		if err != nil {
@@ -291,7 +297,6 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 		}
 		return rows, total, position, true
 	}
-	folder := b.tree.folders[object.folder]
 	if folder.kind != kindMail {
 		ids, ok := b.pimIDsForFolder(ctx, folder)
 		if !ok {
@@ -324,14 +329,15 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	if !forward {
 		start = max(start-count, 0)
 	}
-	page, err := pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), start, false)
+	ascending := dateOrder && !object.sort[0].descending
+	page, err := pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), start, ascending)
 	if err != nil {
 		return nil, 0, 0, false
 	}
 	position := min(object.position, page.Total)
 	low, high := mapiPageBounds(position, count, forward, page.Total)
 	if !forward && page.Offset != low {
-		page, err = pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), low, false)
+		page, err = pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), low, ascending)
 		if err != nil {
 			return nil, 0, 0, false
 		}
@@ -842,6 +848,8 @@ func (b *mapiROPBatch) messageProperty(object mapiObject, tag uint32) []byte {
 		return mapiWords(uint32(min(max(msg.Size, 0), math.MaxUint32)))
 	case 0x0e060040, 0x00390040:
 		return mapiFileTime(msg.InternalDate)
+	case 0x30070040: // PidTagCreationTime
+		return mapiFileTime(msg.CreatedAt)
 	case 0x0e090102:
 		return mapiBinaryProperty(b.folderEntryID(object.folder))
 	case 0x0fff0102: // PidTagEntryId

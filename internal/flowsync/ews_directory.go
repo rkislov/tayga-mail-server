@@ -104,6 +104,8 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 	}
 	var b strings.Builder
 	switch op {
+	case "FindPeople":
+		return h.findPeople(ctx, u, req, entries)
 	case "GetRoomLists":
 		for _, room := range rooms {
 			if room.Kind == "room" {
