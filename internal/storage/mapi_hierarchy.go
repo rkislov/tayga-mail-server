@@ -15,7 +15,7 @@ var (
 	ErrMAPIFolderMessages = errors.New("MAPI folder contains messages")
 )
 
-func (s *Store) CreateMAPIReplicaMailbox(ctx context.Context, mailbox *Mailbox, parent, revision string) error {
+func (s *Store) CreateMAPIReplicaMailbox(ctx context.Context, mailbox *Mailbox, parent, revision string, folder uint64, properties map[uint32][]byte) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -25,6 +25,9 @@ func (s *Store) CreateMAPIReplicaMailbox(ctx context.Context, mailbox *Mailbox, 
 		return err
 	}
 	if err := s.recordMAPIReplicaTx(ctx, tx, mailbox.ID, revision); err != nil {
+		return err
+	}
+	if err := s.setMAPIFolderPropertiesTx(ctx, tx, mailbox.UserID, folder, properties); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -56,6 +59,23 @@ type MAPIMailboxRename struct {
 	User, ID, OldName, Name, Parent, DiskPath string
 	OldRelativePath, RelativePath             string
 	SyncVersionID, Revision                   string
+	Folder                                    uint64
+	Properties                                map[uint32][]byte
+}
+
+func (s *Store) UpdateMAPIHierarchyProperties(ctx context.Context, user string, folder uint64, versionID, revision string, properties map[uint32][]byte) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.recordMAPISyncImportTx(ctx, tx, versionID, revision); err != nil {
+		return err
+	}
+	if err := s.setMAPIFolderPropertiesTx(ctx, tx, user, folder, properties); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // RenameMAPIMailboxTree commits the subtree's metadata and all file references
@@ -93,6 +113,9 @@ func (s *Store) RenameMAPIMailboxTree(ctx context.Context, move MAPIMailboxRenam
 		}
 	}
 	if err := s.recordMAPISyncImportTx(ctx, tx, move.SyncVersionID, move.Revision); err != nil {
+		return err
+	}
+	if err := s.setMAPIFolderPropertiesTx(ctx, tx, move.User, move.Folder, move.Properties); err != nil {
 		return err
 	}
 	if err := rename(); err != nil {

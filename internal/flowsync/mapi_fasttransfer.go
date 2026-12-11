@@ -2,6 +2,7 @@
 package flowsync
 
 import (
+	"context"
 	"encoding/binary"
 	"math"
 	"net/mail"
@@ -128,7 +129,7 @@ func (b *mapiROPBatch) syncFinalFragment(s *mapiSyncContext) mapiFastFragment {
 	return f
 }
 
-func (b *mapiROPBatch) syncChangeFragment(s *mapiSyncContext, item mapiSyncItem) (mapiFastFragment, uint32) {
+func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContext, item mapiSyncItem) (mapiFastFragment, uint32) {
 	var f mapiFastFragment
 	replica := b.syncReplica()
 	source := mapiXID(replica, mapiGlobalCounter(item.objectID))
@@ -158,11 +159,18 @@ func (b *mapiROPBatch) syncChangeFragment(s *mapiSyncContext, item mapiSyncItem)
 			f.property(0x67490014, binary.LittleEndian.AppendUint64(nil, folder.parent))
 		}
 		if !slices.Contains(s.tags, 0x36130000|textKind) {
-			f.property(0x36130000|textKind, mapiTextProperty(uint16(textKind), mapiCollectionClass(folder.kind, true)))
+			f.property(0x36130000|textKind, mapiTextProperty(uint16(textKind), b.folderContainerClass(ctx, folder)))
 		}
-		for _, tag := range []uint32{mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID} {
+		for _, tag := range []uint32{mapiAppointmentEntryID, mapiContactEntryID, mapiJournalEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID} {
 			if s.flags&mapiSyncOnly != 0 || !slices.Contains(s.tags, tag) {
 				f.property(tag, b.specialFolderEntryID(folder, tag))
+			}
+		}
+		if !folder.shared {
+			for _, tag := range []uint32{0x30040000 | textKind, 0x10f4000b, 0x3fe4000b, 0x3fe5000b} {
+				if s.includes(tag) {
+					f.property(tag, b.folderProperty(ctx, folder, tag))
+				}
 			}
 		}
 		if !slices.Contains(s.tags, 0x360a000b) {

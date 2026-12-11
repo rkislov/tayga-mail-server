@@ -11,6 +11,7 @@ import (
 const (
 	mapiAppointmentEntryID      = 0x36d00102
 	mapiContactEntryID          = 0x36d10102
+	mapiJournalEntryID          = 0x36d20102
 	mapiNoteEntryID             = 0x36d30102
 	mapiTaskEntryID             = 0x36d40102
 	mapiDraftsEntryID           = 0x36d70102
@@ -30,6 +31,8 @@ func (b *mapiROPBatch) specialFolderEntryID(folder mapiFolder, tag uint32) []byt
 		fid = b.tree.defaults[kindCalendar]
 	case mapiContactEntryID:
 		fid = b.tree.defaults[kindContacts]
+	case mapiJournalEntryID:
+		fid = b.tree.childByName(b.tree.special[3], "Journal").fid
 	case mapiNoteEntryID:
 		fid = b.tree.defaults[kindNotes]
 	case mapiTaskEntryID:
@@ -43,6 +46,16 @@ func (b *mapiROPBatch) specialFolderEntryID(folder mapiFolder, tag uint32) []byt
 	return b.folderEntryID(fid)
 }
 
+func (b *mapiROPBatch) folderContainerClass(ctx context.Context, folder mapiFolder) string {
+	if !folder.shared && folder.kind == kindMail {
+		if value := b.readFolderProperty(ctx, folder.fid, 0x3613001f); value != nil {
+			r := mapiReader{data: value}
+			return mapiDraftString(&r, true, 1252)
+		}
+	}
+	return mapiCollectionClass(folder.kind, true)
+}
+
 type mapiFolderPropertyStore interface {
 	MAPIFolderProperty(context.Context, string, uint64, uint32) ([]byte, error)
 	SetMAPIFolderProperties(context.Context, string, uint64, map[uint32][]byte) error
@@ -53,7 +66,7 @@ func (b *mapiROPBatch) folderPropertyWritable(folder mapiFolder, tag uint32) boo
 		return false
 	}
 	switch tag {
-	case 0x36da0102, 0x3004001f, mapiOSTID: // ExtendedFolderFlags, Comment, Outlook OST identifier
+	case 0x36da0102, 0x3004001f, mapiOSTID, 0x10f4000b, 0x3fe4000b, 0x3fe5000b:
 		return true
 	case 0x36d81102, mapiAdditionalRenEntryIDsEx, 0x36e41102:
 		// Additional folder references and free/busy EntryIDs.

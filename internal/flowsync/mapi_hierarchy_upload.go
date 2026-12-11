@@ -22,8 +22,9 @@ const (
 )
 
 type mapiHierarchyStore interface {
-	CreateMAPIReplicaMailbox(context.Context, *storage.Mailbox, string, string) error
+	CreateMAPIReplicaMailbox(context.Context, *storage.Mailbox, string, string, uint64, map[uint32][]byte) error
 	RenameMAPIMailboxTree(context.Context, storage.MAPIMailboxRename, func() error, func() error) error
+	UpdateMAPIHierarchyProperties(context.Context, string, uint64, string, string, map[uint32][]byte) error
 	DeleteMAPIEmptyMailboxes(context.Context, string, []storage.MAPIEmptyMailbox) error
 }
 
@@ -33,6 +34,8 @@ type mapiHierarchyChange struct {
 	source      []byte
 	change      []byte
 	client      mapiPCL
+	class       string
+	properties  map[uint32][]byte
 }
 
 type mapiHierarchyImportTrace struct {
@@ -41,6 +44,8 @@ type mapiHierarchyImportTrace struct {
 	HierarchyTags  []string `json:"hierarchy_tags,omitempty"`
 	PropertyTags   []string `json:"property_tags,omitempty"`
 	Stage          string   `json:"stage"`
+	KnownFolder    bool     `json:"known_folder,omitempty"`
+	KnownParent    bool     `json:"known_parent,omitempty"`
 }
 
 func (b *mapiROPBatch) syncImportHierarchy(ctx context.Context, r *mapiReader, index int, collector uint32, object mapiObject) []byte {
@@ -72,22 +77,39 @@ func (b *mapiROPBatch) syncImportHierarchy(ctx context.Context, r *mapiReader, i
 		r.bad = true
 		return nil
 	}
-	supported := true
+	properties := make(map[uint32][]byte)
+	class := ""
+	var propertyStatus uint32
 	for range propCount {
 		tag := uint32(r.number(4))
 		if len(trace.PropertyTags) < 16 {
 			trace.PropertyTags = append(trace.PropertyTags, fmt.Sprintf("0x%08x", tag))
 		}
-		value := mapiReadDraftValue(r, uint16(tag), 1252)
+		input := r.data
+		mapiReadFolderProperty(r, uint16(tag))
 		if r.bad {
 			return nil
 		}
+		wire := input[:len(input)-len(r.data)]
+		if len(wire) > mapiMaxFolderPropertySize {
+			propertyStatus = mapiOutOfMemory
+			continue
+		}
 		switch tag {
 		case 0x3613001f, 0x3613001e:
-			supported = supported && (value.text == "" || strings.EqualFold(value.text, "IPF.Note"))
-		case 0x3004001f, 0x3004001e: // Comment is optional.
+			field := mapiReader{data: wire}
+			class = mapiDraftString(&field, uint16(tag) == 0x001f, 1252)
+		case 0x3004001e:
+			field := mapiReader{data: wire}
+			properties[0x3004001f] = mapiUnicode(nil, mapiDraftString(&field, false, 1252))
+		case 0x3004001f, 0x10f4000b, 0x3fe4000b, 0x3fe5000b, 0x36da0102, mapiOSTID,
+			0x36d81102, mapiAdditionalRenEntryIDsEx, 0x36e41102:
+			properties[tag] = bytes.Clone(wire)
+		case 0x30070040, // Creation time belongs to the server.
+			mapiAppointmentEntryID, mapiContactEntryID, mapiJournalEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID:
+			// Publish the server's canonical EntryIDs, including for Outlook's bootstrap uploads.
 		default:
-			supported = false
+			propertyStatus = mapiNotSupported
 		}
 	}
 	trace.Stage = "collector"
@@ -96,27 +118,39 @@ func (b *mapiROPBatch) syncImportHierarchy(ctx context.Context, r *mapiReader, i
 		object.sync.upload.tag != 0 {
 		return reply(mapiInvalidObject)
 	}
-	if !supported {
+	if propertyStatus != 0 {
 		trace.Stage = "unsupported_properties"
-		return reply(mapiNotSupported)
+		return reply(propertyStatus)
 	}
 	trace.Stage = "keys"
 	replica := b.syncReplica()
 	key, parent, change := values[1].raw, values[0].raw, values[3].raw
 	client, ok := mapiReadPCL(values[4].raw)
-	if !ok || !client.include(change) || bytes.Equal(change[:16], replica) ||
-		len(key) != 22 || !bytes.Equal(key[:16], replica) || !validMAPIFolderLeaf(values[5].text) {
+	if !ok || !client.include(change) {
+		trace.Stage = "change_key"
+		return reply(mapiBadROP)
+	}
+	if bytes.Equal(change[:16], replica) {
+		trace.Stage = "server_change_key"
+		return reply(mapiBadROP)
+	}
+	if len(key) != 22 || !bytes.Equal(key[:16], replica) || !validMAPIFolderLeaf(values[5].text) {
+		trace.Stage = "source_key_or_name"
 		return reply(mapiBadROP)
 	}
 	parentFID := object.folder
 	if len(parent) != 0 {
 		if len(parent) != 22 || !bytes.Equal(parent[:16], replica) {
+			trace.Stage = "parent_key"
 			return reply(mapiNoParentFolder)
 		}
 		parentFID = mapiReplicaID(mapiWireCounter(parent[16:]))
 	}
 	update := mapiHierarchyChange{fid: mapiReplicaID(mapiWireCounter(key[16:])), parent: parentFID,
-		name: values[5].text, source: bytes.Clone(key), change: bytes.Clone(change), client: client}
+		name: values[5].text, source: bytes.Clone(key), change: bytes.Clone(change), client: client,
+		class: class, properties: properties}
+	trace.KnownFolder = b.tree.folders[update.fid].fid != 0
+	trace.KnownParent = b.tree.folders[update.parent].fid != 0
 	b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) uint32 {
 		lock := b.syncLock()
 		lock.Lock()
@@ -173,24 +207,30 @@ func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, c
 	if parentName != "" {
 		name = parentName + "/" + name
 	}
-	if len(name) > 1024 || protectedEWSMailbox(name) {
+	if len(name) > 1024 {
 		return mapiAccessDenied
 	}
 	scope := mapiSyncScope(mapiSyncHierarchy, tree.special[0])
 	real := tree.folders[change.fid]
+	for _, tag := range []uint32{0x36d81102, mapiAdditionalRenEntryIDsEx, 0x36e41102} {
+		if change.fid != tree.special[4] && change.fid != tree.special[0] {
+			delete(change.properties, tag)
+		}
+	}
+	if !change.setContainerClass(real) {
+		return mapiNotSupported
+	}
 	if real.fid == 0 {
+		if protectedEWSMailbox(name) || tree.childByName(parent.fid, change.name).fid != 0 {
+			return mapiDuplicateName
+		}
 		return b.createSyncFolder(ctx, store, tree, collector, change, parent.fid, name, parentName, scope)
 	}
-	if !mapiTreeContains(tree, anchor, real.fid) || real.shared || real.kind != kindMail || real.mailbox == "" {
+	if !mapiTreeContains(tree, anchor, real.fid) || real.shared {
 		return mapiAccessDenied
 	}
-	oldName, err := b.mapiMailboxName(ctx, real.mailbox)
-	if err != nil || protectedEWSMailbox(oldName) {
-		return mapiAccessDenied
-	}
-	if mapiTreeContains(tree, real.fid, parent.fid) {
-		return mapiFolderCycle
-	}
+	sameLocation := real.parent == parent.fid && (real.name == change.name ||
+		protectedEWSMailbox(real.name) && strings.EqualFold(real.name, change.name))
 	existing, err := versions.MAPISyncObserved(ctx, b.user.ID, scope, mapiGlobalCounter(real.fid))
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -206,8 +246,33 @@ func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, c
 		return mapiSyncIgnore
 	}
 	hasChildren := mapiHasChildFolders(tree, real.fid)
-	if existing.Revision != mapiHierarchyRevision(real, hasChildren) || !change.client.includesAll(server) {
+	if existing.Revision != tree.hierarchyRevision(real, hasChildren) || !change.client.includesAll(server) {
 		return mapiSyncConflict
+	}
+	chain := change.client.marshal()
+	if len(chain) > mapiMaxPCLBytes-25 {
+		return mapiOutOfMemory
+	}
+	importCtx := storage.WithMAPISyncImport(ctx, b.user.ID, scope, existing, chain)
+	if sameLocation {
+		if err := store.UpdateMAPIHierarchyProperties(importCtx, b.user.ID, real.fid, existing.ID, existing.Revision, change.properties); err != nil {
+			return mapiHierarchyError(err)
+		}
+		b.refreshSyncHierarchy(ctx, collector, scope, real.fid)
+		return 0
+	}
+	if real.kind != kindMail || real.mailbox == "" || protectedEWSMailbox(name) {
+		return mapiAccessDenied
+	}
+	if sibling := tree.childByName(parent.fid, change.name); sibling.fid != 0 && sibling.fid != real.fid {
+		return mapiDuplicateName
+	}
+	oldName, err := b.mapiMailboxName(ctx, real.mailbox)
+	if err != nil || protectedEWSMailbox(oldName) {
+		return mapiAccessDenied
+	}
+	if mapiTreeContains(tree, real.fid, parent.fid) {
+		return mapiFolderCycle
 	}
 	path, err := b.mail.EnsureUser(b.user.Email)
 	if err != nil {
@@ -229,12 +294,8 @@ func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, c
 	real.parent, real.name = parent.fid, change.name
 	route := storage.MAPIMailboxRename{User: b.user.ID, ID: real.mailbox, OldName: oldName, Name: name, Parent: parentName,
 		DiskPath: filepath.Join(path, "."+name), OldRelativePath: oldRelative, RelativePath: relative,
-		SyncVersionID: existing.ID, Revision: mapiHierarchyRevision(real, hasChildren)}
-	chain := change.client.marshal()
-	if len(chain) > mapiMaxPCLBytes-25 {
-		return mapiOutOfMemory
-	}
-	if err := store.RenameMAPIMailboxTree(storage.WithMAPISyncImport(ctx, b.user.ID, scope, existing, chain), route,
+		SyncVersionID: existing.ID, Revision: tree.hierarchyRevision(real, hasChildren), Folder: real.fid, Properties: change.properties}
+	if err := store.RenameMAPIMailboxTree(importCtx, route,
 		func() error {
 			if oldName == name {
 				return nil
@@ -250,6 +311,22 @@ func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, c
 	}
 	b.refreshSyncHierarchy(ctx, collector, scope, real.fid)
 	return 0
+}
+
+func (change mapiHierarchyChange) setContainerClass(existing mapiFolder) bool {
+	if change.class == "" || strings.EqualFold(change.class, mapiCollectionClass(existing.kind, true)) {
+		return true
+	}
+	if existing.kind != kindMail {
+		return false
+	}
+	for _, class := range []string{"IPF.Note.OutlookHomepage", "IPF.Journal", "IPF.Configuration"} {
+		if strings.EqualFold(change.class, class) {
+			change.properties[0x3613001f] = mapiUnicode(nil, class)
+			return true
+		}
+	}
+	return false
 }
 
 func (b *mapiROPBatch) createSyncFolder(ctx context.Context, store mapiHierarchyStore, tree *mapiFolderTree, collector uint32,
@@ -290,7 +367,7 @@ func (b *mapiROPBatch) createSyncFolder(ctx context.Context, store mapiHierarchy
 	folder := mapiFolder{fid: change.fid, parent: parent, name: change.name, mailbox: id}
 	box := &storage.Mailbox{ID: id, UserID: b.user.ID, Name: name, Path: path}
 	if err := store.CreateMAPIReplicaMailbox(storage.WithMAPIReplicaImport(ctx, receipt), box,
-		parentName, mapiHierarchyRevision(folder, false)); err != nil {
+		parentName, tree.hierarchyRevision(folder, false), folder.fid, change.properties); err != nil {
 		return mapiHierarchyError(err)
 	}
 	b.refreshSyncHierarchy(ctx, collector, scope, change.fid)
@@ -317,8 +394,13 @@ func mapiHasChildFolders(tree *mapiFolderTree, fid uint64) bool {
 	return false
 }
 
-func mapiHierarchyRevision(f mapiFolder, hasChildren bool) string {
-	return fmt.Sprintf("%016x:%v:%d:%s:%s", f.parent, hasChildren, f.kind, f.collection, f.name)
+func (tree *mapiFolderTree) hierarchyRevision(f mapiFolder, hasChildren bool) string {
+	revision := fmt.Sprintf("%016x:%v:%d:%s:%s", f.parent, hasChildren, f.kind, f.collection, f.name)
+	if f.fid == tree.special[4] {
+		// Invalidate older Inbox revisions that lack the Tasks EntryID.
+		revision += ":special-folder-entryids:tasks-v1"
+	}
+	return revision
 }
 
 func mapiHierarchyError(err error) uint32 {
@@ -375,7 +457,7 @@ func (b *mapiROPBatch) deleteSyncHierarchy(ctx context.Context, anchor uint64, k
 		}
 		version, err := versions.MAPISyncObserved(ctx, b.user.ID, scope, key)
 		if err != nil || !seen.has(version.Counter) ||
-			version.Revision != mapiHierarchyRevision(folder, mapiHasChildFolders(tree, folder.fid)) {
+			version.Revision != tree.hierarchyRevision(folder, mapiHasChildFolders(tree, folder.fid)) {
 			return mapiSyncConflict
 		}
 		removals = append(removals, storage.MAPIEmptyMailbox{ID: folder.mailbox, Name: name})

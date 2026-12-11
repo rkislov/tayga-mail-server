@@ -329,11 +329,7 @@ func (b *mapiROPBatch) syncItems(ctx context.Context, folder mapiFolder, s *mapi
 			subfolders := children[f.fid]
 			inScope[f.fid] = inScope[f.fid] || inScope[f.parent]
 			queue = append(queue, subfolders...)
-			revision := mapiHierarchyRevision(f, len(subfolders) != 0)
-			if f.fid == b.tree.special[4] {
-				// Clients with an existing OST need the new Inbox properties in their next delta.
-				revision += ":special-folder-entryids:tasks-v1"
-			}
+			revision := b.tree.hierarchyRevision(f, len(subfolders) != 0)
 			items = append(items, mapiSyncItem{
 				id: fmt.Sprintf("%016x", f.fid), objectID: f.fid, folder: f, childFolders: len(subfolders) != 0, inScope: inScope[f.parent],
 				revision: revision,
@@ -425,7 +421,7 @@ func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle 
 			if s.next == len(s.snapshot.changes) {
 				s.fragment = b.syncFinalFragment(&s)
 			} else {
-				fragment, status := b.syncChangeFragment(&s, s.snapshot.changes[s.next])
+				fragment, status := b.syncChangeFragment(ctx, &s, s.snapshot.changes[s.next])
 				if status != 0 {
 					return mapiSyncBufferResponse(index, status, 0, 0, 0, nil), 0
 				}

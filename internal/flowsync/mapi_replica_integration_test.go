@@ -103,6 +103,27 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	createFolder(1, key(0), "Replica child")
 	createFolder(2, nil, "Replica B")
 	createFolder(3, nil, "Replica empty")
+	journalProperties := binary.LittleEndian.AppendUint32(nil, 0x3613001f)
+	journalProperties = append(journalProperties, mapiTestUTF16("IPF.Journal")...)
+	journalProperties = binary.LittleEndian.AppendUint32(journalProperties, 0x10f4000b)
+	journalProperties = append(journalProperties, 1)
+	journalProperties = binary.LittleEndian.AppendUint32(journalProperties, 0x3004001f)
+	journalProperties = append(journalProperties, mapiTestUTF16("Journal metadata")...)
+	journalProperties = binary.LittleEndian.AppendUint32(journalProperties, 0x30070040)
+	journalProperties = binary.LittleEndian.AppendUint64(journalProperties, 134000000000000000)
+	for _, tag := range []uint32{0x3fe4000b, 0x3fe5000b} {
+		journalProperties = append(binary.LittleEndian.AppendUint32(journalProperties, tag), 0)
+	}
+	journal := mapiTestHierarchyRequestWithProperties(nil, key(12), foreignCK(5), nil, "Journal", 6, journalProperties)
+	journalReply, _ := call(journal, hierarchy)
+	success(journalReply, 0x73)
+	journalHandle := open(id(12))
+	journalClass, _ := call(mapiTestTags(0x07, 0, 0x3613001f), journalHandle)
+	success(journalClass, 0x07)
+	if !bytes.Contains(journalClass, mapiTestUTF16("IPF.Journal")) {
+		t.Fatalf("journal lost its container class: %x", journalClass)
+	}
+	release(journalHandle)
 	replayed, _ := call(mapiTestHierarchyRequest(nil, key(0), foreignCK(1), nil, "Replica A"), hierarchy)
 	if len(replayed) != 6 || binary.LittleEndian.Uint32(replayed[2:]) != 0x80040801 {
 		t.Fatalf("folder creation retry: %x", replayed)
@@ -128,10 +149,36 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		t.Fatal(err)
 	}
 	treeData, folderState := getState(rootHandle, 2, nil)
+	inboxSource := append(bytes.Clone(guid), binary.LittleEndian.AppendUint64(nil, inbox)[2:]...)
+	inboxFolderProps := mapiTestFolderTransfer(t, treeData, inboxSource)
+	inboxPCL := mapiTestSyncBinary(t, inboxFolderProps, 0x65e30102)
+	inboxParent := mapiTestSyncBinary(t, inboxFolderProps, 0x65e10102)
+	inboxProperties := binary.LittleEndian.AppendUint32(nil, 0x3613001f)
+	inboxProperties = append(inboxProperties, mapiTestUTF16("IPF.Note")...)
+	for _, tag := range []uint32{0x36d00102, 0x36d10102, 0x36d20102, 0x36d30102, 0x36d40102, 0x36d70102} {
+		inboxProperties = mapiTestReplicaBinary(inboxProperties, tag, nil)
+	}
+	inboxProperties = binary.LittleEndian.AppendUint32(inboxProperties, 0x36d81102)
+	inboxProperties = binary.LittleEndian.AppendUint32(inboxProperties, 2)
+	inboxProperties = binary.LittleEndian.AppendUint16(inboxProperties, 0)
+	inboxProperties = binary.LittleEndian.AppendUint16(inboxProperties, 0)
+	inboxProperties = mapiTestReplicaBinary(inboxProperties, 0x36d90102, make([]byte, 4))
+	inboxProperties = mapiTestReplicaBinary(inboxProperties, 0x36da0102, make([]byte, 4))
+	inboxUpload := mapiTestHierarchyRequestWithProperties(inboxParent, inboxSource, foreignCK(19), inboxPCL, "Inbox", 10, inboxProperties)
+	out, _ := call(append(inboxUpload, 0x7b, 0, 1), hierarchy, logon)
+	success(out, 0x73)
+	success(out[14:], 0x7b)
+	inboxMetadataHandle := open(inbox)
+	ids, _ := call(mapiTestTags(0x07, 0, 0x36d40102), inboxMetadataHandle)
+	success(ids, 0x07)
+	if len(ids) != 55 || binary.LittleEndian.Uint16(ids[7:]) != 46 {
+		t.Fatalf("canonical Tasks EntryID missing after inbox hierarchy upload: %x", ids)
+	}
+	release(inboxMetadataHandle)
 	folderProps := mapiTestFolderTransfer(t, treeData, key(0))
 	folderPCL := mapiTestSyncBinary(t, folderProps, 0x65e30102)
 	rename := mapiTestHierarchyRequest(key(2), key(0), foreignCK(16), folderPCL, "Replica renamed")
-	out, _ := call(rename, hierarchy)
+	out, _ = call(rename, hierarchy)
 	success(out, 0x73)
 	movedChild, err := store.GetMailbox(ctx, owner.ID, "Replica B/Replica renamed/Replica child")
 	if err != nil || movedChild.ID != childBox.ID {
@@ -324,6 +371,12 @@ func mapiTestReplicaBinary(out []byte, tag uint32, value []byte) []byte {
 }
 
 func mapiTestHierarchyRequest(parent, source, change, lineage []byte, name string) []byte {
+	properties := binary.LittleEndian.AppendUint32(nil, 0x3613001f)
+	properties = append(properties, mapiTestUTF16("IPF.Note")...)
+	return mapiTestHierarchyRequestWithProperties(parent, source, change, lineage, name, 1, properties)
+}
+
+func mapiTestHierarchyRequestWithProperties(parent, source, change, lineage []byte, name string, count uint16, properties []byte) []byte {
 	out := mapiTestReplicaBinary([]byte{0x73, 0, 0, 6, 0}, 0x65e10102, parent)
 	out = mapiTestReplicaBinary(out, 0x65e00102, source)
 	out = binary.LittleEndian.AppendUint32(out, 0x30080040)
@@ -331,8 +384,9 @@ func mapiTestHierarchyRequest(parent, source, change, lineage []byte, name strin
 	out = mapiTestReplicaBinary(out, 0x65e20102, change)
 	out = mapiTestReplicaBinary(out, 0x65e30102, lineage)
 	out = binary.LittleEndian.AppendUint32(out, 0x3001001f)
-	return append(append(out, mapiTestUTF16(name)...), 1, 0, 0x1f, 0, 0x13, 0x36, 'I', 0, 'P', 0, 'F', 0,
-		'.', 0, 'N', 0, 'o', 0, 't', 0, 'e', 0, 0, 0)
+	out = append(out, mapiTestUTF16(name)...)
+	out = binary.LittleEndian.AppendUint16(out, count)
+	return append(out, properties...)
 }
 
 func mapiTestReplicaChange(source, change, lineage []byte) []byte {

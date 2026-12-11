@@ -774,13 +774,13 @@ func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, ta
 		if folder.parent != 0 {
 			return mapiBinaryProperty(b.folderEntryID(folder.parent))
 		}
-	case mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID:
+	case mapiAppointmentEntryID, mapiContactEntryID, mapiJournalEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID:
 		if id := b.specialFolderEntryID(folder, tag); id != nil {
 			return mapiBinaryProperty(id)
 		}
 	}
 	if tag>>16 == 0x3613 { // PidTagContainerClass
-		return mapiTextProperty(kind, mapiCollectionClass(folder.kind, true))
+		return mapiTextProperty(kind, b.folderContainerClass(ctx, folder))
 	}
 	if tag == 0x3004001e { // PidTagComment, String8
 		value := b.readFolderProperty(ctx, folder.fid, 0x3004001f)
