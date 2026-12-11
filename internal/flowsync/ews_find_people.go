@@ -4,9 +4,11 @@ package flowsync
 import (
 	"context"
 	"encoding/base64"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tayga/tms/internal/storage"
@@ -120,8 +122,18 @@ func (h *ewsHandler) findPeople(ctx context.Context, user *storage.User, request
 		}
 		return cmp
 	})
-	page, ok := parseEWSIndexedItemPage(request.child("IndexedPageItemView"), len(matches))
+	view := request.child("IndexedPageItemView")
+	page, ok := parseEWSPeoplePage(view, len(matches))
 	if !ok {
+		if trace := traceRequestFromContext(ctx); trace != nil {
+			base := nodeAttr(view, "BasePoint")
+			if base != "Beginning" && base != "End" && base != "" {
+				base = "invalid"
+			}
+			offset, offsetErr := strconv.Atoi(nodeAttr(view, "Offset"))
+			limit, limitErr := strconv.Atoi(nodeAttr(view, "MaxEntriesReturned"))
+			trace.EWSPeopleInvalidPage = fmt.Sprintf("base=%q offset=%d offset_valid=%t limit=%d limit_valid=%t", base, offset, offsetErr == nil, limit, limitErr == nil)
+		}
 		return failure("ErrorInvalidRequest", "Invalid people page")
 	}
 	end := min(page.end, page.start+100)
@@ -142,4 +154,22 @@ func (h *ewsHandler) findPeople(ctx context.Context, user *storage.User, request
 		trace.ItemCount = end - page.start
 	}
 	return ewsDirectResponse(op, "NoError", "", out.String()), nil
+}
+
+func parseEWSPeoplePage(view *protocolNode, total int) (ewsIndexedItemPage, bool) {
+	if view == nil {
+		return parseEWSIndexedItemPage(nil, total)
+	}
+	// Outlook can omit paging attributes when it requests the first page of
+	// autocomplete results. Keep FindItem's stricter parser for other views.
+	page := *view
+	page.Attr = slices.DeleteFunc(slices.Clone(view.Attr), func(attr xml.Attr) bool { return attr.Value == "" })
+	for _, field := range []struct{ name, fallback string }{
+		{"Offset", "0"}, {"BasePoint", "Beginning"}, {"MaxEntriesReturned", "100"},
+	} {
+		if nodeAttr(view, field.name) == "" {
+			page.Attr = append(page.Attr, xml.Attr{Name: xml.Name{Local: field.name}, Value: field.fallback})
+		}
+	}
+	return parseEWSIndexedItemPage(&page, total)
 }

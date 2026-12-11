@@ -57,6 +57,10 @@ func TestEWSDirectoryIsolationAndRooms(t *testing.T) {
 		!strings.Contains(out, `<m:TotalNumberOfPeopleInView>1</m:TotalNumberOfPeopleInView>`) {
 		t.Fatal(out)
 	}
+	out = run("FindPeople", strings.Replace(peopleQuery, `BasePoint="Beginning" MaxEntriesReturned="10" Offset="0"`, `MaxEntriesReturned="10"`, 1))
+	if !strings.Contains(out, peer.Email) {
+		t.Fatal(out)
+	}
 	out = run("FindPeople", strings.Replace(peopleQuery, peer.Email, "slava@other.example", 1))
 	if !strings.Contains(out, `<m:TotalNumberOfPeopleInView>0</m:TotalNumberOfPeopleInView>`) {
 		t.Fatal(out)

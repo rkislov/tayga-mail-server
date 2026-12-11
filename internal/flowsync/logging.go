@@ -17,6 +17,7 @@ type requestTrace struct {
 	EWSSubscriptionEvents                              []string
 	EWSItemProjection                                  []string
 	EWSItemDateFilter                                  string
+	EWSPeopleInvalidPage                               string
 	AppRequestFields                                   []string
 	AppAPIVersion, AppSchemaVersion, AppDiscoveryError string
 	User, Command, Result, Folders                     string
@@ -128,6 +129,9 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			}
 			if t.EWSItemDateFilter != "" {
 				fields = append(fields, "ews_item_date_filter", t.EWSItemDateFilter)
+			}
+			if t.EWSPeopleInvalidPage != "" {
+				fields = append(fields, "ews_people_invalid_page", t.EWSPeopleInvalidPage)
 			}
 			if len(t.AppRequestFields) > 0 || t.AppDiscoveryError != "" {
 				fields = append(fields, "app_request_fields", t.AppRequestFields, "app_api_version", t.AppAPIVersion, "app_schema_version", t.AppSchemaVersion, "app_discovery_error", t.AppDiscoveryError)
