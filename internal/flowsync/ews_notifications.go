@@ -377,7 +377,7 @@ func ewsStreamsNotFound(ids []string) string {
 	return `<m:GetStreamingEventsResponse` + ewsNamespaces + `><m:ResponseMessages><m:GetStreamingEventsResponseMessage ResponseClass="Error">` +
 		`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorSubscriptionNotFound</m:ResponseCode><m:DescriptiveLinkKey>0</m:DescriptiveLinkKey>` +
 		`<m:ErrorSubscriptionIds>` + invalid.String() + `</m:ErrorSubscriptionIds>` +
-		`<m:ConnectionStatus>Closed</m:ConnectionStatus></m:GetStreamingEventsResponseMessage></m:ResponseMessages></m:GetStreamingEventsResponse>`
+		`</m:GetStreamingEventsResponseMessage></m:ResponseMessages></m:GetStreamingEventsResponse>`
 }
 
 func (h *ewsHandler) waitEWSStream(ctx context.Context, u *storage.User, checkpoints []storage.EWSStreamCheckpoint, subscriptions []ewsSubscription, tick, deadline <-chan time.Time) (string, error) {

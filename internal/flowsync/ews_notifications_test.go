@@ -63,8 +63,17 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	subscription := closed.find("ErrorSubscriptionIds").child("SubscriptionId")
-	if subscription == nil || subscription.Name.Space != ewsTypesNS || subscription.Text != id || closed.find("GetStreamingEventsResponseMessage").value("ConnectionStatus") != "Closed" {
-		t.Fatal("invalid subscription response must identify the failed ID and close the stream", err)
+	if subscription == nil || subscription.Name.Space != ewsTypesNS || subscription.Text != id || closed.find("ConnectionStatus") != nil {
+		t.Fatal("invalid subscription response must identify the failed ID before the stream closes")
+	}
+	req := httptest.NewRequest("POST", "/EWS/Exchange.asmx", strings.NewReader(soapEnvelope(get))).WithContext(withUser(ctx, u))
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	parts := strings.Split(out.Body.String(), `<?xml version="1.0" encoding="utf-8"?>`)
+	if len(parts) != 3 || !out.Flushed || out.Code != 200 ||
+		extractTag(parts[1], "ResponseCode") != "ErrorSubscriptionNotFound" || extractTag(parts[1], "ConnectionStatus") != "" ||
+		extractTag(parts[2], "ResponseCode") != "NoError" || extractTag(parts[2], "ConnectionStatus") != "Closed" {
+		t.Fatalf("subscription error must reach the client before the terminal frame: %s", out.Body.String())
 	}
 }
 
@@ -95,6 +104,10 @@ func TestEWSStreamingResubscribeAndRefreshUnreadCount(t *testing.T) {
 	if err = st.UpdateMessageFlags(ctx, item.ID, `\Seen`); err != nil {
 		t.Fatal(err)
 	}
+	folder, err := h.getFolder(ctx, u, `<GetFolder><FolderIds><DistinguishedFolderId Id="deleteditems"/></FolderIds></GetFolder>`)
+	if err != nil || extractTag(folder, "DistinguishedFolderId") != "deleteditems" || extractTag(folder, "UnreadCount") != "0" {
+		t.Fatalf("Deleted Items properties: %s %v", folder, err)
+	}
 	res, err = h.streamingEventsEWS(ctx, u, get("<SubscriptionId>"+id+"</SubscriptionId>"))
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +116,11 @@ func TestEWSStreamingResubscribeAndRefreshUnreadCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range doc.find("Notification").Children {
+	notification := doc.find("Notification")
+	if notification == nil {
+		t.Fatalf("missing notification for Deleted Items: %s", res)
+	}
+	for _, event := range notification.Children {
 		if event.Name.Local == "ModifiedEvent" && nodeAttr(event.child("FolderId"), "Id") == trash.ID && event.value("UnreadCount") == "0" {
 			return
 		}

@@ -217,10 +217,11 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, writeErr := io.WriteString(w, soapEnvelope(soap))
-	if op == "GetStreamingEvents" && writeErr == nil && strings.Contains(soap, "<m:Notifications>") {
-		// An EWS stream uses one SOAP document for events, followed by a
-		// separate terminal document. A Closed status in the event frame
-		// can make clients discard the accompanying notifications.
+	if op == "GetStreamingEvents" && writeErr == nil &&
+		(strings.Contains(soap, "<m:Notifications>") || strings.Contains(soap, "<m:ErrorSubscriptionIds>")) {
+		// Flush notifications and subscription errors before sending the
+		// terminal document. Some clients reconnect as soon as they read
+		// Closed, before processing the rest of that SOAP document.
 		_ = http.NewResponseController(w).Flush()
 		_, _ = io.WriteString(w, soapEnvelope(ewsNotificationSuccess(op, `<m:ConnectionStatus>Closed</m:ConnectionStatus>`)))
 	}
@@ -334,7 +335,11 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 				children++
 			}
 		}
-		b.WriteString(ewsMailFolderXML(mb.ID, parent, displayName, count, children, ewsRecoveryFolderAlias(mb.Name), isEWSRecoveryFolder(mb.Name)))
+		alias := ewsRecoveryFolderAlias(mb.Name)
+		if mb.UserID == u.ID && mb.Name == "Trash" {
+			alias = "deleteditems"
+		}
+		b.WriteString(ewsMailFolderXML(mb.ID, parent, displayName, count, children, alias, isEWSRecoveryFolder(mb.Name)))
 	}
 	defaultCalendar := make(map[string]string)
 	for _, cal := range cals {
