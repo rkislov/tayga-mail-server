@@ -10,6 +10,7 @@ import (
 var ErrEWSStreamLimit = errors.New("EWS stream subscription limit reached")
 
 const ewsStreamTTL = 30 * time.Minute
+const ewsStreamRevocationTTL = 7 * 24 * time.Hour
 
 type EWSStreamCheckpoint struct {
 	ID      string
@@ -18,6 +19,16 @@ type EWSStreamCheckpoint struct {
 }
 
 func (s *Store) CreateEWSStream(ctx context.Context, user, id string, state []byte) error {
+	return s.createEWSStream(ctx, user, id, state, false)
+}
+
+// RestoreEWSStream renews an expired checkpoint of the same owner. If the
+// checkpoint is gone, it installs the caller's restricted recovery snapshot.
+func (s *Store) RestoreEWSStream(ctx context.Context, user, id string, fallbackState []byte) error {
+	return s.createEWSStream(ctx, user, id, fallbackState, true)
+}
+
+func (s *Store) createEWSStream(ctx context.Context, user, id string, state []byte, restore bool) error {
 	packed, err := packEWSStreamState(state)
 	if err != nil {
 		return err
@@ -35,12 +46,19 @@ func (s *Store) CreateEWSStream(ctx context.Context, user, id string, state []by
 		}
 	}
 	now := time.Now()
-	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM ews_streams WHERE expires_at <= ?`), now.Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM ews_streams WHERE expires_at <= ? AND id <> ?`), now.Unix(), id); err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO ews_streams(id,user_id,expires_at,state)
-		SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM ews_streams WHERE user_id = ?) < 20
-		AND (SELECT COUNT(*) FROM ews_streams) < 2000`), id, user, now.Add(ewsStreamTTL).Unix(), packed, user)
+	query := `INSERT INTO ews_streams(id,user_id,expires_at,state)
+		SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM ews_streams WHERE user_id = ? AND version >= 0 AND expires_at > ?) < 20
+		AND (SELECT COUNT(*) FROM ews_streams WHERE version >= 0 AND expires_at > ?) < 2000`
+	args := []any{id, user, now.Add(ewsStreamTTL).Unix(), packed, user, now.Unix(), now.Unix()}
+	if restore {
+		query += ` ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at
+			WHERE ews_streams.user_id=excluded.user_id AND ews_streams.version >= 0 AND ews_streams.expires_at <= ?`
+		args = append(args, now.Unix())
+	}
+	result, err := tx.ExecContext(ctx, s.rebind(query), args...)
 	if err != nil {
 		return err
 	}
@@ -57,7 +75,7 @@ func (s *Store) CreateEWSStream(ctx context.Context, user, id string, state []by
 func (s *Store) ReadEWSStream(ctx context.Context, user, id string) (EWSStreamCheckpoint, error) {
 	checkpoint := EWSStreamCheckpoint{ID: id}
 	var packed []byte
-	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT version,state FROM ews_streams WHERE user_id=? AND id=? AND expires_at > ?`),
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT version,state FROM ews_streams WHERE user_id=? AND id=? AND version >= 0 AND expires_at > ?`),
 		user, id, time.Now().Unix()).Scan(&checkpoint.Version, &packed)
 	if err != nil {
 		return EWSStreamCheckpoint{}, mapErr(err)
@@ -95,7 +113,7 @@ func (s *Store) AdvanceEWSStreams(ctx context.Context, user string, checkpoints 
 		} else {
 			args = []any{expiry}
 		}
-		statement += ` WHERE user_id=? AND id=? AND version=? AND expires_at > ?`
+		statement += ` WHERE user_id=? AND id=? AND version>=0 AND version=? AND expires_at > ?`
 		result, err := tx.ExecContext(ctx, s.rebind(statement), append(args, user, checkpoint.ID, checkpoint.Version, now.Unix())...)
 		if err != nil {
 			return false, err
@@ -109,7 +127,10 @@ func (s *Store) AdvanceEWSStreams(ctx context.Context, user string, checkpoints 
 }
 
 func (s *Store) DeleteEWSStream(ctx context.Context, user, id string) error {
-	result, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM ews_streams WHERE user_id=? AND id=?`), user, id)
+	// Keep a small tombstone so reconnecting with a recently revoked ID
+	// cannot create another stream. The snapshot is released immediately.
+	result, err := s.db.ExecContext(ctx, s.rebind(`UPDATE ews_streams SET version=-1, expires_at=?, state=?
+		WHERE user_id=? AND id=? AND version>=0`), time.Now().Add(ewsStreamRevocationTTL).Unix(), []byte("revoked"), user, id)
 	if err != nil {
 		return err
 	}

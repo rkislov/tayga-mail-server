@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -295,7 +296,7 @@ func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationO
 	return b.String(), len(ids) != 0
 }
 
-func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, body string) (string, error) {
+func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, body string, recoverOutlook bool) (string, error) {
 	doc, err := parseProtocolXML([]byte(body))
 	if err != nil {
 		return "", err
@@ -330,6 +331,10 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 		var unavailable []string
 		for i, id := range subscriptionIDs {
 			checkpoint, err := h.store.ReadEWSStream(ctx, u.ID, id)
+			if errors.Is(err, storage.ErrNotFound) && recoverOutlook && len(subscriptionIDs) == 1 {
+				recoverOutlook = false
+				checkpoint, err = h.restoreOutlookStream(ctx, u, id)
+			}
 			if errors.Is(err, storage.ErrNotFound) {
 				unavailable = append(unavailable, id)
 				continue
@@ -369,6 +374,38 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 	}
 }
 
+func (h *ewsHandler) restoreOutlookStream(ctx context.Context, u *storage.User, id string) (storage.EWSStreamCheckpoint, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed.String() != id || parsed.Variant() != uuid.RFC4122 || parsed.Version() != 4 {
+		return storage.EWSStreamCheckpoint{}, storage.ErrNotFound
+	}
+	inbox, err := h.store.EnsureMailbox(ctx, u.ID, "INBOX", "")
+	if err != nil {
+		return storage.EWSStreamCheckpoint{}, err
+	}
+	// With no stored checkpoint there is no trustworthy folder filter to
+	// replay. A legacy ID can start a fresh stream for the owner's Inbox.
+	subscription := ewsSubscription{
+		Folders: map[string]bool{inbox.ID: true},
+		Events:  map[string]bool{"CreatedEvent": true, "DeletedEvent": true, "ModifiedEvent": true, "MovedEvent": true, "NewMailEvent": true},
+	}
+	state, err := json.Marshal(subscription)
+	if err != nil {
+		return storage.EWSStreamCheckpoint{}, err
+	}
+	if err = h.store.RestoreEWSStream(ctx, u.ID, id, state); err != nil && !errors.Is(err, storage.ErrEWSStreamLimit) {
+		return storage.EWSStreamCheckpoint{}, err
+	}
+	if err == nil {
+		if t := traceRequestFromContext(ctx); t != nil {
+			t.EWSStreamRecovered = true
+		}
+	}
+	// Another request may have recovered the stream first. Re-read the
+	// winning checkpoint and never emit events from an uncommitted snapshot.
+	return h.store.ReadEWSStream(ctx, u.ID, id)
+}
+
 func ewsStreamsNotFound(ids []string) string {
 	var invalid strings.Builder
 	for _, id := range ids {
@@ -391,7 +428,15 @@ func (h *ewsHandler) waitEWSStream(ctx context.Context, u *storage.User, checkpo
 			if err != nil {
 				return "", err
 			}
-			changes, advanced := notificationChanges(subscription, current)
+			var changes string
+			advanced := true
+			if subscription.Objects == nil {
+				// A recovered Inbox stream starts at the current snapshot.
+				// Existing messages do not become new-mail notifications.
+				subscription.Objects = current
+			} else {
+				changes, advanced = notificationChanges(subscription, current)
+			}
 			if advanced {
 				checkpoints[i].State, err = json.Marshal(subscription)
 				if err != nil {

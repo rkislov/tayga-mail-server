@@ -503,6 +503,8 @@ type FlowSyncConfig struct {
 	MAPIHTTPExperimental bool `yaml:"mapi_http_experimental"`
 	MAPIHTTPAutodiscover bool `yaml:"mapi_http_autodiscover"`
 	Enabled              bool `yaml:"enabled"`
+	// Legacy Mac Outlook profiles allowed to recover a missing stream for their own Inbox.
+	EWSOutlookRecoveryMailboxes []string `yaml:"ews_outlook_recovery_mailboxes"`
 }
 
 type TLSConfig struct {

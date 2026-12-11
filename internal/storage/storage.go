@@ -425,6 +425,7 @@ type Driver interface {
 	GetFlowSyncSyncKey(ctx context.Context, deviceRowID, collectionID string) (string, error)
 	SetFlowSyncSyncKey(ctx context.Context, deviceRowID, collectionID, syncKey string) error
 	CreateEWSStream(ctx context.Context, user, id string, state []byte) error
+	RestoreEWSStream(ctx context.Context, user, id string, fallbackState []byte) error
 	ReadEWSStream(ctx context.Context, user, id string) (EWSStreamCheckpoint, error)
 	AdvanceEWSStreams(ctx context.Context, user string, checkpoints []EWSStreamCheckpoint) (bool, error)
 	DeleteEWSStream(ctx context.Context, user, id string) error

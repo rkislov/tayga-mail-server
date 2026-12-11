@@ -31,7 +31,7 @@ func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store stora
 		sender.submit = submit[0]
 	}
 	eas := &easHandler{store: store, ms: ms, sender: sender}
-	ews := &ewsHandler{store: store, ms: ms, publicURL: public, sender: sender}
+	ews := &ewsHandler{store: store, ms: ms, publicURL: public, sender: sender, outlookRecoveryMailboxes: cfg.FlowSync.EWSOutlookRecoveryMailboxes}
 
 	mapiEnabled := cfg.FlowSync.MAPIHTTPExperimental && cfg.Cluster.Role == "" && store != nil && authn != nil
 	var pox http.Handler = http.HandlerFunc(ad.handlePOX)

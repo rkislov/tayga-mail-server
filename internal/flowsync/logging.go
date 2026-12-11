@@ -15,6 +15,7 @@ type traceKey struct{}
 type requestTrace struct {
 	EWSFolderErrors                                    []string
 	EWSSubscriptionEvents                              []string
+	EWSStreamRecovered, EWSStreamNewMail               bool
 	EWSItemProjection                                  []string
 	EWSItemDateFilter                                  string
 	EWSPeopleInvalidPage                               string
@@ -124,6 +125,12 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			}
 			if len(t.EWSSubscriptionEvents) > 0 {
 				fields = append(fields, "ews_subscription_events", t.EWSSubscriptionEvents)
+			}
+			if t.EWSStreamRecovered {
+				fields = append(fields, "ews_stream_recovered", true)
+			}
+			if t.EWSStreamNewMail {
+				fields = append(fields, "ews_stream_new_mail", true)
 			}
 			if len(t.EWSItemProjection) > 0 {
 				fields = append(fields, "ews_item_projection", t.EWSItemProjection)

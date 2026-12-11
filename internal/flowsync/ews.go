@@ -28,6 +28,8 @@ type ewsHandler struct {
 	store     storage.Driver
 	ms        *mailstore.Store
 	publicURL string
+
+	outlookRecoveryMailboxes []string
 }
 
 func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +136,9 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "Unsubscribe":
 		soap, err = h.unsubscribeEWS(r.Context(), u, string(body))
 	case "GetStreamingEvents":
-		soap, err = h.streamingEventsEWS(r.Context(), u, string(body))
+		recoverOutlook := strings.HasPrefix(r.UserAgent(), "MacOutlook/") &&
+			slices.ContainsFunc(h.outlookRecoveryMailboxes, func(email string) bool { return strings.EqualFold(email, u.Email) })
+		soap, err = h.streamingEventsEWS(r.Context(), u, string(body), recoverOutlook)
 	case "FindItem":
 		soap, err = h.findItem(r.Context(), u, string(body))
 	case "GetAttachment":
@@ -192,6 +196,7 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if t := traceRequest(r); t != nil {
+		t.EWSStreamNewMail = op == "GetStreamingEvents" && strings.Contains(soap, "<t:NewMailEvent>")
 		decoder := xml.NewDecoder(strings.NewReader(soap))
 		for {
 			token, e := decoder.Token()
