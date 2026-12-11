@@ -120,6 +120,7 @@ func (d *Directory) SyncDomain(ctx context.Context, domain string) (*SyncReport,
 			rep.Errors++
 			continue
 		}
+		d.syncProfilePhoto(ctx, domain, u, info.person)
 		if storage.HasRole(u.Roles, storage.RoleAdmin) {
 			rep.Admins++
 		}
@@ -147,7 +148,7 @@ func (d *Directory) readPerson(conn *ldap.Conn, dc config.LDAPDomainConfig, dn s
 		dn,
 		ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, int(dc.Timeout.Seconds()), false,
 		"(objectClass=*)",
-		[]string{dc.AttrEmail, dc.AttrName},
+		append([]string{dc.AttrEmail, dc.AttrName}, ldapPhotoAttributes[:]...),
 		nil,
 	)
 	res, err := conn.Search(req)
@@ -156,7 +157,7 @@ func (d *Directory) readPerson(conn *ldap.Conn, dc config.LDAPDomainConfig, dn s
 	}
 	e := res.Entries[0]
 	email := strings.ToLower(e.GetAttributeValue(dc.AttrEmail))
-	return &ldapPerson{DN: dn, Email: email, DisplayName: e.GetAttributeValue(dc.AttrName)}, nil
+	return &ldapPerson{DN: dn, Email: email, DisplayName: e.GetAttributeValue(dc.AttrName), Photos: ldapProfilePhotos(e)}, nil
 }
 
 // SyncAll runs SyncDomain for every enabled LDAP domain with sync/groups configured.

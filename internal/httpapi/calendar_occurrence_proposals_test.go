@@ -197,8 +197,11 @@ func TestOccurrenceCounterProposalLifecycleAndIsolation(t *testing.T) {
 		messages, _ := f.s.store.ListMessages(ctx, mb.ID)
 		found := false
 		for _, m := range messages {
-			raw, _ := f.s.ms.Read(m.FilePath)
-			text := string(raw)
+			raw, err := f.s.ms.Read(m.FilePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := readIMIPCalendar(t, raw)
 			if !strings.Contains(text, "RECURRENCE-ID;TZID=Europe/Berlin:20261026T100000") {
 				continue
 			}

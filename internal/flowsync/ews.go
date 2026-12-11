@@ -119,6 +119,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch op {
 	case "GetUserAvailabilityRequest":
 		soap, err = h.availabilityEWS(r.Context(), u, string(body))
+	case "GetUserPhoto":
+		soap, err = h.getUserPhotoEWS(r.Context(), u, doc.find(op))
 	case "GetAppManifests", "InstallApp", "DisableApp", "UninstallApp", "GetAppMarketplaceUrl", "GetClientAccessToken":
 		soap, err = h.outlookAppsEWS(r.Context(), u, op, string(body))
 	case "GetDelegate", "AddDelegate", "UpdateDelegate", "RemoveDelegate":
@@ -181,6 +183,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(soap, "<m:FaultResponse") && op != "" {
 		if op == "GetUserAvailabilityRequest" {
 			soap = availabilityError(extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"))
+		} else if op == "GetUserPhoto" {
+			soap = ewsDirectResponse(op, extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"), "")
 		} else if isOutlookAppOperation(op) {
 			soap = appOperationResponse(op, extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"), "")
 		} else {

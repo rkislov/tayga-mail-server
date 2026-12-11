@@ -195,7 +195,7 @@ func (h *mapiHTTP) runNSPI(ctx context.Context, session *mapiSession, operation 
 	fail := func(status uint32) []byte { return nspiWireError(operation, status, page) }
 	switch operation {
 	case "QueryColumns":
-		tags := nspiColumnList(q.flags&0x80000000 != 0, false)
+		tags := append(nspiColumnList(q.flags&0x80000000 != 0, false), nspiThumbnailPhoto)
 		return nspiAppendAux(nspiAppendOptionalUint32s(mapiWords(0, 0), tags))
 	case "GetTemplateInfo":
 		return nspiTemplateInfo(q)
@@ -219,7 +219,7 @@ func (h *mapiHTTP) runNSPI(ctx context.Context, session *mapiSession, operation 
 		if !ok {
 			return fail(mapiNotFound)
 		}
-		tags := nspiColumnList(page == 1200, q.flags&1 != 0)
+		tags := append(nspiColumnList(page == 1200, q.flags&1 != 0), nspiThumbnailPhoto)
 		tags = filterNSPITags(tags, func(tag uint32) bool { return s.value(ctx, h.store, entry, tag, page, q.flags) != nil })
 		return nspiAppendAux(nspiAppendOptionalUint32s(mapiWords(0, 0), tags))
 	}

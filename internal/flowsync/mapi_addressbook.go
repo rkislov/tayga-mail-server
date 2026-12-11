@@ -23,6 +23,7 @@ const (
 	nspiObjectGUID      = 0x8c6d0102
 	nspiUserCert        = 0x3a701102
 	nspiBookCert        = 0x8c6a1102
+	nspiThumbnailPhoto  = 0x8c9e0102
 )
 
 var nspiColumns = []uint32{
@@ -255,6 +256,9 @@ func nspiTypedTag(tag uint32) uint32 {
 	if uint16(tag) != 0 {
 		return tag
 	}
+	if tag>>16 == nspiThumbnailPhoto>>16 {
+		return nspiThumbnailPhoto
+	}
 	for _, c := range nspiColumns {
 		if c>>16 == tag>>16 {
 			return c
@@ -371,6 +375,12 @@ func (s *mapiDirectorySession) value(ctx context.Context, store storage.Driver, 
 			return nspiBinary(mapiASCII(nil, "EX:"+strings.ToUpper(entry.dn())))
 		case nspiObjectGUID:
 			return nspiBinary(entry.objectGUID())
+		case nspiThumbnailPhoto:
+			if entry.user != nil {
+				if raw := exchangeThumbnail(ctx, store, entry.user.ID); raw != nil {
+					return nspiBinary(raw)
+				}
+			}
 		case nspiProxyAddresses, nspiProxyAddresses - 1:
 			return nspiProxyAddressValues(ctx, store, entry, page, uint16(tag)&^0x1000)
 		case nspiMember:

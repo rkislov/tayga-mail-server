@@ -118,8 +118,11 @@ func TestCalendarRecurrenceCreateAndTransaction(t *testing.T) {
 	}
 	updated := false
 	for _, m := range messages {
-		raw, _ := f.s.ms.Read(m.FilePath)
-		if strings.Contains(string(raw), "COUNT=6") {
+		raw, err := f.s.ms.Read(m.FilePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(readIMIPCalendar(t, raw), "COUNT=6") {
 			updated = true
 		}
 	}

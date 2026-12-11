@@ -27,14 +27,22 @@ func IMIPMessageToMany(from, name string, recipients []string, subject, text, ic
 	var b strings.Builder
 	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s@tayga>\r\nMIME-Version: 1.0\r\n", fromAddress, toAddress, mime.QEncoding.Encode("UTF-8", clean(subject)), date.UTC().Format(time.RFC1123Z), clean(id))
 	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", boundary)
-	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", boundary, strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n"))
-	if html := renderInvitationHTML(ics, method, subject, text); html != "" {
-		fmt.Fprintf(&b, "--%s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", boundary)
+	writePart := func(contentType, disposition, body string) {
+		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s\r\n", boundary, contentType)
+		if disposition != "" {
+			fmt.Fprintf(&b, "Content-Disposition: %s\r\n", disposition)
+		}
+		b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
 		encoded := quotedprintable.NewWriter(&b)
-		_, _ = encoded.Write([]byte(html))
+		_, _ = encoded.Write([]byte(body))
 		_ = encoded.Close()
 		b.WriteString("\r\n")
 	}
-	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/calendar; charset=utf-8; method=%s\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n--%s--\r\n", boundary, clean(method), strings.TrimRight(ics, "\r\n"), boundary)
+	writePart("text/plain; charset=utf-8", "", text)
+	if html := renderInvitationHTML(ics, method, subject, text); html != "" {
+		writePart("text/html; charset=utf-8", "", html)
+	}
+	writePart("text/calendar; charset=utf-8; method="+clean(method)+"; component=vevent", `inline; filename="invite.ics"`, ics)
+	fmt.Fprintf(&b, "--%s--\r\n", boundary)
 	return []byte(b.String())
 }

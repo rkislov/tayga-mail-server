@@ -1,12 +1,47 @@
 package httpapi
 
 import (
+	"bytes"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tayga/tms/internal/calutil"
 )
+
+func readIMIPCalendar(t *testing.T, raw []byte) string {
+	t.Helper()
+	message, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(kind, "multipart/") {
+		t.Fatalf("invalid invitation content type %q: %v", kind, err)
+	}
+	parts := multipart.NewReader(message.Body, params["boundary"])
+	for {
+		part, err := parts.NextPart()
+		if err == io.EOF {
+			t.Fatal("missing calendar part")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if kind == "text/calendar" {
+			data, err := io.ReadAll(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+	}
+}
 
 func TestBuildIMIPMIMEContainsMethodRequest(t *testing.T) {
 	start := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)

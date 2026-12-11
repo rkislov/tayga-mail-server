@@ -121,7 +121,7 @@ func TestCalendarOccurrenceRepliesIsolateDatesAndFreeBusy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := string(raw)
+		text := readIMIPCalendar(t, raw)
 		if !strings.Contains(text, "RECURRENCE-ID") {
 			continue
 		}

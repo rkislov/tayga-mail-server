@@ -62,6 +62,9 @@ func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store stora
 	mux.Handle("/Microsoft-Server-ActiveSync/", logRequests(log, "activesync", authMiddleware(authn, eas), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/EWS/Exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
 	mux.Handle("/ews/exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
+	photo := logRequests(log, "ews", authMiddleware(authn, http.HandlerFunc(ews.serveUserPhoto)), false)
+	mux.Handle("/EWS/Exchange.asmx/s/GetUserPhoto", photo)
+	mux.Handle("/ews/exchange.asmx/s/GetUserPhoto", photo)
 	if mapiEnabled {
 		mountMAPIHTTP(mux, log, store, authn, ms, sender, public)
 	}

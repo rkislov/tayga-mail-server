@@ -97,6 +97,7 @@ func (d *Directory) Authenticate(ctx context.Context, domain, username, password
 	}
 
 	d.cache.setOK(username, password, u.ID)
+	d.syncProfilePhoto(ctx, domain, u, entry)
 	return u, nil
 }
 
@@ -105,6 +106,7 @@ type ldapPerson struct {
 	Email       string
 	DisplayName string
 	Groups      []string
+	Photos      [][]byte
 }
 
 func (d *Directory) searchAndBind(ctx context.Context, dc config.LDAPDomainConfig, username, password string) (*ldapPerson, error) {
@@ -125,7 +127,7 @@ func (d *Directory) searchAndBind(ctx context.Context, dc config.LDAPDomainConfi
 		}
 	}
 
-	attrs := []string{"dn", dc.AttrEmail, dc.AttrName}
+	attrs := append([]string{"dn", dc.AttrEmail, dc.AttrName}, ldapPhotoAttributes[:]...)
 	if strings.EqualFold(dc.Groups.Mode, "memberof") {
 		attr := dc.Groups.AttrMemberOf
 		if attr == "" {
@@ -158,7 +160,7 @@ func (d *Directory) searchAndBind(ctx context.Context, dc config.LDAPDomainConfi
 		email = username
 	}
 	name := entry.GetAttributeValue(dc.AttrName)
-	person := &ldapPerson{DN: entry.DN, Email: email, DisplayName: name}
+	person := &ldapPerson{DN: entry.DN, Email: email, DisplayName: name, Photos: ldapProfilePhotos(entry)}
 	if strings.EqualFold(dc.Groups.Mode, "memberof") {
 		attr := dc.Groups.AttrMemberOf
 		if attr == "" {

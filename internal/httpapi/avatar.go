@@ -1,26 +1,13 @@
 package httpapi
 
 import (
-	"bytes"
-	"crypto/sha1"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
-	"image"
-	_ "image/jpeg"
-	"image/png"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/tayga/tms/internal/avatar"
-	"golang.org/x/image/draw"
-)
-
-const (
-	maxAvatarBytes  = 12 << 20
-	maxAvatarEdge   = 8192
-	maxAvatarPixels = 25_000_000
 )
 
 func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +51,7 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(raw)
 	case http.MethodPut:
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAvatarBytes))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, avatar.MaxBytes))
 		if err != nil {
 			var limit *http.MaxBytesError
 			if errors.As(err, &limit) {
@@ -74,36 +61,16 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "cannot read avatar"})
 			return
 		}
-		cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
-		if err != nil || format != "png" && format != "jpeg" {
-			writeJSON(w, 400, map[string]string{"error": "PNG or JPEG required"})
+		value, err := avatar.Normalize(raw)
+		switch err {
+		case avatar.ErrFormat, avatar.ErrDimensions, avatar.ErrImage:
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
-		}
-		if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxAvatarEdge || cfg.Height > maxAvatarEdge || cfg.Width*cfg.Height > maxAvatarPixels {
-			writeJSON(w, 400, map[string]string{"error": "avatar dimensions exceed 8192 pixels per side or 25 megapixels"})
-			return
-		}
-		source, _, err := image.Decode(bytes.NewReader(raw))
-		if err != nil {
-			writeJSON(w, 400, map[string]string{"error": "invalid image"})
-			return
-		}
-		const size = 256
-		dest := image.NewRGBA(image.Rect(0, 0, size, size))
-		bounds := source.Bounds()
-		crop := bounds.Dx()
-		if bounds.Dy() < crop {
-			crop = bounds.Dy()
-		}
-		x, y := bounds.Min.X+(bounds.Dx()-crop)/2, bounds.Min.Y+(bounds.Dy()-crop)/2
-		draw.BiLinear.Scale(dest, dest.Bounds(), source, image.Rect(x, y, x+crop, y+crop), draw.Src, nil)
-		var buf bytes.Buffer
-		if err = png.Encode(&buf, dest); err != nil {
+		case nil:
+		default:
 			writeJSON(w, 500, map[string]string{"error": "cannot encode image"})
 			return
 		}
-		sum := sha1.Sum(buf.Bytes())
-		value := avatar.Image{Data: base64.StdEncoding.EncodeToString(buf.Bytes()), Hash: hex.EncodeToString(sum[:])}
 		if err = avatar.Save(r.Context(), s.store, id, value); err != nil {
 			writeJSON(w, 500, map[string]string{"error": "cannot save avatar"})
 			return

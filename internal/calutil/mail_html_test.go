@@ -16,6 +16,11 @@ import (
 func TestInvitationHTMLMIMEPreservesCalendarAndEscapesContent(t *testing.T) {
 	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:flight-preview\r\nSEQUENCE:4\r\nSUMMARY:Рейс SU1418 · Москва → Екатеринбург\r\nDTSTART;TZID=Europe/Moscow:20261023T191000\r\nDTEND;TZID=Europe/Moscow:20261023T214000\r\nLOCATION:Шереметьево · терминал B\r\nORGANIZER;CN=Роман Кислов:mailto:roman@example.com\r\nATTENDEE;CN=Юлия;PARTSTAT=NEEDS-ACTION:mailto:juliya@example.com\r\nDESCRIPTION:Встречаемся у стойки регистрации.\\nПожалуйста\\, возьмите документы.\r\nATTACH;FILENAME=ticket.pdf:https://example.com/private/ticket.pdf\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	raw := IMIPMessage("roman@example.com", "Роман", "juliya@example.com", "Приглашение", "Вы приглашены", ics, "REQUEST", "stable-id", time.Unix(100, 0))
+	for _, value := range raw {
+		if value >= 128 {
+			t.Fatal("SMTP invitation is not 7-bit safe")
+		}
+	}
 	m, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +68,11 @@ func TestInvitationHTMLMIMEPreservesCalendarAndEscapesContent(t *testing.T) {
 				}
 			}
 		case "text/calendar":
-			if p["method"] != "REQUEST" || strings.TrimSpace(string(body)) != strings.TrimSpace(ics) {
+			disposition, filename, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+			if err != nil || disposition != "inline" || filename["filename"] != "invite.ics" {
+				t.Fatal("missing inline scheduling invitation", part.Header, err)
+			}
+			if p["method"] != "REQUEST" || p["component"] != "vevent" || strings.TrimSpace(string(body)) != strings.TrimSpace(ics) {
 				t.Fatal("calendar changed", string(body))
 			}
 		}

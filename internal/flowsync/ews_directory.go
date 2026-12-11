@@ -3,6 +3,7 @@ package flowsync
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
@@ -28,6 +29,7 @@ func ewsDirectResponse(op, code, message, payload string) string {
 type directoryEntry struct {
 	name, email, kind, itemID string
 	displayType               int
+	userID                    string
 }
 
 func (e directoryEntry) mailbox() string {
@@ -73,7 +75,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 				enabledUsers[user.Email] = true
 			}
 			if user.Enabled && user.TenantID == u.TenantID && user.AuthSource != "resource" {
-				entries = append(entries, directoryEntry{name: user.DisplayName, email: user.Email, kind: "Mailbox"})
+				entries = append(entries, directoryEntry{name: user.DisplayName, email: user.Email, kind: "Mailbox", userID: user.ID})
 			}
 		}
 		visibleRooms := rooms[:0]
@@ -241,6 +243,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 		matches = matches[:100]
 	}
 	full := extractAttr(body, "ResolveNames", "ReturnFullContactData") == "true"
+	includePhotos := full && extractAttr(body, "ResolveNames", "ContactDataShape") == "AllProperties"
 	for _, entry := range matches {
 		b.WriteString("<t:Resolution><t:Mailbox>" + entry.mailbox() + "</t:Mailbox>")
 		if full || entry.itemID != "" {
@@ -252,7 +255,13 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 			if entry.displayType != 0 {
 				fmt.Fprintf(&b, `<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x3905" PropertyType="Integer"/><t:Value>%d</t:Value></t:ExtendedProperty>`, entry.displayType)
 			}
-			b.WriteString("<t:FileAs>" + xmlEscape(entry.name) + "</t:FileAs><t:DisplayName>" + xmlEscape(entry.name) + "</t:DisplayName><t:EmailAddresses><t:Entry Key=\"EmailAddress1\">SMTP:" + xmlEscape(entry.email) + "</t:Entry></t:EmailAddresses><t:ContactSource>" + source + "</t:ContactSource></t:Contact>")
+			b.WriteString("<t:FileAs>" + xmlEscape(entry.name) + "</t:FileAs><t:DisplayName>" + xmlEscape(entry.name) + "</t:DisplayName><t:EmailAddresses><t:Entry Key=\"EmailAddress1\">SMTP:" + xmlEscape(entry.email) + "</t:Entry></t:EmailAddresses><t:ContactSource>" + source + "</t:ContactSource>")
+			if includePhotos && entry.userID != "" {
+				if raw := exchangeThumbnail(ctx, h.store, entry.userID); raw != nil {
+					b.WriteString("<t:Photo>" + base64.StdEncoding.EncodeToString(raw) + "</t:Photo>")
+				}
+			}
+			b.WriteString("</t:Contact>")
 		}
 		b.WriteString("</t:Resolution>")
 	}

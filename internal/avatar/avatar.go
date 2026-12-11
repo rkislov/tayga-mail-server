@@ -14,14 +14,32 @@ type Image struct {
 
 func UpdatedAtMillis(ctx context.Context, store storage.Driver, userID string) (int64, error) {
 	updated, err := store.SettingUpdatedAt(ctx, "profile.avatar."+userID)
-	if err != nil || updated.IsZero() {
+	if err != nil {
 		return 0, err
+	}
+	directory, err := store.SettingUpdatedAt(ctx, "profile.directory_avatar."+userID)
+	if err != nil {
+		return 0, err
+	}
+	if directory.After(updated) {
+		updated = directory
+	}
+	if updated.IsZero() {
+		return 0, nil
 	}
 	return updated.UnixMilli(), nil
 }
 
 func Get(ctx context.Context, store storage.Driver, userID string) (Image, error) {
-	value, _, err := store.GetSetting(ctx, "profile.avatar."+userID)
+	local, err := get(ctx, store, "profile.avatar."+userID)
+	if err != nil || local.Data != "" {
+		return local, err
+	}
+	return get(ctx, store, "profile.directory_avatar."+userID)
+}
+
+func get(ctx context.Context, store storage.Driver, key string) (Image, error) {
+	value, _, err := store.GetSetting(ctx, key)
 	if err != nil {
 		return Image{}, err
 	}
@@ -33,9 +51,22 @@ func Get(ctx context.Context, store storage.Driver, userID string) (Image, error
 	return image, err
 }
 func Save(ctx context.Context, store storage.Driver, userID string, image Image) error {
+	return save(ctx, store, "profile.avatar."+userID, image)
+}
+
+func SaveDirectory(ctx context.Context, store storage.Driver, userID string, image Image) error {
+	key := "profile.directory_avatar." + userID
+	old, err := get(ctx, store, key)
+	if err != nil || old.Hash == image.Hash {
+		return err
+	}
+	return save(ctx, store, key, image)
+}
+
+func save(ctx context.Context, store storage.Driver, key string, image Image) error {
 	data, err := json.Marshal(image)
 	if err != nil {
 		return err
 	}
-	return store.PutSetting(ctx, "profile.avatar."+userID, string(data))
+	return store.PutSetting(ctx, key, string(data))
 }
