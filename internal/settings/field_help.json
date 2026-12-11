@@ -769,6 +769,10 @@
     "label": "MAPI/HTTP в Autodiscover",
     "description": "Предлагает экспериментальный профиль классическому Outlook для Windows после входа по HTTPS. Требует включённого MAPI/HTTP."
   },
+  "flowsync.ews_outlook_recovery_mailboxes": {
+    "label": "Восстановление подписок Outlook на Mac",
+    "description": "Список адресов ящиков, которые могут возобновлять EWS-уведомления по старой подписке. Применяется после перезапуска Tayga."
+  },
   "flowsync.enabled": {
     "label": "Включить FlowSync",
     "description": "Включает совместимые с ActiveSync и EWS интерфейсы синхронизации почты, календаря и контактов."
