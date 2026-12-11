@@ -12,6 +12,7 @@ const (
 	mapiAppointmentEntryID      = 0x36d00102
 	mapiContactEntryID          = 0x36d10102
 	mapiNoteEntryID             = 0x36d30102
+	mapiTaskEntryID             = 0x36d40102
 	mapiDraftsEntryID           = 0x36d70102
 	mapiAdditionalRenEntryIDsEx = 0x36d90102
 	mapiComputedProperty        = 0x8004011a
@@ -31,6 +32,8 @@ func (b *mapiROPBatch) specialFolderEntryID(folder mapiFolder, tag uint32) []byt
 		fid = b.tree.defaults[kindContacts]
 	case mapiNoteEntryID:
 		fid = b.tree.defaults[kindNotes]
+	case mapiTaskEntryID:
+		fid = b.tree.defaults[kindTasks]
 	case mapiDraftsEntryID:
 		fid = b.tree.drafts
 	}

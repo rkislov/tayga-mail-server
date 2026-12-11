@@ -130,6 +130,10 @@ func verifyMAPISynchronization(t *testing.T, execute func([]byte) []byte, store 
 		t.Fatalf("invalid Inbox source key or calendar EntryID: %x", props)
 	}
 	cachedInbox := mapiTestFolderTransfer(t, hierarchy, props[9:31])
+	tasksEntry := mapiTestSyncBinary(t, cachedInbox, 0x36d40102)
+	if len(tasksEntry) != 46 {
+		t.Fatalf("invalid cached Tasks EntryID: %x", tasksEntry)
+	}
 	entry := mapiTestSyncBinary(t, cachedInbox, 0x36d00102)
 	if !bytes.Equal(entry, props[33:]) {
 		t.Fatalf("cached Calendar EntryID %x differs from online %x", entry, props[33:])
@@ -154,7 +158,7 @@ func verifyMAPISynchronization(t *testing.T, execute func([]byte) []byte, store 
 	// Keep Outlook's checkpoint and restore the old server revision for the Inbox.
 	// The next delta must repair the cache without resending the full hierarchy.
 	updatedRevision, err := store.(*storage.Store).DB().ExecContext(ctx, fmt.Sprintf(`UPDATE mapi_sync_versions
-		SET revision=REPLACE(revision, ':special-folder-entryids', '') WHERE object_id='%016x'`, inboxID))
+		SET revision=REPLACE(revision, ':tasks-v1', '') WHERE object_id='%016x'`, inboxID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +173,9 @@ func verifyMAPISynchronization(t *testing.T, execute func([]byte) []byte, store 
 	repairedInbox := mapiTestFolderTransfer(t, repaired, props[9:31])
 	if !bytes.Equal(mapiTestSyncBinary(t, repairedInbox, 0x36d00102), entry) {
 		t.Fatal("repair did not preserve the Calendar EntryID")
+	}
+	if !bytes.Equal(mapiTestSyncBinary(t, repairedInbox, 0x36d40102), tasksEntry) {
+		t.Fatal("repair did not publish the Tasks EntryID")
 	}
 	if _, err := store.EnsureMailbox(ctx, owner.ID, "New Sync Folder", disk.UserRoot(owner.Email)); err != nil {
 		t.Fatal(err)

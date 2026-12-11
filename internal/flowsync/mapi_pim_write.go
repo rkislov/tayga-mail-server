@@ -30,6 +30,9 @@ func (e *mapiPIMEdit) size() int {
 }
 
 func (b *mapiROPBatch) pimWritable(ctx context.Context, folder mapiFolder) bool {
+	if folder.kind == kindTasks {
+		return false
+	}
 	if !folder.shared {
 		return folder.owner == b.user.ID && folder.kind != kindMail
 	}

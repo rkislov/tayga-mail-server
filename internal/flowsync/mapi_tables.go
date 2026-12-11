@@ -774,7 +774,7 @@ func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, ta
 		if folder.parent != 0 {
 			return mapiBinaryProperty(b.folderEntryID(folder.parent))
 		}
-	case mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiDraftsEntryID:
+	case mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID:
 		if id := b.specialFolderEntryID(folder, tag); id != nil {
 			return mapiBinaryProperty(id)
 		}

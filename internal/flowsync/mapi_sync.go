@@ -332,7 +332,7 @@ func (b *mapiROPBatch) syncItems(ctx context.Context, folder mapiFolder, s *mapi
 			revision := mapiHierarchyRevision(f, len(subfolders) != 0)
 			if f.fid == b.tree.special[4] {
 				// Clients with an existing OST need the new Inbox properties in their next delta.
-				revision += ":special-folder-entryids"
+				revision += ":special-folder-entryids:tasks-v1"
 			}
 			items = append(items, mapiSyncItem{
 				id: fmt.Sprintf("%016x", f.fid), objectID: f.fid, folder: f, childFolders: len(subfolders) != 0, inScope: inScope[f.parent],

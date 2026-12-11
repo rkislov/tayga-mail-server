@@ -81,6 +81,8 @@ func (b *mapiROPBatch) propertyObjectRole(object mapiObject) string {
 			return "default_contacts"
 		case b.tree.defaults[kindNotes]:
 			return "default_notes"
+		case b.tree.defaults[kindTasks]:
+			return "default_tasks"
 		case b.tree.drafts:
 			return "drafts_folder"
 		}

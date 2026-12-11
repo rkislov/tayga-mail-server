@@ -11,6 +11,7 @@ import (
 var mapiPropertySetAddress = uuid.MustParse("00062004-0000-0000-c000-000000000046")
 var mapiPropertySetAppointment = uuid.MustParse("00062002-0000-0000-c000-000000000046")
 var mapiPropertySetNote = uuid.MustParse("0006200e-0000-0000-c000-000000000046")
+var mapiPropertySetTask = uuid.MustParse("00062003-0000-0000-c000-000000000046")
 var mapiPropertySetStandard = uuid.MustParse("00020328-0000-0000-c000-000000000046")
 
 // These standard LIDs are distinct and immutable. Using them as the assigned
@@ -23,6 +24,8 @@ func mapiNamedSet(id uint16) uuid.UUID {
 		return mapiPropertySetAppointment
 	case 0x8b00:
 		return mapiPropertySetNote
+	case 0x8101, 0x8102, 0x8104, 0x8105, 0x810f, 0x811c:
+		return mapiPropertySetTask
 	default:
 		return uuid.Nil
 	}

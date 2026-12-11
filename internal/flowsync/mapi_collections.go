@@ -36,11 +36,14 @@ func (tree *mapiFolderTree) addCollections(ctx context.Context, store storage.Dr
 	for _, spec := range []struct {
 		kind  collectionKind
 		label string
-	}{{kindCalendar, "Calendar"}, {kindContacts, "Contacts"}, {kindNotes, "Notes"}} {
+	}{{kindCalendar, "Calendar"}, {kindContacts, "Contacts"}, {kindNotes, "Notes"}, {kindTasks, "Tasks"}} {
 		fid := mapiObjectID(user, "special", spec.label)
 		tree.defaults[spec.kind] = fid
 		tree.folders[fid] = mapiFolder{fid: fid, parent: root, name: spec.label, kind: spec.kind, owner: user.ID}
 	}
+	tasks := tree.folders[tree.defaults[kindTasks]]
+	tasks.collection = systemFolderID(user.ID, "tasks")
+	tree.folders[tasks.fid] = tasks
 	owners := make(map[string]*storage.User)
 	addShare := func(folder mapiFolder) {
 		owner, known := owners[folder.owner]

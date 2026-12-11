@@ -112,11 +112,32 @@ func verifyMAPIPIM(t *testing.T, execute func([]byte) []byte, st storage.Driver,
 		t.Helper()
 		return mapiTestROPs(t, execute(mapiTestExecuteRequest(rops, 0x8008, false, handles...)))
 	}
-	props := append(mapiTestOpenFolder(inbox, 0, 1), mapiTestTags(0x07, 1, 0x36d00102, 0x36d10102, 0x36d30102)...)
+	props := append(mapiTestOpenFolder(inbox, 0, 1), mapiTestTags(0x07, 1, 0x36d00102, 0x36d10102, 0x36d30102, 0x36d40102)...)
 	props = append(props, 0x01, 0, 1)
 	reply, _ := call(props, logon, mapiTestUnused)
-	if len(reply) != 8+6+1+3*48 || reply[14] != 0 {
+	if len(reply) != 8+6+1+4*48 || reply[14] != 0 {
 		t.Fatalf("special folder properties: %x", reply)
+	}
+	taskFID := mapiTestFolderFID(reply[15+3*48:])
+	task := &storage.Task{Title: "Проверка папки задач", Body: "Задача Tayga", Status: storage.TaskWaitingOnOthers, PercentComplete: 25}
+	if err := st.SaveTask(t.Context(), owner.ID, task); err != nil {
+		t.Fatal(err)
+	}
+	taskRows := append(mapiTestOpenFolder(taskFID, 0, 1), 0x05, 0, 1, 2, 0)
+	taskRows = append(taskRows, mapiTestTags(0x12, 2, 0x0037001f, 0x674a0014)...)
+	taskRows = append(taskRows, 0x15, 0, 2, 0, 1, 1, 0)
+	items, taskHandles := call(taskRows, logon, mapiTestUnused, mapiTestUnused)
+	if !bytes.Contains(items, mapiTestUTF16(task.Title)) || len(items) < 43 {
+		t.Fatalf("Tasks EntryID did not open the stored Tasks collection: %x", items)
+	}
+	taskMID := binary.LittleEndian.Uint64(items[len(items)-8:])
+	openTask := binary.LittleEndian.AppendUint64([]byte{0x03, 0, 1, 3, 0xff, 0x0f}, taskFID)
+	openTask = binary.LittleEndian.AppendUint64(append(openTask, 0), taskMID)
+	openTask = append(openTask, mapiTestTags(0x07, 3, 0x001a001f, 0x1000001f, 0x81010003, 0x81020005)...)
+	values, _ := call(openTask, append(taskHandles, mapiTestUnused)...)
+	if !bytes.Contains(values, mapiTestUTF16("IPM.Task")) || !bytes.Contains(values, mapiTestUTF16(task.Body)) ||
+		!bytes.HasSuffix(values, []byte{3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xd0, 0x3f}) {
+		t.Fatalf("Tasks properties not returned: %x", values)
 	}
 	for i, check := range []struct {
 		subject, value, class string

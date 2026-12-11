@@ -160,7 +160,7 @@ func (b *mapiROPBatch) syncChangeFragment(s *mapiSyncContext, item mapiSyncItem)
 		if !slices.Contains(s.tags, 0x36130000|textKind) {
 			f.property(0x36130000|textKind, mapiTextProperty(uint16(textKind), mapiCollectionClass(folder.kind, true)))
 		}
-		for _, tag := range []uint32{mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiDraftsEntryID} {
+		for _, tag := range []uint32{mapiAppointmentEntryID, mapiContactEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID} {
 			if s.flags&mapiSyncOnly != 0 || !slices.Contains(s.tags, tag) {
 				f.property(tag, b.specialFolderEntryID(folder, tag))
 			}
@@ -232,6 +232,8 @@ func (b *mapiROPBatch) syncPIMProperties(f *mapiFastFragment, s *mapiSyncContext
 		}
 	case kindNotes:
 		tags = append(tags, 0x8b000003)
+	case kindTasks:
+		tags = append(tags, mapiTaskPropertyTags[:]...)
 	}
 	for _, tag := range tags {
 		if !s.includes(tag) {

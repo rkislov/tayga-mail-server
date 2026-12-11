@@ -4,10 +4,12 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tayga/tms/internal/calutil"
+	"github.com/tayga/tms/internal/storage"
 )
 
 type mapiPIMRecord struct {
@@ -15,6 +17,7 @@ type mapiPIMRecord struct {
 	created, updated               time.Time
 	event                          calutil.ParseResult
 	contact                        vcardFields
+	task                           *storage.Task
 	color, busy                    uint32
 }
 
@@ -35,6 +38,11 @@ func mapiCollectionClass(kind collectionKind, folder bool) string {
 			return "IPF.StickyNote"
 		}
 		return "IPM.StickyNote"
+	case kindTasks:
+		if folder {
+			return "IPF.Task"
+		}
+		return "IPM.Task"
 	default:
 		if folder {
 			return "IPF.Note"
@@ -85,6 +93,14 @@ func (b *mapiROPBatch) pimIDsForFolder(ctx context.Context, folder mapiFolder) (
 			if item.UserID == folder.owner && item.FolderID == folder.collection && !item.Archived {
 				ids = append(ids, item.ID)
 			}
+		}
+	case kindTasks:
+		tasks, err := b.store.ListTasks(ctx, folder.owner)
+		if err != nil {
+			return nil, false
+		}
+		for _, task := range tasks {
+			ids = append(ids, task.ID)
 		}
 	}
 	if b.pimIDs == nil {
@@ -147,6 +163,12 @@ func (b *mapiROPBatch) loadPIM(ctx context.Context, folder mapiFolder, id string
 		}
 		return &mapiPIMRecord{id: id, title: item.Title, text: item.BodyText, html: item.BodyHTML, version: item.ETag,
 			created: item.CreatedAt, updated: item.UpdatedAt, color: color}
+	case kindTasks:
+		task, err := b.store.GetTask(ctx, folder.owner, id)
+		if err != nil {
+			return nil
+		}
+		return &mapiPIMRecord{id: id, title: task.Title, text: task.Body, version: strconv.FormatInt(task.Revision, 10), task: task}
 	}
 	return nil
 }
@@ -203,6 +225,8 @@ func (b *mapiROPBatch) pimProperty(folder mapiFolder, item *mapiPIMRecord, tag u
 		if tag == 0x8b000003 {
 			return mapiWords(item.color)
 		}
+	case kindTasks:
+		return mapiTaskProperty(item.task, tag)
 	}
 	return nil
 }
