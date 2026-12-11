@@ -63,6 +63,7 @@ const (
 	ropGetRulesTable         = 0x3f
 	ropModifyRules           = 0x41
 	ropLongTermID            = 0x43
+	ropGetAddressTypes       = 0x49
 	ropCommitStream          = 0x5d
 	ropNamesFromIDs          = 0x55
 	ropIDsFromNames          = 0x56
@@ -329,6 +330,14 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.readDraftRecipients(r, index, object, budget)
 	case ropSubmitMessage:
 		return b.deferDraftSubmit(r, handle, index, object), 0
+	case ropGetAddressTypes:
+		if object.kind != mapiLogonObject {
+			return mapiROPResult(op, index, mapiInvalidObject), 0
+		}
+		const addressTypes = "SMTP\x00EX\x00"
+		out := binary.LittleEndian.AppendUint16(mapiROPResult(op, index, 0), 2)
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(addressTypes)))
+		return append(out, addressTypes...), 0
 	case ropGetRulesTable:
 		return b.openRules(r, object), 0
 	case ropModifyRules:

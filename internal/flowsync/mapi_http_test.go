@@ -321,6 +321,16 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 		t.Fatalf("own RopLogon = %x, handles = %v", rops, handles)
 	}
 	logonHandle := handles[0]
+	addressTypes, _ := mapiTestROPs(t, execute(mapiTestExecuteRequest([]byte{0x49, 0, 0, 0x7b, 0, 0}, 0x8008, false, logonHandle)))
+	wantAddressTypes := append([]byte{0x49, 0, 0, 0, 0, 0, 2, 0, 8, 0}, "SMTP\x00EX\x00"...)
+	wantAddressTypes = append(wantAddressTypes, 0x7b, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	if !bytes.Equal(addressTypes, wantAddressTypes) {
+		t.Fatalf("AddressTypes and the following ROP returned %x, want %x", addressTypes, wantAddressTypes)
+	}
+	wrongHandle, _ := mapiTestROPs(t, execute(mapiTestExecuteRequest([]byte{0x49, 1, 0}, 0x8008, false, logonHandle)))
+	if !bytes.Equal(wrongHandle, []byte{0x49, 0, 0xb9, 0x04, 0, 0}) {
+		t.Fatalf("AddressTypes via a logon from another context: %x", wrongHandle)
+	}
 	mailboxProperties := mapiTestTags(0x07, 0, 0x661c001f, 0x661b0102, 0x67070102, 0x341d001f, 0x0e5c000b)
 	ownerReply, _ := mapiTestROPs(t, execute(mapiTestExecuteRequest(mailboxProperties, 0x8008, false, logonHandle)))
 	name := mapiTestUTF16(owner.DisplayName)
