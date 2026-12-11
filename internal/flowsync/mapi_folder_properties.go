@@ -16,6 +16,7 @@ const (
 	mapiTaskEntryID             = 0x36d40102
 	mapiDraftsEntryID           = 0x36d70102
 	mapiAdditionalRenEntryIDsEx = 0x36d90102
+	mapiNetFolderFlags          = 0x36de0003
 	mapiComputedProperty        = 0x8004011a
 	mapiMaxFolderPropertySize   = 12 << 10
 	mapiOSTID                   = 0x7c040102
@@ -66,7 +67,7 @@ func (b *mapiROPBatch) folderPropertyWritable(folder mapiFolder, tag uint32) boo
 		return false
 	}
 	switch tag {
-	case 0x36da0102, 0x3004001f, mapiOSTID, 0x10f4000b, 0x3fe4000b, 0x3fe5000b:
+	case 0x36da0102, 0x3004001f, mapiOSTID, mapiNetFolderFlags, 0x10f4000b, 0x3fe4000b, 0x3fe5000b:
 		return true
 	case 0x36d81102, mapiAdditionalRenEntryIDsEx, 0x36e41102:
 		// Additional folder references and free/busy EntryIDs.

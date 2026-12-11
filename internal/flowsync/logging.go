@@ -30,6 +30,7 @@ type requestTrace struct {
 	MAPIFolderProperties                               []string
 	MAPICreateFolders                                  []string
 	MAPIHierarchyImports                               []mapiHierarchyImportTrace
+	MAPIMessageImports                                 []string
 	ItemCount                                          int
 	RecoveredMIMEItems                                 int
 	DeleteMode                                         string
@@ -160,6 +161,9 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			}
 			if len(t.MAPIHierarchyImports) > 0 {
 				fields = append(fields, "mapi_hierarchy_imports", t.MAPIHierarchyImports)
+			}
+			if len(t.MAPIMessageImports) > 0 {
+				fields = append(fields, "mapi_message_imports", t.MAPIMessageImports)
 			}
 			log.Log(r.Context(), level, "flowsync request", fields...)
 			if debugEnabled {

@@ -167,7 +167,7 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 			}
 		}
 		if !folder.shared {
-			for _, tag := range []uint32{0x30040000 | textKind, 0x10f4000b, 0x3fe4000b, 0x3fe5000b} {
+			for _, tag := range []uint32{0x30040000 | textKind, 0x10f4000b, 0x3fe4000b, 0x3fe5000b, mapiNetFolderFlags} {
 				if s.includes(tag) {
 					f.property(tag, b.folderProperty(ctx, folder, tag))
 				}

@@ -114,7 +114,9 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	for _, tag := range []uint32{0x3fe4000b, 0x3fe5000b} {
 		journalProperties = append(binary.LittleEndian.AppendUint32(journalProperties, tag), 0)
 	}
-	journal := mapiTestHierarchyRequestWithProperties(nil, key(12), foreignCK(5), nil, "Journal", 6, journalProperties)
+	journalProperties = binary.LittleEndian.AppendUint32(journalProperties, 0x36de0003)
+	journalProperties = binary.LittleEndian.AppendUint32(journalProperties, 1)
+	journal := mapiTestHierarchyRequestWithProperties(nil, key(12), foreignCK(5), nil, "Journal", 7, journalProperties)
 	journalReply, _ := call(journal, hierarchy)
 	success(journalReply, 0x73)
 	journalHandle := open(id(12))
@@ -122,6 +124,11 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	success(journalClass, 0x07)
 	if !bytes.Contains(journalClass, mapiTestUTF16("IPF.Journal")) {
 		t.Fatalf("journal lost its container class: %x", journalClass)
+	}
+	journalFlags, _ := call(mapiTestTags(0x07, 0, 0x36de0003), journalHandle)
+	success(journalFlags, 0x07)
+	if len(journalFlags) != 11 || binary.LittleEndian.Uint32(journalFlags[7:]) != 1 {
+		t.Fatalf("journal lost Outlook folder flags: %x", journalFlags)
 	}
 	release(journalHandle)
 	replayed, _ := call(mapiTestHierarchyRequest(nil, key(0), foreignCK(1), nil, "Replica A"), hierarchy)

@@ -4,7 +4,9 @@ package flowsync
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -87,8 +89,18 @@ func (pcl mapiPCL) marshal() []byte {
 	return out
 }
 
-func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, collector uint32, object mapiObject, now time.Time) []byte {
+func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, collector uint32, object mapiObject, now time.Time) (response []byte) {
 	output, flags, count := int(r.number(1)), byte(r.number(1)), int(r.number(2))
+	if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIMessageImports) < 8 {
+		defer func() {
+			if r.bad || len(response) < 6 {
+				return
+			}
+			role := b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: object.folder})
+			trace.MAPIMessageImports = append(trace.MAPIMessageImports, fmt.Sprintf("%s:flags=0x%02x:0x%08x",
+				role, flags, binary.LittleEndian.Uint32(response[2:6])))
+		}()
+	}
 	if count != 4 {
 		r.bad = true
 		return nil

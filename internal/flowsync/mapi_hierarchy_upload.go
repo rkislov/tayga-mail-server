@@ -103,7 +103,7 @@ func (b *mapiROPBatch) syncImportHierarchy(ctx context.Context, r *mapiReader, i
 			field := mapiReader{data: wire}
 			properties[0x3004001f] = mapiUnicode(nil, mapiDraftString(&field, false, 1252))
 		case 0x3004001f, 0x10f4000b, 0x3fe4000b, 0x3fe5000b, 0x36da0102, mapiOSTID,
-			0x36d81102, mapiAdditionalRenEntryIDsEx, 0x36e41102:
+			0x36d81102, mapiAdditionalRenEntryIDsEx, mapiNetFolderFlags, 0x36e41102:
 			properties[tag] = bytes.Clone(wire)
 		case 0x30070040, // Creation time belongs to the server.
 			mapiAppointmentEntryID, mapiContactEntryID, mapiJournalEntryID, mapiNoteEntryID, mapiTaskEntryID, mapiDraftsEntryID:
