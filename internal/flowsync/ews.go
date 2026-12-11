@@ -219,11 +219,11 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, writeErr := io.WriteString(w, soapEnvelope(soap))
 	if op == "GetStreamingEvents" && writeErr == nil &&
 		(strings.Contains(soap, "<m:Notifications>") || strings.Contains(soap, "<m:ErrorSubscriptionIds>")) {
-		// Flush notifications and subscription errors before sending the
-		// terminal document. Some clients reconnect as soon as they read
-		// Closed, before processing the rest of that SOAP document.
-		_ = http.NewResponseController(w).Flush()
-		_, _ = io.WriteString(w, soapEnvelope(ewsNotificationSuccess(op, `<m:ConnectionStatus>Closed</m:ConnectionStatus>`)))
+		// Failed subscriptions are a terminal error. Following one with a
+		// successful Closed frame can make a client reopen the obsolete ID.
+		if err := http.NewResponseController(w).Flush(); err == nil && strings.Contains(soap, "<m:Notifications>") {
+			_, _ = io.WriteString(w, soapEnvelope(ewsNotificationSuccess(op, `<m:ConnectionStatus>Closed</m:ConnectionStatus>`)))
+		}
 	}
 }
 

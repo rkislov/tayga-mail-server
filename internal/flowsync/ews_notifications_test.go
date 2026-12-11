@@ -63,17 +63,16 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	subscription := closed.find("ErrorSubscriptionIds").child("SubscriptionId")
-	if subscription == nil || subscription.Name.Space != ewsTypesNS || subscription.Text != id || closed.find("ConnectionStatus") != nil {
+	if subscription == nil || subscription.Name.Space != "http://schemas.microsoft.com/exchange/services/2006/messages" || subscription.Text != id || closed.find("ConnectionStatus") != nil {
 		t.Fatal("invalid subscription response must identify the failed ID before the stream closes")
 	}
 	req := httptest.NewRequest("POST", "/EWS/Exchange.asmx", strings.NewReader(soapEnvelope(get))).WithContext(withUser(ctx, u))
 	out := httptest.NewRecorder()
 	h.ServeHTTP(out, req)
 	parts := strings.Split(out.Body.String(), `<?xml version="1.0" encoding="utf-8"?>`)
-	if len(parts) != 3 || !out.Flushed || out.Code != 200 ||
-		extractTag(parts[1], "ResponseCode") != "ErrorSubscriptionNotFound" || extractTag(parts[1], "ConnectionStatus") != "" ||
-		extractTag(parts[2], "ResponseCode") != "NoError" || extractTag(parts[2], "ConnectionStatus") != "Closed" {
-		t.Fatalf("subscription error must reach the client before the terminal frame: %s", out.Body.String())
+	if len(parts) != 2 || !out.Flushed || out.Code != 200 ||
+		extractTag(parts[1], "ResponseCode") != "ErrorSubscriptionNotFound" || extractTag(parts[1], "ConnectionStatus") != "" {
+		t.Fatalf("subscription error must terminate the stream on its own: %s", out.Body.String())
 	}
 }
 
@@ -92,7 +91,7 @@ func TestEWSStreamingResubscribeAndRefreshUnreadCount(t *testing.T) {
 		return `<GetStreamingEvents><SubscriptionIds>` + ids + `</SubscriptionIds><ConnectionTimeout>1</ConnectionTimeout></GetStreamingEvents>`
 	}
 	res, err := h.streamingEventsEWS(ctx, u, get("<SubscriptionId>old-1</SubscriptionId><SubscriptionId>old-2</SubscriptionId>"))
-	if err != nil || extractTag(res, "ResponseCode") != "ErrorSubscriptionNotFound" || !strings.Contains(res, "<t:SubscriptionId>old-1</t:SubscriptionId><t:SubscriptionId>old-2</t:SubscriptionId>") {
+	if err != nil || extractTag(res, "ResponseCode") != "ErrorSubscriptionNotFound" || !strings.Contains(res, "<m:SubscriptionId>old-1</m:SubscriptionId><m:SubscriptionId>old-2</m:SubscriptionId>") {
 		t.Fatalf("recoverable error must identify both stale IDs: %s %v", res, err)
 	}
 	request := `<Subscribe><StreamingSubscriptionRequest><FolderIds><DistinguishedFolderId Id="deleteditems"/></FolderIds><EventTypes><EventType>ModifiedEvent</EventType></EventTypes></StreamingSubscriptionRequest></Subscribe>`

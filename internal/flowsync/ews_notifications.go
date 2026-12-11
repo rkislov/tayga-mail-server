@@ -372,7 +372,9 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 func ewsStreamsNotFound(ids []string) string {
 	var invalid strings.Builder
 	for _, id := range ids {
-		fmt.Fprintf(&invalid, `<t:SubscriptionId>%s</t:SubscriptionId>`, xmlEscape(id))
+		// Exchange sends failed IDs in the messages namespace. The EWS
+		// Managed API reads this namespace when assigning errors to streams.
+		fmt.Fprintf(&invalid, `<m:SubscriptionId>%s</m:SubscriptionId>`, xmlEscape(id))
 	}
 	return `<m:GetStreamingEventsResponse` + ewsNamespaces + `><m:ResponseMessages><m:GetStreamingEventsResponseMessage ResponseClass="Error">` +
 		`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorSubscriptionNotFound</m:ResponseCode><m:DescriptiveLinkKey>0</m:DescriptiveLinkKey>` +
