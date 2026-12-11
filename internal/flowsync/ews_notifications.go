@@ -27,6 +27,7 @@ type ewsSubscription struct {
 type ewsNotificationObject struct {
 	Parent   string `json:"p"`
 	Hash     string `json:"h"`
+	Unread   string `json:"u,omitempty"`
 	Folder   bool   `json:"f,omitempty"`
 	Inbox    bool   `json:"i,omitempty"`
 	Calendar bool   `json:"c,omitempty"`
@@ -138,11 +139,16 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 		return nil, err
 	}
 	for _, f := range doc.find("Folders").Children {
-		id := extractAttr(f.render(), "FolderId", "Id")
+		id := nodeAttr(f.child("FolderId"), "Id")
 		if !s.All && !s.Folders[id] {
 			continue
 		}
-		out[id] = ewsNotificationObject{Parent: extractAttr(f.render(), "ParentFolderId", "Id"), Hash: digest(f.render()), Folder: true}
+		out[id] = ewsNotificationObject{
+			Parent: nodeAttr(f.child("ParentFolderId"), "Id"),
+			Hash:   digest(f.render()),
+			Unread: f.value("UnreadCount"),
+			Folder: true,
+		}
 		add := func(item, hash string) {
 			out[item] = ewsNotificationObject{Parent: id, Hash: hash, Inbox: f.value("DisplayName") == "INBOX", Calendar: f.value("FolderClass") == "IPF.Appointment"}
 		}
@@ -271,6 +277,9 @@ func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationO
 			if event == "MovedEvent" {
 				fmt.Fprintf(&b, `<t:Old%s Id="%s"/><t:OldParentFolderId Id="%s"/>`, tag, xmlEscape(id), xmlEscape(old.Parent))
 			}
+			if event == "ModifiedEvent" && v.Folder && v.Unread != "" {
+				fmt.Fprintf(&b, `<t:UnreadCount>%s</t:UnreadCount>`, xmlEscape(v.Unread))
+			}
 			fmt.Fprintf(&b, `</t:%s>`, event)
 			count++
 		}
@@ -318,10 +327,12 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 	for {
 		checkpoints := make([]storage.EWSStreamCheckpoint, len(subscriptionIDs))
 		subscriptions := make([]ewsSubscription, len(subscriptionIDs))
+		var unavailable []string
 		for i, id := range subscriptionIDs {
 			checkpoint, err := h.store.ReadEWSStream(ctx, u.ID, id)
 			if errors.Is(err, storage.ErrNotFound) {
-				return invalidEWSStream(id), nil
+				unavailable = append(unavailable, id)
+				continue
 			}
 			if err != nil {
 				return "", err
@@ -331,6 +342,9 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 			}
 			checkpoint.State = nil
 			checkpoints[i] = checkpoint
+		}
+		if len(unavailable) > 0 {
+			return ewsStreamsNotFound(unavailable), nil
 		}
 
 		response, err := h.waitEWSStream(ctx, u, checkpoints, subscriptions, ticker.C, deadline.C)
@@ -355,10 +369,14 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 	}
 }
 
-func invalidEWSStream(id string) string {
+func ewsStreamsNotFound(ids []string) string {
+	var invalid strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&invalid, `<t:SubscriptionId>%s</t:SubscriptionId>`, xmlEscape(id))
+	}
 	return `<m:GetStreamingEventsResponse` + ewsNamespaces + `><m:ResponseMessages><m:GetStreamingEventsResponseMessage ResponseClass="Error">` +
-		`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorInvalidSubscription</m:ResponseCode>` +
-		`<m:ErrorSubscriptionIds><t:SubscriptionId>` + xmlEscape(id) + `</t:SubscriptionId></m:ErrorSubscriptionIds>` +
+		`<m:MessageText>Subscription unavailable</m:MessageText><m:ResponseCode>ErrorSubscriptionNotFound</m:ResponseCode><m:DescriptiveLinkKey>0</m:DescriptiveLinkKey>` +
+		`<m:ErrorSubscriptionIds>` + invalid.String() + `</m:ErrorSubscriptionIds>` +
 		`<m:ConnectionStatus>Closed</m:ConnectionStatus></m:GetStreamingEventsResponseMessage></m:ResponseMessages></m:GetStreamingEventsResponse>`
 }
 

@@ -28,7 +28,7 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	other := *u
 	other.ID = "other"
 	response, err = h.streamingEventsEWS(ctx, &other, get)
-	if err != nil || !strings.Contains(response, "ErrorInvalidSubscription") {
+	if err != nil || extractTag(response, "ResponseCode") != "ErrorSubscriptionNotFound" {
 		t.Fatalf("cross-user subscription: %s %v", response, err)
 	}
 	card, err := st.UpsertAddressObject(ctx, &storage.AddressObject{AddressBookID: ab, UID: "notification", HrefName: "notification.vcf", Data: "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Notification\r\nEND:VCARD\r\n"})
@@ -55,7 +55,7 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 		t.Fatal(got)
 	}
 	response, _ = h.streamingEventsEWS(ctx, u, get)
-	if !strings.Contains(response, "ErrorInvalidSubscription") {
+	if extractTag(response, "ResponseCode") != "ErrorSubscriptionNotFound" {
 		t.Fatal("unsubscribed ID remains valid")
 	}
 	closed, err := parseProtocolXML([]byte(response))
@@ -66,6 +66,49 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	if subscription == nil || subscription.Name.Space != ewsTypesNS || subscription.Text != id || closed.find("GetStreamingEventsResponseMessage").value("ConnectionStatus") != "Closed" {
 		t.Fatal("invalid subscription response must identify the failed ID and close the stream", err)
 	}
+}
+
+func TestEWSStreamingResubscribeAndRefreshUnreadCount(t *testing.T) {
+	ctx, st, u, eas, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, ms: eas.ms}
+	trash, err := st.EnsureMailbox(ctx, u.ID, "Trash", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := st.InsertMessage(ctx, &storage.Message{MailboxID: trash.ID, FilePath: "unused", Size: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(ids string) string {
+		return `<GetStreamingEvents><SubscriptionIds>` + ids + `</SubscriptionIds><ConnectionTimeout>1</ConnectionTimeout></GetStreamingEvents>`
+	}
+	res, err := h.streamingEventsEWS(ctx, u, get("<SubscriptionId>old-1</SubscriptionId><SubscriptionId>old-2</SubscriptionId>"))
+	if err != nil || extractTag(res, "ResponseCode") != "ErrorSubscriptionNotFound" || !strings.Contains(res, "<t:SubscriptionId>old-1</t:SubscriptionId><t:SubscriptionId>old-2</t:SubscriptionId>") {
+		t.Fatalf("recoverable error must identify both stale IDs: %s %v", res, err)
+	}
+	request := `<Subscribe><StreamingSubscriptionRequest><FolderIds><DistinguishedFolderId Id="deleteditems"/></FolderIds><EventTypes><EventType>ModifiedEvent</EventType></EventTypes></StreamingSubscriptionRequest></Subscribe>`
+	res, err = h.subscribeEWS(ctx, u, request)
+	id := extractTag(res, "SubscriptionId")
+	if err != nil || extractTag(res, "ResponseCode") != "NoError" || id == "" {
+		t.Fatalf("subscribe after stale response: %s %v", res, err)
+	}
+	if err = st.UpdateMessageFlags(ctx, item.ID, `\Seen`); err != nil {
+		t.Fatal(err)
+	}
+	res, err = h.streamingEventsEWS(ctx, u, get("<SubscriptionId>"+id+"</SubscriptionId>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := parseProtocolXML([]byte(res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range doc.find("Notification").Children {
+		if event.Name.Local == "ModifiedEvent" && nodeAttr(event.child("FolderId"), "Id") == trash.ID && event.value("UnreadCount") == "0" {
+			return
+		}
+	}
+	t.Fatalf("missing zero unread count for Deleted Items: %s", res)
 }
 
 func TestOutlookNewMailStreamingFrames(t *testing.T) {
