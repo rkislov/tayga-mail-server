@@ -28,6 +28,7 @@ type ewsSubscription struct {
 type ewsNotificationObject struct {
 	Parent   string `json:"p"`
 	Hash     string `json:"h"`
+	Key      string `json:"k,omitempty"`
 	Unread   string `json:"u,omitempty"`
 	Folder   bool   `json:"f,omitempty"`
 	Inbox    bool   `json:"i,omitempty"`
@@ -147,6 +148,7 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 		out[id] = ewsNotificationObject{
 			Parent: nodeAttr(f.child("ParentFolderId"), "Id"),
 			Hash:   digest(f.render()),
+			Key:    nodeAttr(f.child("FolderId"), "ChangeKey"),
 			Unread: f.value("UnreadCount"),
 			Folder: true,
 		}
@@ -226,6 +228,9 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 					metadata = "{}"
 				}
 				add(v.ID, digest(fmt.Sprintf("%s/%d/%s/%s", v.Flags, v.Size, v.FilePath, metadata)))
+				entry := out[v.ID]
+				entry.Key = digest(v.ID + v.Flags + metadata)
+				out[v.ID] = entry
 			}
 		}
 	}
@@ -235,7 +240,11 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationObject) (string, bool) {
 	ids := make([]string, 0, len(current)+len(s.Objects))
 	for id, v := range current {
-		if old, ok := s.Objects[id]; !ok || old != v {
+		old, ok := s.Objects[id]
+		// Adding the wire change key does not make an older checkpoint's
+		// existing items look modified.
+		old.Key, v.Key = "", ""
+		if !ok || old != v {
 			ids = append(ids, id)
 		}
 	}
@@ -274,9 +283,12 @@ func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationO
 			if v.Folder {
 				tag = "FolderId"
 			}
-			fmt.Fprintf(&b, `<t:%s><t:TimeStamp>%s</t:TimeStamp><t:%s Id="%s"/><t:ParentFolderId Id="%s"/>`, event, time.Now().UTC().Format(time.RFC3339), tag, xmlEscape(id), xmlEscape(v.Parent))
+			fmt.Fprintf(&b, `<t:%s><t:TimeStamp>%s</t:TimeStamp>`, event, time.Now().UTC().Format(time.RFC3339))
+			writeEWSNotificationID(&b, tag, id, v.Key)
+			writeEWSNotificationID(&b, "ParentFolderId", v.Parent, current[v.Parent].Key)
 			if event == "MovedEvent" {
-				fmt.Fprintf(&b, `<t:Old%s Id="%s"/><t:OldParentFolderId Id="%s"/>`, tag, xmlEscape(id), xmlEscape(old.Parent))
+				writeEWSNotificationID(&b, "Old"+tag, id, old.Key)
+				writeEWSNotificationID(&b, "OldParentFolderId", old.Parent, s.Objects[old.Parent].Key)
 			}
 			if event == "ModifiedEvent" && v.Folder && v.Unread != "" {
 				fmt.Fprintf(&b, `<t:UnreadCount>%s</t:UnreadCount>`, xmlEscape(v.Unread))
@@ -296,7 +308,15 @@ func notificationChanges(s *ewsSubscription, current map[string]ewsNotificationO
 	return b.String(), len(ids) != 0
 }
 
-func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, body string, recoverOutlook bool) (string, error) {
+func writeEWSNotificationID(out *strings.Builder, tag, id, key string) {
+	fmt.Fprintf(out, `<t:%s Id="%s"`, tag, xmlEscape(id))
+	if key != "" {
+		fmt.Fprintf(out, ` ChangeKey="%s"`, xmlEscape(key))
+	}
+	out.WriteString("/>")
+}
+
+func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, body string, recoverOutlook bool, openStream func() error) (string, error) {
 	doc, err := parseProtocolXML([]byte(body))
 	if err != nil {
 		return "", err
@@ -350,6 +370,12 @@ func (h *ewsHandler) streamingEventsEWS(ctx context.Context, u *storage.User, bo
 		}
 		if len(unavailable) > 0 {
 			return ewsStreamsNotFound(unavailable), nil
+		}
+		if openStream != nil {
+			if err := openStream(); err != nil {
+				return "", err
+			}
+			openStream = nil
 		}
 
 		response, err := h.waitEWSStream(ctx, u, checkpoints, subscriptions, ticker.C, deadline.C)

@@ -29,7 +29,7 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	get := `<GetStreamingEvents><SubscriptionIds><SubscriptionId>` + id + `</SubscriptionId></SubscriptionIds><ConnectionTimeout>1</ConnectionTimeout></GetStreamingEvents>`
 	other := *u
 	other.ID = "other"
-	response, err = h.streamingEventsEWS(ctx, &other, get, false)
+	response, err = h.streamingEventsEWS(ctx, &other, get, false, nil)
 	if err != nil || extractTag(response, "ResponseCode") != "ErrorSubscriptionNotFound" {
 		t.Fatalf("cross-user subscription: %s %v", response, err)
 	}
@@ -37,7 +37,7 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err = h.streamingEventsEWS(ctx, u, get, false)
+	response, err = h.streamingEventsEWS(ctx, u, get, false, nil)
 	if err != nil || !strings.Contains(response, "CreatedEvent") || !strings.Contains(response, card.ID) {
 		t.Fatalf("new contact notification: %s %v", response, err)
 	}
@@ -47,7 +47,7 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err = h.streamingEventsEWS(cancelled, u, get, false); err == nil {
+	if _, err = h.streamingEventsEWS(cancelled, u, get, false, nil); err == nil {
 		t.Fatal("ignored cancellation or replayed already delivered events")
 	}
 	if got, err := h.unsubscribeEWS(ctx, &other, `<SubscriptionId>`+id+`</SubscriptionId>`); err != nil || !strings.Contains(got, "ErrorInvalidSubscription") {
@@ -56,7 +56,7 @@ func TestEWSStreamingSubscriptionChangesAndOwnership(t *testing.T) {
 	if got, err := h.unsubscribeEWS(ctx, u, `<SubscriptionId>`+id+`</SubscriptionId>`); err != nil || !strings.Contains(got, "NoError") {
 		t.Fatal(got)
 	}
-	response, _ = h.streamingEventsEWS(ctx, u, get, false)
+	response, _ = h.streamingEventsEWS(ctx, u, get, false, nil)
 	if extractTag(response, "ResponseCode") != "ErrorSubscriptionNotFound" {
 		t.Fatal("unsubscribed ID remains valid")
 	}
@@ -92,7 +92,7 @@ func TestEWSStreamingResubscribeAndRefreshUnreadCount(t *testing.T) {
 	get := func(ids string) string {
 		return `<GetStreamingEvents><SubscriptionIds>` + ids + `</SubscriptionIds><ConnectionTimeout>1</ConnectionTimeout></GetStreamingEvents>`
 	}
-	res, err := h.streamingEventsEWS(ctx, u, get("<SubscriptionId>old-1</SubscriptionId><SubscriptionId>old-2</SubscriptionId>"), false)
+	res, err := h.streamingEventsEWS(ctx, u, get("<SubscriptionId>old-1</SubscriptionId><SubscriptionId>old-2</SubscriptionId>"), false, nil)
 	if err != nil || extractTag(res, "ResponseCode") != "ErrorSubscriptionNotFound" || !strings.Contains(res, "<m:SubscriptionId>old-1</m:SubscriptionId><m:SubscriptionId>old-2</m:SubscriptionId>") {
 		t.Fatalf("recoverable error must identify both stale IDs: %s %v", res, err)
 	}
@@ -109,7 +109,7 @@ func TestEWSStreamingResubscribeAndRefreshUnreadCount(t *testing.T) {
 	if err != nil || extractTag(folder, "DistinguishedFolderId") != "deleteditems" || extractTag(folder, "UnreadCount") != "0" {
 		t.Fatalf("Deleted Items properties: %s %v", folder, err)
 	}
-	res, err = h.streamingEventsEWS(ctx, u, get("<SubscriptionId>"+id+"</SubscriptionId>"), false)
+	res, err = h.streamingEventsEWS(ctx, u, get("<SubscriptionId>"+id+"</SubscriptionId>"), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,16 +200,19 @@ func TestOutlookRestoresMissingStreamForItsInbox(t *testing.T) {
 	case <-waitCtx.Done():
 		t.Fatal("recovered stream did not deliver the message")
 	}
-	frames := strings.Split(out.Body.String(), `<?xml version="1.0" encoding="utf-8"?>`)
-	if len(frames) != 3 {
-		t.Fatalf("recovered stream did not deliver an event and a closure: %s", out.Body.String())
+	const endOfEnvelope = "</soap11:Body></Envelope>"
+	frames := strings.Split(out.Body.String(), endOfEnvelope)
+	if len(frames) != 4 || !out.Flushed || strings.Count(out.Body.String(), "<?xml") != 1 ||
+		extractTag(frames[0], "ConnectionStatus") != "OK" || extractTag(frames[2], "ConnectionStatus") != "Closed" {
+		t.Fatalf("recovered stream did not deliver an opening, event and closure: %s", out.Body.String())
 	}
-	doc, err := parseProtocolXML([]byte(frames[1]))
+	doc, err := parseProtocolXML([]byte(frames[1] + endOfEnvelope))
 	if err != nil {
 		t.Fatal(err)
 	}
 	event := doc.find("NewMailEvent")
-	if event == nil || nodeAttr(event.child("ItemId"), "Id") != fresh.ID || extractTag(out.Body.String(), "SubscriptionId") != stale ||
+	if event == nil || nodeAttr(event.child("ItemId"), "Id") != fresh.ID || nodeAttr(event.child("ItemId"), "ChangeKey") != digest(fresh.ID+fresh.Flags+"{}") ||
+		nodeAttr(event.child("ParentFolderId"), "ChangeKey") != "0" || extractTag(out.Body.String(), "SubscriptionId") != stale ||
 		strings.Contains(out.Body.String(), outside.ID) || strings.Contains(out.Body.String(), old.ID) {
 		t.Fatalf("recovered stream lost its ID or reported mail outside the new Inbox delivery: %s", out.Body.String())
 	}

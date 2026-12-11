@@ -118,6 +118,7 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var soap string
 	var err error
+	outlookStreamOpened := false
 	switch op {
 	case "GetUserAvailabilityRequest":
 		soap, err = h.availabilityEWS(r.Context(), u, string(body))
@@ -138,7 +139,23 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GetStreamingEvents":
 		recoverOutlook := strings.HasPrefix(r.UserAgent(), "MacOutlook/") &&
 			slices.ContainsFunc(h.outlookRecoveryMailboxes, func(email string) bool { return strings.EqualFold(email, u.Email) })
-		soap, err = h.streamingEventsEWS(r.Context(), u, string(body), recoverOutlook)
+		var openStream func() error
+		if recoverOutlook {
+			openStream = func() error {
+				w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+				w.Header().Set("Cache-Control", "private, no-store")
+				w.Header().Set("X-Accel-Buffering", "no")
+				w.Header().Set("X-NoBuffering", "1")
+				w.WriteHeader(http.StatusOK)
+				outlookStreamOpened = true
+				frame := ewsNotificationSuccess(op, `<m:ConnectionStatus>OK</m:ConnectionStatus>`)
+				if _, err := io.WriteString(w, outlookEWSStreamEnvelope(frame, true)); err != nil {
+					return err
+				}
+				return http.NewResponseController(w).Flush()
+			}
+		}
+		soap, err = h.streamingEventsEWS(r.Context(), u, string(body), recoverOutlook, openStream)
 	case "FindItem":
 		soap, err = h.findItem(r.Context(), u, string(body))
 	case "GetAttachment":
@@ -218,6 +235,16 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+	if outlookStreamOpened {
+		if _, writeErr := io.WriteString(w, outlookEWSStreamEnvelope(soap, false)); writeErr != nil {
+			return
+		}
+		if strings.Contains(soap, "<m:Notifications>") && http.NewResponseController(w).Flush() == nil {
+			frame := ewsNotificationSuccess(op, `<m:ConnectionStatus>Closed</m:ConnectionStatus>`)
+			_, _ = io.WriteString(w, outlookEWSStreamEnvelope(frame, false))
+		}
+		return
 	}
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -756,6 +783,19 @@ func soapEnvelope(inner string) string {
 	return `<?xml version="1.0" encoding="utf-8"?>` +
 		`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">` +
 		`<s:Header><t:ServerVersionInfo xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" MajorVersion="15" MinorVersion="1" MajorBuildNumber="2507" MinorBuildNumber="6" Version="Exchange2016"/></s:Header><s:Body>` + inner + `</s:Body></s:Envelope>`
+}
+
+// Outlook delimits streaming responses using the Exchange SOAP envelope
+// framing. Only the opening envelope carries an XML declaration.
+func outlookEWSStreamEnvelope(inner string, first bool) string {
+	xmlDeclaration := ""
+	if first {
+		xmlDeclaration = `<?xml version="1.0"?>`
+	}
+	const namespace = "http://schemas.xmlsoap.org/soap/envelope/"
+	return xmlDeclaration + `<Envelope xmlns="` + namespace + `"><soap11:Header xmlns:soap11="` + namespace + `">` +
+		`<ServerVersionInfo xmlns="` + ewsTypesNS + `" MajorVersion="15" MinorVersion="1" MajorBuildNumber="2507" MinorBuildNumber="6" Version="Exchange2016"/>` +
+		`</soap11:Header><soap11:Body xmlns:soap11="` + namespace + `">` + inner + `</soap11:Body></Envelope>`
 }
 
 func ewsFault(code, msg string) string {
