@@ -18,7 +18,14 @@ func verifyMAPITableSorting(t *testing.T, execute func([]byte) []byte, store sto
 		t.Fatal(err)
 	}
 	for i, subject := range []string{"Bravo", "alpha", "Charlie"} {
-		_, err := store.InsertMessage(ctx, &storage.Message{MailboxID: box.ID, Subject: subject, InternalDate: time.Unix(int64(100+i), 0)})
+		sender, flags := "alice@example.test", ""
+		if i == 2 {
+			sender = "bob@example.test"
+		} else if i == 1 {
+			flags = `\Seen`
+		}
+		_, err := store.InsertMessage(ctx, &storage.Message{MailboxID: box.ID, Subject: subject, FromAddr: sender,
+			Flags: flags, InternalDate: time.Unix(int64(100+i), 0)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,5 +57,110 @@ func verifyMAPITableSorting(t *testing.T, execute func([]byte) []byte, store sto
 	sortAndRead(0x0037001e, 1, "Charlie")
 	sortAndRead(0x0e060040, 0, "Bravo")
 	sortAndRead(0x0e060040, 1, "Charlie")
+	verifyMAPICategorizedRows(t, call)
 	call([]byte{1, 0, 2, 1, 0, 1})
+}
+
+func verifyMAPICategorizedRows(t *testing.T, call func([]byte) []byte) {
+	t.Helper()
+	success := func(out []byte, rop byte) {
+		t.Helper()
+		if len(out) < 6 || out[0] != rop || binary.LittleEndian.Uint32(out[2:]) != 0 {
+			t.Fatalf("ROP %02x failed: %x", rop, out)
+		}
+	}
+	columns := func(tags ...uint32) {
+		t.Helper()
+		req := binary.LittleEndian.AppendUint16([]byte{0x12, 0, 2, 0}, uint16(len(tags)))
+		for _, tag := range tags {
+			req = binary.LittleEndian.AppendUint32(req, tag)
+		}
+		success(call(req), 0x12)
+	}
+	sort := func(levels, expanded uint16, orders ...[2]uint32) {
+		t.Helper()
+		req := binary.LittleEndian.AppendUint16([]byte{0x13, 0, 2, 0}, uint16(len(orders)))
+		req = binary.LittleEndian.AppendUint16(req, levels)
+		req = binary.LittleEndian.AppendUint16(req, expanded)
+		for _, key := range orders {
+			req = append(binary.LittleEndian.AppendUint32(req, key[0]), byte(key[1]))
+		}
+		success(call(req), 0x13)
+	}
+	query := func() []byte {
+		t.Helper()
+		out := call([]byte{0x15, 0, 2, 0, 1, 1, 0})
+		success(out, 0x15)
+		if len(out) < 18 || binary.LittleEndian.Uint16(out[7:]) != 1 || out[9] != 0 {
+			t.Fatalf("unexpected categorized row: %x", out)
+		}
+		return out[10:]
+	}
+	categoryAction := func(rop byte, id uint64, limit uint16) []byte {
+		t.Helper()
+		req := []byte{rop, 0, 2}
+		if rop == 0x59 {
+			req = binary.LittleEndian.AppendUint16(req, limit)
+		}
+		return call(binary.LittleEndian.AppendUint64(req, id))
+	}
+	columns(0x0ff50003, 0x30050003, 0x674d0014, 0x36020003, 0x36030003, 0x0c1a001f)
+	sort(1, 0, [2]uint32{0x0c1a001f, 0}, [2]uint32{0x0e060040, 1})
+	header := query()
+	if len(header) < 24 || binary.LittleEndian.Uint32(header) != 4 ||
+		binary.LittleEndian.Uint32(header[4:]) != 0 || binary.LittleEndian.Uint32(header[16:]) != 2 ||
+		binary.LittleEndian.Uint32(header[20:]) != 1 || !bytes.Equal(header[24:], mapiTestUTF16("alice@example.test")) {
+		t.Fatalf("collapsed category or counts are incorrect: %x", header)
+	}
+	id := binary.LittleEndian.Uint64(header[8:])
+	stateReq := append(binary.LittleEndian.AppendUint64([]byte{0x6b, 0, 2}, id), 0, 0, 0, 0)
+	saved := call(stateReq)
+	success(saved, 0x6b)
+	if len(saved) < 28 || int(binary.LittleEndian.Uint16(saved[6:])) != len(saved)-8 {
+		t.Fatalf("invalid collapse state: %x", saved)
+	}
+	columns(0x0ff50003, 0x30050003, 0x674d0014, 0x0037001f)
+	expanded := categoryAction(0x59, id, 1)
+	success(expanded, 0x59)
+	if len(expanded) < 29 || binary.LittleEndian.Uint32(expanded[6:]) != 2 ||
+		binary.LittleEndian.Uint16(expanded[10:]) != 1 || expanded[12] != 0 ||
+		binary.LittleEndian.Uint32(expanded[13:]) != 1 || binary.LittleEndian.Uint32(expanded[17:]) != 1 ||
+		!bytes.Equal(expanded[29:], mapiTestUTF16("alpha")) {
+		t.Fatalf("expanded category did not return the newest leaf: %x", expanded)
+	}
+	if out := call([]byte{0x17, 0, 2}); len(out) != 14 || binary.LittleEndian.Uint32(out[6:]) != 3 || binary.LittleEndian.Uint32(out[10:]) != 4 {
+		t.Fatalf("wrong visible count or cursor after expand: %x", out)
+	}
+	collapsed := categoryAction(0x5a, id, 0)
+	success(collapsed, 0x5a)
+	if len(collapsed) != 10 || binary.LittleEndian.Uint32(collapsed[6:]) != 2 {
+		t.Fatalf("collapse did not hide both leaves: %x", collapsed)
+	}
+	restored := call(append([]byte{0x6c, 0, 2}, saved[6:]...))
+	success(restored, 0x6c)
+	if len(restored) != 12 || binary.LittleEndian.Uint16(restored[6:]) != 4 {
+		t.Fatalf("collapse state did not return a bookmark: %x", restored)
+	}
+	bookmark := restored[6:]
+	seek := append(append([]byte{0x19, 0, 2}, bookmark...), 0, 0, 0, 0, 1)
+	success(call(seek), 0x19)
+	columns(0x0ff50003, 0x30050003, 0x674d0014, 0x0c1a001f)
+	if row := query(); binary.LittleEndian.Uint64(row[8:]) != id || binary.LittleEndian.Uint32(row) != 4 {
+		t.Fatalf("bookmark did not return to the restored header: %x", row)
+	}
+	success(call(append([]byte{0x89, 0, 2}, bookmark...)), 0x89)
+	if out := call(seek); len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != 0x80040405 {
+		t.Fatalf("freed bookmark stayed usable: %x", out)
+	}
+
+	sort(2, 1, [2]uint32{0x0c1a001f, 0}, [2]uint32{0x0037001f, 0})
+	top, nested := query(), query()
+	if binary.LittleEndian.Uint32(top) != 3 || binary.LittleEndian.Uint32(nested) != 4 ||
+		binary.LittleEndian.Uint32(nested[4:]) != 1 || !bytes.Equal(nested[16:], mapiTestUTF16("alice@example.test")) {
+		t.Fatalf("initial expanded depth or parent property incorrect: %x %x", top, nested)
+	}
+	sort(1, 0, [2]uint32{0x0c1a001f, 0}, [2]uint32{0x0e060040, 4})
+	if row := query(); !bytes.Equal(row[16:], mapiTestUTF16("bob@example.test")) {
+		t.Fatalf("CategoryMaximum did not sort by latest mail: %x", row)
+	}
 }

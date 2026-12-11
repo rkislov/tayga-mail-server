@@ -111,7 +111,11 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 	case mapiContentsObject:
 		if !object.empty {
 			var ok bool
-			total, ok = b.messageCount(ctx, object.folder)
+			if object.categories != nil {
+				_, total, _, ok = b.sortedTablePage(ctx, object, 0, true)
+			} else {
+				total, ok = b.messageCount(ctx, object.folder)
+			}
 			if !ok {
 				return mapiROPResult(op, index, mapiCallFailed)
 			}
@@ -228,7 +232,7 @@ func (b *mapiROPBatch) queryRows(ctx context.Context, r *mapiReader, handle uint
 func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count int, forward bool) ([]mapiObject, int, int, bool) {
 	var rows []mapiObject
 	folder := b.tree.folders[object.folder]
-	dateOrder := object.kind == mapiContentsObject && folder.kind == kindMail && len(object.sort) == 1 &&
+	dateOrder := object.categories == nil && object.kind == mapiContentsObject && folder.kind == kindMail && len(object.sort) == 1 &&
 		(object.sort[0].tag == 0x0e060040 || object.sort[0].tag == 0x00390040)
 	if len(object.sort) != 0 && !dateOrder {
 		return b.sortedTablePage(ctx, object, count, forward)
@@ -623,6 +627,14 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 }
 
 func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint32) []byte {
+	if object.kind == mapiCategoryObject {
+		return b.tableRowProperty(object, tag)
+	}
+	if object.kind == mapiMessageObject || object.kind == mapiPIMObject {
+		if value := b.tableRowProperty(object, tag); value != nil {
+			return value
+		}
+	}
 	folder := b.tree.folders[object.folder]
 	kind := uint16(tag)
 	switch tag >> 16 {
@@ -822,6 +834,8 @@ func (b *mapiROPBatch) messageProperty(object mapiObject, tag uint32) []byte {
 		return mapiTextProperty(kind, "IPM.Note")
 	case 0x0037, 0x0e1d:
 		return mapiTextProperty(kind, msg.Subject)
+	case 0x0070:
+		return mapiTextProperty(kind, conversationTopic(msg.Subject))
 	case 0x0c1a, 0x0c1f, 0x5d01:
 		return mapiTextProperty(kind, msg.FromAddr)
 	case 0x0e04:
@@ -844,6 +858,14 @@ func (b *mapiROPBatch) messageProperty(object mapiObject, tag uint32) []byte {
 			return mapiWords(1)
 		}
 		return mapiWords(0)
+	case 0x0e69000b:
+		return []byte{byte(bool01(storage.HasFlag(msg.Flags, `\Seen`)))}
+	case 0x00710102:
+		if b.mail != nil && msg.FilePath != "" {
+			if index := validConversationIndex(readMsgHeaders(b.mail, msg.FilePath).ThreadIndex); index != nil {
+				return mapiBinaryProperty(index)
+			}
+		}
 	case 0x0e080003:
 		return mapiWords(uint32(min(max(msg.Size, 0), math.MaxUint32)))
 	case 0x0e060040, 0x00390040:

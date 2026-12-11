@@ -50,6 +50,8 @@ const (
 	ropQueryRows             = 0x15
 	ropQueryPosition         = 0x17
 	ropSeekRow               = 0x18
+	ropSeekRowBookmark       = 0x19
+	ropCreateBookmark        = 0x1b
 	ropGetAttachmentTable    = 0x21
 	ropOpenAttachment        = 0x22
 	ropCreateAttachment      = 0x23
@@ -65,10 +67,16 @@ const (
 	ropModifyRules           = 0x41
 	ropLongTermID            = 0x43
 	ropGetAddressTypes       = 0x49
+	ropExpandRow             = 0x59
+	ropCollapseRow           = 0x5a
 	ropCommitStream          = 0x5d
 	ropNamesFromIDs          = 0x55
 	ropIDsFromNames          = 0x56
 	ropGetStoreState         = 0x7b
+	ropGetCollapseState      = 0x6b
+	ropSetCollapseState      = 0x6c
+	ropResetTable            = 0x81
+	ropFreeBookmark          = 0x89
 	ropLogon                 = 0xfe
 )
 
@@ -90,6 +98,7 @@ const (
 	mapiOutAttachmentObject
 	mapiSyncObject
 	mapiNotificationObjectKind
+	mapiCategoryObject
 )
 
 func (k mapiObjectKind) isTable() bool {
@@ -124,6 +133,10 @@ type mapiObject struct {
 	empty            bool
 	columns          []uint32
 	sort             []mapiSortKey
+	categories       *mapiCategories
+	category         *mapiCategory
+	categoryExpanded bool
+	categoryDepth    int
 	position         int
 	message          *storage.Message
 	part             int
@@ -381,6 +394,20 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return append(mapiROPResult(op, index, 0), 0), 0 // TBLSTAT_COMPLETE
 	case ropSortTable:
 		return b.sortTable(ctx, r, handle, index, object), 0
+	case ropExpandRow, ropCollapseRow:
+		return b.changeCategory(ctx, r, op, handle, index, object, budget)
+	case ropGetCollapseState, ropSetCollapseState, ropSeekRowBookmark, ropCreateBookmark, ropFreeBookmark:
+		return b.categoryBookmark(ctx, r, op, handle, index, object, budget)
+	case ropResetTable:
+		if !object.kind.isTable() {
+			return mapiROPResult(op, index, mapiInvalidObject), 0
+		}
+		if !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
+			return mapiROPResult(op, index, mapiAccessDenied), 0
+		}
+		object.columns, object.sort, object.categories, object.position = nil, nil, nil, 0
+		b.handles[handle] = object
+		return mapiROPResult(op, index, 0), 0
 	case ropQueryRows:
 		return b.queryRows(ctx, r, handle, index, object, budget)
 	case ropQueryPosition, ropSeekRow:
