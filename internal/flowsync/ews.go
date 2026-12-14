@@ -128,6 +128,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		soap, err = h.outlookAppsEWS(r.Context(), u, op, string(body))
 	case "GetDelegate", "AddDelegate", "UpdateDelegate", "RemoveDelegate":
 		soap, err = h.delegatesEWS(r.Context(), u, op, string(body))
+	case getUserOofSettings + "Request", setUserOofSettings + "Request":
+		soap, err = h.vacationEWS(r.Context(), u, op, doc.find(op))
 	case "GetInboxRules", "UpdateInboxRules":
 		soap, err = h.inboxRulesEWS(r.Context(), u, op, string(body))
 	case "ResolveNames", "FindPeople", "GetRoomLists", "GetRooms", "ExpandDL":
@@ -206,6 +208,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			soap = availabilityError(extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"))
 		} else if op == "GetUserPhoto" {
 			soap = ewsDirectResponse(op, extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"), "")
+		} else if isEWSVacationOperation(op) {
+			soap = ewsVacationResponse(op, extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"), "")
 		} else if isOutlookAppOperation(op) {
 			soap = appOperationResponse(op, extractTag(soap, "ResponseCode"), extractTag(soap, "MessageText"), "")
 		} else {

@@ -242,6 +242,7 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"129_outlook_apps.sqlite.sql",
 			"130_ews_streams.sqlite.sql",
 			"131_mail_schedule.sqlite.sql",
+			"132_vacation.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -376,6 +377,7 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"129_outlook_apps.postgres.sql",
 			"130_ews_streams.postgres.sql",
 			"131_mail_schedule.postgres.sql",
+			"132_vacation.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

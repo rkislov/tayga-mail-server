@@ -678,6 +678,8 @@ contacts_search: "Поиск контактов…",
     vacation_enabled: "Включить",
     vacation_subject: "Тема",
     vacation_body: "Текст",
+    vacation_start: "Начало периода",
+    vacation_end: "Конец периода",
     attach_file: "Вложение (крупное → ссылка)",
     back_list: "К списку",
     session_active: "Сессия активна · IMAP XOAUTH2 / FlowSync",
@@ -1363,6 +1365,8 @@ contacts_search: "Search contacts…",
     vacation_enabled: "Enable",
     vacation_subject: "Subject",
     vacation_body: "Message",
+    vacation_start: "Start of period",
+    vacation_end: "End of period",
     attach_file: "Attachment (large → link)",
     back_list: "Back to list",
     session_active: "Session active · IMAP XOAUTH2 / FlowSync",
@@ -3933,33 +3937,58 @@ async function refreshSieve() {
 
 $("btn-sieve-refresh").addEventListener("click", () => refreshSieve());
 
+function vacationLocalTime(value) {
+  if (!value) return "";
+  const time = new Date(value);
+  return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function showVacation(form) {
+  $("vacation-enabled").checked = !!form.enabled;
+  $("vacation-subject").value = form.subject || "";
+  const body = $("vacation-body");
+  body.dataset.original = form.body || "";
+  let display = body.dataset.original;
+  if (/<[a-z][^>]*>/i.test(display)) {
+    const preview = document.createElement("template");
+    preview.innerHTML = display;
+    for (const element of preview.content.querySelectorAll("br,div,p,li")) element.after("\n");
+    display = preview.content.textContent.trim();
+  }
+  body.value = display;
+  body.dataset.display = body.value;
+  $("vacation-start").value = vacationLocalTime(form.start);
+  $("vacation-end").value = vacationLocalTime(form.end);
+}
+
 async function refreshVacation() {
   try {
-    const d = await api("/api/v1/mail/vacation");
-    if ($("vacation-enabled")) $("vacation-enabled").checked = !!d.enabled;
-    if ($("vacation-subject")) $("vacation-subject").value = d.subject || "";
-    if ($("vacation-body")) $("vacation-body").value = d.body || "";
+    showVacation(await api("/api/v1/mail/vacation"));
   } catch (err) {
     setMsg($("vacation-msg"), err.message, "err");
   }
 }
+
 $("btn-vacation-save")?.addEventListener("click", async () => {
   setMsg($("vacation-msg"), "…");
   try {
-    await api("/api/v1/mail/vacation", {
+    const body = $("vacation-body");
+    const start = $("vacation-start").value;
+    const end = $("vacation-end").value;
+    const saved = await api("/api/v1/mail/vacation", {
       method: "PUT",
       body: JSON.stringify({
-        enabled: !!$("vacation-enabled")?.checked,
-        subject: $("vacation-subject")?.value || "",
-        body: $("vacation-body")?.value || "",
+        enabled: $("vacation-enabled").checked,
+        subject: $("vacation-subject").value,
+        body: body.value === body.dataset.display ? body.dataset.original : body.value,
+        start: start ? new Date(start).toISOString() : "",
+        end: end ? new Date(end).toISOString() : "",
       }),
     });
+    showVacation(saved);
     setMsg($("vacation-msg"), mailImageText("Автоответ сохранён", "Auto-reply saved"), "ok");
   } catch (err) {
-    const message=err.message.includes("unsupported extension: vacation")
-      ? mailImageText("Этот сервер пока не поддерживает автоответ. Настройка не сохранена; действующие почтовые правила не изменены.", "This server does not support auto-replies yet. The setting was not saved; existing mail rules are unchanged.")
-      : err.message;
-    setMsg($("vacation-msg"), message, "err");
+    setMsg($("vacation-msg"), err.message, "err");
   }
 });
 $("btn-sieve-save").addEventListener("click", async () => {

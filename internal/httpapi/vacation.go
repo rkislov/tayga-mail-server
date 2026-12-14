@@ -2,15 +2,21 @@ package httpapi
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/tayga/tms/internal/sieve"
+	"github.com/tayga/tms/internal/storage"
 )
 
-const vacationScriptName = "tayga-vacation"
+type vacationForm struct {
+	Enabled bool   `json:"enabled"`
+	Subject string `json:"subject"`
+	Body    string `json:"body"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+}
 
 func (s *Server) handleVacation(w http.ResponseWriter, r *http.Request) {
 	au, err := s.userFromBearer(r)
@@ -18,96 +24,68 @@ func (s *Server) handleVacation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	switch r.Method {
-	case http.MethodGet:
-		sc, err := s.store.GetSieveScript(r.Context(), au.ID, vacationScriptName)
-		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "subject": "", "body": ""})
-			return
-		}
-		active, _ := s.store.GetActiveSieveScript(r.Context(), au.ID)
-		enabled := active != nil && active.Name == vacationScriptName
-		subj, body := parseVacationScript(sc.Script)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"enabled": enabled, "subject": subj, "body": body, "script": sc.Script,
-		})
-
-	case http.MethodPut:
-		var req struct {
-			Enabled bool   `json:"enabled"`
-			Subject string `json:"subject"`
-			Body    string `json:"body"`
-			Start   string `json:"start"`
-			End     string `json:"end"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
-			return
-		}
-		if !req.Enabled {
-			_ = s.store.DeleteSieveScript(r.Context(), au.ID, vacationScriptName)
-			writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
-			return
-		}
-		if strings.TrimSpace(req.Body) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body required"})
-			return
-		}
-		script := buildVacationScript(req.Subject, req.Body, req.Start, req.End)
-		if err := sieve.CheckScript(script); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid sieve: " + err.Error()})
-			return
-		}
-		if _, err := s.store.PutSieveScript(r.Context(), au.ID, vacationScriptName, script); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		if err := s.store.SetActiveSieveScript(r.Context(), au.ID, vacationScriptName); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "subject": req.Subject})
-
-	default:
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
 	}
-}
-
-func buildVacationScript(subject, body, start, end string) string {
-	subject = strings.ReplaceAll(subject, `"`, `'`)
-	if subject == "" {
-		subject = "Out of office"
+	settings, err := s.store.GetVacation(r.Context(), au.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load automatic reply"})
+		return
 	}
-	body = strings.ReplaceAll(body, `\`, `\\`)
-	body = strings.ReplaceAll(body, `"`, `\"`)
-	var b strings.Builder
-	b.WriteString(`require ["vacation"];` + "\n")
-	if start != "" || end != "" {
-		// best-effort date markers as comments; engine may ignore
-		fmt.Fprintf(&b, "/* tayga-vacation start=%s end=%s */\n", start, end)
-	}
-	fmt.Fprintf(&b, `vacation :days 1 :subject "%s" "%s";`+"\n", subject, body)
-	_ = time.Now()
-	return b.String()
-}
-
-func parseVacationScript(script string) (subject, body string) {
-	for _, line := range strings.Split(script, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "vacation") {
-			continue
+	if r.Method == http.MethodPut {
+		var req vacationForm
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid automatic reply request"})
+			return
 		}
-		if i := strings.Index(line, `:subject "`); i >= 0 {
-			rest := line[i+len(`:subject "`):]
-			if j := strings.Index(rest, `"`); j >= 0 {
-				subject = rest[:j]
-				rest = strings.TrimSpace(rest[j+1:])
-				rest = strings.TrimPrefix(rest, `"`)
-				if k := strings.LastIndex(rest, `"`); k > 0 {
-					body = rest[:k]
-				}
-			}
+		if err = req.apply(&settings); err == nil {
+			err = s.store.SaveVacation(r.Context(), au.ID, settings)
+		}
+		if errors.Is(err, storage.ErrInvalidVacation) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid automatic reply text or period"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save automatic reply"})
+			return
 		}
 	}
-	return subject, body
+	out := vacationForm{
+		Enabled: settings.State != storage.VacationDisabled,
+		Subject: settings.Subject, Body: settings.InternalReply,
+	}
+	if !settings.Start.IsZero() {
+		out.Start = settings.Start.Format(time.RFC3339Nano)
+		out.End = settings.End.Format(time.RFC3339Nano)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (f vacationForm) apply(settings *storage.VacationSettings) error {
+	settings.State = storage.VacationDisabled
+	if f.Enabled {
+		if strings.TrimSpace(f.Body) == "" && strings.TrimSpace(settings.ExternalReply) == "" {
+			return storage.ErrInvalidVacation
+		}
+		settings.State = storage.VacationEnabled
+	}
+	settings.Subject, settings.InternalReply = f.Subject, f.Body
+	settings.Start, settings.End = time.Time{}, time.Time{}
+	if f.Start != "" || f.End != "" {
+		var err error
+		settings.Start, err = time.Parse(time.RFC3339Nano, f.Start)
+		if err != nil {
+			return storage.ErrInvalidVacation
+		}
+		settings.End, err = time.Parse(time.RFC3339Nano, f.End)
+		if err != nil || !settings.Start.Before(settings.End) {
+			return storage.ErrInvalidVacation
+		}
+		if f.Enabled {
+			settings.State = storage.VacationScheduled
+		}
+	}
+	return nil
 }

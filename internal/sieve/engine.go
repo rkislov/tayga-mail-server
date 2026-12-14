@@ -120,6 +120,11 @@ func (e *Engine) Deliver(ctx context.Context, user *storage.User, envelopeFrom, 
 			return err
 		}
 	}
+	if !result.Discarded && len(result.Deliveries) > 0 {
+		if err := e.replyOnVacation(ctx, user, envelopeFrom, envelopeTo, data); err != nil {
+			slog.Default().Warn("automatic reply failed", "mailbox", user.ID, "err", err)
+		}
+	}
 	return nil
 }
 

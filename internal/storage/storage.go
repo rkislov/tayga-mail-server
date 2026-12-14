@@ -285,6 +285,10 @@ type Driver interface {
 	DisposeMessages(ctx context.Context, userID string, ids []string, destinationID string, principal ...string) ([]*Message, error)
 	ExpungeMailbox(ctx context.Context, mailboxID string) ([]*Message, error)
 
+	GetVacation(ctx context.Context, userID string) (VacationSettings, error)
+	SaveVacation(ctx context.Context, userID string, settings VacationSettings) error
+	CommitVacationReply(ctx context.Context, userID, revision string, reply OutboundItem, build func() (*Message, error)) (*Message, error)
+
 	GetInboxRules(ctx context.Context, userID string) (InboxRuleSet, error)
 	SaveInboxRules(ctx context.Context, userID string, previous int64, rulesJSON, script string) error
 	ListSieveScripts(ctx context.Context, userID string) ([]*SieveScript, error)

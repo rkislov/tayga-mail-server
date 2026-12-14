@@ -11,6 +11,12 @@ import (
 )
 
 func (s *Store) EnqueueOutbound(ctx context.Context, item *OutboundItem) (*OutboundItem, error) {
+	return s.enqueueOutbound(ctx, s.db, item)
+}
+
+func (s *Store) enqueueOutbound(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, item *OutboundItem) (*OutboundItem, error) {
 	if item.ID == "" {
 		item.ID = NewID()
 	}
@@ -29,7 +35,7 @@ func (s *Store) EnqueueOutbound(ctx context.Context, item *OutboundItem) (*Outbo
 		id, envelope_from, envelope_to, message_id, data, attempts, max_attempts,
 		next_attempt_at, last_error, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	_, err := s.db.ExecContext(ctx, q,
+	_, err := db.ExecContext(ctx, q,
 		item.ID, item.EnvelopeFrom, item.EnvelopeTo, item.MessageID, item.Data,
 		item.Attempts, item.MaxAttempts, item.NextAttempt, item.LastError,
 		item.CreatedAt, item.UpdatedAt,
