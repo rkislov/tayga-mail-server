@@ -100,6 +100,7 @@ const I18N = {
     meetings_webinar:"Вебинар до 1000 участников", meetings_speakers:"Почта докладчиков, до пяти через запятую", meetings_viewer:"Вы подключены как зритель",
     meetings_join:"Войти во встречу", meetings_back:"К списку встреч", meetings_participants:"Участники",
     meetings_mic:"Микрофон", meetings_camera:"Камера", meetings_screen:"Демонстрация экрана",
+    meetings_fullscreen:"На весь экран",
     meetings_leave:"Выйти из комнаты", meetings_copy_link:"Скопировать ссылку", meetings_play_audio:"Воспроизвести звук", meetings_you:"вы", meetings_loading:"Загрузка…",
     meetings_connecting:"Подключение…", meetings_disconnected:"Связь прервалась. Можно войти снова.",
     meetings_media_error:"Не удалось включить устройство или демонстрацию экрана.", meetings_secure:"Для встречи нужен браузер с WebRTC и защищённое подключение HTTPS.",
@@ -117,10 +118,11 @@ const I18N = {
     meeting_invalid:"Проверьте название встречи или настройки WebRTC.", meeting_error:"Не удалось открыть встречу.",
     meeting_connect_failed:"Не удалось подключить звук и видео. Повторите вход.",
  branding_enabled: "Свой брендинг", branding_tenant: "Брендинг тенанта", branding_domain: "Брендинг домена",
-    branding_title: "Брендинг шапки",
+    branding_meeting_watermark: "Логотип как водяной знак в Tayga SFU",
+    branding_title: "Логотип и название",
     branding_hint: "Брендинг домена заменяет брендинг тенанта. Если свой брендинг выключен, используется оформление тенанта или Тайга Майл. Подпись платформы всегда видна.",
     branding_name: "Название",
-    branding_image: "Картинка для шапки",
+    branding_image: "Логотип",
     branding_file_hint: "PNG или JPEG до 1 МБ, до 4096 × 4096 пикселей. Картинка вписывается целиком.",
     branding_attribution: "Работает на платформе Тайга Майл",
     branding_remove_image: "Убрать картинку",
@@ -787,6 +789,7 @@ contacts_search: "Поиск контактов…",
     meetings_webinar:"Webinar for up to 1,000 participants", meetings_speakers:"Presenter emails, up to five separated by commas", meetings_viewer:"You joined as an attendee",
     meetings_join:"Join meeting", meetings_back:"Back to meetings", meetings_participants:"Participants",
     meetings_mic:"Microphone", meetings_camera:"Camera", meetings_screen:"Screen sharing",
+    meetings_fullscreen:"Full screen",
     meetings_leave:"Leave room", meetings_copy_link:"Copy link", meetings_play_audio:"Play sound", meetings_you:"you", meetings_loading:"Loading…",
     meetings_connecting:"Connecting…", meetings_disconnected:"Connection lost. You can rejoin.",
     meetings_media_error:"Could not start the device or screen sharing.", meetings_secure:"Meetings need a WebRTC browser and a secure HTTPS connection.",
@@ -804,10 +807,11 @@ contacts_search: "Поиск контактов…",
     meeting_invalid:"Check the meeting title or WebRTC settings.", meeting_error:"Could not open the meeting.",
     meeting_connect_failed:"Could not connect audio and video. Try joining again.",
  branding_enabled: "Custom branding", branding_tenant: "Tenant branding", branding_domain: "Domain branding",
-    branding_title: "Header branding",
+    branding_meeting_watermark: "Use the logo as a Tayga SFU watermark",
+    branding_title: "Logo and name",
     branding_hint: "Domain branding overrides tenant branding. When disabled, tenant branding or Tayga Mail is used. Platform attribution always stays visible.",
     branding_name: "Name",
-    branding_image: "Header image",
+    branding_image: "Logo",
     branding_file_hint: "PNG or JPEG up to 1 MB, at most 4096 × 4096 pixels. The entire image is displayed.",
     branding_attribution: "Powered by Tayga Mail",
     branding_remove_image: "Remove image",
@@ -9329,6 +9333,9 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
 (() => {
   const dialog = $('meeting-dialog');
   if (!dialog) return;
+  const roomPanel = $('meeting-room');
+  const watermarkLayer = $('meeting-watermark');
+  const fullscreenButton = $('meeting-fullscreen');
   const kinds = ['audio', 'video', 'video'];
   const legacyStageSize = 6;
   const endpoint = videoGuestPage ? '/api/v1/vks/guest' : '/api/v1/vks/sfu';
@@ -9378,6 +9385,39 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       title.setAttribute('data-i18n', 'meetings_title');
       title.textContent = t('meetings_title');
     }
+  }
+
+  function updateFullscreenButton() {
+    fullscreenButton.setAttribute('aria-pressed',
+      String(document.fullscreenElement === roomPanel || dialog.classList.contains('meeting-expanded')));
+  }
+
+  function leaveFullscreen() {
+    dialog.classList.remove('meeting-expanded');
+    if (document.fullscreenElement === roomPanel) document.exitFullscreen().catch(() => {});
+    updateFullscreenButton();
+  }
+
+  async function drawWatermark(current, source) {
+    if (typeof source !== 'string' || !/^data:image\/(png|jpeg);base64,/.test(source)) return;
+    const logo = new Image();
+    logo.src = source;
+    try { await logo.decode(); } catch { return; }
+    if (connection !== current) return;
+    const tile = document.createElement('canvas');
+    tile.width = 480;
+    tile.height = 300;
+    const canvas = tile.getContext('2d');
+    if (!canvas) return;
+    const scale = Math.min(290 / logo.naturalWidth, 110 / logo.naturalHeight);
+    const width = logo.naturalWidth * scale, height = logo.naturalHeight * scale;
+    canvas.translate(tile.width / 2, tile.height / 2);
+    canvas.rotate(-Math.PI / 10);
+    canvas.shadowBlur = 7;
+    canvas.shadowColor = '#fffd';
+    canvas.drawImage(logo, -width / 2, -height / 2, width, height);
+    watermarkLayer.style.backgroundImage = 'url("' + tile.toDataURL('image/png') + '")';
+    watermarkLayer.hidden = false;
   }
 
   function inviteURL(id) {
@@ -9543,6 +9583,9 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
     const current = connection;
     if (!current) return;
     connection = null;
+    leaveFullscreen();
+    watermarkLayer.hidden = true;
+    watermarkLayer.style.removeProperty('background-image');
     clearInterval(current.timer);
     clearTimeout(current.disconnectTimer);
     current.controller.abort();
@@ -9773,6 +9816,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
       controls.forEach(button => {button.hidden = current.slot < 0;});
       $('meeting-role').hidden = current.slot >= 0;
       show('room');
+      drawWatermark(current, data.watermark);
       paint(current);
       (current.slot >= 0 ? controls[0] : $('meeting-leave')).focus();
       current.timer = setInterval(() => sync(current), current.slot < 0 ? 6000 : 2000);
@@ -9848,6 +9892,31 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksMee
   };
   $('meeting-copy').onclick = copyInvite;
   $('meeting-copy-live').onclick = copyInvite;
+  fullscreenButton.onclick = async () => {
+    if (fullscreenButton.getAttribute('aria-pressed') === 'true') {
+      leaveFullscreen();
+      return;
+    }
+    const current = connection;
+    if (document.fullscreenEnabled && roomPanel.requestFullscreen) {
+      try {
+        await roomPanel.requestFullscreen();
+        if (connection !== current) leaveFullscreen();
+        return;
+      } catch { /* Expand to the viewport when the browser denies native fullscreen. */ }
+    }
+    if (connection === current && current?.ready) {
+      dialog.classList.add('meeting-expanded');
+      updateFullscreenButton();
+    }
+  };
+  document.addEventListener('fullscreenchange', updateFullscreenButton);
+  dialog.addEventListener('cancel', event => {
+    if (dialog.classList.contains('meeting-expanded')) {
+      event.preventDefault();
+      leaveFullscreen();
+    }
+  });
   $('meeting-close').onclick = () => dialog.close();
   $('meeting-leave').onclick = () => {
     stopConnection();
@@ -16336,13 +16405,16 @@ async function openAdminBranding(kind, target) {
   const el = id => dialog.querySelector('#' + id);
   const form = el('branding-form'), status = el('branding-msg');
   const base = '/api/v1/admin/branding/' + kind + '/' + encodeURIComponent(target.id);
-  let draft = {enabled:false, name:'', image:''}, busy = false, reading = false, revision = 0;
+  let draft = {enabled:false, name:'', image:'', meeting_watermark:false}, busy = false, reading = false, revision = 0;
+  const watermark = el('branding-meeting-watermark');
   function preview() {
     el('branding-preview-name').textContent = draft.enabled ? draft.name || 'Tayga Mail' : (kind === 'domains' ? t('mig_inherit') : 'Tayga Mail');
     const image = el('branding-preview-image');
     if (draft.enabled && draft.image) image.src = draft.image;
     else image.removeAttribute('src');
     image.classList.toggle('hidden', !draft.enabled || !draft.image);
+    watermark.disabled = busy || !draft.enabled || !draft.image;
+    watermark.checked = !!(draft.enabled && draft.image && draft.meeting_watermark);
   }
   function fill(value) {
     draft = value;
@@ -16354,9 +16426,11 @@ async function openAdminBranding(kind, target) {
   function lock(value) {
     busy = value;
     [...form.elements].forEach(control => { control.disabled = value; });
+    preview();
   }
   el('branding-name').oninput = event => { draft.name = event.target.value; preview(); };
   el('branding-enabled').onchange = event => { draft.enabled = event.target.checked; preview(); };
+  watermark.onchange = () => { draft.meeting_watermark = watermark.checked; };
   el('branding-file').onchange = async event => {
     const file = event.target.files[0];
     if (!file) return;
@@ -16393,6 +16467,7 @@ async function openAdminBranding(kind, target) {
   el('branding-remove-image').onclick = () => {
     revision++; reading = false;
     draft.image = '';
+    draft.meeting_watermark = false;
     el('branding-file').value = '';
     form.querySelector('[type=submit]').disabled = busy;
     preview();

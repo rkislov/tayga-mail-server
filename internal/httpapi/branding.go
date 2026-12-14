@@ -18,9 +18,10 @@ import (
 
 // Attribution is rendered by the application and cannot be changed by branding.
 type brandingConfig struct {
-	Enabled bool   `json:"enabled"`
-	Name    string `json:"name"`
-	Image   string `json:"image"`
+	Enabled          bool   `json:"enabled"`
+	Name             string `json:"name"`
+	Image            string `json:"image"`
+	MeetingWatermark bool   `json:"meeting_watermark,omitempty"`
 }
 
 func validBrandingImage(value string) bool {
@@ -55,6 +56,17 @@ func (s *Server) readBranding(ctx context.Context, key string) (brandingConfig, 
 	return value, err
 }
 
+func (s *Server) resolveBranding(ctx context.Context, tenantID, domainID string) (brandingConfig, error) {
+	value, err := s.readBranding(ctx, "branding.domains."+domainID)
+	if err == nil && !value.Enabled {
+		value, err = s.readBranding(ctx, "branding.tenants."+tenantID)
+	}
+	if !value.Enabled {
+		value = brandingConfig{}
+	}
+	return value, err
+}
+
 // Users may only read the branding resolved from their own domain and tenant.
 func (s *Server) handleBranding(w http.ResponseWriter, r *http.Request) {
 	u, err := s.userFromBearer(r)
@@ -71,16 +83,10 @@ func (s *Server) handleBranding(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "user lookup failed"})
 		return
 	}
-	value, err := s.readBranding(r.Context(), "branding.domains."+su.DomainID)
-	if err == nil && !value.Enabled {
-		value, err = s.readBranding(r.Context(), "branding.tenants."+su.TenantID)
-	}
+	value, err := s.resolveBranding(r.Context(), su.TenantID, su.DomainID)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "branding lookup failed"})
 		return
-	}
-	if !value.Enabled {
-		value = brandingConfig{}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, value)
@@ -145,6 +151,8 @@ func (s *Server) handleAdminBranding(w http.ResponseWriter, r *http.Request) {
 		}
 		if !value.Enabled {
 			value = brandingConfig{}
+		} else if value.Image == "" {
+			value.MeetingWatermark = false
 		}
 		raw, _ := json.Marshal(value)
 		if s.store.PutSetting(r.Context(), key, string(raw)) != nil {

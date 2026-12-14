@@ -34,13 +34,13 @@ func TestBrandingOwnershipValidationAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	logo := "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
-	raw, _ := json.Marshal(brandingConfig{Enabled: true, Name: "  Компания  ", Image: logo})
+	raw, _ := json.Marshal(brandingConfig{Enabled: true, Name: "  Компания  ", Image: logo, MeetingWatermark: true})
 	f.call(0, "PUT", path, string(raw), 200)
 	var saved brandingConfig
 	if err := json.Unmarshal(f.call(0, "GET", path, "", 200).Body.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.Name != "Компания" || saved.Image != logo {
+	if saved.Name != "Компания" || saved.Image != logo || !saved.MeetingWatermark {
 		t.Fatalf("branding not persisted: %+v", saved)
 	}
 	// The tenant branding applies to all its users, until a domain overrides it.
@@ -48,8 +48,8 @@ func TestBrandingOwnershipValidationAndReset(t *testing.T) {
 	if got := f.call(1, "GET", resolved, "", 200).Body.String(); !strings.Contains(got, "Компания") {
 		t.Fatal("tenant branding not inherited")
 	}
-	f.call(0, "PUT", domainPath, `{"enabled":true,"name":"Домен","image":""}`, 200)
-	if got := f.call(1, "GET", resolved, "", 200).Body.String(); !strings.Contains(got, "Домен") || strings.Contains(got, logo) {
+	f.call(0, "PUT", domainPath, `{"enabled":true,"name":"Домен","image":"","meeting_watermark":true}`, 200)
+	if got := f.call(1, "GET", resolved, "", 200).Body.String(); !strings.Contains(got, "Домен") || strings.Contains(got, "meeting_watermark") || strings.Contains(got, logo) {
 		t.Fatal("domain override not applied")
 	}
 	f.call(0, "PUT", domainPath, `{"enabled":false}`, 200)

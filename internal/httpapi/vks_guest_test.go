@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"image"
+	"image/png"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -49,6 +51,22 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 	}
 	defer service.Close()
 	f.s.SetMeetings(service)
+	owner, err := f.s.store.GetUserByID(ctx, f.users[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logoBytes bytes.Buffer
+	if err := png.Encode(&logoBytes, image.NewRGBA(image.Rect(0, 0, 20, 10))); err != nil {
+		t.Fatal(err)
+	}
+	logo := "data:image/png;base64," + base64.StdEncoding.EncodeToString(logoBytes.Bytes())
+	brand, err := json.Marshal(brandingConfig{Enabled: true, Image: logo, MeetingWatermark: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.store.PutSetting(ctx, "branding.tenants."+owner.TenantID, string(brand)); err != nil {
+		t.Fatal(err)
+	}
 	cal, err := f.s.store.EnsureCalendar(ctx, f.users[0], "default", "Calendar")
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +128,10 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 	f.call(-1, http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized, "X-Tayga-Guest-Invite", invite)
 	path := calendarGuestPath + room
 	f.call(-1, http.MethodGet, path, "", http.StatusNotFound)
-	f.call(-1, http.MethodGet, path, "", http.StatusOK, "X-Tayga-Guest-Invite", invite)
+	preview := f.call(-1, http.MethodGet, path, "", http.StatusOK, "X-Tayga-Guest-Invite", invite)
+	if bytes.Contains(preview.Body.Bytes(), []byte("watermark")) {
+		t.Fatal("guest received branding before admission")
+	}
 	opaque := func(value byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{value}, 32)) }
 	guest := func(method, path, body string, status int, secret string) []byte {
 		t.Helper()
@@ -128,10 +149,13 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 	guest(http.MethodPost, path+"/waiting", `{"name":"Another Client"}`, http.StatusOK, second)
 
 	hostURL := "/api/v1/vks/sfu/" + room
-	var host meetings.Join
+	var host sfuJoinResponse
 	hostJoin := f.call(0, http.MethodPost, hostURL+"/join", "", http.StatusCreated).Body.Bytes()
 	if err := json.Unmarshal(hostJoin, &host); err != nil || !host.CanModerateGuests {
 		t.Fatalf("organizer cannot moderate the waiting room: %v", err)
+	}
+	if host.Watermark != logo {
+		t.Fatal("organizer did not inherit the tenant watermark")
 	}
 	hostParticipant := hostURL + "/participants/" + host.Session
 	f.call(0, http.MethodPost, hostParticipant+"/offer", `{"sdp":"test offer"}`, http.StatusOK)
@@ -151,10 +175,13 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 	guest(http.MethodPost, path+"/join", "", http.StatusForbidden, second)
 	f.call(0, http.MethodPost, admit, `{"decision":"admitted"}`, http.StatusNoContent)
 
-	var joined meetings.Join
+	var joined sfuJoinResponse
 	raw := guest(http.MethodPost, path+"/join", `{"name":"Changed Name"}`, http.StatusCreated, first)
 	if err := json.Unmarshal(raw, &joined); err != nil || joined.Session == "" || joined.Room.Capacity != 20 || joined.CanModerateGuests {
 		t.Fatalf("guest did not join after approval: %v", err)
+	}
+	if joined.Watermark != host.Watermark {
+		t.Fatal("admitted guest did not receive the organizer's watermark")
 	}
 	participant := path + "/participants/" + joined.Session
 	guest(http.MethodPost, participant+"/offer", `{"sdp":"test offer"}`, http.StatusOK, first)

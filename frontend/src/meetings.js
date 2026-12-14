@@ -1,6 +1,9 @@
 (() => {
   const dialog = $('meeting-dialog');
   if (!dialog) return;
+  const roomPanel = $('meeting-room');
+  const watermarkLayer = $('meeting-watermark');
+  const fullscreenButton = $('meeting-fullscreen');
   const kinds = ['audio', 'video', 'video'];
   const legacyStageSize = 6;
   const endpoint = videoGuestPage ? '/api/v1/vks/guest' : '/api/v1/vks/sfu';
@@ -50,6 +53,39 @@
       title.setAttribute('data-i18n', 'meetings_title');
       title.textContent = t('meetings_title');
     }
+  }
+
+  function updateFullscreenButton() {
+    fullscreenButton.setAttribute('aria-pressed',
+      String(document.fullscreenElement === roomPanel || dialog.classList.contains('meeting-expanded')));
+  }
+
+  function leaveFullscreen() {
+    dialog.classList.remove('meeting-expanded');
+    if (document.fullscreenElement === roomPanel) document.exitFullscreen().catch(() => {});
+    updateFullscreenButton();
+  }
+
+  async function drawWatermark(current, source) {
+    if (typeof source !== 'string' || !/^data:image\/(png|jpeg);base64,/.test(source)) return;
+    const logo = new Image();
+    logo.src = source;
+    try { await logo.decode(); } catch { return; }
+    if (connection !== current) return;
+    const tile = document.createElement('canvas');
+    tile.width = 480;
+    tile.height = 300;
+    const canvas = tile.getContext('2d');
+    if (!canvas) return;
+    const scale = Math.min(290 / logo.naturalWidth, 110 / logo.naturalHeight);
+    const width = logo.naturalWidth * scale, height = logo.naturalHeight * scale;
+    canvas.translate(tile.width / 2, tile.height / 2);
+    canvas.rotate(-Math.PI / 10);
+    canvas.shadowBlur = 7;
+    canvas.shadowColor = '#fffd';
+    canvas.drawImage(logo, -width / 2, -height / 2, width, height);
+    watermarkLayer.style.backgroundImage = 'url("' + tile.toDataURL('image/png') + '")';
+    watermarkLayer.hidden = false;
   }
 
   function inviteURL(id) {
@@ -215,6 +251,9 @@
     const current = connection;
     if (!current) return;
     connection = null;
+    leaveFullscreen();
+    watermarkLayer.hidden = true;
+    watermarkLayer.style.removeProperty('background-image');
     clearInterval(current.timer);
     clearTimeout(current.disconnectTimer);
     current.controller.abort();
@@ -445,6 +484,7 @@
       controls.forEach(button => {button.hidden = current.slot < 0;});
       $('meeting-role').hidden = current.slot >= 0;
       show('room');
+      drawWatermark(current, data.watermark);
       paint(current);
       (current.slot >= 0 ? controls[0] : $('meeting-leave')).focus();
       current.timer = setInterval(() => sync(current), current.slot < 0 ? 6000 : 2000);
@@ -520,6 +560,31 @@
   };
   $('meeting-copy').onclick = copyInvite;
   $('meeting-copy-live').onclick = copyInvite;
+  fullscreenButton.onclick = async () => {
+    if (fullscreenButton.getAttribute('aria-pressed') === 'true') {
+      leaveFullscreen();
+      return;
+    }
+    const current = connection;
+    if (document.fullscreenEnabled && roomPanel.requestFullscreen) {
+      try {
+        await roomPanel.requestFullscreen();
+        if (connection !== current) leaveFullscreen();
+        return;
+      } catch { /* Expand to the viewport when the browser denies native fullscreen. */ }
+    }
+    if (connection === current && current?.ready) {
+      dialog.classList.add('meeting-expanded');
+      updateFullscreenButton();
+    }
+  };
+  document.addEventListener('fullscreenchange', updateFullscreenButton);
+  dialog.addEventListener('cancel', event => {
+    if (dialog.classList.contains('meeting-expanded')) {
+      event.preventDefault();
+      leaveFullscreen();
+    }
+  });
   $('meeting-close').onclick = () => dialog.close();
   $('meeting-leave').onclick = () => {
     stopConnection();

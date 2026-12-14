@@ -18,6 +18,11 @@ import (
 
 func (s *Server) SetMeetings(service *meetings.Service) { s.meetings = service }
 
+type sfuJoinResponse struct {
+	meetings.Join
+	Watermark string `json:"watermark,omitempty"`
+}
+
 func (s *Server) handleSFUNodes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
@@ -111,7 +116,14 @@ func (s *Server) joinSFURoom(w http.ResponseWriter, r *http.Request, account mee
 	}
 	joined.Room.ID = meeting.Room
 	joined.CanModerateGuests = meeting.IsCalendar() && account.UserID == meeting.OwnerID
-	writeJSON(w, http.StatusCreated, joined)
+	response := sfuJoinResponse{Join: joined}
+	brand, err := s.resolveBranding(r.Context(), meeting.TenantID, meeting.DomainID)
+	if err != nil {
+		s.log.Warn("cannot load SFU meeting branding", "error", err)
+	} else if brand.MeetingWatermark {
+		response.Watermark = brand.Image
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func (s *Server) sfuRoom(ctx context.Context, account meetings.Account, meeting vks.Meeting, roomID string) (meetings.Room, error) {

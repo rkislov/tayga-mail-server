@@ -1671,9 +1671,14 @@ final class NativeWorkspace {
             if (media.detached) throw new java.io.IOException("Meeting closed");
             JSONObject answer = client.request("POST", media.remotePath + "/offer", new JSONObject().put("sdp", sdp));
             connection.accept(answer.getString("sdp"));
-            return seat;
-        }, seat -> {
-            if (seat >= 0) {
+            return new JoinedMeeting(seat, MeetingWatermark.decode(joined.optString("watermark")));
+        }, joined -> {
+            if (mediaPage != media) return;
+            if (joined.logo() != null) {
+                media.watermark = new MeetingWatermark(activity, joined.logo());
+                root.addView(media.watermark, new FrameLayout.LayoutParams(-1, -1));
+            }
+            if (joined.seat() >= 0) {
                 action("Микрофон", false, () -> toggleMeetingMedia(media, false));
                 action("Камера", false, () -> toggleMeetingMedia(media, true));
             }
@@ -1828,6 +1833,7 @@ final class NativeWorkspace {
         if (media == null) return;
         mediaPage = null;
         media.detached = true;
+        if (media.watermark != null) root.removeView(media.watermark);
         for (RemoteVideo video : media.videos.values()) {
             video.track().removeSink(video.renderer());
             video.renderer().release();
@@ -1839,6 +1845,8 @@ final class NativeWorkspace {
     }
 
     private record RemoteVideo(org.webrtc.VideoTrack track, org.webrtc.SurfaceViewRenderer renderer) {}
+
+    private record JoinedMeeting(int seat, android.graphics.Bitmap logo) {}
 
     private final class MediaPage {
         final String roomPath;
@@ -1855,6 +1863,7 @@ final class NativeWorkspace {
         volatile WorkspaceMedia rtc;
         Runnable refresh;
         android.media.Ringtone ringtone;
+        MeetingWatermark watermark;
 
         MediaPage(String roomPath) { this.roomPath = roomPath; }
 

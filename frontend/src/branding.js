@@ -32,13 +32,16 @@ async function openAdminBranding(kind, target) {
   const el = id => dialog.querySelector('#' + id);
   const form = el('branding-form'), status = el('branding-msg');
   const base = '/api/v1/admin/branding/' + kind + '/' + encodeURIComponent(target.id);
-  let draft = {enabled:false, name:'', image:''}, busy = false, reading = false, revision = 0;
+  let draft = {enabled:false, name:'', image:'', meeting_watermark:false}, busy = false, reading = false, revision = 0;
+  const watermark = el('branding-meeting-watermark');
   function preview() {
     el('branding-preview-name').textContent = draft.enabled ? draft.name || 'Tayga Mail' : (kind === 'domains' ? t('mig_inherit') : 'Tayga Mail');
     const image = el('branding-preview-image');
     if (draft.enabled && draft.image) image.src = draft.image;
     else image.removeAttribute('src');
     image.classList.toggle('hidden', !draft.enabled || !draft.image);
+    watermark.disabled = busy || !draft.enabled || !draft.image;
+    watermark.checked = !!(draft.enabled && draft.image && draft.meeting_watermark);
   }
   function fill(value) {
     draft = value;
@@ -50,9 +53,11 @@ async function openAdminBranding(kind, target) {
   function lock(value) {
     busy = value;
     [...form.elements].forEach(control => { control.disabled = value; });
+    preview();
   }
   el('branding-name').oninput = event => { draft.name = event.target.value; preview(); };
   el('branding-enabled').onchange = event => { draft.enabled = event.target.checked; preview(); };
+  watermark.onchange = () => { draft.meeting_watermark = watermark.checked; };
   el('branding-file').onchange = async event => {
     const file = event.target.files[0];
     if (!file) return;
@@ -89,6 +94,7 @@ async function openAdminBranding(kind, target) {
   el('branding-remove-image').onclick = () => {
     revision++; reading = false;
     draft.image = '';
+    draft.meeting_watermark = false;
     el('branding-file').value = '';
     form.querySelector('[type=submit]').disabled = busy;
     preview();
