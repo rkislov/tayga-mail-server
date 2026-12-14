@@ -147,8 +147,9 @@ func TestEASCalendarWBXMLAddReplayAndNoDuplicate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := httptest.NewRequest("POST", "/Microsoft-Server-ActiveSync?Cmd=Sync&DeviceId=test&DeviceType=test", bytes.NewReader(wire)).WithContext(withUser(ctx, u))
+		r := httptest.NewRequest("POST", "/Microsoft-Server-ActiveSync?Cmd=Sync&DeviceId=test&DeviceType=iPhone", bytes.NewReader(wire)).WithContext(withUser(ctx, u))
 		r.Header.Set("Content-Type", "application/vnd.ms-sync.wbxml")
+		r.Header.Set("MS-ASProtocolVersion", "16.1")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != 200 {
@@ -163,20 +164,27 @@ func TestEASCalendarWBXMLAddReplayAndNoDuplicate(t *testing.T) {
 	first := call("0", "")
 	key := extractTag(first, "SyncKey")
 	fields := `<Subject>New flight</Subject><StartTime>20261023T161000Z</StartTime><EndTime>20261023T184000Z</EndTime><Attendees><Attendee><Email>guest@outside.example</Email><Name>Guest</Name></Attendee></Attendees>`
-	commands := `<Commands><Add><ClientId>stable-add</ClientId><ApplicationData xmlns:c="Calendar:">` + regexp.MustCompile(`(<\/?)([A-Za-z]+)`).ReplaceAllString(fields, `${1}c:${2}`) + `</ApplicationData></Add></Commands>`
+	notes := `<Body xmlns="AirSyncBase:"><Type>1</Type><Data>First line&#13;&#10;Second line&#13;Third line</Data></Body>`
+	place := `<Location xmlns="AirSyncBase:"><DisplayName>Building A&#13;&#10;Room 3</DisplayName></Location>`
+	commands := `<Commands><Add><ClientId>stable-add</ClientId><ApplicationData xmlns:c="Calendar:">` + regexp.MustCompile(`(<\/?)([A-Za-z]+)`).ReplaceAllString(fields, `${1}c:${2}`) + notes + place + `</ApplicationData></Add></Commands>`
 	response := call(key, commands)
 	if replay := call(key, commands); replay != response {
 		t.Fatal("different retry response")
 	}
-	doc, _ := parseProtocolXML([]byte(response))
-	for _, n := range doc.find("Commands").Children {
-		if n.Name.Local == "Add" {
-			t.Fatal("server echoed duplicate Add")
-		}
+	doc, err := parseProtocolXML([]byte(response))
+	if err != nil || doc.find("Responses").child("Add").value("Status") != "1" {
+		t.Fatalf("calendar writeback failed: %s (%v)", response, err)
+	}
+	if doc.find("Commands").child("Add") != nil {
+		t.Fatal("server echoed duplicate Add")
 	}
 	objects, _ := st.ListCalendarObjects(ctx, cal.ID)
 	if len(objects) != 1 {
 		t.Fatal(objects)
+	}
+	parsed, err := calutil.ParseICS(objects[0].Data)
+	if err != nil || parsed.Description != "First line\nSecond line\nThird line" || parsed.Location != "Building A\nRoom 3" {
+		t.Fatalf("calendar text did not round-trip: description=%q location=%q err=%v", parsed.Description, parsed.Location, err)
 	}
 	if jobs := drainCalendarJobs(t, ctx, st); len(jobs) != 1 {
 		t.Fatal(len(jobs))
@@ -190,6 +198,23 @@ func TestEASCalendarWBXMLAddReplayAndNoDuplicate(t *testing.T) {
 	}
 	if jobs := drainCalendarJobs(t, ctx, st); len(jobs) != 0 {
 		t.Fatal("replayed invitation")
+	}
+
+	key = doc.find("SyncKey").Text
+	change := `<Commands><Change><ServerId>` + got + `</ServerId><ApplicationData xmlns:c="Calendar:"><c:StartTime>20261024T161000Z</c:StartTime><c:EndTime>20261024T184000Z</c:EndTime>` + notes + `</ApplicationData></Change></Commands>`
+	changeResponse := call(key, change)
+	saved, err := st.GetCalendarObjectByID(ctx, got)
+	if err != nil {
+		t.Fatal(err, changeResponse)
+	}
+	moved, err := calutil.ParseICS(saved.Data)
+	if err != nil || moved.Start == nil || moved.Start.UTC().Format("20060102T150405Z") != "20261024T161000Z" ||
+		saved.UID != objects[0].UID || moved.Description != parsed.Description || len(moved.Attendees) != 1 {
+		t.Fatalf("meeting move not preserved: %s (%v)", changeResponse, err)
+	}
+	jobs := drainCalendarJobs(t, ctx, st)
+	if len(jobs) != 1 || !bytes.Contains(jobs[0].Data, []byte("METHOD:REQUEST")) {
+		t.Fatalf("expected one updated invitation, got %d", len(jobs))
 	}
 }
 

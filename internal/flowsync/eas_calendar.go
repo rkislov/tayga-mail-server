@@ -191,6 +191,9 @@ func calendarEmail(raw string) (string, error) {
 	return strings.ToLower(a.Address), nil
 }
 
+// The iCalendar encoder escapes LF in text properties but rejects raw CR.
+var easCalendarLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 func editEASCalendar(data string, u *storage.User, op clientOp) (string, error) {
 	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
 	if err != nil {
@@ -226,14 +229,14 @@ func editEASCalendar(data string, u *storage.User, op clientOp) (string, error) 
 	}
 
 	if body := op.ApplicationData.child("Body"); body != nil {
+		description := body.Text
 		if body.Name.Space == "AirSyncBase:" {
 			if typ := body.value("Type"); typ != "" && typ != "1" {
 				return "", fmt.Errorf("unsupported calendar body type")
 			}
-			ev.Props.SetText("DESCRIPTION", body.value("Data"))
-		} else {
-			ev.Props.SetText("DESCRIPTION", body.Text)
+			description = body.value("Data")
 		}
+		ev.Props.SetText("DESCRIPTION", easCalendarLineEndings.Replace(description))
 	}
 	if err := editEASLocation(ev, op.ApplicationData, fields); err != nil {
 		return "", err
@@ -244,7 +247,7 @@ func editEASCalendar(data string, u *storage.User, op clientOp) (string, error) 
 	}
 	for field, prop := range map[string]string{"Subject": "SUMMARY", "Location": "LOCATION"} {
 		if v, ok := fields[field]; ok {
-			ev.Props.SetText(prop, v)
+			ev.Props.SetText(prop, easCalendarLineEndings.Replace(v))
 		}
 	}
 	parsed, err := calutil.ParseICS(data)
@@ -450,7 +453,7 @@ func editEASLocation(ev *ical.Component, app *protocolNode, fields map[string]st
 		}
 	} else if name, changed := fields["Location"]; changed {
 		old, _ := ev.Props.Text("LOCATION")
-		if name != old {
+		if easCalendarLineEndings.Replace(name) != old {
 			delete(ev.Props, "GEO")
 			delete(ev.Props, "X-APPLE-STRUCTURED-LOCATION")
 		}
