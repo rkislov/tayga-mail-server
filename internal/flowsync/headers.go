@@ -19,7 +19,7 @@ type msgHeaders struct {
 	ThreadIndex, ThreadTopic         string
 	MessageID, References, InReplyTo string
 	Subject                          string
-	From                             string
+	From, To                         string
 	SentDate                         time.Time
 }
 
@@ -39,7 +39,7 @@ func readMsgHeaders(ms *mailstore.Store, filePath string) msgHeaders {
 // SMTP, IMAP imports and submission already index these immutable MIME headers.
 // Only legacy rows with missing metadata need a bounded file read.
 func indexedMsgHeaders(ms *mailstore.Store, msg *storage.Message) msgHeaders {
-	h := msgHeaders{Subject: msg.Subject, From: msg.FromAddr, MessageID: msg.MessageID}
+	h := msgHeaders{Subject: msg.Subject, From: msg.FromAddr, To: msg.ToAddr, MessageID: msg.MessageID}
 	h.SentDate, _ = mail.ParseDate(msg.DateHdr)
 	if msg.Subject == "" || msg.DateHdr == "" || msg.MessageID == "" {
 		fallback := readMsgHeaders(ms, msg.FilePath)
@@ -73,6 +73,8 @@ func parseMsgHeaders(r io.Reader) msgHeaders {
 			}
 		case "from":
 			h.From = mailsearch.DecodeHeader(v)
+		case "to":
+			h.To = mailsearch.DecodeHeader(v)
 		case "thread-index":
 			h.ThreadIndex = v
 		case "thread-topic":

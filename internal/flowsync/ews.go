@@ -474,10 +474,6 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 	if err != nil {
 		return "", err
 	}
-	mailMetadata, err := h.store.EWSMailboxMetadata(ctx, mailboxID)
-	if err != nil {
-		return "", err
-	}
 	wantConversation := false
 	findRequest := false
 	var view *protocolNode
@@ -490,12 +486,23 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 		shape = ewsMailShapeFromXML(doc.find("ItemShape"))
 		wantConversation = shape.fields["item:ConversationId"] || shape.fields["message:ConversationIndex"] || shape.fields["message:ConversationTopic"] || extractTag(requests[0], "BaseShape") == "AllProperties"
 		view = doc.find("IndexedPageItemView")
-		findRequest = doc.find("FindItem") != nil
+		find := doc.find("FindItem")
+		findRequest = find != nil
 		if findRequest {
 			var supported bool
 			msgs, supported = h.filterMailPage(ctx, msgs, doc.find("Restriction"))
 			if !supported {
 				return ewsOperationError("FindItem", "ErrorInvalidRestriction", "Unsupported mail restriction"), nil
+			}
+			if query := find.child("QueryString"); query != nil {
+				terms, ok := parseEWSMailQuery(query.Text)
+				if !ok {
+					return ewsOperationError("FindItem", "ErrorInvalidRequest", "Unsupported mail search query"), nil
+				}
+				msgs, err = h.filterMailQuery(ctx, mailboxID, msgs, terms)
+				if err != nil {
+					return "", err
+				}
 			}
 		}
 		if sort := doc.find("SortOrder"); sort != nil && len(sort.Children) > 0 {
@@ -514,6 +521,13 @@ func (h *ewsHandler) findMailItems(ctx context.Context, u *storage.User, mailbox
 	page, ok := parseEWSIndexedItemPage(view, len(msgs))
 	if !ok {
 		return ewsOperationError("FindItem", "ErrorInvalidRequest", "Invalid mail page"), nil
+	}
+	var mailMetadata map[string]string
+	if page.start < page.end {
+		mailMetadata, err = h.store.EWSMailboxMetadata(ctx, mailboxID)
+		if err != nil {
+			return "", err
+		}
 	}
 	var b strings.Builder
 	b.WriteString(`<m:FindItemResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types">`)

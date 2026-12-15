@@ -279,6 +279,7 @@ type Driver interface {
 	UpsertMessageSearch(ctx context.Context, messageID, subject, fromAddr, toAddr, body string) error
 	DeleteMessageSearch(ctx context.Context, messageID string) error
 	SearchMessages(ctx context.Context, userID, mailboxID, fromFilter, toFilter, subjectFilter, ftsQuery string, limit int, options ...MessageSearchOptions) ([]SearchHit, error)
+	MatchMailboxMessageBodies(ctx context.Context, mailboxID, phrase string) (map[string]struct{}, error)
 	MoveMessage(ctx context.Context, messageID, dstMailboxID string, actor ...string) (*Message, error)
 	MoveMessageContent(ctx context.Context, before *Message, dstMailboxID, filePath string, size int64, archived bool) (*Message, error)
 	DeleteMessage(ctx context.Context, messageID string) error

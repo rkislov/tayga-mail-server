@@ -21,6 +21,34 @@ type SearchHit struct {
 	Rank        float64
 }
 
+// MatchMailboxMessageBodies returns all indexed body matches in a single
+// mailbox. The caller must have already checked read access to that mailbox.
+func (s *Store) MatchMailboxMessageBodies(ctx context.Context, mailboxID, phrase string) (map[string]struct{}, error) {
+	query := `SELECT m.id FROM message_fts f JOIN messages m ON m.id=f.message_id
+		WHERE m.mailbox_id=? AND message_fts MATCH ?`
+	args := []any{mailboxID, `body : "` + strings.ReplaceAll(phrase, `"`, `""`) + `"`}
+	if s.dialect == DialectPostgres {
+		query = `SELECT m.id FROM message_search ms JOIN messages m ON m.id=ms.message_id
+			WHERE m.mailbox_id=? AND ms.tsv @@ phraseto_tsquery('simple', ?)
+			AND to_tsvector('simple', ms.body) @@ phraseto_tsquery('simple', ?)`
+		args = []any{mailboxID, phrase, phrase}
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	matches := make(map[string]struct{})
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		matches[id] = struct{}{}
+	}
+	return matches, rows.Err()
+}
+
 // normalizeSearchText sanitizes only derived search documents; original MIME and
 // message metadata are never rewritten by indexing.
 func normalizeSearchText(text string) string {
