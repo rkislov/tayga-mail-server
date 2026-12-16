@@ -5,6 +5,7 @@ const pwaSessionPath = "/api/v1/auth/pwa/session";
 const pwaAuthHeaders = {"X-Tayga-Workspace": "pwa"};
 const state = {
   tokens: null,
+  login: null,
   email: "",
   challenge: "",
   methods: [],
@@ -611,6 +612,7 @@ function clearSession() {
   $("sip-supervisor-open")?.classList.add("hidden");
   $("sip-supervisor-dialog")?.close();
   state.tokens = null;
+  state.login = null;
   state.me = null;
   monitorRequest++;
   $("monitor-reliability")?.remove();
@@ -794,8 +796,12 @@ function fmtBytes(n) {
 }
 
 async function loadMe() {
+  const login = state.login;
   try {
-    const me = await api("/api/v1/me");
+    const me = await api("/api/v1/me", {_guard: () => {
+      if (state.login !== login) throw Error("Учётная запись изменилась");
+    }});
+    if (state.login !== login) return;
     state.me = me;
     window.TaygaBackups?.sync();
     if (!me.is_global_admin) $("monitor-reliability")?.remove();
@@ -825,7 +831,7 @@ async function loadMe() {
     $("nav-migration")?.classList.toggle("hidden", !state.me?.is_admin);
     updateNavUser(me.email, !!me.is_admin);
   } catch (err) {
-    if (err.status === 401) return;
+    if (state.login !== login || err.status === 401) return;
     $("acct-meta").textContent = err.message;
   }
 }
@@ -2624,8 +2630,13 @@ function enterAccount(tokens, email) {
   if (typeof mmChat !== "undefined") mmChat.stop();
   mmProfileSessions.reset();
   if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
+  // Token refresh can replace the token object within the same login.
+  const login = state.login = Symbol();
+  state.me = null;
   state.tokens = tokens;
   state.email = email || state.email;
+  // Consume the URL now, but defer the lookup until we know the signed-in user.
+  if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
     localStorage.removeItem("tayga.pwa.locked");
     localStorage.setItem("tayga.pwa.email", state.email);
@@ -2637,7 +2648,7 @@ function enterAccount(tokens, email) {
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
-    if (state.tokens !== tokens || !state.me) return;
+    if (state.login !== login || !state.me) return;
     const url = new URL(location.href);
     const params = url.searchParams;
     // A push can launch a new tab before the account's role is known.
@@ -2647,7 +2658,10 @@ function enterAccount(tokens, email) {
       openNotifyHref('admin');
       return;
     }
-    if (params.get('app') !== 'vks') return;
+    if (params.get('app') !== 'vks') {
+      mmChat.openLink();
+      return;
+    }
     const room = params.get('room');
     if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
     else showApp('vks');

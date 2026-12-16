@@ -22,12 +22,13 @@ import (
 
 // EWS-compatible SOAP endpoint handled by original FlowSync engine.
 type ewsHandler struct {
-	sender    *mailSubmission
-	syncMu    sync.Mutex
-	syncLocks map[ewsSyncLockKey]*ewsSyncLock
-	store     storage.Driver
-	ms        *mailstore.Store
-	publicURL string
+	sender            *mailSubmission
+	syncMu            sync.Mutex
+	syncLocks         map[ewsSyncLockKey]*ewsSyncLock
+	store             storage.Driver
+	ms                *mailstore.Store
+	publicURL         string
+	mattermostEnabled bool
 
 	outlookRecoveryMailboxes []string
 }
@@ -883,6 +884,10 @@ func ewsFolderReferences(body []byte) string {
 
 // Keep base and contact properties in the EWS ContactItemType schema order.
 func ewsContactXML(o *storage.AddressObject) string {
+	return ewsContactWithChatXML(o, "")
+}
+
+func ewsContactWithChatXML(o *storage.AddressObject, chatURL string) string {
 	c := parseVCard(o.Data)
 	name := c.FN
 	if name == "" {
@@ -911,6 +916,7 @@ func ewsContactXML(o *storage.AddressObject) string {
 		}
 		b.WriteString(`</t:PhoneNumbers>`)
 	}
+	b.WriteString(chatHomePageXML(chatURL))
 	fmt.Fprintf(&b, `<t:JobTitle>%s</t:JobTitle><t:Surname>%s</t:Surname></t:Contact>`, xmlEscape(c.Title), xmlEscape(c.LastName))
 	return b.String()
 }

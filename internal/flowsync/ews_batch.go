@@ -30,6 +30,9 @@ func (h *ewsHandler) batchItems(ctx context.Context, u *storage.User, op, body s
 		return ewsOperationError(op, "ErrorBatchProcessingStopped", "too many items"), nil
 	}
 	children := ids.Children
+	if op == "GetItem" && len(children) > 1 {
+		ctx = h.withGALSnapshot(ctx, u)
+	}
 	moved := map[string]bool{}
 	if op == "MoveItem" {
 		if dest := doc.find("ToFolderId"); dest != nil && len(dest.Children) == 1 {

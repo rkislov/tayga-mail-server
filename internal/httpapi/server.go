@@ -198,6 +198,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("/DeploymentService/LoginService", s.sip.ServeOpenStageProvisioning)
 	}
 	mux.HandleFunc("/api/v1/me", s.handleMe)
+	mux.HandleFunc("GET /outlook/chat/", s.outlookChatAssets)
+	mux.HandleFunc("/api/v1/me/outlook-chat", s.handleOutlookChat)
 	mux.HandleFunc("/api/v1/me/avatar", s.handleAvatar)
 	mux.HandleFunc("/api/v1/me/branding", s.handleBranding)
 	mux.HandleFunc("/api/v1/admin/branding/", s.handleAdminBranding)

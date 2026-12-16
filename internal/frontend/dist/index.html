@@ -806,6 +806,14 @@
   <p id="sip-profile-device-status" class="msg" role="status"></p>
 </section>
 <section class="card"><h3 class="heading" data-i18n="signature_title"></h3><p class="field-hint" data-i18n="signature_hint"></p><form id="signature-form"><label class="field-label" for="profile-signature" data-i18n="signature_title"></label><textarea class="field-input" id="profile-signature" rows="5" maxlength="10000"></textarea><label class="field-check"><input type="checkbox" id="signature-new"/><span data-i18n="signature_new"></span></label><label class="field-check"><input type="checkbox" id="signature-reply"/><span data-i18n="signature_reply"></span></label><p class="field-label" data-i18n="signature_preview"></p><div id="signature-preview" class="signature-preview"></div><div class="actions"><button type="submit" class="btn-spray" data-i18n="save"></button></div><p class="msg" id="signature-msg" role="status"></p></form></section><h3 class="heading" data-i18n="nav_security"></h3>      <!-- SECURITY -->
+        <section id="outlook-chat-card" class="card stack-gap" aria-labelledby="outlook-chat-title" hidden>
+          <h3 id="outlook-chat-title" class="heading">Чат в Тайге для Outlook</h3>
+          <p id="outlook-chat-description" class="field-hint"></p>
+          <div class="actions">
+            <button type="button" class="btn-secondary" id="outlook-chat-action"></button>
+          </div>
+          <p id="outlook-chat-status" class="msg" role="status"></p>
+        </section>
       <div id="profile-security" class="profile-security">
         <section class="card stack-gap" id="mm-session-card" aria-labelledby="mm-session-title">
           <h3 id="mm-session-title" class="heading" data-i18n="mm_sessions_title">Сессии Mattermost</h3>

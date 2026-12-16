@@ -122,6 +122,7 @@ func (h *ewsHandler) unsubscribeEWS(ctx context.Context, u *storage.User, body s
 // Only IDs and change digests are retained. Mail bodies and attachments are never
 // read to detect notifications. Folder enumeration rechecks the user's access.
 func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, s *ewsSubscription) (map[string]ewsNotificationObject, error) {
+	ctx = h.withGALSnapshot(ctx, u)
 	out := map[string]ewsNotificationObject{}
 	includeSystem := false
 	if !s.All {
@@ -179,13 +180,17 @@ func (h *ewsHandler) notificationSnapshot(ctx context.Context, u *storage.User, 
 				add(v.ID, ewsCalendarChangeKey(v, files))
 			}
 		case "IPF.Contact":
-			var items []*storage.AddressObject
-			var e error
 			if id == galFolderID(u) {
-				items, e = h.galContacts(ctx, u)
-			} else {
-				items, e = h.store.ListAddressObjects(ctx, id)
+				items, e := h.galContacts(ctx, u)
+				if e != nil {
+					return nil, e
+				}
+				for _, v := range items {
+					add(v.ID, v.ETag)
+				}
+				continue
 			}
+			items, e := h.store.ListAddressObjects(ctx, id)
 			if e != nil {
 				return nil, e
 			}

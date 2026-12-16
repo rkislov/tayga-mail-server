@@ -351,6 +351,7 @@ func configureClusterWorkspace(c *config.Config) {
 	c.ManageSieve.Listen = targets["sieve"]
 	c.HA.Mode = "none"
 	c.Seed.Enabled = false
+	c.Cluster.RuntimeExternalChat = c.Mattermost.Enabled
 	c.Mattermost.Enabled = false
 	if c.Cluster.MailSharding {
 		c.Cluster.RuntimeWorkspace = true

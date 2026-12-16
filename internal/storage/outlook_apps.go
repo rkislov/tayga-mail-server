@@ -16,6 +16,17 @@ type OutlookApp struct {
 	CreatedAt time.Time
 }
 
+func (s *Store) GetOutlookApp(ctx context.Context, userID, id string) (*OutlookApp, error) {
+	var a OutlookApp
+	var enabled any
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT app_id,manifest,enabled,created_at FROM outlook_apps WHERE user_id=? AND app_id=?`), userID, id).Scan(&a.ID, &a.Manifest, &enabled, &a.CreatedAt)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	a.Enabled = asBool(enabled)
+	return &a, nil
+}
+
 func (s *Store) ListOutlookApps(ctx context.Context, userID string) ([]OutlookApp, error) {
 	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT app_id,manifest,enabled,created_at FROM outlook_apps WHERE user_id=? ORDER BY app_id`), userID)
 	if err != nil {
@@ -92,7 +103,25 @@ func (s *Store) DisableOutlookApp(ctx context.Context, userID, id string) error 
 	return nil
 }
 func (s *Store) UninstallOutlookApp(ctx context.Context, userID, id string) error {
-	result, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM outlook_apps WHERE user_id=? AND app_id=?`), userID, id)
+	return s.uninstallOutlookApp(ctx, userID, id, nil)
+}
+
+// A concurrent EWS uninstall and reinstall must not let a profile action
+// remove a different add-in reusing the same ID.
+func (s *Store) UninstallMatchingOutlookApp(ctx context.Context, userID, id string, manifest []byte) error {
+	if len(manifest) == 0 {
+		return ErrNotFound
+	}
+	return s.uninstallOutlookApp(ctx, userID, id, manifest)
+}
+
+func (s *Store) uninstallOutlookApp(ctx context.Context, userID, id string, manifest []byte) error {
+	q, args := `DELETE FROM outlook_apps WHERE user_id=? AND app_id=?`, []any{userID, id}
+	if manifest != nil {
+		q += ` AND manifest=?`
+		args = append(args, manifest)
+	}
+	result, err := s.db.ExecContext(ctx, s.rebind(q), args...)
 	if err != nil {
 		return err
 	}

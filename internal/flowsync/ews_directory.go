@@ -53,6 +53,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 		return "", err
 	}
 	var entries []directoryEntry
+	var chatLinks map[string]string
 	var rooms []*storage.CalendarResource
 	domain, err := h.store.GetDomainByID(ctx, u.DomainID)
 	if err != nil {
@@ -68,6 +69,9 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 		rooms, err = h.store.ListCalendarResourcesByDomain(ctx, u.DomainID, true)
 		if err != nil {
 			return "", err
+		}
+		if op == "ResolveNames" && extractAttr(body, "ResolveNames", "ReturnFullContactData") == "true" {
+			chatLinks = h.contactChatLinks(ctx, u, users)
 		}
 		enabledUsers := map[string]bool{}
 		for _, user := range users {
@@ -257,7 +261,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 			if entry.displayType != 0 {
 				fmt.Fprintf(&b, `<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x3905" PropertyType="Integer"/><t:Value>%d</t:Value></t:ExtendedProperty>`, entry.displayType)
 			}
-			b.WriteString("<t:FileAs>" + xmlEscape(entry.name) + "</t:FileAs><t:DisplayName>" + xmlEscape(entry.name) + "</t:DisplayName><t:EmailAddresses><t:Entry Key=\"EmailAddress1\">SMTP:" + xmlEscape(entry.email) + "</t:Entry></t:EmailAddresses><t:ContactSource>" + source + "</t:ContactSource>")
+			b.WriteString("<t:FileAs>" + xmlEscape(entry.name) + "</t:FileAs><t:DisplayName>" + xmlEscape(entry.name) + "</t:DisplayName><t:EmailAddresses><t:Entry Key=\"EmailAddress1\">SMTP:" + xmlEscape(entry.email) + "</t:Entry></t:EmailAddresses>" + chatHomePageXML(chatLinks[entry.userID]) + "<t:ContactSource>" + source + "</t:ContactSource>")
 			if includePhotos && entry.userID != "" {
 				if raw := exchangeThumbnail(ctx, h.store, entry.userID); raw != nil {
 					b.WriteString("<t:Photo>" + base64.StdEncoding.EncodeToString(raw) + "</t:Photo>")

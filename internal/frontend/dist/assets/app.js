@@ -1402,6 +1402,7 @@ const pwaSessionPath = "/api/v1/auth/pwa/session";
 const pwaAuthHeaders = {"X-Tayga-Workspace": "pwa"};
 const state = {
   tokens: null,
+  login: null,
   email: "",
   challenge: "",
   methods: [],
@@ -2008,6 +2009,7 @@ function clearSession() {
   $("sip-supervisor-open")?.classList.add("hidden");
   $("sip-supervisor-dialog")?.close();
   state.tokens = null;
+  state.login = null;
   state.me = null;
   monitorRequest++;
   $("monitor-reliability")?.remove();
@@ -2191,8 +2193,12 @@ function fmtBytes(n) {
 }
 
 async function loadMe() {
+  const login = state.login;
   try {
-    const me = await api("/api/v1/me");
+    const me = await api("/api/v1/me", {_guard: () => {
+      if (state.login !== login) throw Error("Учётная запись изменилась");
+    }});
+    if (state.login !== login) return;
     state.me = me;
     window.TaygaBackups?.sync();
     if (!me.is_global_admin) $("monitor-reliability")?.remove();
@@ -2222,7 +2228,7 @@ async function loadMe() {
     $("nav-migration")?.classList.toggle("hidden", !state.me?.is_admin);
     updateNavUser(me.email, !!me.is_admin);
   } catch (err) {
-    if (err.status === 401) return;
+    if (state.login !== login || err.status === 401) return;
     $("acct-meta").textContent = err.message;
   }
 }
@@ -4021,8 +4027,13 @@ function enterAccount(tokens, email) {
   if (typeof mmChat !== "undefined") mmChat.stop();
   mmProfileSessions.reset();
   if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
+  // Token refresh can replace the token object within the same login.
+  const login = state.login = Symbol();
+  state.me = null;
   state.tokens = tokens;
   state.email = email || state.email;
+  // Consume the URL now, but defer the lookup until we know the signed-in user.
+  if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
     localStorage.removeItem("tayga.pwa.locked");
     localStorage.setItem("tayga.pwa.email", state.email);
@@ -4034,7 +4045,7 @@ function enterAccount(tokens, email) {
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
-    if (state.tokens !== tokens || !state.me) return;
+    if (state.login !== login || !state.me) return;
     const url = new URL(location.href);
     const params = url.searchParams;
     // A push can launch a new tab before the account's role is known.
@@ -4044,7 +4055,10 @@ function enterAccount(tokens, email) {
       openNotifyHref('admin');
       return;
     }
-    if (params.get('app') !== 'vks') return;
+    if (params.get('app') !== 'vks') {
+      mmChat.openLink();
+      return;
+    }
     const room = params.get('room');
     if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
     else showApp('vks');
@@ -8635,6 +8649,7 @@ const mmChat = (() => {
   let generation = 0, owner = '', boot = null, socket = null, reconnect = null, heartbeat = null, poll = null;
   let me = null, team = null, channels = [], users = new Map(), memberships = new Map();
   let selected = '', posts = new Map(), page = 0, complete = false, historyBusy = false, historyRevision = 0;
+  let draftChannel = '', peerError = '', pendingLink = null;
   let sending = false, reply = '', pending = null, peopleMode = 'direct', peopleChannel = '', searchRevision = 0, searchTimer = null;
   let refreshing = null, viewBusy = false;
   let attachments = [], mediaEpoch = 0, mediaBytes = 0, mediaURLs = [], mediaController = new AbortController(), avatarCache = new Map();
@@ -8644,7 +8659,9 @@ const mmChat = (() => {
   const current = () => owner && owner === state.email && !!state.tokens?.access_token;
   const guard = () => { const version = generation; return () => { if (!current() || generation !== version) throw Error('Учётная запись изменилась'); }; };
   async function request(path, options = {}) {
-    const check = guard(); check();
+    const accountGuard = guard();
+    const check = () => { accountGuard(); options._guard?.(); };
+    check();
     const result = await api('/api/v4' + path, {...options, _guard: check}); check(); return result;
   }
   const errorText = error => error.data?.message || error.message;
@@ -8757,7 +8774,9 @@ const mmChat = (() => {
     reconnect = heartbeat = poll = null;
     const old = socket; socket = null; if (old) { old.onclose = null; old.close(); }
     owner = ''; boot = refreshing = null; me = team = null; channels = []; users = new Map(); memberships = new Map();
-    selected = reply = ''; posts = new Map(); pending = null; sending = historyBusy = viewBusy = false;
+    selected = draftChannel = reply = peerError = ''; posts = new Map(); pending = null; sending = historyBusy = viewBusy = false;
+    pendingLink = null;
+    setMsg(el('error'), ''); el('title').textContent = '';
     publishUnread();
     el('posts').replaceChildren(); el('channels').replaceChildren(); el('people-list').replaceChildren(); el('body').value = ''; el('filter').value = ''; el('search').value = '';
     el('people').close(); el('create-dialog').close(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
@@ -8805,8 +8824,8 @@ const mmChat = (() => {
       ]);
       await getUsers(list.filter(channel => channel.type === 'D').flatMap(channel => channel.name.split('__')));
       check(); channels = list; memberships = new Map(members.map(member => [member.channel_id, member]));
-      if (selected && !channels.some(channel => channel.id === selected)) { selected = ''; posts.clear(); el('posts').replaceChildren(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden'); }
-      renderChannels(); setMsg(el('error'), '');
+      if (selected && !channels.some(channel => channel.id === selected)) clearSelection();
+      renderChannels(); if (!peerError) setMsg(el('error'), '');
     })().finally(() => { if (generation === version) refreshing = null; });
     refreshing = task; return task;
   }
@@ -8848,11 +8867,22 @@ const mmChat = (() => {
     if (!await ensure()) return;
     try { await syncChannels(); if (selected) await loadHistory(true); } catch (error) { report(error); }
   }
-  async function open(id) {
-    if (!await ensure()) return;
-    clearMedia(); clearAttachments();
-    selected = id; historyRevision++; posts = new Map(); page = 0; complete = historyBusy = false; reply = ''; pending = null;
-    el('reply').classList.add('hidden'); el('body').value = ''; el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
+  function clearSelection() {
+    historyRevision++;
+    selected = ''; posts.clear(); historyBusy = false;
+    clearMedia(); el('posts').replaceChildren(); el('title').textContent = '';
+    el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
+    peerError = ''; setMsg(el('error'), '');
+  }
+  async function open(id, revision = ++historyRevision) {
+    if (!await ensure() || revision !== historyRevision) return;
+    if (draftChannel !== id) {
+      clearAttachments(); reply = ''; pending = null; draftChannel = id;
+      el('reply').classList.add('hidden'); el('body').value = '';
+    }
+    peerError = ''; setMsg(el('error'), ''); clearMedia();
+    selected = id; posts = new Map(); page = 0; complete = historyBusy = false;
+    el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
     el('posts').replaceChildren(); setMsg(el('send-error'),''); renderChannels(); setMobilePane('read');
     await loadHistory();
   }
@@ -9078,9 +9108,83 @@ const mmChat = (() => {
     peopleMode = mode; peopleChannel = selected; el('search').hidden = false; el('people-list').replaceChildren(); el('search').value = ''; setMsg(el('people-error'),'');
     el('people-title').textContent = mode === 'member' ? 'Добавить участника' : 'Новый диалог'; el('people').showModal(); el('search').focus(); await searchPeople();
   }
-  async function openPeer(email) {
-    if (!await ensure()) return;
-    try { const user = await request('/users/email/' + encodeURIComponent(email)); users.set(user.id,user); const channel = await request('/channels/direct',{method:'POST',body:JSON.stringify([me.id,user.id])}); await syncChannels(); await open(channel.id); } catch (error) { report(error); }
+  function chatAddress(value) {
+    if (!value || value.length > 254) return false;
+    const [local, domain, extra] = value.split('@');
+    return extra === undefined && local.length <= 64 && /^[a-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+\/=?^_`{|}~-]+)*$/i.test(local) &&
+      !!domain && domain.includes('.') && domain.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+  }
+  function openLink() {
+    if (!state.tokens?.access_token || (!state.login && !state.me?.email)) return;
+    if (location.hash.startsWith('#chat?')) {
+      pendingLink = new URLSearchParams(location.hash.slice('#chat?'.length));
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    if (!pendingLink || !state.me?.email) return;
+    const params = pendingLink;
+    pendingLink = null;
+    const peer = params.get('peer'), account = params.get('account');
+    // GAL links bind both mailboxes to stable IDs. The Outlook add-in only
+    // has email addresses. Never downgrade a partial GAL link to email-only.
+    const peerID = params.get('peer_id'), accountID = params.get('account_id');
+    const gal = peerID !== null || accountID !== null;
+    const required = gal ? ['peer','account','peer_id','account_id'] : ['peer','account'];
+    const valid = [...params.keys()].length === required.length && required.every(key => params.has(key)) &&
+      chatAddress(peer) && chatAddress(account) && peer.split('@')[1].toLowerCase() === account.split('@')[1].toLowerCase() &&
+      (!gal || [peerID, accountID].every(id => /^[a-z2-7]{26}$/.test(id)));
+    showApp('chat');
+    void openPeer(valid ? peer : '', account, {peerID, accountID});
+  }
+  window.addEventListener('hashchange', () => {
+    pendingLink = null;
+    openLink();
+  });
+
+  async function openPeer(email, account, {peerID, accountID} = {}) {
+    // Hide the old conversation immediately. A newer link, manual selection or
+    // sign-out also cancels this lookup, including retries after token refresh.
+    clearSelection(); renderChannels();
+    const revision = historyRevision;
+    const check = () => { if (revision !== historyRevision) throw Error('Диалог изменился'); };
+    const mismatch = lang === 'en' ? 'Sign in to Tayga with the same account as Outlook.' : 'Войдите в Тайгу под той же учётной записью, что и в Outlook.';
+    const stale = lang === 'en' ? 'This link is outdated. Refresh the contact in Outlook.' : 'Ссылка устарела. Обновите карточку контакта в Outlook.';
+    try {
+      if (!email) throw Error(lang === 'en' ? 'Invalid chat link.' : 'Некорректная ссылка на диалог.');
+      if (account && account.toLowerCase() !== state.me?.email?.toLowerCase()) throw Error(mismatch);
+      if (!await ensure()) return;
+      check();
+      if (account && account.toLowerCase() !== me.email?.toLowerCase()) throw Error(mismatch);
+      if (accountID && accountID !== me.id) throw Error(stale);
+      const user = await request('/users/email/' + encodeURIComponent(email), {_guard:check});
+      check();
+      if (peerID && peerID !== user?.id) throw Error(stale);
+      if (!user?.id || user.is_remote || user.delete_at || (account && (user.is_bot || user.id === me.id)) ||
+          (user.email && user.email.toLowerCase() !== email.toLowerCase())) {
+        throw Error(lang === 'en' ? 'Contact unavailable.' : 'Контакт недоступен.');
+      }
+      users.set(user.id, user);
+      const ids = [me.id, user.id], name = [...ids].sort().join('__');
+      const matches = channel => channel?.type === 'D' && channel.name === name && !channel.delete_at && channel.id;
+      let channel = channels.find(matches);
+      if (!channel) {
+        channel = await request('/channels/direct', {method:'POST', body:JSON.stringify(ids), _guard:check});
+        check();
+        // A refresh started before creation may still have the old list.
+        if (refreshing) await refreshing;
+        check();
+        await syncChannels();
+        check();
+      }
+      if (!matches(channel) || !channels.some(item => item.id === channel.id && matches(item))) {
+        throw Error(lang === 'en' ? 'Conversation unavailable.' : 'Диалог недоступен.');
+      }
+      el('filter').value = '';
+      await open(channel.id, revision);
+    } catch (error) {
+      if (revision !== historyRevision) return;
+      peerError = error.status === 404 ? (lang === 'en' ? 'Contact unavailable.' : 'Контакт недоступен.') : errorText(error);
+      setMsg(el('error'), peerError, 'err');
+    }
   }
   async function members() {
     if (!selected) return;
@@ -9258,16 +9362,73 @@ const mmChat = (() => {
   });
   window.addEventListener('focus',() => { if (current() && me) { void syncChannels().then(() => selected ? loadHistory(true) : null).catch(report); } });
   document.addEventListener('visibilitychange',() => { if (!document.hidden && current() && me) { void syncChannels().then(() => selected ? loadHistory(true) : null).catch(report); } });
-  return {start,stop,refresh,openPeer,discussMail};
+  return {start,stop,refresh,openPeer,openLink,discussMail};
 })();
 const mmProfileSessions = (() => {
   const list = $('mm-sessions-list');
   const status = $('mm-sessions-status');
   const reload = $('mm-sessions-refresh');
   let generation = 0;
+  const addinCard = $('outlook-chat-card');
+  const addinAction = $('outlook-chat-action');
+  const addinStatus = $('outlook-chat-status');
+  const addinPath = '/api/v1/me/outlook-chat';
+
+  function hideAddin() {
+    if (!addinCard) return;
+    addinCard.hidden = true;
+    addinAction.onclick = null;
+    setMsg(addinStatus, '');
+  }
+
+  async function loadAddin(revision, guard) {
+    if (!addinCard) return;
+    try {
+      const current = await api(addinPath, {_guard: guard});
+      guard();
+      if (!current.available && !current.installed && !current.conflict) return;
+      const installed = current.installed;
+      $('outlook-chat-title').textContent = mailImageText('Чат в Тайге для Outlook', 'Tayga Chat for Outlook');
+      $('outlook-chat-description').textContent = mailImageText(
+        'При чтении письма выберите коллегу, чтобы открыть личный диалог в Mattermost. Outlook запрашивает доступ к открытому письму. Надстройка использует только имена и адреса участников.',
+        'Open a direct message in Mattermost while reading email. Outlook asks for permission to read the current item. The add-in uses only participant names and email addresses.');
+      addinAction.hidden = !!current.conflict;
+      if (current.conflict) {
+        setMsg(addinStatus, mailImageText('Другая надстройка использует этот идентификатор. Проверьте надстройки в Outlook.', 'Another add-in uses this ID. Review your add-ins in Outlook.'), 'err');
+        addinCard.hidden = false;
+        return;
+      }
+      addinAction.textContent = installed ? mailImageText('Удалить надстройку', 'Remove add-in') : mailImageText('Добавить в Outlook', 'Add to Outlook');
+      addinAction.disabled = false;
+      setMsg(addinStatus, !installed ? '' : !current.available ? mailImageText('Чат недоступен для этого профиля.', 'Chat is unavailable for this profile.') :
+        current.stale ? mailImageText('Адрес сервера изменился. Удалите надстройку и добавьте её заново.', 'The server address has changed. Remove and reinstall the add-in.') :
+        current.enabled ? mailImageText('Надстройка добавлена в ящик. Откройте письмо и выберите «Чат в Тайге».', 'Added to this mailbox. Open a message and choose Tayga Chat.') :
+        mailImageText('Отключено в Outlook. Для повторной установки удалите надстройку.', 'Disabled in Outlook. Remove to reinstall.'));
+      addinAction.onclick = async () => {
+        if (generation !== revision || addinAction.disabled) return;
+        const prompt = installed ? mailImageText('Удалить «Чат в Тайге» из этого ящика Outlook?', 'Remove Tayga Chat from this Outlook mailbox?') :
+          mailImageText('Установить «Чат в Тайге» для этого ящика и разрешить чтение открытого письма в Outlook?', 'Install Tayga Chat for this mailbox and allow reading the open Outlook item?');
+        if (!window.confirm(prompt)) return;
+        addinAction.disabled = true;
+        try {
+          await api(addinPath, {method: installed ? 'DELETE' : 'POST', _guard: guard});
+          guard();
+          await refresh();
+        } catch (error) {
+          if (revision !== generation) return;
+          setMsg(addinStatus, mailImageText('Не удалось изменить надстройку. Обновите профиль и повторите попытку.', 'Could not change the add-in. Refresh the profile and try again.'), 'err');
+          addinAction.disabled = false;
+        }
+      };
+      addinCard.hidden = false;
+    } catch (error) {
+      if (revision === generation) hideAddin();
+    }
+  }
 
   function reset() {
     generation++;
+    hideAddin();
     list?.replaceChildren();
     if (status) setMsg(status, '');
     if (reload) reload.disabled = false;
@@ -9287,6 +9448,8 @@ const mmProfileSessions = (() => {
         throw new Error('Session changed');
       }
     };
+    hideAddin();
+    void loadAddin(revision, guard);
     reload.disabled = true;
     list.replaceChildren();
     setMsg(status, mailImageText('Загрузка…', 'Loading…'));

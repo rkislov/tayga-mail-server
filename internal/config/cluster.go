@@ -13,6 +13,10 @@ import (
 // ClusterConfig is bootstrap-only. Workspace and Files have exclusive service
 // groups; mail, collaboration and Mattermost accounts use active backend owners.
 type ClusterConfig struct {
+	// Workspace must not start another Mattermost service, but its Outlook
+	// links can still use the chat service running on a backend owner.
+	RuntimeExternalChat bool `yaml:"-" json:"-"`
+
 	RuntimeMailWorker  bool          `yaml:"-" json:"-"`
 	RuntimeWorkspace   bool          `yaml:"-" json:"-"`
 	MailSharding       bool          `yaml:"mail_sharding"`
@@ -131,4 +135,9 @@ func (c *ClusterConfig) Validate(server *Config) error {
 		}
 	}
 	return nil
+}
+
+// ChatAvailable includes clusters where this process only serves Workspace.
+func (c *Config) ChatAvailable() bool {
+	return c.Mattermost.Enabled || c.Cluster.RuntimeExternalChat
 }

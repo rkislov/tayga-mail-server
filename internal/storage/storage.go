@@ -22,6 +22,8 @@ var (
 // Driver is the storage abstraction shared by protocol handlers.
 type Driver interface {
 	ListOutlookApps(context.Context, string) ([]OutlookApp, error)
+	GetOutlookApp(context.Context, string, string) (*OutlookApp, error)
+	UninstallMatchingOutlookApp(context.Context, string, string, []byte) error
 	InstallOutlookApp(context.Context, string, string, []byte) error
 	DisableOutlookApp(context.Context, string, string) error
 	UninstallOutlookApp(context.Context, string, string) error

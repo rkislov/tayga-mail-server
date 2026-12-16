@@ -50,6 +50,16 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	if err != nil {
 		return "", err
 	}
+	// Do not replay a cached GAL response after a contact or its chat
+	// permissions changed, even for an otherwise identical sync request.
+	if folder == galFolderID(u) {
+		ctx = h.withGALSnapshot(ctx, u)
+		contacts, err := h.galContacts(ctx, u)
+		if err != nil {
+			return "", err
+		}
+		access += "\x00gal:" + galChangeKey(contacts)
+	}
 	fingerprint := digest(body)
 	if access != "" {
 		fingerprint = digest(body + "\x00" + access)

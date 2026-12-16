@@ -1,6 +1,7 @@
 package flowsync
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tayga/tms/internal/outlookchat"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -129,6 +131,11 @@ func appOperationResponse(op, code, message, content string) string {
 	}
 	return fmt.Sprintf(`<m:%sResponse%s ResponseClass="%s">%s<m:ResponseCode>%s</m:ResponseCode>%s</m:%sResponse>`, op, ewsNamespaces, class, messageXML, code, content, op)
 }
+func (h *ewsHandler) currentChatApp(ctx context.Context, u *storage.User, raw []byte) bool {
+	expected := outlookchat.MailboxManifest(ctx, h.store, u, h.publicURL, h.mattermostEnabled)
+	return len(expected) != 0 && bytes.Equal(raw, expected)
+}
+
 func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body string) (string, error) {
 	fail := func(code, message string) (string, error) {
 		if op == "GetAppManifests" {
@@ -232,7 +239,7 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		for _, app := range apps {
 			// Only enabled manifests are eligible for activation. This store does
 			// not supply a separate entitlements or organization catalog.
-			if !app.Enabled {
+			if !app.Enabled || (app.ID == outlookchat.ID && !h.currentChatApp(ctx, u, app.Manifest)) {
 				continue
 			}
 			encoded := base64.StdEncoding.EncodeToString(app.Manifest)
@@ -263,6 +270,9 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		id, err := validateOutlookManifest(raw)
 		if err != nil {
 			return fail("ErrorInvalidManifest", err.Error())
+		}
+		if id == outlookchat.ID && !h.currentChatApp(ctx, u, raw) {
+			return fail("ErrorAccessDenied", "Tayga Chat is unavailable or its manifest has changed")
 		}
 		err = h.store.InstallOutlookApp(ctx, u.ID, id, raw)
 		if errors.Is(err, storage.ErrOutlookAppExists) {
