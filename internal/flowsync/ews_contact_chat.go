@@ -3,6 +3,7 @@ package flowsync
 
 import (
 	"context"
+	"html"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -119,12 +120,18 @@ func chatHomePageXML(link string) string {
 	return "<t:BusinessHomePage>" + xmlEscape(link) + "</t:BusinessHomePage>"
 }
 
-// Some Outlook contact views hide BusinessHomePage. The notes of a
-// virtual directory card can also expose the URL as plain text. No user
-// vCard is edited, and no HTML supplied by the directory is interpreted.
-func chatContactBodyXML(link string) string {
+// Some Outlook contact views hide BusinessHomePage or strip formatting from
+// notes. Keep the complete URL as the visible text of the link in both cases.
+func chatContactBodyXML(link string, plain bool) string {
 	if link == "" {
 		return ""
 	}
-	return "<t:Body BodyType=\"Text\">Mattermost\n" + xmlEscape(link) + "</t:Body>"
+	if plain {
+		return "<t:Body BodyType=\"Text\">Mattermost\n" + xmlEscape(link) + "</t:Body>"
+	}
+	// Only the server-generated chat URL enters this fixed HTML fragment.
+	// Escape for the HTML document first, then for its enclosing SOAP value.
+	safeLink := html.EscapeString(link)
+	body := `<html><body>Mattermost<br/><a href="` + safeLink + `">` + safeLink + `</a></body></html>`
+	return `<t:Body BodyType="HTML">` + xmlEscape(body) + "</t:Body>"
 }

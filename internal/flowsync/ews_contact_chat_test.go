@@ -31,6 +31,29 @@ func (s *galCountingStore) GetServiceClass(ctx context.Context, id string) (*sto
 	return s.Driver.GetServiceClass(ctx, id)
 }
 
+func requireGALChatBody(t *testing.T, body *protocolNode, want string, plain bool) {
+	t.Helper()
+	if body == nil || len(body.Children) != 0 {
+		t.Fatal("expected a single SOAP text value for the chat body")
+	}
+	if plain {
+		if nodeAttr(body, "BodyType") != "Text" || body.Text != "Mattermost\n"+want {
+			t.Fatalf("wrong plain chat body: %s", body.render())
+		}
+		return
+	}
+	// Decode both layers. The hyperlink and the text left after stripping
+	// markup must match the complete, unescaped BusinessHomePage URL.
+	doc, err := parseProtocolXML([]byte(body.Text))
+	if nodeAttr(body, "BodyType") != "HTML" || err != nil {
+		t.Fatalf("invalid HTML chat body: %s (%v)", body.render(), err)
+	}
+	link := doc.find("a")
+	if nodeAttr(link, "href") != want || link.Text != want || len(link.Attr) != 1 {
+		t.Fatalf("wrong chat hyperlink: %s", body.render())
+	}
+}
+
 func TestEWSGALChatLinks(t *testing.T) {
 	ctx, st, u, _, _, book := syncFixture(t)
 	count := &galCountingStore{Driver: st}
@@ -69,7 +92,8 @@ func TestEWSGALChatLinks(t *testing.T) {
 		requireXML(t, out)
 		return out
 	}
-	link := "<t:BusinessHomePage>https://mail.example.com:8443/#chat?peer=peer%2Bteam%40example.com&amp;account=alice%40example.com&amp;peer_id=" + chat.ID(peer.ID) + "&amp;account_id=" + chat.ID(u.ID) + "</t:BusinessHomePage>"
+	want := "https://mail.example.com:8443/#chat?peer=peer%2Bteam%40example.com&account=alice%40example.com&peer_id=" + chat.ID(peer.ID) + "&account_id=" + chat.ID(u.ID)
+	link := "<t:BusinessHomePage>" + xmlEscape(want) + "</t:BusinessHomePage>"
 	folder := `<FolderId Id="` + galFolderID(u) + `"/>`
 	item := func(peer *storage.User) string { return `<ItemId Id="` + galItemPrefix(u) + peer.ID + `"/>` }
 	resolve := func(scope string, full bool, query string) string {
@@ -91,10 +115,29 @@ func TestEWSGALChatLinks(t *testing.T) {
 		if pos := strings.Index(out, link); pos < strings.Index(out, "</t:EmailAddresses>") {
 			t.Fatal("home page is out of schema order")
 		}
+		doc, err := parseProtocolXML([]byte(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireGALChatBody(t, doc.find("Body"), want, false)
+	}
+	for _, mode := range []string{"Text", "HTML", "Best"} {
+		shape := "<ItemShape><BaseShape>AllProperties</BaseShape><BodyType>" + mode + "</BodyType></ItemShape>"
+		for _, out := range []string{
+			check(h.findItem(ctx, u, "<FindItem>"+shape+folder+"</FindItem>")),
+			check(h.getItem(ctx, u, "<GetItem>"+shape+item(peer)+"</GetItem>")),
+			check(h.syncEWSItems(ctx, u, "<SyncFolderItems>"+shape+"<SyncFolderId>"+folder+"</SyncFolderId></SyncFolderItems>")),
+		} {
+			doc, err := parseProtocolXML([]byte(out))
+			if err != nil || extractTag(out, "BusinessHomePage") != want {
+				t.Fatal(out, err)
+			}
+			requireGALChatBody(t, doc.find("Body"), want, mode == "Text")
+		}
 	}
 	count.users, count.classes, count.individual = 0, 0, 0
 	out := check(h.batchItems(ctx, u, "GetItem", "<GetItem><ItemIds>"+item(peer)+item(denied)+item(u)+"</ItemIds></GetItem>", h.getItem))
-	if strings.Count(out, "#chat?peer=peer%2Bteam%40example.com&amp;account=alice%40example.com") != 2 || strings.Count(out, "</Contact>") != 3 ||
+	if strings.Count(out, "</BusinessHomePage>") != 1 || strings.Count(out, "</Body>") != 1 || strings.Count(out, "</Contact>") != 3 ||
 		count.users != 1 || count.classes != 1 || count.individual != 0 {
 		t.Fatalf("batch reads users=%d classes=%d individual=%d, %s", count.users, count.classes, count.individual, out)
 	}

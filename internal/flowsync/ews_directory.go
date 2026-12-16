@@ -258,7 +258,8 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 				source = "Store"
 			}
 			b.WriteString("<t:Contact>")
-			b.WriteString(chatContactBodyXML(chatLinks[entry.userID]))
+			// ResolveNames has no ItemShape. Use the richest available body.
+			b.WriteString(chatContactBodyXML(chatLinks[entry.userID], false))
 			if entry.displayType != 0 {
 				fmt.Fprintf(&b, `<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x3905" PropertyType="Integer"/><t:Value>%d</t:Value></t:ExtendedProperty>`, entry.displayType)
 			}

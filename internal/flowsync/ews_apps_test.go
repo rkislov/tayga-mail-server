@@ -6,12 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/tayga/tms/internal/outlookchat"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/testutil/postgresfixture"
 )
@@ -69,7 +71,7 @@ func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Drive
 	call(alice, `<m:GetAppManifests><m:ApiVersionSupported>1.3.0.0</m:ApiVersionSupported><m:SchemaVersionSupported>1.1.0.0</m:SchemaVersionSupported></m:GetAppManifests>`, "NoError")
 	h = &ewsHandler{store: st} // new handler has no process-local add-in state
 	result := call(alice, modern, "NoError")
-	if result.find("App") == nil {
+	if result.find("App") == nil || result.find("Metadata") != nil {
 		t.Fatal(result.render())
 	}
 	decoded, err := base64.StdEncoding.DecodeString(result.find("Manifest").Text)
@@ -80,15 +82,32 @@ func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Drive
 		`<m:IncludeAllInstalledAddIns>true</m:IncludeAllInstalledAddIns><m:IncludeEntitlementData>false</m:IncludeEntitlementData>` +
 		`<m:IncludeManifestData>1</m:IncludeManifestData><m:IncludeCustomAppsData>true</m:IncludeCustomAppsData>` +
 		`<m:IncludeGenericInfoData>0</m:IncludeGenericInfoData></m:GetAppManifests>`
-	if got := call(alice, discovery, "NoError").find("Manifest"); got == nil || got.Text != base64.StdEncoding.EncodeToString(manifest) {
+	discovered := call(alice, discovery, "NoError").find("Apps")
+	app := discovered.child("App")
+	if got := app.child("Manifest"); got == nil || got.Text != base64.StdEncoding.EncodeToString(manifest) {
 		t.Fatal("modern Outlook discovery did not return the installed manifest")
 	}
-	if call(bob, discovery, "NoError").find("Manifest") != nil {
-		t.Fatal("modern discovery exposed another mailbox's manifest")
+	const types = "http://schemas.microsoft.com/exchange/services/2006/types"
+	meta := app.child("Metadata")
+	if len(discovered.Children) != 1 || app.Name.Space != types || len(app.Children) != 2 || meta == nil ||
+		app.Children[0] != meta || meta.Name.Space != types || app.Children[1].Name.Space != types {
+		t.Fatal("expected per-app metadata followed by the EWS manifest")
+	}
+	if len(meta.Children) != 4 || meta.value("ProductId") != id || meta.value("EnabledStatus") != "true" ||
+		meta.value("ExtensionType") != "Private" || meta.value("IsMandatory") != "false" {
+		t.Fatal("metadata must reflect only the private mailbox installation")
+	}
+	for i, field := range []string{"ProductId", "EnabledStatus", "ExtensionType", "IsMandatory"} {
+		if meta.Children[i].Name.Space != types || meta.Children[i].Name.Local != field {
+			t.Fatalf("unexpected AppMetadata namespace or field order at %s", field)
+		}
+	}
+	if call(bob, discovery, "NoError").find("App") != nil {
+		t.Fatal("modern discovery exposed another mailbox's installation")
 	}
 	withoutManifest := strings.Replace(discovery, "<m:IncludeManifestData>1", "<m:IncludeManifestData>false", 1)
-	if call(alice, withoutManifest, "NoError").find("Manifest") != nil {
-		t.Fatal("discovery returned a manifest the client excluded")
+	if call(alice, withoutManifest, "NoError").find("App") != nil {
+		t.Fatal("discovery returned an app when the client excluded manifests")
 	}
 	call(alice, strings.Replace(discovery, "<m:IncludeManifestData>1", "<m:IncludeManifestData>maybe", 1), "ErrorInvalidRequest")
 	result = call(alice, `<m:GetAppManifests/>`, "NoError")
@@ -107,12 +126,12 @@ func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Drive
 		t.Fatal(err)
 	}
 	call(bob, `<m:GetAppManifests><m:Mailbox><t:EmailAddress>`+alice.Email+`</t:EmailAddress></m:Mailbox></m:GetAppManifests>`, "ErrorInvalidRequest")
-	if call(bob, modern, "NoError").find("Manifest") != nil {
+	if call(bob, discovery, "NoError").find("App") != nil {
 		t.Fatal("delegation exposed app")
 	}
 	call(bob, install, "NoError") // the same AppId is independent in another mailbox
 	call(alice, `<m:DisableApp><m:ID>`+strings.ToUpper(id)+`</m:ID><m:DisableReason>OutlookClientPerformance</m:DisableReason></m:DisableApp>`, "NoError")
-	if call(alice, modern, "NoError").find("Manifest") != nil {
+	if call(alice, discovery, "NoError").find("App") != nil {
 		t.Fatal("disabled app still loaded")
 	}
 	if call(bob, modern, "NoError").find("Manifest") == nil {
@@ -126,6 +145,53 @@ func runOutlookAppsLifecycle(t *testing.T, ctx context.Context, st storage.Drive
 		t.Fatal(marketplace.render())
 	}
 }
+
+func TestOutlookAppsMacDiscoveryMatchesMetadataToEachManifest(t *testing.T) {
+	ctx, st, u, _, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, publicURL: "https://mail.example.test", mattermostEnabled: true}
+	ai, err := os.ReadFile("testdata/aiagent-outlook.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]string{}
+	for _, raw := range [][]byte{ai, outlookchat.Manifest(h.publicURL)} {
+		id, err := validateOutlookManifest(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.InstallOutlookApp(ctx, u.ID, id, raw); err != nil {
+			t.Fatal(err)
+		}
+		expected[id] = base64.StdEncoding.EncodeToString(raw)
+	}
+	const request = `<m:GetAppManifests><m:ApiVersionSupported>1.14</m:ApiVersionSupported><m:SchemaVersionSupported>1.1</m:SchemaVersionSupported>` +
+		`<m:IncludeAllInstalledAddIns>false</m:IncludeAllInstalledAddIns><m:IncludeEntitlementData>true</m:IncludeEntitlementData>` +
+		`<m:IncludeManifestData>true</m:IncludeManifestData><m:IncludeCustomAppsData>false</m:IncludeCustomAppsData>` +
+		`<m:IncludeGenericInfoData>true</m:IncludeGenericInfoData></m:GetAppManifests>`
+	check := func() {
+		t.Helper()
+		apps := calendarSOAP(t, h, ctx, u, request).find("Apps")
+		if apps == nil || len(apps.Children) != len(expected) {
+			t.Fatalf("expected %d allowed installations", len(expected))
+		}
+		got := map[string]string{}
+		for _, app := range apps.Children {
+			meta := app.child("Metadata")
+			if app.Name.Local != "App" || meta == nil || len(meta.Children) != 4 {
+				t.Fatal("only local app metadata should accompany the requested manifests")
+			}
+			got[meta.value("ProductId")] = app.value("Manifest")
+		}
+		if !maps.Equal(got, expected) {
+			t.Fatal("each manifest must remain paired with its own mailbox installation")
+		}
+	}
+	check()
+	h.mattermostEnabled = false
+	delete(expected, outlookchat.ID)
+	check()
+}
+
 func TestOutlookAppsRejectInvalidRequests(t *testing.T) {
 	ctx, st, u, _, _, _ := syncFixture(t)
 	h := &ewsHandler{store: st}
@@ -253,7 +319,7 @@ func TestOutlookAppManifestLogging(t *testing.T) {
 	h := logRequests(slog.New(slog.NewJSONHandler(&logs, nil)), "ews", &ewsHandler{store: st}, true)
 	const manifest = "<OfficeApp>private-manifest-marker</OfficeApp>"
 	encoded := base64.StdEncoding.EncodeToString([]byte(manifest))
-	request := func(body, code string, requested, count any) {
+	request := func(body, code string, requested, count any) map[string]any {
 		t.Helper()
 		logs.Reset()
 		r := httptest.NewRequest("POST", "/EWS/Exchange.asmx?password=query-secret", strings.NewReader(soapEnvelope(body)))
@@ -278,6 +344,7 @@ func TestOutlookAppManifestLogging(t *testing.T) {
 		if count != nil && float64(strings.Count(w.Body.String(), encoded)) != count {
 			t.Fatal("logged count disagrees with returned manifests")
 		}
+		return fields
 	}
 
 	request(`<m:GetAppManifests/>`, "NoError", true, 0.0)
@@ -298,7 +365,20 @@ func TestOutlookAppManifestLogging(t *testing.T) {
 	}{{"1", true, 2}, {"true", true, 2}, {"0", false, 0}, {"false", false, 0}} {
 		request(`<m:GetAppManifests><m:IncludeManifestData>`+tt.flag+`</m:IncludeManifestData></m:GetAppManifests>`, "NoError", tt.requested, tt.count)
 	}
-	request(`<m:GetAppManifests><m:IncludeManifestData>flag-secret</m:IncludeManifestData></m:GetAppManifests>`, "ErrorInvalidRequest", nil, nil)
+	fields := request(`<m:GetAppManifests><m:IncludeAllInstalledAddIns>1</m:IncludeAllInstalledAddIns>`+
+		`<m:IncludeEntitlementData>true</m:IncludeEntitlementData><m:IncludeManifestData>true</m:IncludeManifestData>`+
+		`<m:IncludeCustomAppsData>0</m:IncludeCustomAppsData><m:IncludeGenericInfoData>false</m:IncludeGenericInfoData></m:GetAppManifests>`, "NoError", true, 2.0)
+	flags, _ := fields["app_discovery_flags"].(map[string]any)
+	if !maps.Equal(flags, map[string]any{
+		"IncludeAllInstalledAddIns": true, "IncludeEntitlementData": true, "IncludeManifestData": true,
+		"IncludeCustomAppsData": false, "IncludeGenericInfoData": false,
+	}) {
+		t.Fatal("discovery flags must retain explicit false values and use JSON booleans")
+	}
+	rejected := request(`<m:GetAppManifests><m:IncludeGenericInfoData>true</m:IncludeGenericInfoData><m:IncludeManifestData>flag-secret</m:IncludeManifestData></m:GetAppManifests>`, "ErrorInvalidRequest", nil, nil)
+	if rejected["app_discovery_flags"] != nil {
+		t.Fatal("logged flags from an invalid request")
+	}
 	request(`<m:GetAppMarketplaceUrl/>`, "NoError", nil, nil)
 }
 

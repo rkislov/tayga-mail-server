@@ -65,7 +65,7 @@ func taygaRawItem(item, body, kind, data string) string {
 	}
 	anchor := "<t:UID>"
 	if kind == "TaygaVCard" {
-		anchor = "<t:FileAs>"
+		anchor = "<t:EffectiveRights>"
 	}
 	return strings.Replace(item, anchor, taygaProperty(kind, data)+anchor, 1)
 }
@@ -130,7 +130,7 @@ func (h *ewsHandler) taygaWrite(ctx context.Context, u *storage.User, body strin
 			if _, e = h.store.GetAddressBookByID(ctx, u.ID, folder); e != nil {
 				return fail("ErrorAccessDenied")
 			}
-			if key != digest("contact-v2:"+o.ETag) {
+			if !validEWSContactKey(o, key) {
 				return fail("ErrorIrresolvableConflict")
 			}
 		} else {
@@ -222,7 +222,7 @@ func (h *ewsHandler) taygaWrite(ctx context.Context, u *storage.User, body strin
 		if e != nil {
 			return fail("ErrorItemNotFound")
 		}
-		if key != digest("contact-v2:"+old.ETag) {
+		if !validEWSContactKey(old, key) {
 			return fail("ErrorIrresolvableConflict")
 		}
 		obj.UID, obj.HrefName, expected = old.UID, old.HrefName, old.ETag

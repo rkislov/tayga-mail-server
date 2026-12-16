@@ -98,8 +98,8 @@ func (h *ewsHandler) galContacts(ctx context.Context, u *storage.User) ([]galCon
 		link := chatLinks[peer.ID]
 		version := data
 		if link != "" {
-			// Refresh previously cached website-only cards as well.
-			version += "\x00chat-v2\x00" + link
+			// Refresh cached cards whose notes only contained the plain URL.
+			version += "\x00chat-v3\x00" + link
 		}
 		card := &storage.AddressObject{ID: galItemPrefix(u) + peer.ID, AddressBookID: galFolderID(u), UID: peer.ID, Data: data, ETag: digest(version)}
 		out = append(out, galContact{AddressObject: card, chatURL: link})
@@ -107,9 +107,10 @@ func (h *ewsHandler) galContacts(ctx context.Context, u *storage.User) ([]galCon
 	return out, nil
 }
 
-func galContactXML(o galContact) string {
-	// EffectiveRights belongs to ItemType, before the ContactType fields.
-	return strings.Replace(ewsContactWithChatXML(o.AddressObject, o.chatURL), "<t:FileAs>", galReadRights+"<t:FileAs>", 1)
+func galContactXML(o galContact, plain bool) string {
+	v := ewsContactValues(o.Data)
+	v["BusinessHomePage"] = o.chatURL
+	return renderEWSContact(o.AddressObject, v, chatContactBodyXML(o.chatURL, plain), true)
 }
 
 func (h *ewsHandler) galFolderXML(ctx context.Context, u *storage.User) (string, error) {
@@ -121,7 +122,7 @@ func (h *ewsHandler) galFolderXML(ctx context.Context, u *storage.User) (string,
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`<t:ContactsFolder><t:FolderId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:DisplayName>Общий адресный список (GAL)</t:DisplayName><t:FolderClass>IPF.Contact</t:FolderClass><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>0</t:ChildFolderCount>%s</t:ContactsFolder>`, xmlEscape(galFolderID(u)), galChangeKey(items), xmlEscape("root:"+u.ID), len(items), galReadRights), nil
+	return fmt.Sprintf(`<t:ContactsFolder><t:FolderId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:FolderClass>IPF.Contact</t:FolderClass><t:DisplayName>Общий адресный список (GAL)</t:DisplayName><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>0</t:ChildFolderCount>%s</t:ContactsFolder>`, xmlEscape(galFolderID(u)), galChangeKey(items), xmlEscape("root:"+u.ID), len(items), galReadRights), nil
 }
 
 func (h *ewsHandler) findGALItems(ctx context.Context, u *storage.User, body string) (string, error) {
@@ -160,9 +161,10 @@ func (h *ewsHandler) findGALItems(ctx context.Context, u *storage.User, body str
 	if !ok {
 		return ewsFault("ErrorInvalidRequest", "Invalid directory page"), nil
 	}
+	plain := strings.EqualFold(strings.TrimSpace(doc.find("ItemShape").value("BodyType")), "Text")
 	var b strings.Builder
 	for _, item := range items[page.start:page.end] {
-		b.WriteString(galContactXML(item))
+		b.WriteString(galContactXML(item, plain))
 	}
 	return fmt.Sprintf(`<m:FindItemResponse%s><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:RootFolder %s><t:Items>%s</t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse>`, ewsNamespaces, page.attributes(total), b.String()), nil
 }
@@ -222,7 +224,7 @@ func galMatches(n *protocolNode, item *storage.AddressObject) (bool, bool) {
 	}
 }
 
-func (h *ewsHandler) getGALItem(ctx context.Context, u *storage.User, id string) (string, error) {
+func (h *ewsHandler) getGALItem(ctx context.Context, u *storage.User, id string, plain bool) (string, error) {
 	if !strings.HasPrefix(id, galItemPrefix(u)) {
 		return ewsFault("ErrorItemNotFound", "Directory entry unavailable"), nil
 	}
@@ -235,7 +237,7 @@ func (h *ewsHandler) getGALItem(ctx context.Context, u *storage.User, id string)
 	}
 	for _, item := range items {
 		if item.ID == id {
-			return ewsNotificationSuccess("GetItem", "<m:Items>"+galContactXML(item)+"</m:Items>"), nil
+			return ewsNotificationSuccess("GetItem", "<m:Items>"+galContactXML(item, plain)+"</m:Items>"), nil
 		}
 	}
 	return ewsFault("ErrorItemNotFound", "Directory entry unavailable"), nil

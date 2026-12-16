@@ -66,6 +66,9 @@ func TestEWSGALHierarchyRefreshAfterRestart(t *testing.T) {
 	if nodeAttr(f.find("FolderId"), "ChangeKey") == "" {
 		t.Fatal("missing directory change key")
 	}
+	if f.find("ContactsFolder").value("FolderClass") != "IPF.Contact" || strings.Index(f.render(), "<FolderClass") > strings.Index(f.render(), "<DisplayName") {
+		t.Fatal("GAL folder class must precede its display name")
+	}
 	if retry := hierarchy(key); retry.render() != changed.render() {
 		t.Fatal("replaying the same request must not advance the cursor")
 	}
@@ -75,11 +78,14 @@ func TestEWSGALHierarchyRefreshAfterRestart(t *testing.T) {
 	want := "https://mail.example.com/#chat?peer=peer%2Bteam%40example.com&account=alice%40example.com&peer_id=" + chat.ID(peer.ID) + "&account_id=" + chat.ID(u.ID)
 	for _, response := range []*protocolNode{contact, get} {
 		card := response.find("Contact")
-		if card.value("BusinessHomePage") != want || card.value("Body") != "Mattermost\n"+want || nodeAttr(card.child("Body"), "BodyType") != "Text" {
+		if card.value("BusinessHomePage") != want {
 			t.Fatalf("wrong GAL contact link: %s", response.render())
 		}
+		requireGALChatBody(t, card.child("Body"), want, false)
 	}
-	for _, idle := range []*protocolNode{hierarchy(changed.find("SyncState").Text), items(updated.find("SyncState").Text)} {
+	// Changing just the requested body format must not re-sync the directory.
+	plain := check(h.syncEWSItems(ctx, u, `<SyncFolderItems><ItemShape><BaseShape>IdOnly</BaseShape><BodyType>Text</BodyType></ItemShape><SyncFolderId><FolderId Id="`+folder+`"/></SyncFolderId><SyncState>`+updated.find("SyncState").Text+`</SyncState></SyncFolderItems>`))
+	for _, idle := range []*protocolNode{hierarchy(changed.find("SyncState").Text), plain, items(plain.find("SyncState").Text)} {
 		if len(idle.find("Changes").Children) != 0 {
 			t.Fatalf("unchanged directory repeated an update: %s", idle.render())
 		}

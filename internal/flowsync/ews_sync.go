@@ -110,7 +110,13 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 		for _, item := range items.Children {
 			id := nodeAttr(item.find("ItemId"), "Id")
 			nodes[id] = item
-			hashes[id] = digest(item.render())
+			if folder == galFolderID(u) && item.Name.Local == "Contact" {
+				// Text and HTML representations of the same directory card
+				// share one version. A different shape is not a new edit.
+				hashes[id] = nodeAttr(item.child("ItemId"), "ChangeKey")
+			} else {
+				hashes[id] = digest(item.render())
+			}
 		}
 	}
 	limit := 100
@@ -333,8 +339,14 @@ func ewsHierarchyHash(folder *protocolNode) string {
 	// A subscription created after restart has no event for earlier directory
 	// changes. The virtual GAL's per-viewer key lets cached clients discover
 	// those contact updates on their next hierarchy sync.
-	if folder.Name.Local == "ContactsFolder" && strings.HasPrefix(id, "ews-gal:") {
-		fields = append(fields, nodeAttr(ref, "ChangeKey"))
+	if folder.Name.Local == "ContactsFolder" {
+		if strings.HasPrefix(id, "ews-gal:") {
+			fields = append(fields, nodeAttr(ref, "ChangeKey"))
+		} else if rights := folder.child("EffectiveRights"); rights != nil {
+			// Advertise newly supplied permissions once to existing clients.
+			// A contact edit must not invalidate the entire folder hierarchy.
+			fields = append(fields, rights.render())
+		}
 	}
 	return "hierarchy-v2:" + digest(strings.Join(fields, "\x00"))
 }
