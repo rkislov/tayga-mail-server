@@ -419,6 +419,9 @@ type Driver interface {
 	NoteRightsForUser(ctx context.Context, noteID, userID string) (string, error)
 
 	FlowSyncOverview(ctx context.Context, userID string) (FlowSyncOverview, error)
+	WriteFlowDiagnostics(ctx context.Context, events []FlowDiagnostic, started time.Time) error
+	ReadFlowDiagnostics(ctx context.Context, userID string, since time.Time) ([]FlowDiagnostic, error)
+	PurgeFlowDiagnostics(ctx context.Context, before time.Time) error
 	ListFlowSyncDevices(ctx context.Context) ([]*FlowSyncDevice, error)
 	TouchFlowSyncDevice(ctx context.Context, id, address, agent, version string, provisioned bool) error
 	SetFlowSyncDeviceControl(ctx context.Context, id string, blocked bool, wipe string) error

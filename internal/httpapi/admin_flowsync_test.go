@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/config"
@@ -15,6 +17,32 @@ import (
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/testutil/postgresfixture"
 )
+
+func TestAdminFlowSyncDiagnosticsShutdown(t *testing.T) {
+	f := newFileFixture(t)
+	f.s.cfg.Cluster.RuntimeWorkspace = true
+	f.s.cfg.HTTP.Listen = "127.0.0.1:0"
+	f.s.cfg.HTTP.TLSListen = ""
+	f.s.cfg.Mattermost.Enabled = false
+	f.s.cfg.FlowSync.Enabled = true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := f.s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "https://files.example.com/EWS/Exchange.asmx", nil)
+	req.Header.Set("Authorization", "Bearer "+f.tokens[0])
+	w := httptest.NewRecorder()
+	f.s.servers[0].Handler.ServeHTTP(w, req)
+	cancel()
+	deadline, done := context.WithTimeout(t.Context(), 5*time.Second)
+	defer done()
+	f.s.WaitForShutdown(deadline)
+	rows, err := f.s.store.ReadFlowDiagnostics(deadline, f.users[0], time.Now().Add(-time.Hour))
+	if err != nil || len(rows) != 1 || rows[0].RequestID != w.Header().Get("X-FlowSync-Request-ID") {
+		t.Fatalf("unfinished final diagnostics batch: %d rows, %v", len(rows), err)
+	}
+}
 
 func TestAdminFlowSyncDiagnostics(t *testing.T) {
 	ctx := t.Context()
@@ -83,7 +111,11 @@ func verifyAdminFlowSyncDiagnostics(t *testing.T, cfg *config.Config, st storage
 	if err := st.CreateEWSStream(ctx, other, "private-other-subscription", []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	handler := New(cfg, nil, st, layer, mailstore.New(t.TempDir()), nil, nil).Handler()
+	ms := mailstore.New(t.TempDir())
+	server := New(cfg, nil, st, layer, ms, nil, nil)
+	stop := server.StartFlowSyncHistory()
+	defer stop()
+	handler := server.Handler()
 	request := func(method, path, key, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://mail.example.test"+path, strings.NewReader(body))
@@ -112,7 +144,7 @@ func verifyAdminFlowSyncDiagnostics(t *testing.T, cfg *config.Config, st storage
 		if !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
 			t.Fatal("cacheable diagnostics")
 		}
-		for _, secret := range []string{"private-", token, otherToken, other, "ServiceProbe", "SubscriptionId", "<Status>"} {
+		for _, secret := range []string{"private-", token, otherToken, other, "ServiceProbe", "SubscriptionId", "<Status>", "mailbox_id"} {
 			if strings.Contains(w.Body.String(), secret) {
 				t.Fatal("response contains sensitive or unrelated data")
 			}
@@ -141,6 +173,24 @@ func verifyAdminFlowSyncDiagnostics(t *testing.T, cfg *config.Config, st storage
 	}
 	if snap.Events[1].Code != "mapi_status_7" || snap.Events[2].Code != "EAS 8" || snap.Events[2].Device != snap.Devices[0].ID {
 		t.Fatalf("missing protocol errors: %+v", snap.Events)
+	}
+	stop()
+	// Restart with an empty in-memory collector and the same database.
+	server = New(cfg, nil, st, layer, ms, nil, nil)
+	stopAgain := server.StartFlowSyncHistory()
+	defer stopAgain()
+	handler = server.Handler()
+	request("GET", "/api/v1/admin/users/"+other+"/flowsync", adminToken, "", 403)
+	reloaded := get()
+	if reloaded.HistoryIncomplete || reloaded.StartedAt == nil || len(reloaded.Events) != 6 ||
+		reloaded.LastFailure == nil || !reloaded.LastFailure.BeforeStart || reloaded.LastFailure.RequestID != snap.LastFailure.RequestID ||
+		!reloaded.LastSync["ews"].BeforeStart || !reloaded.LastSync["activesync"].BeforeStart || reloaded.EWSSubscriptions != 1 {
+		t.Fatalf("history after restart: %+v", reloaded)
+	}
+	request("POST", "/EWS/Exchange.asmx", token, `<SyncFolderItems><SyncFolderId><DistinguishedFolderId Id="contacts"/></SyncFolderId></SyncFolderItems>`, 200)
+	if s := get(); len(s.Events) != 7 || s.Events[0].BeforeStart || !s.Events[1].BeforeStart ||
+		s.LastSync["ews"].BeforeStart || s.LastSync["ews"].RequestID != s.Events[0].RequestID {
+		t.Fatalf("history after next sync: %+v", s)
 	}
 	if err := st.SetDomainAdminDomains(ctx, admin, []string{two.ID}); err != nil {
 		t.Fatal(err)

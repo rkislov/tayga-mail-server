@@ -681,6 +681,7 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 	_ = pop3Srv.Shutdown(shutdownCtx)
 	_ = imapSrv.Shutdown(shutdownCtx)
 	_ = smtpSrv.Shutdown(shutdownCtx)
+	httpSrv.WaitForShutdown(shutdownCtx)
 	return nil
 }
 

@@ -83,3 +83,43 @@ test('clears stale information on access failure',async t=>{
   assert.doesNotMatch(w.document.body.textContent,/RopOpenFolder/);
   assert.match(w.document.body.textContent,/Не удалось получить данные/);
 });
+
+test('separates startup windows, flags gaps and keeps the selected period across refresh',async t=>{
+  const before = {...entry,before_start:true};
+  const after = {...entry,request_id:'id-three',at:'2026-01-01T10:02:00Z',code:'',operation:'RopGetContentsTable'};
+  const snapshot = {...data,started_at:'2026-01-01T10:01:00Z',history_incomplete:true,
+    last_failure:before,events:[after,before]};
+  const w=fixture(t,async()=>snapshot);
+  await settle();
+  const doc=w.document;
+  assert.match(doc.querySelector('.fs-failure').textContent,/до запуска/);
+  assert.match(doc.querySelector('.fs-boundary').textContent,/До запуска/);
+  assert.equal(doc.querySelector('p.fs-error').hidden,false);
+  const select=doc.querySelector('select[aria-label="Период"]');
+  const ids=()=>Array.from(doc.querySelectorAll('.fs-event'),el=>el.dataset.id);
+  assert.deepEqual(ids(),['id-three','id-one']);
+  select.value='previous';
+  select.dispatchEvent(new w.Event('change'));
+  assert.deepEqual(ids(),['id-one']);
+  assert.equal(doc.querySelector('.fs-boundary'),null);
+  snapshot.history_incomplete=false;
+  doc.querySelector('.fs-toolbar button').click();
+  await settle();
+  assert.equal(doc.querySelector('p.fs-error').hidden,true);
+  assert.deepEqual(ids(),['id-one']);
+  select.value='current';
+  select.dispatchEvent(new w.Event('change'));
+  assert.deepEqual(ids(),['id-three']);
+  doc.querySelectorAll('input')[1].click();
+  assert.deepEqual(ids(),[]);
+  assert.match(doc.querySelector('.fs-list').textContent,/Нет запросов по этим фильтрам/);
+});
+
+test('reports later EWS recovery and new mail together without assuming client delivery',async t=>{
+  const before = {...entry,protocol:'ews',command:'GetStreamingEvents',operation:'',folder:'',code:'ErrorSubscriptionNotFound',before_start:true};
+  const after = {...before,request_id:'id-two',at:'2026-01-01T10:02:00Z',before_start:false,code:'',recovered:true,new_mail:true};
+  const w=fixture(t,async()=>({...data,started_at:'2026-01-01T10:01:00Z',last_failure:before,events:[after,before]}));
+  await settle();
+  assert.match(w.document.querySelector('.fs-failure').textContent,/Позже сервер восстановил поток EWS/);
+  assert.match(w.document.querySelector('.fs-event').textContent,/Поток восстановлен · Новая почта/);
+});

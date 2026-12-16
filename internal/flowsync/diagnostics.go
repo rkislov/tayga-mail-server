@@ -22,11 +22,12 @@ type Diagnostics struct {
 	streams map[string]int
 	recent  list.List
 	users   map[string]*list.Element
+	writer  *diagnosticWriter
 }
 
 const (
 	diagnosticUsers  = 512
-	diagnosticEvents = 64
+	diagnosticEvents = storage.FlowDiagnosticLimit
 	diagnosticWindow = 24 * time.Hour
 )
 
@@ -39,24 +40,27 @@ type diagnosticHistory struct {
 }
 
 type DiagnosticEvent struct {
-	mailbox   uuid.UUID // server-side lookup key, never serialized
-	At        time.Time `json:"at"`
-	RequestID string    `json:"request_id"`
-	Protocol  string    `json:"protocol"`
-	Client    string    `json:"client"`
-	Device    string    `json:"device,omitempty"`
-	Command   string    `json:"command"`
-	Folder    string    `json:"folder,omitempty"`
-	Operation string    `json:"operation,omitempty"`
-	Code      string    `json:"code,omitempty"`
-	HTTP      int       `json:"http"`
-	Duration  int64     `json:"duration_ms"`
-	Recovered bool      `json:"recovered,omitempty"`
-	NewMail   bool      `json:"new_mail,omitempty"`
+	mailbox     uuid.UUID // server-side lookup key, never exposed by the API
+	At          time.Time `json:"at"`
+	RequestID   string    `json:"request_id"`
+	Protocol    string    `json:"protocol"`
+	Client      string    `json:"client"`
+	Device      string    `json:"device,omitempty"`
+	Command     string    `json:"command"`
+	Folder      string    `json:"folder,omitempty"`
+	Operation   string    `json:"operation,omitempty"`
+	Code        string    `json:"code,omitempty"`
+	HTTP        int       `json:"http"`
+	Duration    int64     `json:"duration_ms"`
+	Recovered   bool      `json:"recovered,omitempty"`
+	NewMail     bool      `json:"new_mail,omitempty"`
+	BeforeStart bool      `json:"before_start,omitempty"`
 }
 
 type DiagnosticSnapshot struct {
 	storage.FlowSyncOverview
+	StartedAt         *time.Time                 `json:"started_at,omitempty"`
+	HistoryIncomplete bool                       `json:"history_incomplete,omitempty"`
 	Enabled           bool                       `json:"enabled"`
 	EWSStreams        int                        `json:"ews_streams"`
 	MAPIEnabled       bool                       `json:"mapi_enabled"`
@@ -116,6 +120,9 @@ func (d *Diagnostics) record(t *requestTrace, protocol, id, agent string, status
 	} else if syncOp {
 		h.lastSync[protocol] = e
 	}
+	if d.writer != nil {
+		d.writer.enqueue(t.User, e, syncOp)
+	}
 }
 
 // Snapshot returns copies. Neither SQL nor the MAPI session lock is taken
@@ -130,6 +137,11 @@ func (d *Diagnostics) Snapshot(ctx context.Context, store storage.Driver, user s
 	now := time.Now()
 	cutoff := now.Add(-diagnosticWindow)
 	mapi := d.mapi
+	if w := d.writer; w != nil {
+		started := w.started
+		out.StartedAt = &started
+		out.HistoryIncomplete = w.unavailable || w.dropped.After(cutoff)
+	}
 	out.Enabled, out.EWSStreams, out.MAPIEnabled = d.enabled, d.streams[user], mapi != nil
 	if item := d.users[user]; item != nil {
 		h := item.Value.(*diagnosticHistory)
@@ -151,6 +163,9 @@ func (d *Diagnostics) Snapshot(ctx context.Context, store storage.Driver, user s
 		}
 	}
 	d.mu.Unlock()
+	if out.StartedAt != nil {
+		out.mergeHistory(ctx, store, user, cutoff)
+	}
 	if err := out.resolveMailboxes(ctx, store, user); err != nil {
 		return DiagnosticSnapshot{}, err
 	}

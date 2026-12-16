@@ -87,6 +87,7 @@ type Server struct {
 	sip                     *sipserver.Server
 	meetings                *meetings.Service
 	servers                 []*http.Server
+	stopped                 chan struct{}
 }
 
 func New(cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth.Layer, ms *mailstore.Store, tlsMgr *tlsutil.Manager, hub *settings.Hub) *Server {
@@ -115,6 +116,26 @@ func (s *Server) cfgLive() *config.Config {
 		}
 	}
 	return s.cfg
+}
+
+// StartFlowSyncHistory is also used by the mail backend in a cluster.
+func (s *Server) StartFlowSyncHistory() func() {
+	if s.store == nil {
+		return func() {}
+	}
+	return s.flowDiagnostics.StartHistory(s.store, s.log)
+}
+
+// WaitForShutdown lets the application keep SQL open until HTTP requests and
+// the last diagnostic batch have drained.
+func (s *Server) WaitForShutdown(ctx context.Context) {
+	if s.stopped != nil {
+		select {
+		case <-s.stopped:
+		case <-ctx.Done():
+			s.log.Warn("HTTP shutdown deadline reached")
+		}
+	}
 }
 
 // Handler builds the HTTP mux (health, auth, DAV, FlowSync, admin UI).
@@ -359,7 +380,11 @@ func (s *Server) Start(ctx context.Context) (result error) {
 	// closed channel publishes the complete immutable server list to shutdown.
 	startupDone := make(chan struct{})
 	defer close(startupDone)
+	stopHistory := s.StartFlowSyncHistory()
+	s.stopped = make(chan struct{})
 	go func() {
+		defer close(s.stopped)
+		defer stopHistory()
 		<-ctx.Done()
 		if s.mattermostAPI != nil {
 			s.mattermostAPI.Close()

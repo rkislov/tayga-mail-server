@@ -16322,6 +16322,7 @@ function openFlowSyncDiagnostics(user) {
   const protocols = {ews:'EWS', 'mapi-http':'MAPI/HTTP', activesync:'ActiveSync', autodiscover:'Autodiscover'};
   const date = new Intl.DateTimeFormat(tr('ru-RU','en-GB'), {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', second:'2-digit'});
   const time = value => date.format(new Date(value));
+  const eventTime = e => time(e.at) + (e.before_start ? tr(' · до запуска',' · before start') : '');
   const folderLabels = {
     inbox:tr('Входящие','Inbox'), deleteditems:tr('Удалённые','Deleted Items'), sentitems:tr('Отправленные','Sent Items'),
     calendar:tr('Календарь','Calendar'), tasks:tr('Задачи','Tasks'), contacts:tr('Контакты','Contacts'),
@@ -16349,14 +16350,24 @@ function openFlowSyncDiagnostics(user) {
   protocol.setAttribute('aria-label',tr('Протокол','Protocol'));
   protocol.add(new Option(tr('Все протоколы','All protocols'),''));
   for (const [value,name] of Object.entries(protocols)) protocol.add(new Option(name,value));
+  const period = make('select','field-input');
+  period.setAttribute('aria-label',tr('Период','Period'));
+  period.add(new Option(tr('За сутки','Last 24 hours'),''));
+  period.add(new Option(tr('После запуска','Since startup'),'current'));
+  period.add(new Option(tr('До запуска','Before startup'),'previous'));
+  period.hidden = true;
   const errors = checkbox(tr('Только ошибки','Errors only'));
-  filters.append(make('h3','fs-account',tr('Запросы','Requests')),protocol,errors.label);
+  const heading = make('div','fs-account');
+  const start = make('div','fs-note');
+  heading.append(make('h3','',tr('Запросы','Requests')),start);
+  filters.append(heading,protocol,period,errors.label);
+  const warning = make('p','fs-error');
+  warning.setAttribute('role','status');
+  warning.hidden = true;
+  warning.textContent = tr('История может быть неполной. Проверьте журнал сервера.','History may be incomplete. Check the server log.');
   const list = make('section','fs-list');
-  const foot = make('p','fs-note',tr(
-    'До 64 последних запросов после входа за 24 часа на этом узле. История сбрасывается при перезапуске сервера.',
-    'Up to 64 authenticated requests on this node in the past 24 hours. History resets on server restart.'
-  ));
-  dialog.append(toolbar,summary,devices,failure,filters,list,foot);
+  const foot = make('p','fs-note');
+  dialog.append(toolbar,summary,devices,failure,filters,warning,list,foot);
   let snapshot, timer;
   function showDevices() {
     const rows = snapshot.devices;
@@ -16382,7 +16393,7 @@ function openFlowSyncDiagnostics(user) {
       const last = snapshot.last_sync[key];
       box.append(make('h3','',protocols[key]), make('div','',line));
       if (key !== 'mapi-http' || snapshot.mapi_enabled) {
-        box.append(make('span','fs-note',last ? tr('Последний обмен','Last sync')+' · '+time(last.at)
+        box.append(make('span','fs-note',last ? tr('Последний обмен','Last sync')+' · '+eventTime(last)
           : tr('Нет данных о синхронизации','No sync data')));
       }
       summary.append(box);
@@ -16413,21 +16424,44 @@ function openFlowSyncDiagnostics(user) {
     const box = make('div','fs-failure');
     const line = make('div','fs-toolbar');
     line.append(make('strong','fs-account',tr('Последняя ошибка','Last error')+' · '+protocols[e.protocol]),
-      make('span','fs-note',time(e.at)));
+      make('span','fs-note',eventTime(e)));
     box.append(line,make('div','',[operation(e),e.code,'HTTP '+e.http].join(' · ')));
-    const note = hint(e.code === '0x8004010f' && e.operation === 'RopOpenFolder' ? 'ErrorFolderNotFound' : e.code);
+    let note = hint(e.code === '0x8004010f' && e.operation === 'RopOpenFolder' ? 'ErrorFolderNotFound' : e.code);
+    if (e.protocol === 'ews' && ['ErrorSubscriptionNotFound','ErrorInvalidSubscription'].includes(e.code)) {
+      const later = snapshot.events.find(row => row.protocol === 'ews' && !row.code && row.http === 200
+        && (row.recovered || row.command === 'Subscribe') && new Date(row.at) > new Date(e.at));
+      if (later) {
+        note = (later.recovered ? tr('Позже сервер восстановил поток EWS','The server later recovered an EWS stream')
+          : tr('Позже сервер создал подписку EWS','The server later created an EWS subscription'))+' · '+time(later.at);
+      }
+    }
     if (note) box.append(make('div','fs-note',note));
     box.append(make('code','fs-note','ID '+e.request_id));
     failure.append(box);
   }
   function showEvents() {
     if (!snapshot) return;
-    const rows = snapshot.events.filter(e => (!protocol.value || e.protocol === protocol.value) && (!errors.input.checked || e.code));
-    const previous = new Map(Array.from(list.children).map(row => [row.dataset.id,row]));
+    period.hidden = !snapshot.started_at;
+    if (period.hidden) period.value = '';
+    start.textContent = snapshot.started_at ? tr('Запуск узла','Node startup')+' · '+time(snapshot.started_at) : '';
+    warning.hidden = !snapshot.history_incomplete;
+    foot.textContent = snapshot.started_at ? tr(
+      'За последние 24 часа показано до 64 запросов до запуска узла и до 64 после. Учтены только запросы после входа.',
+      'Up to 64 authenticated requests before node startup and 64 since startup, within the last 24 hours.'
+    ) : tr('До 64 запросов за сутки в памяти узла.','Up to 64 requests in node memory over the past day.');
+    const rows = snapshot.events.filter(e => (!protocol.value || e.protocol === protocol.value)
+      && (!period.value || (period.value === 'previous') === Boolean(e.before_start))
+      && (!errors.input.checked || e.code));
+    const previous = new Map(Array.from(list.querySelectorAll('.fs-event')).map(row => [row.dataset.id,row]));
     const scroll = list.scrollTop;
     const focused = document.activeElement;
     const nodes = [];
+    let boundary = false;
     for (const e of rows) {
+      if (!period.value && e.before_start && !boundary) {
+        nodes.push(make('div','fs-boundary',tr('До запуска узла','Before node startup')));
+        boundary = true;
+      }
       if (previous.has(e.request_id)) { nodes.push(previous.get(e.request_id)); continue; }
       const row = make('details','fs-event');
       row.dataset.id = e.request_id;
@@ -16435,7 +16469,7 @@ function openFlowSyncDiagnostics(user) {
       const source = make('span','',protocols[e.protocol]);
       const client = [e.client,e.device?.slice(0,8)].filter(Boolean).join(' · ');
       if (client) source.append(make('small','fs-note',client));
-      const result = e.code || (e.recovered ? tr('Поток восстановлен','Recovered stream') : e.new_mail ? tr('Новая почта','New mail') : 'HTTP '+e.http);
+      const result = e.code || [e.recovered && tr('Поток восстановлен','Recovered stream'),e.new_mail && tr('Новая почта','New mail')].filter(Boolean).join(' · ') || 'HTTP '+e.http;
       title.append(make('time','',time(e.at)),source,make('span','',operation(e)),make('span',e.code?'fs-error':'',result));
       const detail = make('div','fs-event-detail');
       detail.append(make('div','',[e.command,'HTTP '+e.http,e.duration_ms+tr(' мс',' ms')].join(' · ')),make('code','','ID '+e.request_id));
@@ -16465,12 +16499,12 @@ function openFlowSyncDiagnostics(user) {
     } catch {
       if (!active()) return;
       snapshot = null;
-      for (const box of [summary,devices,failure,list]) box.replaceChildren();
-      devices.hidden = true;
+      for (const box of [summary,devices,failure,list,start,foot]) box.replaceChildren();
+      devices.hidden = period.hidden = warning.hidden = true;
       status.textContent = tr('Не удалось получить данные','Could not load data');
     } finally { refresh.disabled = false; }
   }
-  protocol.onchange = errors.input.onchange = () => {list.scrollTop = 0; showEvents();};
+  protocol.onchange = period.onchange = errors.input.onchange = () => {list.scrollTop = 0; showEvents();};
   auto.input.onchange = () => {
     clearInterval(timer);
     if (auto.input.checked) timer = setInterval(() => { if (!document.hidden) void load(); },10000);

@@ -257,6 +257,7 @@ func newMailRuntime(ctx context.Context, cfg *config.Config, node cluster.Node, 
 	api.SetNotificationJournal(m.journal)
 	api.SetBackgroundOwner(storage.BackgroundOwner{NodeID: node.ID, Incarnation: node.Incarnation, Timeout: cfg.Cluster.Timeout}, writers, m.fs.ForOwner)
 	api.StartBackgroundWorkers(ctx)
+	m.cleanup = append(m.cleanup, api.StartFlowSyncHistory())
 	m.handler = api.MailHandler()
 	m.api = api
 	m.authHandler = api.AuthenticationHandler()
