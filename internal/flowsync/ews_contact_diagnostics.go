@@ -23,7 +23,11 @@ func contactRequestShape(root *protocolNode) []string {
 			"FieldURI", "IndexedFieldURI", "HasPicture", "IsDistributionList", "IsRead", "IsDraft", "Flag", "DisplayNamePrefix", "CompanyMainPhone":
 		case "ExtendedFieldURI":
 			id, kind, err := attachedExtendedIdentity(n)
-			if err == nil && !strings.Contains(id, ":name:") {
+			if err != nil {
+				name += ":invalid"
+			} else if strings.Contains(id, ":name:") {
+				name += ":named:" + kind
+			} else {
 				if _, suffix, hasID := strings.Cut(id, ":id:"); hasID {
 					set := nodeAttr(n, "DistinguishedPropertySetId")
 					if set == "" {

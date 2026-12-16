@@ -71,16 +71,16 @@ func (h *ewsHandler) writeEWSContact(ctx context.Context, u *storage.User, o *st
 	}
 	edit := *o
 	if !remove {
-		edits := map[string]string{}
+		edits := contactEdits{fields: make(map[string]string), properties: make(contactProperties)}
 		if create {
-			if !addContactFields(edits, node, "", true) {
+			if !edits.addFields(node, "", true) {
 				return invalid()
 			}
 			edit.Data = buildVCARD(edit.UID, nil)
-		} else if !parseContactUpdates(edits, node) {
+		} else if !edits.parseUpdates(node) {
 			return invalid()
 		}
-		if len(edits) == 0 {
+		if len(edits.fields) == 0 && len(edits.properties) == 0 {
 			return invalid()
 		}
 		data, ok := applyEWSContactEdits(edit.Data, edits)
@@ -167,7 +167,13 @@ func contactSelector(path *protocolNode) string {
 	return ""
 }
 
-func parseContactUpdates(edits map[string]string, node *protocolNode) bool {
+type contactEdits struct {
+	fields     map[string]string
+	properties contactProperties
+}
+
+func (e contactEdits) parseUpdates(node *protocolNode) bool {
+	edits := e.fields
 	if changes := node.child("ItemChanges"); changes != nil {
 		if len(changes.Children) != 1 || changes.child("ItemChange") == nil {
 			return false
@@ -179,11 +185,27 @@ func parseContactUpdates(edits map[string]string, node *protocolNode) bool {
 	}
 	updates := node.child("Updates")
 	if updates == nil {
-		return addContactFields(edits, node.child("Contact"), "", false)
+		return e.addFields(node.child("Contact"), "", false)
 	}
 	for _, change := range updates.Children {
 		if len(change.Children) == 0 {
 			return false
+		}
+		if path := change.Children[0]; path.Name.Local == "ExtendedFieldURI" {
+			switch change.Name.Local {
+			case "DeleteItemField":
+				if len(change.Children) != 1 || !e.properties.record(path, nil) {
+					return false
+				}
+			case "SetItemField":
+				item := change.child("Contact")
+				if len(change.Children) != 2 || !validContactItem(item) || len(item.Children) != 1 || !e.properties.record(path, item.Children[0]) {
+					return false
+				}
+			default:
+				return false
+			}
+			continue
 		}
 		switch change.Name.Local {
 		case "DeleteItemField":
@@ -202,7 +224,7 @@ func parseContactUpdates(edits map[string]string, node *protocolNode) bool {
 			} else if len(change.Children) != 1 {
 				return false
 			}
-			if !addContactFields(edits, change.Children[len(change.Children)-1], path, false) {
+			if !e.addFields(change.Children[len(change.Children)-1], path, false) {
 				return false
 			}
 		default:
@@ -212,8 +234,8 @@ func parseContactUpdates(edits map[string]string, node *protocolNode) bool {
 	return true
 }
 
-func addContactFields(edits map[string]string, item *protocolNode, path string, create bool) bool {
-	if item == nil || item.Name.Local != "Contact" || len(item.Children) == 0 || path != "" && len(item.Children) != 1 {
+func validContactItem(item *protocolNode) bool {
+	if item == nil || item.Name.Local != "Contact" || len(item.Children) == 0 {
 		return false
 	}
 	// XML serializers may redundantly specify the declared schema type.
@@ -227,6 +249,14 @@ func addContactFields(edits map[string]string, item *protocolNode, path string, 
 			return false
 		}
 	}
+	return true
+}
+
+func (e contactEdits) addFields(item *protocolNode, path string, create bool) bool {
+	if !validContactItem(item) || path != "" && len(item.Children) != 1 {
+		return false
+	}
+	edits := e.fields
 	set := func(key, value string) bool {
 		if _, dup := edits[key]; dup || path != "" && path != key {
 			return false
@@ -248,6 +278,12 @@ func addContactFields(edits map[string]string, item *protocolNode, path string, 
 	seen := map[string]bool{}
 	for _, field := range item.Children {
 		key := field.Name.Local
+		if key == "ExtendedProperty" && create {
+			if !e.properties.record(field.child("ExtendedFieldURI"), field) {
+				return false
+			}
+			continue
+		}
 		if seen[key] {
 			return false
 		}

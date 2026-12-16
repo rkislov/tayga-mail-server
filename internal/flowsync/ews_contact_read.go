@@ -59,6 +59,11 @@ func renderEWSContact(o *storage.AddressObject, v map[string]string, bodyXML str
 		}
 		b.WriteString("</t:Categories>")
 	}
+	if !directory && v["ContactMetadata"] != "" {
+		if props, ok := readContactProperties(v["ContactMetadata"]); ok {
+			b.WriteString(props.render())
+		}
+	}
 	b.WriteString(rights)
 	field := func(key string) {
 		if value := v[key]; value != "" {

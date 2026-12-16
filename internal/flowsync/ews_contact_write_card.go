@@ -21,7 +21,8 @@ type ewsContactCard struct {
 }
 
 var contactCardNames = map[string]string{
-	"FN": "DisplayName", "N": "Name", "NICKNAME": "Nickname", "ORG": "CompanyName",
+	contactMetadataHead: "ContactMetadata",
+	"FN":                "DisplayName", "N": "Name", "NICKNAME": "Nickname", "ORG": "CompanyName",
 	"TITLE": "JobTitle", "X-DEPARTMENT": "Department", "NOTE": "Body", "URL": "BusinessHomePage",
 	"X-FILE-AS": "FileAs", "X-TAYGA-FILE-AS-MAPPING": "FileAsMapping", "X-TAYGA-SUBJECT": "Subject",
 }
@@ -231,7 +232,8 @@ var contactPhoneHeads = map[string]string{
 
 // Patch only the lines selected by the request. Structured name and company
 // components stay escaped until their own slot is edited.
-func applyEWSContactEdits(data string, edits map[string]string) (string, bool) {
+func applyEWSContactEdits(data string, changes contactEdits) (string, bool) {
+	edits := changes.fields
 	c := indexEWSContact(data)
 	last := len(c.lines) - 1
 	if last < 1 || !strings.EqualFold(strings.TrimSpace(c.lines[0]), "BEGIN:VCARD") ||
@@ -259,6 +261,13 @@ func applyEWSContactEdits(data string, edits map[string]string) (string, bool) {
 		}
 	}
 
+	if len(changes.properties) > 0 {
+		encoded, ok := changes.properties.apply(c.fields["ContactMetadata"].raw, nl)
+		if !ok {
+			return "", false
+		}
+		put("ContactMetadata", contactMetadataHead, encoded)
+	}
 	v := c.values()
 	oldName := ewsContactName(v)
 	name := contactComponents(c.fields["Name"].raw, 5)
