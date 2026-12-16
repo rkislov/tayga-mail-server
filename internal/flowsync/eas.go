@@ -116,6 +116,9 @@ func (h *easHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if trace := traceRequest(r); trace != nil {
+		trace.deviceRow = dev.ID
+	}
 	version := r.Header.Get("MS-ASProtocolVersion")
 	r = r.WithContext(context.WithValue(r.Context(), easVersionKey{}, version))
 	if err = h.store.TouchFlowSyncDevice(r.Context(), dev.ID, r.RemoteAddr, r.UserAgent(), version, false); err != nil {
@@ -212,6 +215,12 @@ func (h *easHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Error(w, "FlowSync command failed", http.StatusInternalServerError)
 		return
+	}
+	if trace := traceRequest(r); trace != nil && trace.diagnostics != nil {
+		// Sync collection statuses are already paired with their folders.
+		if !strings.EqualFold(cmd, "sync") || !strings.Contains(xmlOut, "<Collections>") {
+			trace.easCode = easDiagnosticStatus(cmd, xmlOut)
+		}
 	}
 	if useWBXML && xmlOut != "" {
 		binOut, err = encodeWire(xmlOut)

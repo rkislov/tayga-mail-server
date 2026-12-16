@@ -143,3 +143,36 @@ func (s *Store) PutFlowSyncState(ctx context.Context, userID, clientID, collecti
 	_, err := s.putCompactSyncState(ctx, userID, clientID, collectionID, state, time.Now().UTC(), false)
 	return err
 }
+
+// FlowSyncOverview contains no device policy keys, client-provided identifiers
+// or subscription contents. The device reference is a server-generated row ID.
+type FlowSyncOverview struct {
+	EWSSubscriptions int                     `json:"ews_subscriptions"`
+	Devices          []FlowSyncDeviceSummary `json:"devices"`
+}
+type FlowSyncDeviceSummary struct {
+	ID       string    `json:"id"`
+	LastSeen time.Time `json:"last_seen"`
+	Blocked  bool      `json:"blocked"`
+}
+
+func (s *Store) FlowSyncOverview(ctx context.Context, userID string) (FlowSyncOverview, error) {
+	out := FlowSyncOverview{Devices: []FlowSyncDeviceSummary{}}
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT count(*) FROM ews_streams WHERE user_id=? AND version>=0 AND expires_at>?`), userID, time.Now().Unix()).Scan(&out.EWSSubscriptions)
+	if err != nil {
+		return out, err
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id,updated_at,blocked FROM flowsync_devices WHERE user_id=? AND retired_at IS NULL ORDER BY updated_at DESC LIMIT 50`), userID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var device FlowSyncDeviceSummary
+		if err = rows.Scan(&device.ID, &device.LastSeen, &device.Blocked); err != nil {
+			return out, err
+		}
+		out.Devices = append(out.Devices, device)
+	}
+	return out, rows.Err()
+}

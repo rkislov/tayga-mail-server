@@ -418,6 +418,7 @@ type Driver interface {
 	NoteFolderRightsForUser(ctx context.Context, folderID, userID string) (string, error)
 	NoteRightsForUser(ctx context.Context, noteID, userID string) (string, error)
 
+	FlowSyncOverview(ctx context.Context, userID string) (FlowSyncOverview, error)
 	ListFlowSyncDevices(ctx context.Context) ([]*FlowSyncDevice, error)
 	TouchFlowSyncDevice(ctx context.Context, id, address, agent, version string, provisioned bool) error
 	SetFlowSyncDeviceControl(ctx context.Context, id string, blocked bool, wipe string) error

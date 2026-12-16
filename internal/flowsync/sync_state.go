@@ -136,6 +136,8 @@ func (h *easHandler) syncCollections(ctx context.Context, u *storage.User, dev *
 	if len(collections.Children) > 100 {
 		return `<Sync xmlns="AirSync:"><Status>13</Status></Sync>`, nil
 	}
+	trace := traceRequestFromContext(ctx)
+	var failedRole, failedID string
 	for _, request := range collections.Children {
 		if request.Name.Local != "Collection" {
 			continue
@@ -144,7 +146,17 @@ func (h *easHandler) syncCollections(ctx context.Context, u *storage.User, dev *
 		if err != nil {
 			return "", err
 		}
+		if trace != nil && trace.diagnostics != nil && trace.easCode == "" {
+			if code := easDiagnosticStatus("sync", result); code != "" {
+				trace.easCode = code
+				failedRole, failedID = trace.collection, trace.collectionID
+			}
+		}
 		response.WriteString(result)
+	}
+	if trace != nil && len(collections.Children) > 1 {
+		// Attribute only the first failed collection, matching the reported status.
+		trace.collection, trace.collectionID = failedRole, failedID
 	}
 	response.WriteString(`</Collections></Sync>`)
 	return response.String(), nil
@@ -153,6 +165,15 @@ func (h *easHandler) syncCollections(ctx context.Context, u *storage.User, dev *
 func (h *easHandler) syncOne(ctx context.Context, u *storage.User, dev *storage.FlowSyncDevice, request *protocolNode) (string, error) {
 	id, key := request.value("CollectionId"), request.value("SyncKey")
 	kind, err := h.resolveCollection(ctx, u.ID, id)
+	if trace := traceRequestFromContext(ctx); trace != nil && trace.diagnostics != nil {
+		trace.collection, trace.collectionID = "folder", ""
+		if err == nil {
+			trace.collection = [...]string{kindMail: "mail", kindCalendar: "calendar", kindNotes: "notes", kindContacts: "contacts", kindTasks: "tasks"}[kind]
+			if kind == kindMail {
+				trace.collectionID = id
+			}
+		}
+	}
 	if err != nil {
 		return syncStatus(id, 8), nil
 	}

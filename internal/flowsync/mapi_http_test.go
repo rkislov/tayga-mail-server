@@ -134,7 +134,8 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	submitted := make(chan mapiTestSubmission, 4)
 	var requestLog bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&requestLog, nil))
-	flowsync.Mount(mux, cfg, logger, store, layer, mail, func(_ context.Context, user *storage.User, recipients []string, raw []byte) error {
+	var diagnostics flowsync.Diagnostics
+	diagnostics.Mount(mux, cfg, logger, store, layer, mail, func(_ context.Context, user *storage.User, recipients []string, raw []byte) error {
 		if sendAttempts.Add(1) == 1 {
 			return errors.New("temporary submission failure")
 		}
@@ -244,6 +245,9 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	resp, data := call(mailbox, "Connect", owner.Email, connect(owner.Email))
 	expect(resp, "0")
 	cookies := contextCookies(resp, mailbox)
+	if s, err := diagnostics.Snapshot(ctx, store, owner.ID); err != nil || s.MAPISessions != 1 || len(s.Events) == 0 || s.Events[0].Command != "Connect" || s.Events[0].Code != "" {
+		t.Fatalf("connect diagnostics: %+v %v", s, err)
+	}
 	if len(data) < 20 || binary.LittleEndian.Uint32(data) != 0 ||
 		!bytes.Contains(data, []byte("/o=Tayga/ou=FlowSync/cn=Recipients/cn=\x00")) ||
 		!bytes.Contains(data, []byte{0x20, 0x04, 0x3e, 0x04, 0x3c, 0x04, 0x30, 0x04, 0x3d, 0x04, 0, 0}) {
@@ -492,6 +496,9 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 
 	resp, data = call(mailbox, "Disconnect", owner.Email, make([]byte, 4), cookies...)
 	expect(resp, "0")
+	if s, err := diagnostics.Snapshot(ctx, store, owner.ID); err != nil || s.MAPISessions != 0 || len(s.Events) == 0 || s.Events[0].Command != "Disconnect" {
+		t.Fatalf("disconnect diagnostics: %+v %v", s, err)
+	}
 	if len(data) != 12 {
 		t.Fatal("invalid Disconnect response body")
 	}

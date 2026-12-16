@@ -16,9 +16,19 @@ import (
 
 // Mount registers FlowSync endpoints for Autodiscover, ActiveSync, EWS and optional MAPI/HTTP.
 func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth.Layer, ms *mailstore.Store, submit ...SubmitFunc) {
+	(*Diagnostics)(nil).Mount(mux, cfg, log, store, authn, ms, submit...)
+}
+
+// Mount attaches a server-local diagnostics collector to the protocol handlers.
+func (d *Diagnostics) Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store storage.Driver, authn *auth.Layer, ms *mailstore.Store, submit ...SubmitFunc) {
 	if cfg == nil || !cfg.FlowSync.Enabled {
 		log.Info("flowsync disabled")
 		return
+	}
+	if d != nil {
+		d.mu.Lock()
+		d.enabled = true
+		d.mu.Unlock()
 	}
 	public := strings.TrimRight(cfg.HTTP.PublicURL, "/")
 	if public == "" {
@@ -49,24 +59,24 @@ func Mount(mux *http.ServeMux, cfg *config.Config, log *slog.Logger, store stora
 			})
 		}
 	}
-	pox = logRequests(log, "autodiscover", pox, cfg.FlowSync.ProtocolDebug)
+	pox = d.logRequests(log, "autodiscover", pox, cfg.FlowSync.ProtocolDebug)
 	mux.Handle("/Autodiscover/Autodiscover.xml", pox)
 	mux.Handle("/autodiscover/autodiscover.xml", pox)
 	mux.Handle("/Autodiscover/", pox)
-	mux.Handle("/autodiscover/autodiscover.json", logRequests(log, "autodiscover", http.HandlerFunc(ad.handleJSON), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/autodiscover/autodiscover.json/", logRequests(log, "autodiscover", http.HandlerFunc(ad.handleJSON), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/.well-known/autoconfig/mail/config-v1.1.xml", logRequests(log, "autodiscover", http.HandlerFunc(ad.handleMozilla), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/mail/config-v1.1.xml", logRequests(log, "autodiscover", http.HandlerFunc(ad.handleMozilla), cfg.FlowSync.ProtocolDebug))
+	mux.Handle("/autodiscover/autodiscover.json", d.logRequests(log, "autodiscover", http.HandlerFunc(ad.handleJSON), cfg.FlowSync.ProtocolDebug))
+	mux.Handle("/autodiscover/autodiscover.json/", d.logRequests(log, "autodiscover", http.HandlerFunc(ad.handleJSON), cfg.FlowSync.ProtocolDebug))
+	mux.Handle("/.well-known/autoconfig/mail/config-v1.1.xml", d.logRequests(log, "autodiscover", http.HandlerFunc(ad.handleMozilla), cfg.FlowSync.ProtocolDebug))
+	mux.Handle("/mail/config-v1.1.xml", d.logRequests(log, "autodiscover", http.HandlerFunc(ad.handleMozilla), cfg.FlowSync.ProtocolDebug))
 
-	mux.Handle("/Microsoft-Server-ActiveSync", logRequests(log, "activesync", authMiddleware(authn, eas), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/Microsoft-Server-ActiveSync/", logRequests(log, "activesync", authMiddleware(authn, eas), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/EWS/Exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
-	mux.Handle("/ews/exchange.asmx", logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
-	photo := logRequests(log, "ews", authMiddleware(authn, http.HandlerFunc(ews.serveUserPhoto)), false)
+	mux.Handle("/Microsoft-Server-ActiveSync", d.logRequests(log, "activesync", authMiddleware(authn, eas), cfg.FlowSync.ProtocolDebug))
+	mux.Handle("/Microsoft-Server-ActiveSync/", d.logRequests(log, "activesync", authMiddleware(authn, eas), cfg.FlowSync.ProtocolDebug))
+	mux.Handle("/EWS/Exchange.asmx", d.logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
+	mux.Handle("/ews/exchange.asmx", d.logRequests(log, "ews", authMiddleware(authn, ews), cfg.FlowSync.ProtocolDebug))
+	photo := d.logRequests(log, "ews", authMiddleware(authn, http.HandlerFunc(ews.serveUserPhoto)), false)
 	mux.Handle("/EWS/Exchange.asmx/s/GetUserPhoto", photo)
 	mux.Handle("/ews/exchange.asmx/s/GetUserPhoto", photo)
 	if mapiEnabled {
-		mountMAPIHTTP(mux, log, store, authn, ms, sender, public)
+		d.mountMAPIHTTP(mux, log, store, authn, ms, sender, public)
 	}
 
 	log.Info("flowsync enabled",

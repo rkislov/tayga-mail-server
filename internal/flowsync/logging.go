@@ -13,6 +13,10 @@ import (
 
 type traceKey struct{}
 type requestTrace struct {
+	diagnostics                                        *Diagnostics
+	mapiRoles                                          map[int]string
+	collection, collectionID                           string
+	deviceRow, easCode                                 string
 	EWSFolderErrors                                    []string
 	EWSSubscriptionEvents                              []string
 	EWSStreamRecovered, EWSStreamNewMail               bool
@@ -93,6 +97,9 @@ func boundedLog(s string) string {
 
 // Log metadata only: never record credentials, query strings, or message bodies.
 func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...bool) http.Handler {
+	return (*Diagnostics)(nil).logRequests(log, protocol, next, debug...)
+}
+func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		requestID := storage.NewID()
@@ -101,7 +108,7 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 		if debugEnabled && r.Body != nil {
 			r.Body = &traceBody{Reader: io.TeeReader(r.Body, &requestData), Closer: r.Body}
 		}
-		t := &requestTrace{Command: boundedLog(r.URL.Query().Get("Cmd"))}
+		t := &requestTrace{diagnostics: d, Command: boundedLog(r.URL.Query().Get("Cmd"))}
 		rw := &loggedResponse{ResponseWriter: w}
 		if debugEnabled {
 			rw.capture = &responseData
@@ -118,6 +125,9 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 			}
 			if status >= 400 || t.Result != "" {
 				level = slog.LevelWarn
+			}
+			if d != nil && t.User != "" {
+				d.record(t, protocol, requestID, r.UserAgent(), status, start)
 			}
 			fields := []any{"request_id", requestID, "protocol", protocol, "method", r.Method, "command", t.Command, "user_id", t.User, "device_id", boundedLog(r.URL.Query().Get("DeviceId")), "client", boundedLog(r.UserAgent()), "peer", r.RemoteAddr, "version", boundedLog(r.Header.Get("MS-ASProtocolVersion")), "status", status, "result", t.Result, "folders", t.Folders, "item_count", t.ItemCount, "delete_mode", t.DeleteMode, "request_content_length", r.ContentLength, "request_bytes", t.RequestBytes, "request_limit_bytes", t.RequestLimit, "response_bytes", rw.bytes, "duration_ms", time.Since(start).Milliseconds()}
 			if len(t.EWSFolderErrors) > 0 {
@@ -151,7 +161,7 @@ func logRequests(log *slog.Logger, protocol string, next http.Handler, debug ...
 				fields = append(fields, "mapi_endpoint", t.MAPIEndpoint)
 			}
 			if len(t.MAPIOperations) > 0 {
-				fields = append(fields, "mapi_operations", t.MAPIOperations)
+				fields = append(fields, "mapi_operations", t.MAPIOperations[:min(16, len(t.MAPIOperations))])
 			}
 			if len(t.MAPIPropertyReads) > 0 {
 				fields = append(fields, "mapi_property_reads", t.MAPIPropertyReads)

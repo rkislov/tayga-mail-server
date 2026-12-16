@@ -71,13 +71,18 @@ type mapiHTTP struct {
 	notificationWaits int
 }
 
-func mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, authn *auth.Layer, mail *mailstore.Store, sender *mailSubmission, public string) {
+func (d *Diagnostics) mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, authn *auth.Layer, mail *mailstore.Store, sender *mailSubmission, public string) {
 	base := mapiPublicURL(public)
 	if base == nil {
 		log.Warn("experimental FlowSync MAPI/HTTP requires a public HTTPS URL")
 		return
 	}
 	server := &mapiHTTP{store: store, mail: mail, sender: sender, public: base, sessions: make(map[string]*mapiSession)}
+	if d != nil {
+		d.mu.Lock()
+		d.mapi = server
+		d.mu.Unlock()
+	}
 	for _, path := range []string{mapiMailboxPath, mapiAddressPath} {
 		handler := authMiddleware(authn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			server.serve(w, r, path)
@@ -95,8 +100,8 @@ func mountMAPIHTTP(mux *http.ServeMux, log *slog.Logger, store storage.Driver, a
 			handler.ServeHTTP(w, r)
 		})
 		// Record request metadata only, never raw binary data or authentication cookies.
-		mux.Handle(path, logRequests(log, "mapi-http", secured))
-		mux.Handle(path+"/{$}", logRequests(log, "mapi-http", secured))
+		mux.Handle(path, d.logRequests(log, "mapi-http", secured))
+		mux.Handle(path+"/{$}", d.logRequests(log, "mapi-http", secured))
 	}
 }
 

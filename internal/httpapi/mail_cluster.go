@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"github.com/tayga/tms/internal/dav"
-	"github.com/tayga/tms/internal/flowsync"
 )
 
 // MailHandler avoids starting file recovery or global background loops.
@@ -38,7 +37,7 @@ func (s *Server) MailHandler() http.Handler {
 	mux.HandleFunc("/api/v1/mail/image-preferences", s.handleMailImages)
 	mux.HandleFunc("/api/v1/mail/", s.handleMail)
 	mux.HandleFunc("/api/v1/mail", s.handleMail)
-	flowsync.Mount(mux, s.cfg, s.log, s.store, s.authn, s.ms, s.flowSubmit)
+	s.flowDiagnostics.Mount(mux, s.cfg, s.log, s.store, s.authn, s.ms, s.flowSubmit)
 	dav.Mount(mux, s.store, s.authn)
 	return mux
 }

@@ -68,6 +68,7 @@ type Server struct {
 	officeSessions          map[string]officeSession
 	fileComparisons         map[string]fileCompareSession
 	calendarSubscriptionsMu sync.Mutex
+	flowDiagnostics         flowsync.Diagnostics
 	flowSubmit              flowsync.SubmitFunc
 	log                     *slog.Logger
 	cfg                     *config.Config
@@ -252,7 +253,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/notifications/", s.handleNotifications)
 
 	dav.Mount(mux, s.store, s.authn)
-	flowsync.Mount(mux, s.cfg, s.log, s.store, s.authn, s.ms, s.flowSubmit)
+	s.flowDiagnostics.Mount(mux, s.cfg, s.log, s.store, s.authn, s.ms, s.flowSubmit)
 
 	web := frontend.Handler()
 	mux.Handle("GET /meeting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

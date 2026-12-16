@@ -236,7 +236,7 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 		op := request.data[0]
 		result, status := batch.operation(ctx, &request, now, batch.maxReply-len(response))
 		var logOperation int
-		if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && len(trace.MAPIOperations) < 16 {
+		if trace, _ := ctx.Value(traceKey{}).(*requestTrace); trace != nil && (trace.diagnostics != nil || len(trace.MAPIOperations) < 16) {
 			switch {
 			case request.bad:
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:invalid", op))
@@ -301,6 +301,9 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 	accessible := object.kind != 0 && object.logon == logon
 	if !accessible {
 		object = mapiObject{}
+	}
+	if trace := traceRequestFromContext(ctx); trace != nil && trace.diagnostics != nil && object.folder != 0 && op != ropOpenFolder {
+		trace.setMAPIRole(b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: object.folder}))
 	}
 	switch op {
 	case ropRelease:
@@ -677,10 +680,16 @@ func (tree *mapiFolderTree) sortFolders() {
 
 func (b *mapiROPBatch) openFolder(ctx context.Context, r *mapiReader, object mapiObject) (response []byte) {
 	output, fid, flags := int(r.number(1)), r.number(8), r.number(1)
-	if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIFolderOpens) < mapiMaxLoggedReads {
+	if trace := traceRequestFromContext(ctx); trace != nil {
 		defer func() {
 			if !r.bad && len(response) >= 6 {
 				role := b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: fid})
+				if trace.diagnostics != nil {
+					trace.setMAPIRole(role)
+				}
+				if len(trace.MAPIFolderOpens) >= mapiMaxLoggedReads {
+					return
+				}
 				trace.MAPIFolderOpens = append(trace.MAPIFolderOpens, fmt.Sprintf("%s:0x%08x", role, binary.LittleEndian.Uint32(response[2:6])))
 			}
 		}()

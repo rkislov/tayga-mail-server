@@ -139,6 +139,9 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "Unsubscribe":
 		soap, err = h.unsubscribeEWS(r.Context(), u, string(body))
 	case "GetStreamingEvents":
+		if trace := traceRequest(r); trace != nil && trace.diagnostics != nil {
+			defer trace.diagnostics.watchEWS(u.ID)()
+		}
 		recoverOutlook := strings.HasPrefix(r.UserAgent(), "MacOutlook/") &&
 			slices.ContainsFunc(h.outlookRecoveryMailboxes, func(email string) bool { return strings.EqualFold(email, u.Email) })
 		var openStream func() error
@@ -445,24 +448,35 @@ func (h *ewsHandler) findItem(ctx context.Context, u *storage.User, body string)
 		return ewsFault("ErrorFolderNotFound", "folder unavailable"), nil
 	}
 
+	setCollection := func(role string) {
+		if trace := traceRequestFromContext(ctx); trace != nil {
+			trace.collection = role
+		}
+	}
 	if folderID == galFolderID(u) {
+		setCollection("GAL")
 		return h.findGALItems(ctx, u, body)
 	}
 	if name := systemFolderName(u, folderID); name == "tasks" || name == "todosearch" {
+		setCollection("tasks")
 		return h.findTasks(ctx, u)
 	}
 	if systemFolderName(u, folderID) != "" {
 		return emptyEWSItems(), nil
 	}
 	if cal, err := h.ewsCalendar(ctx, u.ID, folderID, false); err == nil {
+		setCollection("calendar")
 		return h.findCalendarItems(ctx, u, cal.ID, body)
 	}
 	if ab, err := h.store.GetAddressBookByID(ctx, u.ID, folderID); err == nil {
+		setCollection("contacts")
 		return h.findContactItems(ctx, ab.ID)
 	}
 	if _, err := h.store.NoteFolderRightsForUser(ctx, folderID, u.ID); err == nil {
+		setCollection("notes")
 		return h.findNoteItems(ctx, u, folderID)
 	}
+	setCollection("mail")
 	return h.findMailItems(ctx, u, folderID, body)
 }
 

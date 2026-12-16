@@ -46,6 +46,25 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(path, "/")
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "flowsync" {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+			return
+		}
+		user := s.adminTenantUser(w, r, admin, parts[0])
+		if user == nil {
+			return
+		}
+		snapshot, err := s.flowDiagnostics.Snapshot(r.Context(), s.store, user.ID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "cannot load FlowSync diagnostics"})
+			return
+		}
+		writeJSON(w, 200, snapshot)
+		return
+	}
 	if len(parts) >= 2 && parts[0] != "" && parts[1] == "client-certificates" {
 		s.handleAdminClientCertificates(w, r, admin, parts[0], parts[2:])
 		return
