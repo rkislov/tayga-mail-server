@@ -52,8 +52,23 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	if key != "" && key == state.PreviousKey && fingerprint == state.RequestHash && h.replayCalendarPrivacy(ctx, u, state.Response) {
 		return shape.projectCachedMailSync(repairEWSTimeZoneNames(state.Response))
 	}
-	if token != "" && (state.Key == "" || state.Key != key) {
-		return ewsOperationError("SyncFolderItems", "ErrorInvalidSyncStateData", "invalid sync state"), nil
+	// Only the owner of a mail folder can resume an older page. Calendar,
+	// delegated and other collections keep their strict access/replay rules.
+	ownedMail := false
+	if token != "" && state.Key != "" {
+		mb, e := h.store.GetMailboxByID(ctx, folder)
+		ownedMail = e == nil && mb != nil && mb.UserID == u.ID
+	}
+	previous := state.Items
+	resuming := token != "" && (state.Key == "" || state.Key != key)
+	if resuming {
+		var ok bool
+		if ownedMail {
+			previous, ok = state.mailSnapshot(key)
+		}
+		if !ok {
+			return ewsOperationError("SyncFolderItems", "ErrorInvalidSyncStateData", "invalid sync state"), nil
+		}
 	}
 	full, err := h.findItem(ctx, u, body)
 	if err != nil {
@@ -65,6 +80,10 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	}
 	nodes := map[string]*protocolNode{}
 	hashes := map[string]string{}
+	if doc.find("Items") == nil && ownedMail {
+		// A failed listing must never be treated as an empty mailbox.
+		return ewsOperationError("SyncFolderItems", "ErrorInternalServerError", "mail listing unavailable"), nil
+	}
 	if items := doc.find("Items"); items != nil {
 		for _, item := range items.Children {
 			id := extractAttr(item.render(), "ItemId", "Id")
@@ -79,8 +98,14 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	if limit > 512 {
 		limit = 512
 	}
-	ids, nextItems, more := diffItems(state.Items, hashes, limit)
-	next := storage.NewID()
+	ids, nextItems, more := diffItems(previous, hashes, limit)
+	// Idle polling must not consume the replay window or invalidate the
+	// last cursor the mail client actually wrote to disk.
+	unchanged := ownedMail && !resuming && len(ids) == 0
+	next := key
+	if !unchanged {
+		next = storage.NewID()
+	}
 	var out strings.Builder
 	fmt.Fprintf(&out, `<m:SyncFolderItemsResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><m:ResponseMessages><m:SyncFolderItemsResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:SyncState>%s/%s</m:SyncState><m:IncludesLastItemInRange>%t</m:IncludesLastItemInRange><m:Changes>`, client, next, !more)
 	for _, id := range ids {
@@ -90,7 +115,7 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 			continue
 		}
 		op := "Create"
-		if _, seen := state.Items[id]; seen {
+		if _, seen := previous[id]; seen {
 			op = "Update"
 		}
 		if item.Name.Local == "Message" {
@@ -107,7 +132,19 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	}
 	out.WriteString(`</m:Changes></m:SyncFolderItemsResponseMessage></m:ResponseMessages></m:SyncFolderItemsResponse>`)
 	result := out.String()
-	err = saveCollectionState(ctx, h.store, u.ID, client, folder, collectionState{Key: next, Items: nextItems, PreviousKey: key, RequestHash: fingerprint, Response: result})
+	if unchanged {
+		return result, nil
+	}
+	saved := collectionState{Key: next, Items: nextItems, PreviousKey: key, RequestHash: fingerprint, Response: result}
+	if ownedMail {
+		saved.MailHistory = state.mailHistoryAfter(nextItems)
+	}
+	err = saveCollectionState(ctx, h.store, u.ID, client, folder, saved)
+	if err == nil && resuming {
+		if trace := traceRequestFromContext(ctx); trace != nil {
+			trace.EWSCursorRecovered = true
+		}
+	}
 	return result, err
 }
 

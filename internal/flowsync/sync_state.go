@@ -24,6 +24,7 @@ type collectionState struct {
 	// Options used to build Items can differ from the sticky Fetch options.
 	ItemPreferences *syncPreferences `json:",omitempty"`
 	ReadKeys        []string         `json:",omitempty"`
+	MailHistory     []ewsMailDelta   `json:",omitempty"`
 }
 
 func (s collectionState) itemPreferences() syncPreferences {
