@@ -129,8 +129,7 @@ func TestCalendarProjectionBatchMatchesPreviousWire(t *testing.T) {
 					}
 					want := renderCalendarSyncXML("key", cal, adds, nil)
 					for _, driver := range []storage.Driver{st, calendarIndividualStore{st}} {
-						h := *f.h
-						h.store = driver
+						h := &easHandler{store: driver, ms: f.h.ms, sender: f.h.sender}
 						got, _, e := h.syncCalendar(ctx, u, cal, "key", false, nil)
 						if e != nil || got != want {
 							t.Fatalf("version=%s filter=%d user=%s differs: %v", version, filter, u.Email, e)
@@ -163,8 +162,7 @@ func TestCalendarProjectionBatchMatchesPreviousWire(t *testing.T) {
 func TestCalendarProjectionBatchAvoidsIndividualOwnerReads(t *testing.T) {
 	f := newMeetingFixture(t)
 	spy := &calendarBatchSpy{Driver: f.st, reader: f.st.(storage.CalendarAttachmentBatchReader)}
-	h := *f.h
-	h.store = spy
+	h := &easHandler{store: spy, ms: f.h.ms, sender: f.h.sender}
 	ctx := context.WithValue(f.ctx, easVersionKey{}, "16.1")
 	if _, _, e := h.syncCalendar(ctx, f.owner, f.original.CalendarID, "key", false, nil); e != nil {
 		t.Fatal(e)
