@@ -8,7 +8,7 @@
   <script src="/mobile/launch.js"></script>
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=sfu-watermark" />
+  <link rel="stylesheet" href="/assets/app.css?v=backup-center" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -1026,19 +1026,91 @@ keep;</textarea>
       </div>
 
       <section id="app-backups" class="app-page hidden panel-page panel-page-wide">
-        <div class="card">
-          <h3 class="heading" data-i18n="nav_backups">Резервные копии</h3>
-          <p class="meta">Экспорт данных организации. Для восстановления всей установки используйте резервную копию PostgreSQL и файлов сервера.</p>
-          <div class="actions">
-            <button type="button" class="btn-secondary" id="btn-backup">Скачать настройки и учётные записи</button>
-            <button type="button" class="btn-spray" id="btn-backup-mail">Скачать вместе с письмами</button>
+        <header class="backup-heading">
+          <h2 class="heading" data-i18n="nav_backups">Резервные копии</h2>
+          <button type="button" class="btn-secondary" id="backup-refresh" hidden data-i18n="refresh">Обновить</button>
+        </header>
+        <section id="backup-center" hidden>
+          <p id="backup-alert" class="msg" role="status"></p>
+          <div id="backup-data" hidden>
+            <dl class="backup-summary" aria-live="polite">
+              <div><dt data-i18n="backup_status">Последняя операция</dt><dd id="backup-status"></dd></div>
+              <div><dt data-i18n="backup_latest">Последняя копия</dt><dd id="backup-latest"></dd></div>
+              <div><dt data-i18n="backup_next">Следующий запуск</dt><dd id="backup-next"></dd></div>
+            </dl>
+            <div class="backup-columns" id="backup-actions">
+              <section aria-labelledby="backup-manual-title">
+                <h3 id="backup-manual-title" data-i18n="backup_manual">Разовая копия</h3>
+                <p id="backup-scope"></p>
+                <p class="meta" data-i18n="backup_limits">Отдельно сохраните настройки сервера, ключи, файлы и данные Mattermost.</p>
+                <label for="backup-target" class="field-label" data-i18n="backup_storage">Хранилище</label>
+                <select id="backup-target" class="field-input"></select>
+                <div class="actions"><button type="button" class="btn-spray" id="backup-run" data-i18n="backup_run">Создать копию</button></div>
+                <p id="backup-run-msg" role="status" class="msg"></p>
+              </section>
+              <form id="backup-form" autocomplete="off" aria-labelledby="backup-schedule-title">
+                <h3 id="backup-schedule-title" data-i18n="backup_schedule">Расписание</h3>
+                <label class="field-check"><input name="enabled" type="checkbox"><span data-i18n="backup_enable">Создавать копии по расписанию</span></label>
+                <fieldset id="backup-settings" disabled hidden>
+                  <div class="backup-grid">
+                    <label class="backup-wide"><span data-i18n="backup_storage">Хранилище</span><select name="target" class="field-input" required></select></label>
+                    <label><span data-i18n="backup_frequency">Периодичность</span>
+                      <select name="frequency" class="field-input">
+                        <option value="daily" data-i18n="backup_daily">Ежедневно</option>
+                        <option value="weekly" data-i18n="backup_weekly">Еженедельно</option>
+                      </select>
+                    </label>
+                    <label id="backup-weekday" hidden><span data-i18n="backup_day">День недели</span><select name="weekday" class="field-input"></select></label>
+                    <label><span data-i18n="backup_time">Время запуска</span><input name="time" type="time" class="field-input" required></label>
+                    <label class="backup-zone"><span data-i18n="backup_zone">Часовой пояс (IANA)</span>
+                      <input name="timezone" type="text" list="backup-zones" class="field-input" spellcheck="false" placeholder="Europe/Moscow" required>
+                      <datalist id="backup-zones"></datalist>
+                    </label>
+                  </div>
+                  <label class="field-check"><input name="rotate" type="checkbox" aria-describedby="backup-rotation-note"><span data-i18n="backup_rotate">Автоматически удалять старые копии</span></label>
+                  <fieldset id="backup-retention" hidden disabled>
+                    <p class="meta" id="backup-rotation-note" data-i18n="backup_rotation_note">После успешного запуска по расписанию Тайга удалит старые копии из этого раздела в выбранном хранилище, включая ручные. Копии сохраняются, пока выполняется хотя бы одно из двух условий.</p>
+                    <div class="backup-grid">
+                      <label><span data-i18n="backup_last">Число последних копий</span><input name="keep_last" class="field-input" type="number" min="1" max="10000" aria-describedby="backup-minimum" required></label>
+                      <label><span data-i18n="backup_days">Срок хранения, дней</span><input name="keep_days" class="field-input" type="number" min="0" max="36500" aria-describedby="backup-minimum" required></label>
+                    </div>
+                    <p class="meta" id="backup-minimum"></p>
+                  </fieldset>
+                </fieldset>
+                <div class="actions">
+                  <button type="submit" class="btn-spray" id="backup-save" data-i18n="backup_save">Сохранить расписание</button>
+                  <button type="button" class="btn-secondary" id="backup-revert" data-i18n="cancel" hidden>Отмена</button>
+                </div>
+                <p id="backup-schedule-msg" role="status" class="msg"></p>
+              </form>
+            </div>
+            <section class="backup-block" aria-labelledby="backup-history-title">
+              <header class="backup-heading">
+                <h3 id="backup-history-title" data-i18n="backup_history">История операций</h3>
+                <span class="meta" id="backup-local"></span>
+              </header>
+              <p class="meta" data-i18n="backup_verify_note">При создании каждой копии Тайга проверяет восстановление в изолированной базе. Повторная проверка также оставляет рабочие данные без изменений.</p>
+              <p id="backup-verify-msg" role="status" class="msg"></p>
+              <ol id="backup-history"></ol>
+              <button type="button" id="backup-more" class="btn-secondary" aria-controls="backup-history" aria-expanded="false" hidden></button>
+            </section>
           </div>
-          <h4 class="heading heading-gap">Восстановление из архива</h4>
-          <label class="field-label" for="restore-file">Архив .tar.gz</label>
-          <input class="field-input" id="restore-file" type="file" accept=".gz,application/gzip">
-          <div class="actions"><button type="button" class="btn-secondary" id="btn-restore">Восстановить</button></div>
+        </section>
+        <section id="backup-export" class="backup-block">
+          <h3 data-i18n="backup_export">Частичный экспорт организации</h3>
+          <p class="meta" data-i18n="backup_export_note">Архив .tar.gz содержит данные организации для переноса. Для импорта подходят только архивы из этого раздела.</p>
+          <div class="actions">
+            <button type="button" class="btn-secondary" id="btn-backup" data-i18n="backup_download">Скачать настройки и учётные записи</button>
+            <button type="button" class="btn-secondary" id="btn-backup-mail" data-i18n="backup_download_mail">Скачать вместе с письмами</button>
+          </div>
+          <h4 class="heading-gap" data-i18n="backup_restore">Восстановление из архива организации</h4>
+          <label class="field-label" for="restore-file" data-i18n="backup_file">Архив .tar.gz</label>
+          <div class="backup-upload">
+            <input class="field-input" id="restore-file" type="file" accept=".gz,application/gzip">
+            <button type="button" class="btn-secondary" id="btn-restore" data-i18n="backup_import">Восстановить</button>
+          </div>
           <p id="backup-msg" class="msg" role="status"></p>
-        </div>
+        </section>
       </section>
       <section id="app-sessions" class="app-page hidden panel-page panel-page-wide">
         <div class="card">
@@ -1538,6 +1610,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=sfu-watermark"></script>
+  <script src="/assets/app.js?v=backup-center"></script>
 </body>
 </html>

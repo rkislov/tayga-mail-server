@@ -36,3 +36,26 @@ func TestReliabilityPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupMountValidation(t *testing.T) {
+	p := Default().Reliability
+	p.BackupDir = t.TempDir()
+	m := BackupMount{ID: "nas", Name: "NAS", Dir: t.TempDir()}
+	p.BackupMounts = []BackupMount{m}
+	if err := p.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []BackupMount{
+		{"local", "Duplicate", t.TempDir()},
+		{"nas", "Alias", t.TempDir()},
+		{"../not-safe", "Invalid", t.TempDir()},
+		{"secondary", "Same path", m.Dir},
+		{"secondary", "Same path", p.BackupDir},
+		{"secondary", "Relative", "relative"},
+	} {
+		p.BackupMounts = []BackupMount{m, bad}
+		if err := p.validate(); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}

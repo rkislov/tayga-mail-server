@@ -74,3 +74,9 @@ func diskProblems(disks []Disk) (string, string) {
 	}
 	return strings.Join(key, ","), strings.Join(body, ". ")
 }
+
+// BackupSpaceOK uses the same reserve as the disk monitor. An inaccessible
+// filesystem cannot be considered a safe place to start a backup.
+func BackupSpaceOK(path string, cfg config.ReliabilityConfig) bool {
+	return inspectVolume(volume{"backups", path}, cfg, false).State == "ok"
+}

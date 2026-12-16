@@ -120,6 +120,7 @@ func newFullFixture(t *testing.T) *fullFixture {
 	binding, err := json.Marshal(storage.DKIMBinding{Domain: domain.Name, Selector: "test", KeyFile: filepath.Join(f.root, "dkim/domain.pem"), Enabled: true})
 	must(t, err)
 	must(t, st.PutSetting(ctx, "dkim.domain.example.test", string(binding)))
+	must(t, st.PutSetting(ctx, storage.BackupCenterKey, `{"schedule":{"enabled":true,"target":"nas","rotate":true}}`))
 	return f
 }
 
@@ -138,6 +139,7 @@ func TestFullSnapshotRestoresDataACLAndLogin(t *testing.T) {
 	f := newFullFixture(t)
 	ctx := context.Background()
 	f.cfg.Reliability.RotateBackups = true
+	f.cfg.Reliability.BackupMounts = []config.BackupMount{{ID: "nas", Name: "NAS", Dir: filepath.Join(f.parent, "mounted")}}
 	f.cfg.Reliability.BackupDir = filepath.Join(f.parent, "source-backups")
 	configBytes, err := yaml.Marshal(f.cfg)
 	must(t, err)
@@ -172,7 +174,7 @@ func TestFullSnapshotRestoresDataACLAndLogin(t *testing.T) {
 	must(t, err)
 	recoveredCfg, err := config.Load(filepath.Join(target, m.Header.Config))
 	must(t, err)
-	if recoveredCfg.Reliability.RotateBackups || recoveredCfg.Reliability.BackupDir != "" {
+	if recoveredCfg.Reliability.RotateBackups || recoveredCfg.Reliability.BackupDir != "" || len(recoveredCfg.Reliability.BackupMounts) > 0 {
 		t.Fatal("restored install still manages source backups")
 	}
 	largeInfo, err := os.Stat(filepath.Join(target, "maildir", "large-file.bin"))
@@ -193,6 +195,9 @@ func TestFullSnapshotRestoresDataACLAndLogin(t *testing.T) {
 	must(t, err)
 	defer driver.Close()
 	st := driver.(*storage.Store)
+	if _, ok, err := st.GetSetting(ctx, storage.BackupCenterKey); err != nil || ok {
+		t.Fatal("restore retained source backup schedule")
+	}
 	hub := settings.NewHub(st, gotCfg)
 	must(t, hub.Load(ctx))
 	authn := auth.NewLayer(st, gotCfg.LDAP, gotCfg.MFA, gotCfg.OIDC)

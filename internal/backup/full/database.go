@@ -168,6 +168,7 @@ func relocate(ctx context.Context, stage, target string, m *Manifest) error {
 	// A restored installation must never rotate its source's backup set.
 	cfg.Reliability.RotateBackups = false
 	cfg.Reliability.BackupDir = ""
+	cfg.Reliability.BackupMounts = nil
 	cfg.Reliability.DatabaseDir = ""
 	b, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -192,6 +193,12 @@ func relocate(ctx context.Context, stage, target string, m *Manifest) error {
 	}
 	defer tx.Rollback()
 	for key, raw := range values {
+		if key == storage.BackupCenterKey {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", key); err != nil {
+				return err
+			}
+			continue
+		}
 		var value any
 		decoder := json.NewDecoder(strings.NewReader(raw))
 		decoder.UseNumber()

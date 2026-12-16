@@ -119,6 +119,19 @@ func Run(ctx context.Context, dir string, policy Policy, apply bool) (Report, er
 }
 
 func run(ctx context.Context, dir string, policy Policy, apply bool, now func() time.Time) (Report, error) {
+	return runBound(ctx, dir, policy, apply, now, "", "")
+}
+
+// RotateAfter restricts automatic cleanup to one series, and only if the
+// just-verified copy is still newest on this volume under the rotation lock.
+func RotateAfter(ctx context.Context, dir string, policy Policy, series, latest string) (Report, error) {
+	if !validName(latest) || !seriesLabel.MatchString(series) {
+		return Report{}, errors.New("invalid backup series or name")
+	}
+	return runBound(ctx, dir, policy, true, time.Now, series, latest)
+}
+
+func runBound(ctx context.Context, dir string, policy Policy, apply bool, now func() time.Time, series, latest string) (Report, error) {
 	var report Report
 	if policy.KeepLast < 1 || policy.KeepDays < 0 || policy.KeepDays > 36500 {
 		return report, errors.New("require keep-last >= 1 and keep-days in 0..36500")
@@ -128,6 +141,17 @@ func run(ctx context.Context, dir string, policy Policy, apply bool, now func() 
 		return report, err
 	}
 	defer store.close()
+	if series != "" {
+		var newest string
+		for _, r := range store.records {
+			if r.Series == series {
+				newest = r.Name
+			}
+		}
+		if newest != latest {
+			return report, errors.New("verified backup is no longer newest on this volume")
+		}
+	}
 	report.Managed = len(store.records)
 	current := now().UTC()
 	cutoff := current.AddDate(0, 0, -policy.KeepDays)
@@ -145,7 +169,7 @@ func run(ctx context.Context, dir string, policy Policy, apply bool, now func() 
 	var plan []record
 	for _, entry := range store.records { // oldest first
 		counts[entry.Series]--
-		if counts[entry.Series] >= policy.KeepLast && !entry.Registered.After(cutoff) {
+		if (series == "" || entry.Series == series) && counts[entry.Series] >= policy.KeepLast && !entry.Registered.After(cutoff) {
 			plan = append(plan, entry)
 			report.Names = append(report.Names, entry.Name)
 			report.Bytes += entry.Bytes
@@ -219,4 +243,34 @@ func (s *store) remove(ctx context.Context, entry record) error {
 		}
 	}
 	return s.meta.Remove(stage)
+}
+
+// VerifyRegistered checks provenance before handing an existing backup to a
+// format reader. A missing registry or an altered dump must never be treated
+// as a fresh registration. Hold the rotation lock until the reader returns.
+func VerifyRegistered(ctx context.Context, dir, name, series string, verify func() error) error {
+	if !validName(name) || verify == nil {
+		return errors.New("invalid backup verification")
+	}
+	s, err := openStore(ctx, dir, false)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	for _, entry := range s.records {
+		if entry.Name != name || entry.Series != series {
+			continue
+		}
+		if _, err := entry.verify(ctx, s.root, name, false); err != nil {
+			return err
+		}
+		if err := verify(); err != nil {
+			return err
+		}
+		if _, err := entry.verify(ctx, s.root, name, false); err != nil {
+			return err
+		}
+		return s.checkBinding()
+	}
+	return errors.New("backup is not registered")
 }

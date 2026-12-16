@@ -543,6 +543,7 @@ function showApp(name) {
   if(app === "outbound") refreshOutbound();
   if (app === "monitor") { refreshMonitor(); startMonitorLive(); }
   else stopMonitorLive();
+  window.TaygaBackups?.sync();
   if (app === "sessions" && state.me?.is_admin) void openAdminSessions();
   if (app === "devices" && state.me?.is_admin) void openAdminDevices($("app-devices"));
   if (app === "antispam") refreshQuarantine();
@@ -592,6 +593,9 @@ function isAuthPublicPath(path) {
 }
 
 function clearSession() {
+  window.TaygaBackups?.close();
+  $("restore-file").value = "";
+  setMsg($("backup-msg"), "");
   $("admin-session-content")?.replaceChildren();
   $("admin-device-content")?.replaceChildren();
   window.dispatchEvent(new Event("tms-products-session-ended"));
@@ -798,6 +802,7 @@ async function loadMe() {
   try {
     const me = await api("/api/v1/me");
     state.me = me;
+    window.TaygaBackups?.sync();
     if (!me.is_global_admin) $("monitor-reliability")?.remove();
     $("sip-supervisor-open")?.classList.toggle("hidden", !me.can_view_sip_queues);
     $("mm-chat-sip")?.classList.toggle("hidden", !me.sip_web_enabled);
@@ -1360,7 +1365,10 @@ $("btn-restore").addEventListener("click", async () => {
     setMsg($("backup-msg"), mailImageText("Выберите архив резервной копии","Choose a backup archive"), "err");
     return;
   }
-  if (!await askConfirm("Restore will create missing tenants/users and may update existing accounts. Continue?", { danger: true })) return;
+  if (!await askConfirm(mailImageText(
+    "Восстановление изменит рабочие данные. Тайга создаст недостающие организации и пользователей и может обновить существующие учётные записи.",
+    "This will change live data. Tayga will create missing organizations and users and may update existing accounts."
+  ), { danger: true, title:t("backup_restore"), okText:t("backup_import") })) return;
   setMsg($("backup-msg"), mailImageText("Восстановление…","Restoring…"));
   try {
     const fd = new FormData();
@@ -1374,10 +1382,10 @@ $("btn-restore").addEventListener("click", async () => {
     try { data = JSON.parse(text); } catch { data = { error: text }; }
     if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
     setMsg($("backup-msg"),
-      "Restored: +" + (data.users_created || 0) + " users, " +
-      (data.users_skipped || 0) + " skipped, " +
-      (data.scripts_restored || 0) + " scripts, " +
-      (data.mail_files || 0) + " mail files.", "ok");
+      [mailImageText("Создано пользователей", "Users created") + " · " + (data.users_created || 0),
+       mailImageText("Пропущено", "Skipped") + " · " + (data.users_skipped || 0),
+       mailImageText("Восстановлено скриптов", "Scripts restored") + " · " + (data.scripts_restored || 0),
+       mailImageText("Файлов почты", "Mail files") + " · " + (data.mail_files || 0)].join(", "), "ok");
     refreshMonitor();
     refreshTenantNav();
   } catch (err) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/backup"
+	"github.com/tayga/tms/internal/backup/center"
 	"github.com/tayga/tms/internal/climenu"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/fetchmail"
@@ -668,18 +669,24 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 	httpSrv.SetWebPush(pushService)
 	httpSrv.SetSIEM(siemExp)
 	var monitor *reliability.Monitor
+	var backups *center.Center
 	if sqlStore, ok := store.(*storage.Store); ok {
 		monitor = reliability.New(cfg, sqlStore, notifyHub, func() []string { return hub.Config().HTTP.Admins }, gate, log)
 		if !cfg.Cluster.RuntimeWorkspace {
 			monitor.HistoryReady = httpSrv.FlowSyncHistoryReady
 		}
 		httpSrv.SetReliability(monitor.Snapshot)
+		backups = center.New(ctx, cfg, sqlStore, log, monitor.BackupResult)
+		httpSrv.SetBackupCenter(backups)
 	}
 	if err := httpSrv.Start(ctx); err != nil {
 		return fmt.Errorf("http: %w", err)
 	}
 
 	if monitor != nil {
+		backupsDone := make(chan struct{})
+		go func() { defer close(backupsDone); backups.Run() }()
+		defer func() { stopRuntime(); <-backupsDone }()
 		done := make(chan struct{})
 		go func() { defer close(done); monitor.Run(ctx) }()
 		defer func() { stopRuntime(); <-done }()

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/backup/center"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/dav"
 	"github.com/tayga/tms/internal/fetchmail"
@@ -39,6 +40,7 @@ import (
 
 // Server exposes health, metrics, auth API, and the embedded Web UI.
 type Server struct {
+	backupCenter            *center.Center
 	reliabilitySnapshot     func() *reliability.Snapshot
 	clientCertificateIssuer *clientCertificateIssuer
 	deployment              *topology.Provider
@@ -251,6 +253,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/admin/protection/stats", s.handleProtectionStats)
 	mux.HandleFunc("/api/v1/admin/quarantine", s.handleAdminQuarantine)
 	mux.HandleFunc("/api/v1/admin/quarantine/", s.handleAdminQuarantine)
+	for _, endpoint := range []string{"", "/schedule", "/run", "/verify"} {
+		mux.HandleFunc("/api/v1/admin/backups"+endpoint, s.handleBackupCenter)
+	}
 	mux.HandleFunc("/api/v1/admin/backup", s.handleAdminBackup)
 	mux.HandleFunc("/api/v1/admin/backup/restore", s.handleAdminBackupRestore)
 	mux.HandleFunc("/api/v1/admin/dkim/generate", s.handleAdminDKIM)

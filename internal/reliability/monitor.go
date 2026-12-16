@@ -228,3 +228,11 @@ func (m *Monitor) alert(ctx context.Context, at time.Time, scope, key, title, bo
 		}
 	}
 }
+
+// BackupResult records one incident per target and operation. A successful
+// check of an older backup must not clear a failed creation or rotation.
+func (m *Monitor) BackupResult(ctx context.Context, target, kind, failure string) {
+	title := map[string]string{"create": "Создание копии", "verify": "Проверка копии", "rotate": "Ротация копий"}[kind]
+	m.alert(ctx, time.Now().UTC(), "backup/"+target+"/"+kind, failure, title+" — ошибка",
+		"Хранилище "+target+". Подробности в истории резервного копирования.", title+" — восстановлено ("+target+")")
+}

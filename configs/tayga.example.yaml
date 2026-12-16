@@ -14,6 +14,10 @@ storage:
 # Host-local paths and retention policy are bootstrap-only.
 reliability:
   backup_dir: ""       # private absolute directory for backup-register
+  # Extra pre-mounted private volumes. Place .tayga-target-nas in the
+  # mounted directory before enabling it (see docs/backup-center.md).
+  backup_mounts: []
+  #   - {id: nas, name: "NAS", dir: /mnt/nas/tayga}
   database_dir: ""     # optional local mount for PostgreSQL, never inferred from DSN
   rotate_backups: false
   keep_last: 3

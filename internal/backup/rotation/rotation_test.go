@@ -371,3 +371,27 @@ func TestSubstitutionBetweenPlanAndRemoval(t *testing.T) {
 		t.Fatal("continued past an interrupted deletion")
 	}
 }
+
+func TestOnlyRotateMatchingSeriesAfterVerifiedCopy(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	for _, pair := range [][2]string{{"other1", "other"}, {"other2", "other"}, {"first", "daily"}, {"second", "daily"}} {
+		write(t, dir, pair[0], "verified")
+		if err := Register(ctx, dir, pair[0], pair[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := Policy{KeepLast: 1}
+	if _, err := RotateAfter(ctx, dir, policy, "daily", "first"); err == nil {
+		t.Fatal("stale registration allowed")
+	}
+	r, err := RotateAfter(ctx, dir, policy, "daily", "second")
+	if err != nil || r.Removed != 1 || !reflect.DeepEqual(r.Names, []string{"first"}) {
+		t.Fatal(r, err)
+	}
+	for _, name := range []string{"other1", "other2", "second"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

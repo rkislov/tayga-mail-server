@@ -1,6 +1,11 @@
 {
   "reliability": {"label": "Надёжность", "description": "Настройки в YAML вступают в силу после перезапуска."},
   "reliability.backup_dir": {"label": "Каталог копий", "description": "Абсолютный путь к закрытому каталогу зарегистрированных резервных копий."},
+  "reliability.backup_mounts": {"label": "Дополнительные хранилища", "description": "Подключённые на сервере каталоги для центра резервного копирования."},
+  "reliability.backup_mounts.*": {"label": "Хранилище", "description": "Закрытый каталог на подключённом диске."},
+  "reliability.backup_mounts.*.id": {"label": "Идентификатор", "description": "Постоянное имя хранилища в расписании и истории."},
+  "reliability.backup_mounts.*.name": {"label": "Название", "description": "Название в списке хранилищ."},
+  "reliability.backup_mounts.*.dir": {"label": "Каталог", "description": "Абсолютный путь с файлом-маркером .tayga-target-<id>."},
   "reliability.database_dir": {"label": "Диск PostgreSQL", "description": "Локальный каталог на томе с базой. Оставьте пустым для удалённой базы."},
   "reliability.rotate_backups": {"label": "Автоматическая ротация", "description": "Ежедневно удалять старые проверенные копии по правилам хранения."},
   "reliability.keep_last": {"label": "Количество копий", "description": "Сколько последних копий хранить в каждой серии независимо от возраста."},

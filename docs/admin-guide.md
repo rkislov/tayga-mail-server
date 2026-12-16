@@ -180,6 +180,7 @@ pg_restore --list "$backup_dir/main.dump" >/dev/null
 - [SearXNG, OpenAI, DeepSeek, Ollama и GPUStack](install-search-and-models.md)
 - [Установка Jitsi и сетевые проверки](vks.md)
 - [Руководство администратора домена](domain-admin-guide.md)
+- [Расписание и проверка резервных копий почты](backup-center.md)
 - [Полное резервное копирование](backup-full.md)
 - [Файлы и офис](files-and-office.md)
 - [FlowSync и клиенты](flowsync-compatibility.md)

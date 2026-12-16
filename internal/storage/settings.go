@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// BackupCenterKey stores host-local automation state. Do not copy it to a
+// restored installation where paths may still point at the source's media.
+const BackupCenterKey = "backup_center_v1"
+
 func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error) {
 	q := s.rebind(`SELECT value FROM settings WHERE key = ?`)
 	var value string
