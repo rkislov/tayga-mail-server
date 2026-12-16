@@ -27,7 +27,7 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	client, key := "ews:"+storage.NewID(), ""
 	if token != "" {
 		parts := strings.SplitN(token, "/", 2)
-		if len(parts) != 2 || !strings.HasPrefix(parts[0], "ews:") {
+		if len(parts) != 2 || !strings.HasPrefix(parts[0], "ews:") || strings.HasPrefix(parts[0], firstMailPrefix) || parts[1] == "" {
 			return ewsOperationError("SyncFolderItems", "ErrorInvalidSyncStateData", "invalid sync state"), nil
 		}
 		client, key = parts[0], parts[1]
@@ -55,9 +55,15 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	// Only the owner of a mail folder can resume an older page. Calendar,
 	// delegated and other collections keep their strict access/replay rules.
 	ownedMail := false
-	if token != "" && state.Key != "" {
+	if token != "" || shape.idOnly {
 		mb, e := h.store.GetMailboxByID(ctx, folder)
 		ownedMail = e == nil && mb != nil && mb.UserID == u.ID
+	}
+	if ownedMail && state.Key == "" && strings.HasPrefix(key, "p1.") {
+		state, err = h.firstMailSnapshot(ctx, u.ID, client, folder, key)
+		if err != nil {
+			return "", err
+		}
 	}
 	previous := state.Items
 	resuming := token != "" && (state.Key == "" || state.Key != key)
@@ -86,7 +92,7 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	}
 	if items := doc.find("Items"); items != nil {
 		for _, item := range items.Children {
-			id := extractAttr(item.render(), "ItemId", "Id")
+			id := nodeAttr(item.find("ItemId"), "Id")
 			nodes[id] = item
 			hashes[id] = digest(item.render())
 		}
@@ -101,9 +107,15 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	ids, nextItems, more := diffItems(previous, hashes, limit)
 	// Idle polling must not consume the replay window or invalidate the
 	// last cursor the mail client actually wrote to disk.
-	unchanged := ownedMail && !resuming && len(ids) == 0
+	unchanged := ownedMail && key != "" && !resuming && len(ids) == 0
 	next := key
-	if !unchanged {
+	firstPage := ownedMail && token == "" && more && shape.idOnly && !shape.mime && len(shape.fields) == 0 && len(shape.extended) == 0
+	if firstPage {
+		next, err = h.firstMailKey(ctx, u.ID, client, folder, nextItems)
+		if err != nil {
+			return "", err
+		}
+	} else if !unchanged {
 		next = storage.NewID()
 	}
 	var out strings.Builder
@@ -132,7 +144,7 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	}
 	out.WriteString(`</m:Changes></m:SyncFolderItemsResponseMessage></m:ResponseMessages></m:SyncFolderItemsResponse>`)
 	result := out.String()
-	if unchanged {
+	if unchanged || firstPage {
 		return result, nil
 	}
 	saved := collectionState{Key: next, Items: nextItems, PreviousKey: key, RequestHash: fingerprint, Response: result}

@@ -20,8 +20,16 @@ import (
 
 func ewsAddress(field, value string) string {
 	addresses, err := mail.ParseAddressList(value)
-	if err != nil {
+	// An RFC 5322 empty group (e.g. undisclosed-recipients:;) parses
+	// successfully but has no Mailbox. An empty recipient container can
+	// make native EWS clients reject the entire GetItem batch.
+	if err != nil || len(addresses) == 0 {
 		return ""
+	}
+	// EWS uses SingleRecipientType for both properties. Full authorship
+	// remains available in MimeContent.
+	if field == "From" || field == "Sender" {
+		addresses = addresses[:1]
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "<t:%s>", field)

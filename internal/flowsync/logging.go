@@ -19,7 +19,7 @@ type requestTrace struct {
 	deviceRow, easCode                                 string
 	EWSFolderErrors                                    []string
 	EWSSubscriptionEvents                              []string
-	EWSCursorRecovered                                 bool
+	EWSCursorRecovered, EWSFirstPageReused             bool
 	EWSStreamRecovered, EWSStreamNewMail               bool
 	EWSItemProjection                                  []string
 	EWSItemDateFilter                                  string
@@ -136,6 +136,9 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if len(t.EWSSubscriptionEvents) > 0 {
 				fields = append(fields, "ews_subscription_events", t.EWSSubscriptionEvents)
+			}
+			if t.EWSFirstPageReused {
+				fields = append(fields, "ews_first_page_reused", true)
 			}
 			if t.EWSCursorRecovered {
 				fields = append(fields, "ews_cursor_recovered", true)
