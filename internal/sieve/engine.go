@@ -75,7 +75,7 @@ func (e *Engine) Deliver(ctx context.Context, user *storage.User, envelopeFrom, 
 	}
 
 	var result Result
-	rules, err := e.Store.GetInboxRules(ctx, user.ID)
+	rules, err := OutlookRules(ctx, e.Store, user.ID)
 	if err != nil {
 		return err
 	}

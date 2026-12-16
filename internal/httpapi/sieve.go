@@ -31,7 +31,7 @@ func (s *Server) handleSieveScripts(w http.ResponseWriter, r *http.Request) {
 				"active": sc.Active, "created_at": sc.CreatedAt,
 			})
 		}
-		rules, err := s.store.GetInboxRules(r.Context(), au.ID)
+		rules, err := sieve.OutlookRules(r.Context(), s.store, au.ID)
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": "rules unavailable"})
 			return

@@ -2,10 +2,14 @@
 package flowsync
 
 import (
-	"github.com/tayga/tms/internal/sieve"
-	"github.com/tayga/tms/internal/storage"
+	"bytes"
+	"errors"
+	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/tayga/tms/internal/sieve"
+	"github.com/tayga/tms/internal/storage"
 )
 
 func TestInboxRulesRoundTripExecutionAndAtomicity(t *testing.T) {
@@ -75,5 +79,113 @@ func TestInboxRulesRoundTripExecutionAndAtomicity(t *testing.T) {
 	}
 	if out = run("GetInboxRules", ""); strings.Contains(out, id) {
 		t.Fatal(out)
+	}
+}
+
+func TestInboxRulesDeliverAfterFolderRename(t *testing.T) {
+	ctx, st, u, eas, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, ms: eas.ms}
+	if err := h.ensureStandardMailFolders(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	create := func(name string) *storage.Mailbox {
+		t.Helper()
+		path, err := eas.ms.EnsureFolder(u.Email, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mb, err := st.EnsureMailbox(ctx, u.ID, name, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mb
+	}
+	rename := func(mb *storage.Mailbox, name string) {
+		t.Helper()
+		if err := eas.ms.RenameFolder(u.Email, mb.Name, name); err != nil {
+			t.Fatal(err)
+		}
+		path, err := eas.ms.EnsureFolder(u.Email, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.RenameMailbox(ctx, u.ID, mb.Name, name, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved, copied := create("Reports"), create("Copies")
+	const personal = `require "fileinto"; fileinto "Reports";`
+	if _, err := st.PutSieveScript(ctx, u.ID, "personal", personal); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetActiveSieveScript(ctx, u.ID, "personal"); err != nil {
+		t.Fatal(err)
+	}
+	req := `<UpdateInboxRules><Operations>
+		<CreateRuleOperation><Rule><DisplayName>Disabled</DisplayName><Priority>1</Priority><IsEnabled>false</IsEnabled>
+		<Actions><Delete>true</Delete></Actions></Rule></CreateRuleOperation>
+		<CreateRuleOperation><Rule><DisplayName>Reports</DisplayName><Priority>2</Priority><IsEnabled>true</IsEnabled>
+		<Conditions><ContainsSubjectStrings><String>Reports</String></ContainsSubjectStrings></Conditions>
+		<Actions><MoveToFolder><FolderId Id="` + moved.ID + `"/></MoveToFolder>
+		<CopyToFolder><FolderId Id="` + copied.ID + `"/></CopyToFolder>
+		<StopProcessingRules>true</StopProcessingRules></Actions></Rule></CreateRuleOperation>
+		<CreateRuleOperation><Rule><DisplayName>Fallback</DisplayName><Priority>3</Priority><IsEnabled>true</IsEnabled>
+		<Conditions><ContainsSubjectStrings><String>Fallback</String></ContainsSubjectStrings></Conditions>
+		<Actions><Delete>true</Delete><StopProcessingRules>true</StopProcessingRules></Actions></Rule></CreateRuleOperation>
+		</Operations></UpdateInboxRules>`
+	if out, err := h.inboxRulesEWS(ctx, u, "UpdateInboxRules", req); err != nil || !strings.Contains(out, "NoError") {
+		t.Fatalf("UpdateInboxRules: %s (%v)", out, err)
+	}
+	before, err := st.GetInboxRules(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rename(moved, `Отчёты "А"`)
+	rename(copied, "INBOX.Копии")
+	reused := create("Reports") // another folder now has the original name
+	engine := sieve.New(st, eas.ms, slog.Default())
+	deliver := func(subject, id string) []byte {
+		t.Helper()
+		raw := []byte("From: sender@example.com\r\nTo: " + u.Email + "\r\nSubject: " + subject + "\r\nMessage-ID: " + id + "\r\n\r\nbody\r\n")
+		if err := engine.Deliver(ctx, u, "sender@example.com", u.Email, raw, id); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	verify := func(mb *storage.Mailbox, want []byte) {
+		t.Helper()
+		msgs, err := st.ListMessages(ctx, mb.ID)
+		if err != nil || len(msgs) != 1 {
+			t.Fatalf("mailbox %s: got %d messages, want one (%v)", mb.ID, len(msgs), err)
+		}
+		raw, err := eas.ms.Read(msgs[0].FilePath)
+		if err != nil || !bytes.Equal(raw, want) {
+			t.Fatalf("mailbox %s: unexpected Maildir message (%v)", mb.ID, err)
+		}
+	}
+	managed := deliver("Reports", "<managed@example.com>")
+	verify(moved, managed)
+	verify(copied, managed)
+	if _, err := st.GetMailbox(ctx, u.ID, "Copies"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("obsolete copy folder recreated: %v", err)
+	}
+	verify(reused, deliver("Other", "<personal@example.com>"))
+	// A removed destination invalidates only its own rule. Creating a
+	// same-named folder must not re-enable it with a different identity.
+	if err := st.DeleteMailbox(ctx, u.ID, "INBOX.Копии"); err != nil {
+		t.Fatal(err)
+	}
+	create("Copies")
+	trash, err := st.GetMailbox(ctx, u.ID, "Trash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify(trash, deliver("Reports Fallback", "<fallback@example.com>"))
+	verify(moved, managed)
+	if active, err := st.GetActiveSieveScript(ctx, u.ID); err != nil || active.Script != personal {
+		t.Fatalf("personal Sieve script changed: %v", err)
+	}
+	if after, err := st.GetInboxRules(ctx, u.ID); err != nil || after != before {
+		t.Fatalf("delivery changed the stored Outlook rules: %v", err)
 	}
 }

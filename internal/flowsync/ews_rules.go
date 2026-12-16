@@ -154,12 +154,6 @@ func (h *ewsHandler) inboxRulesPayload(ctx context.Context, u *storage.User, rul
 	}
 	return string(encoded), script.String(), nil
 }
-func sieveString(v string) (string, error) {
-	if len(v) > 4096 || strings.ContainsAny(v, "\x00\r\n") {
-		return "", fmt.Errorf("Invalid rule text")
-	}
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`, nil
-}
 func ruleBool(v string) (bool, error) {
 	switch v {
 	case "true", "1":
@@ -236,7 +230,7 @@ func (h *ewsHandler) compileInboxRule(ctx context.Context, u *storage.User, n *p
 			if e != nil || folder.UserID != u.ID {
 				return fail("Destination must be your own mail folder")
 			}
-			quoted, e := sieveString(folder.Name)
+			quoted, e := sieve.QuoteRuleString(folder.Name)
 			if e != nil {
 				return fail(e.Error())
 			}
@@ -325,7 +319,7 @@ func rulePredicates(n *protocolNode, email string, exception bool) (string, erro
 					if strings.TrimSpace(value) == "" {
 						return "", errors.New("Empty condition value")
 					}
-					quoted, e := sieveString(value)
+					quoted, e := sieve.QuoteRuleString(value)
 					if e != nil {
 						return "", e
 					}
@@ -360,7 +354,7 @@ func rulePredicates(n *protocolNode, email string, exception bool) (string, erro
 				if c.Name.Local == "SentCcMe" {
 					field = "Cc"
 				}
-				quoted, e := sieveString(email)
+				quoted, e := sieve.QuoteRuleString(email)
 				if e != nil {
 					return "", e
 				}
