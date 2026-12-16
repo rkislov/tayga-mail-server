@@ -36,6 +36,7 @@ type requestTrace struct {
 	AppChatOffered                                     bool
 	EWSChatLinks                                       int
 	EWSPersonalContacts, EWSContactWrites              int
+	EWSRejectedContactFields                           []string
 	User, Command, Result, Folders                     string
 	MAPIEndpoint                                       string
 	MAPIPropertyReads                                  []*mapiPropertyRead
@@ -191,6 +192,9 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if t.EWSContactWrites > 0 {
 				fields = append(fields, "ews_contact_writes", t.EWSContactWrites)
+			}
+			if len(t.EWSRejectedContactFields) > 0 {
+				fields = append(fields, "ews_rejected_contact_fields", t.EWSRejectedContactFields)
 			}
 			if t.EWSChatLinks > 0 {
 				fields = append(fields, "ews_chat_links", t.EWSChatLinks)

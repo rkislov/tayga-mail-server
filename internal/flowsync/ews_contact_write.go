@@ -49,6 +49,9 @@ func (h *ewsHandler) writeEWSContact(ctx context.Context, u *storage.User, o *st
 	}
 	create, remove := op == "CreateItem", op == "DeleteItem"
 	invalid := func() (string, error) {
+		if t := traceRequestFromContext(ctx); t != nil && len(t.EWSRejectedContactFields) == 0 {
+			t.EWSRejectedContactFields = contactRequestShape(node)
+		}
 		return ewsOperationError(op, "ErrorInvalidPropertySet", "Invalid or unsupported contact edit"), nil
 	}
 	conflict := func() (string, error) {
@@ -249,6 +252,28 @@ func addContactFields(edits map[string]string, item *protocolNode, path string, 
 			return false
 		}
 		seen[key] = true
+		// Outlook sends item defaults and unused collections even for a
+		// new name-only contact. Never treat these as edits of an existing card.
+		if create && len(field.Children) == 0 && len(field.Attr) == 0 {
+			switch key {
+			case "EmailAddresses", "PhoneNumbers", "ImAddresses", "PhysicalAddresses", "Categories", "Children", "Companies":
+				if strings.TrimSpace(field.Text) == "" {
+					continue
+				}
+			case "Importance", "Sensitivity":
+				if field.Text == "Normal" {
+					continue
+				}
+			case "ReminderIsSet":
+				if field.Text == "false" || field.Text == "0" {
+					continue
+				}
+			case "PostalAddressIndex":
+				if field.Text == "None" {
+					continue
+				}
+			}
+		}
 		if key == "EmailAddresses" || key == "PhoneNumbers" {
 			if len(field.Attr) != 0 || len(field.Children) == 0 || path != "" && len(field.Children) != 1 {
 				return false

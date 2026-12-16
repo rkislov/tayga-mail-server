@@ -241,3 +241,33 @@ func TestEWSContactNativeAtomicConflict(t *testing.T) {
 		t.Fatal(err, res.render(), saved)
 	}
 }
+
+func TestEWSContactCreateDefaultsAndPrivateRejections(t *testing.T) {
+	ctx, st, u, eas, _, book := syncFixture(t)
+	h := &ewsHandler{store: st, ms: eas.ms}
+	trace := &requestTrace{}
+	ctx = context.WithValue(ctx, traceKey{}, trace)
+	create := func(fields string) string {
+		return calendarSOAP(t, h, ctx, u, `<m:CreateItem><m:Items><t:Contact><t:GivenName>PrivateName</t:GivenName>`+fields+`</t:Contact></m:Items></m:CreateItem>`).findValue("ResponseCode")
+	}
+	defaults := `<t:Sensitivity>Normal</t:Sensitivity><t:Importance>Normal</t:Importance><t:ReminderIsSet>false</t:ReminderIsSet><t:EmailAddresses/><t:PhoneNumbers/><t:ImAddresses/><t:PhysicalAddresses/><t:Categories/><t:PostalAddressIndex>None</t:PostalAddressIndex>`
+	if got := create(defaults); got != "NoError" {
+		t.Fatal(got)
+	}
+	if got := create(`<t:PrivateTag>PrivateText</t:PrivateTag><t:ExtendedProperty><t:ExtendedFieldURI DistinguishedPropertySetId="Common" PropertyName="PrivateKey" PropertyType="String"/><t:Value>PrivateValue</t:Value></t:ExtendedProperty><t:ExtendedProperty><t:ExtendedFieldURI DistinguishedPropertySetId="Common" PropertyId="34051" PropertyType="Boolean"/><t:Value>false</t:Value></t:ExtendedProperty>`); got != "ErrorInvalidPropertySet" {
+		t.Fatal(got)
+	}
+	log := strings.Join(trace.EWSRejectedContactFields, ",")
+	if !strings.Contains(log, "GivenName") || !strings.Contains(log, "Common:34051:Boolean") || strings.Contains(log, "Private") {
+		t.Fatal(log)
+	}
+	for _, bad := range []string{`<t:Sensitivity>Private</t:Sensitivity>`, `<t:ReminderIsSet>true</t:ReminderIsSet>`, `<t:Categories><t:String>keep</t:String></t:Categories>`, defaults + defaults} {
+		if got := create(bad); got != "ErrorInvalidPropertySet" {
+			t.Fatal(got)
+		}
+	}
+	cards, err := st.ListAddressObjects(ctx, book)
+	if err != nil || len(cards) != 1 || !strings.Contains(cards[0].Data, "FN:PrivateName") {
+		t.Fatal(err, len(cards))
+	}
+}
