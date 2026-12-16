@@ -171,6 +171,8 @@ func TestEWSContactNativeLegacyBatchesAndInvalidUpdates(t *testing.T) {
 	secondKey := nodeAttr(messages[1].find("ItemId"), "ChangeKey")
 	mobile := `<t:PhoneNumbers><t:Entry Key="MobilePhone">+1</t:Entry></t:PhoneNumbers>`
 	for _, invalid := range []string{
+		contactSet("", `<t:EmailAddresses/>`),
+		contactSet("", `<t:PhoneNumbers/>`),
 		contactSet(contactPath("HomePhone"), mobile),
 		contactSet(contactPath("EmailAddress1"), mobile),
 		contactSet(contactPath("MobilePhone"), mobile) + contactDeleteField(contactPath("MobilePhone")),
