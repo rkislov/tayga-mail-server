@@ -10,6 +10,7 @@ import secrets
 import selectors
 import socket
 import subprocess
+import threading
 import time
 
 from floor import Floor, parameters
@@ -25,6 +26,16 @@ PROFILES = {
     "hevc": ("H265/90000", "profile-id=1;level-id=93;tier-flag=0"),
 }
 PROFILE = os.getenv("TAYGA_H323_PROFILE", "baseline")
+
+
+_report_lock = threading.Lock()
+
+
+def report(*parts):
+    # A worker and the listener can log at the same time. In unbuffered mode
+    # print() writes each argument and the newline separately.
+    with _report_lock:
+        print(*parts, flush=True)
 
 
 def address(value):
@@ -166,7 +177,7 @@ class Dialog:
         except ValueError:
             # The SIP leg may legitimately reject video if its encoder pool
             # is full. End this dialog, keep the line available for retry.
-            print("VIDEO_UNAVAILABLE", flush=True)
+            report("VIDEO_UNAVAILABLE")
             return "DENY"
 
     def close(self):
@@ -232,7 +243,7 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                 sel.unregister(floor.sock)
                 floor.sock.close()
                 floor = None
-                print("BFCP_TIMEOUT", flush=True)
+                report("BFCP_TIMEOUT")
             if time.monotonic() >= retry_at:
                 trunk.sendto(invite, SIP)
                 delay = min(delay * 2, 4)
@@ -241,13 +252,13 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                 if key.data == "floor":
                     try:
                         for sharing in floor.receive():
-                            print("BFCP", "GRANTED" if sharing else "IDLE", flush=True)
+                            report("BFCP", "GRANTED" if sharing else "IDLE")
                     except (ValueError, OSError):
                         sel.unregister(floor.sock)
                         floor.sock.close()
                         sharing = False
                         floor = None
-                        print("BFCP_CLOSED", flush=True)
+                        report("BFCP_CLOSED")
                 elif key.data == "control":
                     raw = worker.stdout.readline()
                     if not raw:
@@ -257,7 +268,7 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                         continue
                     msg, *args = fields
                     if msg == "READY":
-                        print("READY", flush=True)
+                        report("READY")
                     elif msg == "CALL":
                         if dialog is not None or args[0] not in numbers:
                             worker.stdin.write(b"DENY\n")
@@ -276,13 +287,13 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                     elif msg == "MEDIA":
                         index, direction, port, payload, session = args
                         routes[int(index), direction] = (int(port), int(payload))
-                        print("CHANNEL", index, direction, "PT", payload, "session", session, flush=True)
+                        report("CHANNEL", index, direction, "PT", payload, "session", session)
                     elif msg == "CLOSED":
                         index, direction = args
                         routes.pop((int(index), direction), None)
-                        print("CLOSED", index, direction, flush=True)
+                        report("CLOSED", index, direction)
                     elif msg in ("TOKEN_REQUESTED", "NO_H239"):
-                        print(msg, flush=True)
+                        report(msg)
                 elif key.data == "sip":
                     if dialog is None:
                         trunk.recvfrom(32768)
@@ -302,7 +313,7 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                         try:
                             floor = Floor(stack, sel, *control)
                         except OSError:
-                            print("BFCP_UNAVAILABLE", flush=True)
+                            report("BFCP_UNAVAILABLE")
                         worker.stdin.write(b"OK\n")
                         deadline = time.monotonic() + 7200
                 else:

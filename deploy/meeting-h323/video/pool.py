@@ -9,7 +9,7 @@ import signal
 import socket
 import threading
 
-from bridge import PROFILE, PROFILES, SIP, TRUNK, address, call, parse, udp
+from bridge import PROFILE, PROFILES, SIP, TRUNK, address, call, parse, report, udp
 
 
 def unique(items):
@@ -89,14 +89,14 @@ class Pool:
                 call(self.bind, line.peer, rule["numbers"], trunk=line, slot=number,
                      signal=conn, profile=rule["profile"], stopping=self.stopping)
         except (OSError, RuntimeError, ValueError):
-            print("LINE_FAILED", number, flush=True)
+            report("LINE_FAILED", number)
 
     def admit(self, conn, peer):
         rule = self.peers.get(peer)
         if (not rule or None not in self.slots
                 or sum(s is not None and s[0].peer == peer for s in self.slots) >= rule["limit"]):
             conn.close()
-            print("LINE_DENIED", flush=True)
+            report("LINE_DENIED")
             return
         number = self.slots.index(None)
         line = None
@@ -108,12 +108,12 @@ class Pool:
             worker = threading.Thread(target=self.run, args=(number, line, conn, rule))
             worker.start()
             self.slots[number] = (line, worker)
-            print("LINE_ACTIVE", number, flush=True)
+            report("LINE_ACTIVE", number)
         except (OSError, RuntimeError):
             conn.close()
             if line:
                 line.close()
-            print("LINE_FAILED", number, flush=True)
+            report("LINE_FAILED", number)
 
     def dispatch(self):
         data, src = self.trunk.recvfrom(32768)
@@ -141,7 +141,7 @@ class Pool:
                 worker.join()
                 line.close()
                 self.slots[number] = None
-                print("LINE_RELEASED", number, flush=True)
+                report("LINE_RELEASED", number)
 
 
 def serve(bind):
@@ -161,7 +161,7 @@ def serve(bind):
             signal.signal(sig, lambda *_: pool.stopping.set())
         sel.register(trunk, selectors.EVENT_READ)
         sel.register(listener, selectors.EVENT_READ)
-        print("POOL_READY", capacity, flush=True)
+        report("POOL_READY", capacity)
         try:
             while not pool.stopping.is_set():
                 pool.collect()
