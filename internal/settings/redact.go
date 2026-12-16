@@ -54,11 +54,6 @@ func redactConfig(cfg *config.Config) {
 			cfg.OIDC.Domains[k] = d
 		}
 	}
-	for i := range cfg.XMPP.Components {
-		if cfg.XMPP.Components[i].Secret != "" {
-			cfg.XMPP.Components[i].Secret = redacted
-		}
-	}
 }
 
 // preserveSecrets copies secret fields from old into neu when neu has empty or redacted values.
@@ -103,19 +98,6 @@ func preserveSecrets(old, neu *config.Config) {
 		if oldD, ok := old.OIDC.Domains[k]; ok && isSecretUnset(d.ClientSecret) {
 			d.ClientSecret = oldD.ClientSecret
 			neu.OIDC.Domains[k] = d
-		}
-	}
-	for i, component := range neu.XMPP.Components {
-		if !isSecretUnset(component.Secret) {
-			continue
-		}
-		// Components can be removed or reordered in the form. Preserve by identity,
-		// never by array index, which could transfer another component's secret.
-		for _, previous := range old.XMPP.Components {
-			if component.Subdomain == previous.Subdomain && component.Domain == previous.Domain && component.Name == previous.Name {
-				neu.XMPP.Components[i].Secret = previous.Secret
-				break
-			}
 		}
 	}
 }

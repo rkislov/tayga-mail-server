@@ -215,7 +215,8 @@ func (m *MFAService) consumeCode(ctx context.Context, mfa *storage.UserMFA, code
 // verifyPassword checks credentials without MFA gating (used by web login).
 func (l *Layer) verifyPassword(ctx context.Context, username, password string) (*storage.User, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
-	if username == "" || password == "" || strings.HasPrefix(password, XMPPDevicePasswordPrefix) {
+	// Never forward retired device credentials to a directory provider.
+	if username == "" || password == "" || strings.HasPrefix(password, "tayga-xmpp.") {
 		return nil, ErrInvalidCredentials
 	}
 	domain := ""

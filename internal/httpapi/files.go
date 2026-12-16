@@ -2,9 +2,7 @@ package httpapi
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"github.com/tayga/tms/internal/storage"
 	"io"
 	"mime"
@@ -296,11 +294,6 @@ func (s *Server) filesRoot(userID string) (string, error) {
 	root := filepath.Join(s.ms.Root, "files", userID)
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return "", err
-	}
-	if _, e := s.store.GetFileSpace(context.Background(), userID); errors.Is(e, storage.ErrNotFound) {
-		if err := os.MkdirAll(filepath.Join(root, "chat"), 0750); err != nil {
-			return "", err
-		}
 	}
 	return root, nil
 }

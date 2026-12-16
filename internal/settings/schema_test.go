@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"path/filepath"
@@ -123,13 +124,42 @@ func TestCatalogRedactsAndPreservesSecrets(t *testing.T) {
 	}
 }
 
-func TestComponentSecretsFollowIdentity(t *testing.T) {
-	old := config.Default()
-	old.XMPP.Components = []config.XMPPComponentConfig{{Name: "first", Subdomain: "one", Secret: "one-secret"}, {Name: "second", Subdomain: "two", Secret: "two-secret"}}
-	next := cloneConfig(old)
-	next.XMPP.Components = []config.XMPPComponentConfig{{Name: "second", Subdomain: "two", Secret: redacted}}
-	preserveSecrets(old, next)
-	if next.XMPP.Components[0].Secret != "two-secret" {
-		t.Fatal("removing a component transferred another secret")
+func TestRetiredChatSettingsStayInactiveAndPrivate(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.SQLite.Path = filepath.Join(t.TempDir(), "settings.db")
+	ctx := context.Background()
+	store, err := storage.Open(ctx, cfg.Storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const old = `{"enabled":true,"components":[{"secret":"old-component-secret"}]}`
+	if err := store.PutSetting(ctx, "xmpp", old); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub(store, cfg)
+	if err := hub.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.GetSection("xmpp"); err == nil {
+		t.Fatal("retired settings were exposed")
+	}
+	if err := hub.PutSection(ctx, "xmpp", []byte(`{}`)); err == nil {
+		t.Fatal("retired settings were editable")
+	}
+	all, err := hub.ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"xmpp"`)) || bytes.Contains(raw, []byte("old-component-secret")) {
+		t.Fatal("retired settings appeared in the catalog")
+	}
+	rows, err := store.ListSettings(ctx)
+	if err != nil || rows["xmpp"] != old {
+		t.Fatalf("existing setting changed: %v", err)
 	}
 }

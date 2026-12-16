@@ -67,8 +67,3 @@ func groupContact(group *storage.DirectoryGroup) map[string]any {
 	return map[string]any{"id": "gal-group-" + group.ID, "book_id": "gal", "uid": group.ID, "fn": group.Name,
 		"email": group.Email, "note": group.Description, "readonly": true, "kind": "group"}
 }
-
-func (s *Server) domainXMPPGALEnabled(r *http.Request, domainID string) bool {
-	value, ok, err := s.store.GetSetting(r.Context(), "domain.xmpp_gal."+domainID)
-	return err == nil && ok && value == "true"
-}

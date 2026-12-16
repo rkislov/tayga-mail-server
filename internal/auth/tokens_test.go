@@ -91,19 +91,18 @@ func TestLoginMFAFlow(t *testing.T) {
 
 	tenant, _ := store.CreateTenant(ctx, "t")
 	dom, _ := store.CreateDomain(ctx, tenant.ID, "ex.com")
-	hash, err := layer.Hasher.Hash("secret")
-	if err != nil {
-		t.Fatal(err)
-	}
 	u, err := store.CreateUser(ctx, &storage.User{
 		TenantID: tenant.ID, DomainID: dom.ID,
 		Email: "u@ex.com", LocalPart: "u", AuthSource: "local",
-		PasswordHash: hash, Enabled: true,
+		PasswordHash: "", Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	if err := layer.SetLocalPassword(ctx, u.ID, "secret"); err != nil {
+		t.Fatal(err)
+	}
 	res, err := layer.LoginWithPassword(ctx, "u@ex.com", "secret")
 	if err != nil || res.MFARequired || res.Tokens == nil {
 		t.Fatalf("login without mfa: %#v %v", res, err)

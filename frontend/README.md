@@ -58,7 +58,7 @@ On a disposable seeded server only, run `node scripts/check-admin-calendar.mjs` 
 
 Calendar menu items have a properties dialog for name, description and color, user grants (`read` / `write`), and an optional read-only public ICS subscription. Public links use random tokens, can be rotated or disabled, and stop working immediately after revocation. Shared users cannot change collection properties or grants. Calendar URLs keep their stable internal collection names when their display names change.
 
-The header includes Light / Auto / Dark controls. Auto follows the OS preference live and the choice persists locally. Files support desktop file/folder drops (including nested and empty folders), dragging entries into folders, keyboard/right-click/ellipsis action menus, rename/delete, and ZIP downloads of folders. XMPP configuration and bot creation use separate dialogs; newly created bot tokens remain visible until that dialog closes.
+The header includes Light / Auto / Dark controls. Auto follows the OS preference live and the choice persists locally. Files support desktop file/folder drops (including nested and empty folders), dragging entries into folders, keyboard/right-click/ellipsis action menus, rename/delete, and ZIP downloads of folders. Mattermost provides channels, direct messages, and saved messages in the web client and PWA.
 
 Run `node scripts/check-calendar-files-theme.mjs` against a disposable seeded instance to check calendar publication/revocation, theme following, bot token retention, nested folder drops, renaming, deleting and ZIP download. It temporarily publishes the local test calendar and creates/deletes test files. Do not run against production.
 

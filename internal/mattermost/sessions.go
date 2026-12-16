@@ -29,6 +29,14 @@ func (s *API) authenticate(ctx context.Context, token string) (*storage.User, er
 	if e != nil {
 		return nil, e
 	}
+	// A managed Workspace client sends its regular OAuth token and device
+	// credential on each request. An adapter session cannot replace either.
+	if !auth.TokenMatchesAndroidDevice(ctx, backing) {
+		return nil, auth.ErrInvalidToken
+	}
+	if backing.AndroidDeviceID.Valid && !backing.ExpiresAt.After(time.Now()) {
+		return nil, auth.ErrTokenExpired
+	}
 	session, e := s.chat.Session(ctx, backing.ID)
 	if errors.Is(e, sql.ErrNoRows) {
 		u, err := s.auth.AuthenticateToken(ctx, "", token)

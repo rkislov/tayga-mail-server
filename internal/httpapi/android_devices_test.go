@@ -36,6 +36,7 @@ func testAndroidWorkspace(t *testing.T, cfgStorage config.StorageConfig) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	cfg := config.Default()
+	cfg.Mattermost.Enabled = true
 	cfg.HTTP.Admins = []string{"admin@workspace.test"}
 	cfg.Mailstore.Root = filepath.Join(dir, "mail")
 	store, err := storage.Open(ctx, cfgStorage)
@@ -166,6 +167,31 @@ func testAndroidWorkspace(t *testing.T, cfgStorage config.StorageConfig) {
 	asMobile := "Bearer " + result.Tokens.AccessToken
 	refreshBody := map[string]string{"grant_type": "refresh_token", "refresh_token": result.Tokens.RefreshToken}
 	call("GET", profile, asMobile, credential, nil, 200)
+	// Register both adapter sessions before checking cross-device reuse. A
+	// cached Mattermost session must enforce the same binding as a new one.
+	const chatProfile = "/api/v4/users/me"
+	call("GET", chatProfile, asMobile, credential, nil, 200)
+	call("GET", chatProfile, asMember, "", nil, 200)
+	call("GET", chatProfile, asMobile, "", nil, 401)
+	call("GET", chatProfile, asMember, credential, nil, 401)
+	var teams []struct{ ID string }
+	if err := json.Unmarshal(call("GET", "/api/v4/users/me/teams", asMobile, credential, nil, 200), &teams); err != nil || len(teams) != 1 {
+		t.Fatalf("mobile chat teams: %v", err)
+	}
+	var channel struct{ ID string }
+	if err := json.Unmarshal(call("POST", "/api/v4/channels", asMobile, credential, map[string]string{
+		"team_id": teams[0].ID, "display_name": "Android", "name": "android-test", "type": "P",
+	}, 201), &channel); err != nil || channel.ID == "" {
+		t.Fatalf("mobile chat channel: %v", err)
+	}
+	post := map[string]string{"channel_id": channel.ID, "message": "Test message", "pending_post_id": "android-pending"}
+	call("POST", "/api/v4/posts", asMobile, "", post, 401)
+	call("POST", "/api/v4/posts", asMobile, credential, post, 201)
+	call("POST", "/api/v4/posts", asMobile, credential, post, 201)
+	var history struct{ Order []string }
+	if err := json.Unmarshal(call("GET", "/api/v4/channels/"+channel.ID+"/posts?per_page=40&page=0", asMobile, credential, nil, 200), &history); err != nil || len(history.Order) != 1 {
+		t.Fatalf("mobile chat retry returned %d posts: %v", len(history.Order), err)
+	}
 	const moduleSession = "/api/v1/android/module-session"
 	const moduleBootstrap = "/api/v1/android/module-bootstrap"
 	call("POST", moduleSession, asMember, "", nil, 401)
@@ -187,7 +213,9 @@ func testAndroidWorkspace(t *testing.T, cfgStorage config.StorageConfig) {
 	if err := json.Unmarshal(call("POST", refresh, "", credential, refreshBody, 200), &rotated); err != nil {
 		t.Fatal(err)
 	}
+	call("GET", chatProfile, asMobile, credential, nil, 401)
 	asMobile = "Bearer " + rotated.AccessToken
+	call("GET", chatProfile, asMobile, credential, nil, 200)
 	call("GET", profile, asMobile, credential, nil, 200)
 	call("GET", profile, asMobile, "", nil, 401)
 	manage := devices + "/" + invitation.ID
@@ -199,11 +227,13 @@ func testAndroidWorkspace(t *testing.T, cfgStorage config.StorageConfig) {
 		t.Fatalf("unexpected policy %s", output)
 	}
 	call("POST", manage, asAdmin, "", map[string]string{"action": "block"}, 204)
+	call("GET", chatProfile, asMobile, credential, nil, 403)
 	call("GET", profile, asMobile, credential, nil, 403)
 	call("GET", profile, asMember, "", nil, 200)
 	call("POST", manage, asAdmin, "", map[string]string{"action": "unblock"}, 204)
 	call("GET", profile, asMobile, credential, nil, 200)
 	call("POST", "/api/v1/android/logout", asMobile, credential, nil, 204)
+	call("GET", chatProfile, asMobile, credential, nil, 401)
 	call("GET", profile, "Bearer "+module.AccessToken, credential, nil, 401)
 	call("GET", profile, asMobile, credential, nil, 401)
 	if err := json.Unmarshal(call("POST", login, "", credential, map[string]string{

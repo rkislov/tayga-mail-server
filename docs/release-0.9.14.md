@@ -36,4 +36,4 @@
 архивные настройки, подстановка ID и откат обеих архивных копий при ошибке
 записи. XEP-0357 Push в эту сборку не входит и не объявляется: для Secret-iOS
 остаётся необходима интеграция с push-шлюзом приложения. Существующий Web Push
-относится к веб-клиенту. Подробнее: [план XMPP](xmpp-compatibility-plan.md).
+относится к веб-клиенту. Подробнее: [план XMPP](https://github.com/rkislov/tayga-mail-server/blob/v0.9.14/docs/xmpp-compatibility-plan.md).

@@ -27,7 +27,6 @@ func TestClusterConfigRequiresExplicitSafeTopology(t *testing.T) {
 		func(c *Config) { c.Cluster.VolumeID = "" },
 		func(c *Config) { c.Cluster.Heartbeat = 15 * time.Second; c.Cluster.Timeout = 30 * time.Second },
 		func(c *Config) { c.HA.Mode = "sticky" },
-		func(c *Config) { c.XMPP.Enabled = true },
 		func(c *Config) { c.Cluster.BasePort = 65530 },
 		func(c *Config) { c.Cluster.MailSharding = true },
 		func(c *Config) { c.Cluster.MailSharding = true; c.Cluster.MailPeers = []string{" "} },

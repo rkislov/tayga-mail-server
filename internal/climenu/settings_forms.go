@@ -292,12 +292,7 @@ func (m *Menu) editFilesForm() error {
 
 func (m *Menu) editSettingsJSON() error {
 	return m.withHub(func(ctx context.Context, hub *settings.Hub, _ *config.Config, _ storage.Driver) error {
-		sections := []string{}
-		for _, section := range settings.EditableSections {
-			if section != "xmpp" {
-				sections = append(sections, section)
-			}
-		}
+		sections := settings.EditableSections
 		labels := make([]string, len(sections))
 		copy(labels, sections)
 		n := m.ui.Menu("Секция настроек (JSON)", labels)

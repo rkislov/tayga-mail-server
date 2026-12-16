@@ -1,4 +1,4 @@
-/* Shared TMS/Mattermost chat. No XMPP requests or tokens in WebSocket URLs. */
+/* Shared TMS/Mattermost chat. WebSocket authentication stays out of URLs. */
 const mmChat = (() => {
   let generation = 0, owner = '', boot = null, socket = null, reconnect = null, heartbeat = null, poll = null;
   let me = null, team = null, channels = [], users = new Map(), memberships = new Map();
@@ -126,6 +126,7 @@ const mmChat = (() => {
     const old = socket; socket = null; if (old) { old.onclose = null; old.close(); }
     owner = ''; boot = refreshing = null; me = team = null; channels = []; users = new Map(); memberships = new Map();
     selected = reply = ''; posts = new Map(); pending = null; sending = historyBusy = viewBusy = false;
+    publishUnread();
     el('posts').replaceChildren(); el('channels').replaceChildren(); el('people-list').replaceChildren(); el('body').value = ''; el('filter').value = ''; el('search').value = '';
     el('people').close(); el('create-dialog').close(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
     el('reply').classList.add('hidden'); el('self').textContent = ''; el('send').querySelector('[type=submit]').disabled = false;
@@ -182,7 +183,16 @@ const mmChat = (() => {
     const other = channel.name.split('__').find(id => id !== me?.id) || me?.id;
     return other === me?.id ? 'Избранное (сообщения себе)' : label(users.get(other));
   }
+  function unreadCount(channel) {
+    return Math.max(0, (channel.total_msg_count || 0) - (memberships.get(channel.id)?.msg_count || 0));
+  }
+  function publishUnread() {
+    // The PWA badge covers all channels, even when the sidebar is filtered.
+    const unread = channels.reduce((sum, channel) => sum + unreadCount(channel), 0);
+    document.dispatchEvent(new CustomEvent('tayga:workspace-chat', {detail: {unread}}));
+  }
   function renderChannels() {
+    publishUnread();
     const query = el('filter').value.trim().toLocaleLowerCase(), container = el('channels');
     container.replaceChildren();
     for (const [type, title] of [['channels','Каналы'],['direct','Личные сообщения']]) {
@@ -190,7 +200,7 @@ const mmChat = (() => {
       const heading = document.createElement('h3'); heading.className = 'meta mm-chat-group'; heading.textContent = title; container.append(heading);
       list.sort((a,b) => type === 'direct' ? b.last_post_at - a.last_post_at || channelName(a).localeCompare(channelName(b)) : channelName(a).localeCompare(channelName(b)));
       for (const channel of list) {
-        const member = memberships.get(channel.id), unread = Math.max(0, channel.total_msg_count - (member?.msg_count || 0));
+        const unread = unreadCount(channel);
         const button = document.createElement('button'); button.type = 'button'; button.className = 'msg-item mm-chat-channel'; button.classList.toggle('is-active', channel.id === selected);
         if (channel.id === selected) button.setAttribute('aria-current','true');
         const name = document.createElement('span'); name.textContent = (channel.type === 'D' ? '' : channel.type === 'P' ? '🔒 ' : '# ') + channelName(channel); if(channel.type==='D')button.append(avatar(users.get(channel.name.split('__').find(id=>id!==me?.id)||me?.id)));button.append(name);

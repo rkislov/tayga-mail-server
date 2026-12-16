@@ -776,11 +776,6 @@ html[data-theme="teriberka"] {
     flex-shrink: 0;
   }
 
-  .chat-empty-hint {
-    text-align: center;
-    margin: auto;
-  }
-
   @media (max-width: 900px) {
     .chat-layout {
       grid-template-columns: 1fr;
@@ -3132,16 +3127,6 @@ html[data-color-mode="light"] {
 }
 
 @layer components {
- .xmpp-section-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin:1.5rem 0; }
- .xmpp-section { border:1px solid rgba(var(--ui-ink-rgb),.15); border-radius:1.25rem; padding:1.25rem; min-width:0; }
- .xmpp-section h4 { font-size:1.1rem; margin:0 0 .75rem; }
- .xmpp-status-grid { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.5rem 1rem; margin:1rem 0; }
- .xmpp-status-grid dd { margin:0; overflow-wrap:anywhere; }
- .xmpp-status-grid dt { color:var(--ui-text-70); }
- .xmpp-section .field-hint { margin-bottom:1rem; }
- #xmpp-bot-form .field-input { margin-bottom:1rem; }
- #xmpp-bot-token { white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
- @media(max-width:650px) { .xmpp-section-grid { grid-template-columns:1fr; } }
 }
 
 @layer components {
@@ -3487,7 +3472,7 @@ html[data-color-mode="light"] {
 /* Calendar management is available from the floating settings menu. */
 #btn-cal-add{display:none!important}
 
-#btn-chat-new,#app-tenants .admin-create{display:none!important}
+#app-tenants .admin-create{display:none!important}
 .directory-create-dialog{margin:auto;width:min(560px,94vw);max-height:85dvh;padding:20px;border:1px solid #8884;border-radius:18px;background:var(--panel-bg);color:var(--ui-text);overflow:auto}
 .directory-create-dialog header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
 .directory-create-dialog .field-input{height:40px;min-height:40px;padding:8px 12px;margin:6px 0 14px;font-size:14px}
@@ -3496,27 +3481,6 @@ html[data-color-mode="light"] {
 .user-action-icon{width:34px;height:34px;min-height:34px;padding:7px;display:grid;place-items:center}.user-action-icon svg{width:18px;height:18px}
 #app-chat.chat-layout{grid-template-columns:minmax(14rem,22%) minmax(0,1fr);height:calc(100dvh - 110px);min-height:0}
 .chat-roster-pane,.chat-thread-pane{min-width:0;min-height:0;overflow:hidden}.chat-thread-pane{padding:0 20px 18px}
-#chat-roster{overflow-y:auto;flex:1}#chat-roster .msg-item{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px}.chat-roster-pane .msg-date{font-size:.8rem}
-.chat-self {position:relative;display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--work-line);flex:none;}
-.chat-self-identity {display:flex;flex:1;flex-direction:column;gap:4px;min-width:0;}
-.chat-self-identity strong,.chat-self-identity .meta {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.chat-self-identity .meta {font-size:.8rem;}
-.chat-presence-toggle {display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:0;border:1px solid var(--work-line);border-radius:50%;background:var(--work-raised);cursor:pointer;}
-.chat-presence-toggle:hover,.chat-presence-toggle[aria-expanded=true] {background:var(--work-selected);border-color:var(--accent);}
-.chat-presence-toggle:disabled {opacity:.6;cursor:wait;}
-.presence-dot {display:inline-block;position:relative;width:12px;height:12px;border-radius:50%;flex:0 0 12px;background:#748094;}
-.presence-dot[data-presence=online] {background:#25834d;}
-.presence-dot[data-presence=away] {background:#ba7a08;}
-.presence-dot[data-presence=dnd] {background:#cc4054;}
-.presence-dot[data-presence=dnd]::after {content:"";position:absolute;left:3px;right:3px;top:5px;height:2px;background:white;border-radius:1px;}
-.presence-dot[data-presence=unknown] {background:transparent;border:2px solid #748094;}
-.chat-presence-menu {position:absolute;top:calc(100% - 8px);right:12px;z-index:30;width:240px;max-width:calc(100% - 24px);padding:6px;border:1px solid var(--work-line);border-radius:12px;background:var(--work-panel);box-shadow:0 12px 28px #101b3426;}
-.chat-presence-menu[hidden] {display:none;}
-.chat-presence-menu button {display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:7px;background:transparent;color:var(--ui-text);text-align:left;cursor:pointer;}
-.chat-presence-menu button:hover,.chat-presence-menu button:focus-visible,.chat-presence-menu button[aria-checked=true] {background:var(--work-selected);}
-.presence-check {margin-left:auto;}
-.chat-roster-name {display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;}
-.chat-roster-name .msg-subject {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .chat-thread-head{padding:18px 0;border-bottom:1px solid #8883}.chat-messages{padding:18px 0;gap:10px}
 .chat-bubble{border-radius:16px 16px 16px 4px;padding:10px 14px;max-width:min(75%,42rem)}.chat-bubble.is-mine{border-radius:16px 16px 4px 16px;background:color-mix(in srgb,var(--accent) 17%,var(--panel-bg))}
 .chat-compose{align-items:center;gap:10px;padding-top:12px}.chat-compose .field-input{height:44px;min-height:44px;padding:10px 14px;font-size:15px;border-radius:14px}.chat-compose .btn-spray{width:44px;height:44px;min-height:44px;padding:10px;border-radius:50%}
@@ -3575,13 +3539,8 @@ html[data-color-mode="light"] {
 /* Reserve viewport space for floating actions on desktop and mobile. */
 #app-chat .chat-thread-pane {padding-bottom:96px;}
 #app-chat .chat-roster-pane {padding-bottom:96px;}
-#chat-attach {flex:0 0 40px;width:40px;height:40px;min-height:40px;padding:8px;}
 #app-chat .chat-compose {flex-shrink:0;}
 
-.chat-attachment-preview {display:block;max-width:280px;margin:10px 0;padding:0;border:0;border-radius:10px;overflow:hidden;background:transparent;cursor:zoom-in}
-.chat-attachment-preview img,.chat-attachment-preview canvas {display:block;max-width:100%;max-height:320px;object-fit:contain}
-#chat-peer-presence {font-size:13px;white-space:nowrap}
-.chat-group-dialog{width:min(560px,calc(100vw - 32px));max-height:85dvh}.chat-group-dialog>form,.chat-group-dialog>div{padding:24px;overflow:auto}.chat-bubble>strong{display:block;font-size:.8rem;margin-bottom:6px;color:var(--accent)}
 
 /* Material 3 semantic surfaces, controls and typography. */
 html,html[data-color-mode="dark"]{
@@ -3619,13 +3578,8 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--md-primary);outline
 .chat-bubble.is-mine{background:var(--md-primary-container);color:var(--md-on-container);border-color:transparent;border-radius:20px 20px 6px 20px}
 .toast{background:var(--md-container-high);border:1px solid var(--md-outline);color:var(--md-text);border-radius:16px;box-shadow:0 4px 16px #0003}
 @media(prefers-reduced-motion:reduce){.btn,.btn-spray,.btn-secondary,.create-fab,.mail-settings-toggle{transition:none!important;animation:none!important}}
-.chat-group-dialog{height:fit-content;overflow:auto}.chat-group-dialog form{gap:16px}.chat-group-dialog .stack-gap>*+*{margin-top:12px}
 
-/* Keep subscription consent visibly attached to its sender. */
-.chat-presence-request {margin:0 12px 12px;padding:14px;border:1px solid var(--md-outline-variant,currentColor);border-radius:16px;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere;}
-.chat-presence-request p {margin:4px 0;}
-.chat-presence-request-actions {display:flex;flex-wrap:wrap;gap:8px;}
-.chat-presence-request-actions button {flex:1 1 auto;white-space:nowrap;}
+
 
 /* Unified workspace: Column-inspired surfaces, rhythm and data presentation. */
 @theme { --font-display: "Source Sans 3", system-ui, sans-serif; }
@@ -3857,42 +3811,6 @@ html[data-theme] .card .card {background:var(--work-raised);backdrop-filter:none
 @media (prefers-reduced-transparency:reduce) {
  html[data-theme] :is(.panel,.card,.pane,.panel-pane,.app-topbar,.mail-folders,.mail-list,.mail-reader,.mail-read,.compose-panel) {background:var(--work-panel)!important;backdrop-filter:none;-webkit-backdrop-filter:none}
 }
-
-/* OMEMO device management: verification details stay inside each device card. */
-dialog.omemo-dialog{width:min(640px,calc(100vw - 24px));height:auto;max-height:90dvh;padding:0;overflow:hidden}
-dialog.omemo-dialog[open]{display:flex;flex-direction:column}
-.omemo-dialog>header,.omemo-footer{flex:none}
-.omemo-dialog>header button{width:38px;min-width:38px;padding:0;font-size:24px;flex:none}
-.omemo-body{padding:20px 24px;overflow:auto;min-height:0}
-.omemo-notice{margin:0 0 12px;overflow-wrap:anywhere}
-.omemo-notice:empty{display:none}
-.omemo-content{display:grid;gap:24px}
-.omemo-overview{padding:16px;border:1px solid var(--work-line);border-radius:10px;background:var(--work-raised)}
-.omemo-overview-heading,.omemo-device-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.omemo-overview-heading button{flex:none;width:auto}
-.omemo-overview p{margin:8px 0 0;font-size:14px;overflow-wrap:anywhere}
-.omemo-device-group h3{font-size:15px;font-weight:600;margin:0 0 10px}
-.omemo-device-list{list-style:none;padding:0;margin:0;display:grid;gap:10px}
-.omemo-device{border:1px solid var(--work-line);border-radius:10px;padding:14px;min-width:0}
-.omemo-device-heading>div{min-width:0;overflow-wrap:anywhere}
-.omemo-device-heading strong{font-size:14px}
-.omemo-device-status{font-size:12px;font-weight:600;white-space:nowrap;padding:4px 8px;border-radius:6px;background:var(--work-raised);color:var(--work-muted)}
-.omemo-device-status[data-status=trusted],.omemo-device-status[data-status=current]{color:var(--work-accent);background:var(--work-selected)}
-.omemo-device-status[data-status=changed],.omemo-device-status[data-status=unavailable]{color:var(--ui-text);border:1px solid currentColor}
-.omemo-device-warning{font-size:13px;margin:10px 0}
-.omemo-device-details{margin-top:10px;font-size:13px}
-.omemo-device-details summary{cursor:pointer;color:var(--work-accent);width:fit-content;padding:4px 0;font-weight:600}
-.omemo-key-details{display:grid;gap:12px;margin-top:12px;border-top:1px solid var(--work-line);padding-top:12px}
-.omemo-key-details p{margin:0;overflow-wrap:anywhere}
-.omemo-key-details button{justify-self:start;width:auto;max-width:100%;white-space:normal}
-.omemo-fingerprint{display:block;font-size:13px;line-height:1.7;overflow-wrap:anywhere;user-select:all;padding:12px;background:var(--work-raised);border-radius:6px;letter-spacing:.03em}
-.omemo-device-label{display:grid;gap:6px;color:var(--work-muted)}
-.omemo-device-label input{width:100%;min-width:0}
-.omemo-footer{padding:16px 24px;border-top:1px solid var(--work-line)}
-.omemo-footer .meta{font-size:12px;line-height:1.5;margin:10px 0 0}
-@media(max-width:480px){.omemo-body{padding:16px}.omemo-footer{padding:12px 16px}.omemo-device-heading{align-items:flex-start;flex-direction:column;gap:6px}.omemo-overview-heading{align-items:flex-start}.omemo-overview-heading strong{font-size:15px}}
-.omemo-dialog .btn-secondary{background:var(--work-panel);color:var(--work-text);border-color:var(--work-line)}
-.omemo-dialog .btn-secondary:hover{background:var(--work-raised)}
 
 /* Task progress controls retain their columns and reachable actions on mobile. */
 .task-progress-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(100px,1fr);gap:16px}

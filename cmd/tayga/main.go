@@ -40,7 +40,6 @@ import (
 	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/version"
 	"github.com/tayga/tms/internal/webpush"
-	"github.com/tayga/tms/internal/xmpp"
 )
 
 func main() {
@@ -592,25 +591,6 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 	}
 	defer func() { stopRuntime(); _ = msieveSrv.Shutdown(context.Background()) }()
 
-	xmppSrv := xmpp.New(cfg, log, store, authn, tlsMgr)
-	xmppSrv.SetNotificationSink(func(recipient string, event xmpp.ChatEvent) {
-		user, err := store.GetUserByEmail(ctx, recipient)
-		if err == nil && user != nil {
-			if pushService != nil {
-				id := event.ID
-				if id == "" {
-					id = storage.NewID()
-				}
-				if err := pushService.Enqueue(user.ID, notify.Event{ID: id, Kind: "chat", Href: "chat"}); err != nil {
-					log.Warn("queue chat push", "error", err)
-				}
-			}
-		}
-	})
-	if err := xmppSrv.Start(ctx); err != nil {
-		return fmt.Errorf("xmpp: %w", err)
-	}
-
 	var migSvc *migrate.Service
 	if mailServices != nil {
 		migSvc = mailServices.importer
@@ -663,7 +643,6 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 	httpSrv.SetDeploymentProvider(deployment)
 	httpSrv.SetMailCollector(collector)
 	httpSrv.SetFlowSyncSubmit(smtpSrv.SubmitAuthenticated)
-	httpSrv.SetXMPP(xmppSrv)
 	httpSrv.SetMigrate(migSvc)
 	httpSrv.SetNotify(notifyHub)
 	httpSrv.SetWebPush(pushService)
@@ -703,7 +682,6 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = xmppSrv.Shutdown(shutdownCtx)
 	_ = msieveSrv.Shutdown(shutdownCtx)
 	_ = pop3Srv.Shutdown(shutdownCtx)
 	_ = imapSrv.Shutdown(shutdownCtx)

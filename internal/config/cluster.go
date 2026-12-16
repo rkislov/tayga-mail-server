@@ -51,9 +51,6 @@ func (c *ClusterConfig) Validate(server *Config) error {
 	if server.HA.Mode != "" && server.HA.Mode != "none" {
 		return fmt.Errorf("cluster roles cannot be combined with ha.mode %q", server.HA.Mode)
 	}
-	if server.XMPP.Enabled {
-		return fmt.Errorf("dynamic cluster uses Mattermost; xmpp.enabled must be false")
-	}
 	if c.MailSharding && ((server.DMARC.Enabled && server.DMARC.Report.Enabled) || server.SMTP.TLSRPT.Enabled) {
 		outbound := server.SMTP.OutboundDirect || strings.TrimSpace(server.SMTP.Relay.Host) != "" || (server.SMTP.DLP.Enabled && strings.TrimSpace(server.SMTP.DLP.Host) != "")
 		if !server.SMTP.Queue.Enabled || !outbound {

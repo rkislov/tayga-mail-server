@@ -7,7 +7,7 @@
 Архивная раскладка использует `/var/lib/tayga/config/tayga.yaml`, пакетная —
 `/etc/tayga/tayga.yaml`. Выберите одну раскладку на весь сервер.
 
-Смежные документы: [architecture.md](./architecture.md) (обзор), [ca.md](./ca.md) (УЦ / TLS), [xmpp.md](./xmpp.md), [ha.md](./ha.md), [mail-archive-search.md](./mail-archive-search.md). Пример bootstrap: [`configs/tayga.example.yaml`](../configs/tayga.example.yaml).
+Смежные документы: [architecture.md](./architecture.md) (обзор), [ca.md](./ca.md) (УЦ / TLS), [настройка Mattermost](./mattermost-compatibility.md), [ha.md](./ha.md), [mail-archive-search.md](./mail-archive-search.md). Пример bootstrap: [`configs/tayga.example.yaml`](../configs/tayga.example.yaml).
 
 ## Что понадобится
 
@@ -328,8 +328,9 @@ dkim:
    в **Чаты**, создайте тестовый канал и проверьте вход клиента Mattermost
    по адресу Tayga. Возможности и параметры описаны в
    [совместимости Mattermost](mattermost-compatibility.md).
-2. Для групповых звонков установите Jitsi по [руководству](vks.md).
-   Проверьте доступ с двух учётных записей и разных сетей.
+2. Для групповых звонков выберите [видеосервис](vks.md) для организации или
+   домена. Запустите `/meet` в тестовом канале Mattermost и откройте ссылку
+   с двух учётных записей из разных сетей.
 3. Для досок и сценариев включите `mattermost.plugins_enabled: true` и
    отдельно подготовьте модуль и базу для каждого домена по
    [инструкции Boards и Playbooks](mattermost-products.md).
@@ -353,7 +354,8 @@ dkim:
 - [ ] Домен и пользователи в админке
 - [ ] Outbound: relay или `outbound_direct` + проверка отправки наружу
 - [ ] Настроен бэкап
-- [ ] (Опционально) spam/scan, XMPP, HA
+- [ ] При включённом Mattermost проверьте вход, отправку и получение сообщений в тестовом канале.
+- [ ] При необходимости настройте spam/scan и HA.
 
 ## Типичные проблемы
 

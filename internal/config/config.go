@@ -58,7 +58,6 @@ type Config struct {
 	IMAP                  IMAPConfig                  `yaml:"imap"`
 	POP3                  POP3Config                  `yaml:"pop3"`
 	ManageSieve           ManageSieveConfig           `yaml:"managesieve"`
-	XMPP                  XMPPConfig                  `yaml:"xmpp"`
 	LDAP                  LDAPConfig                  `yaml:"ldap"`
 	OIDC                  OIDCConfig                  `yaml:"oidc"`
 	MFA                   MFAConfig                   `yaml:"mfa"`
@@ -393,32 +392,6 @@ type ManageSieveConfig struct {
 	Listen string `yaml:"listen"`
 }
 
-// XMPPConfig controls the embedded XMPP module (TMS-XMPP-001).
-// Disabled by default until Stage 1 is production-ready.
-type XMPPConfig struct {
-	PushServices []string `yaml:"push_services"` // explicit remote push domains; TLS EXTERNAL + bidi only
-
-	Enabled         bool                  `yaml:"enabled"`
-	WebSocket       bool                  `yaml:"websocket"`  // RFC 7395 on HTTPS /xmpp-websocket; opt-in
-	Listen          string                `yaml:"listen"`     // C2S STARTTLS, default :5222
-	ListenTLS       string                `yaml:"listen_tls"` // C2S implicit TLS, optional (:5223)
-	S2SListen       string                `yaml:"s2s_listen"` // S2S, default empty until federation
-	RequireTLS      bool                  `yaml:"require_tls"`
-	ComponentListen string                `yaml:"component_listen"` // XEP-0114, default :5347 when components set
-	Components      []XMPPComponentConfig `yaml:"components"`       // external bots/bridges
-}
-
-// XMPPComponentConfig registers an external XMPP component (bot/bridge) by subdomain.
-// Domain becomes "{subdomain}.{server.hostname}" unless Domain is set explicitly.
-type XMPPComponentConfig struct {
-	Push bool `yaml:"push"` // allow XEP-0357 publishing via this authenticated component
-
-	Name      string `yaml:"name"`      // label for logs
-	Subdomain string `yaml:"subdomain"` // e.g. "bots" → bots.mail.example.com
-	Domain    string `yaml:"domain"`    // optional full component domain
-	Secret    string `yaml:"secret"`    // shared secret for handshake
-}
-
 // LDAPConfig holds per-domain LDAP directories for hybrid authentication.
 type LDAPConfig struct {
 	CacheTTL time.Duration               `yaml:"cache_ttl"`
@@ -617,14 +590,6 @@ func Default() *Config {
 		IMAP:        IMAPConfig{Listen: ":143", IMAPS: ":993"},
 		POP3:        POP3Config{Listen: ":110", POP3S: ":995"},
 		ManageSieve: ManageSieveConfig{Listen: ":4190"},
-		XMPP: XMPPConfig{
-			Enabled:         false,
-			Listen:          ":5222",
-			ListenTLS:       ":5223",
-			RequireTLS:      true,
-			ComponentListen: ":5347",
-			Components:      nil,
-		},
 		TLS: TLSConfig{
 			CertFile:     "./data/certs/server.crt",
 			KeyFile:      "./data/certs/server.key",
@@ -817,22 +782,6 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	if len(c.XMPP.PushServices) > 16 {
-		return fmt.Errorf("xmpp.push_services: at most 16 service domains")
-	}
-	for i, service := range c.XMPP.PushServices {
-		service = strings.ToLower(strings.TrimSpace(service))
-		if len(service) > 253 || net.ParseIP(service) != nil || !strings.Contains(service, ".") {
-			return fmt.Errorf("xmpp.push_services: expected a DNS domain")
-		}
-		for _, label := range strings.Split(service, ".") {
-			if len(label) == 0 || len(label) > 63 || !regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`).MatchString(label) {
-				return fmt.Errorf("xmpp.push_services: invalid DNS domain")
-			}
-		}
-		c.XMPP.PushServices[i] = service
-	}
-
 	switch c.Files.OfficeProvider {
 	case "", "collabora", "onlyoffice", "r7":
 	default:

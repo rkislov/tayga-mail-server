@@ -352,7 +352,6 @@ func configureClusterWorkspace(c *config.Config) {
 	c.HA.Mode = "none"
 	c.Seed.Enabled = false
 	c.Mattermost.Enabled = false
-	c.XMPP.Enabled = false
 	if c.Cluster.MailSharding {
 		c.Cluster.RuntimeWorkspace = true
 		c.SMTP.MX = ""

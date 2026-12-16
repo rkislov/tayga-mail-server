@@ -57,7 +57,7 @@ func (s *Server) handleAdminSessions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, item := range live {
-			if matched[item.ID] || strings.EqualFold(item.Protocol, "XMPP") {
+			if matched[item.ID] {
 				continue
 			}
 			user, err := s.store.GetUserByID(r.Context(), item.UserID)

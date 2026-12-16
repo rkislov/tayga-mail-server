@@ -69,7 +69,9 @@ func androidDeviceFromContext(ctx context.Context) *storage.AndroidDevice {
 	return d
 }
 
-func tokenMatchesAndroidDevice(ctx context.Context, token *storage.OAuthToken) bool {
+// TokenMatchesAndroidDevice checks the device and account bound to a token.
+// Call it on every request, including requests using an existing adapter session.
+func TokenMatchesAndroidDevice(ctx context.Context, token *storage.OAuthToken) bool {
 	device := androidDeviceFromContext(ctx)
 	if device == nil {
 		return !token.AndroidDeviceID.Valid

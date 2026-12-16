@@ -129,3 +129,44 @@ test('bot Markdown displays in the shared chat without changing ordinary posts',
  assert.equal(f.el('posts').querySelector('.chat-markdown li').textContent,'Первый пункт');
  assert.equal(f.el('posts').querySelector('[data-post-id="plain"] p').textContent,'**Текст**');
 });
+
+test('PWA shows Mattermost channels, direct messages and total unread even when filtered',async t=>{
+ const f=fixture(t), w=f.w, doc=w.document;
+ doc.querySelector('.app-main').classList.add('workspace-main');
+ const header=doc.createElement('header');header.className='workspace-header';
+ doc.getElementById('view-account').prepend(header);
+ w.mailImageText=ru=>ru;
+ w.eval(fs.readFileSync(path.join(root,'frontend/src/mobile/workspace.js'),'utf8'));
+ doc.dispatchEvent(new w.CustomEvent('tayga:workspace-section',{detail:'chat'}));
+ const menu=doc.querySelector('.workspace-menu');
+ const badge=doc.querySelector('[data-workspace-app="chat"] .workspace-badge');
+ menu.click();
+ assert.match(doc.querySelector('.workspace-drawer-content').textContent,/Нет доступных чатов/);
+ doc.querySelector('.workspace-drawer-header button').click();
+ f.model.channels[1].total_msg_count=3;
+ await w.chat.refresh();
+ assert.equal(badge.textContent,'4');
+ menu.click();
+ const choices=[...doc.querySelectorAll('.workspace-drawer-content .workspace-peer')];
+ assert.deepEqual(choices.map(button=>button.textContent),['# Town Square · 1','Боб · 3']);
+ f.el('filter').value='Town';
+ f.el('filter').dispatchEvent(new w.Event('input'));
+ assert.equal(f.el('channels').querySelectorAll('button').length,1);
+ assert.equal(badge.textContent,'4');
+ choices[0].click();await settle();
+ assert.equal(badge.textContent,'3');
+ w.chat.stop();
+ assert.equal(badge.hidden,true);
+});
+
+test('saved messages remain available as a Mattermost self-DM',async t=>{
+ const f=fixture(t);
+ f.model.channels.push({id:'saved',name:'alice-id__alice-id',type:'D',total_msg_count:1,last_post_at:120});
+ f.model.history.push({id:'saved-note',channel_id:'saved',user_id:'alice-id',message:'Личная заметка',root_id:'',create_at:120});
+ await f.w.chat.refresh();
+ const saved=[...f.el('channels').querySelectorAll('button')].find(button=>button.textContent.includes('Избранное'));
+ assert.ok(saved);
+ saved.click();await settle();
+ assert.match(f.el('posts').textContent,/Личная заметка/);
+ assert.ok(f.requests.every(request=>request.route.startsWith('/api/v4/')));
+});

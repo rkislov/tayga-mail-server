@@ -19,8 +19,6 @@ mattermost:
   enabled: true
 ha:
   mode: none
-xmpp:
-  enabled: false
 http:
   listen: ":80"
   tls_listen: ":443"
