@@ -20,6 +20,7 @@ type FlowDiagnostic struct {
 	At                time.Time
 	Summary           string // failure, a successful sync protocol, or empty
 	Details           string
+	Sync              []FlowSyncResult // write-only, never part of the diagnostic payload
 }
 
 func (s *Store) WriteFlowDiagnostics(ctx context.Context, events []FlowDiagnostic, started time.Time) error {
@@ -31,9 +32,11 @@ func (s *Store) WriteFlowDiagnostics(ctx context.Context, events []FlowDiagnosti
 	}
 	args := make([]any, 0, len(events)*5)
 	owners := make(map[string]bool)
+	hasSync := false
 	for _, e := range events {
 		args = append(args, e.RequestID, e.UserID, e.At.UnixNano(), e.Summary, e.Details)
 		owners[e.UserID] = true
+		hasSync = hasSync || len(e.Sync) != 0
 	}
 
 	// An account can disappear between recording and flushing the batch.
@@ -48,7 +51,12 @@ func (s *Store) WriteFlowDiagnostics(ctx context.Context, events []FlowDiagnosti
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, s.rebind(insert), args...); err != nil {
+	if hasSync {
+		err = s.insertSyncDiagnostics(ctx, tx, s.rebind(insert), args, events)
+	} else {
+		_, err = tx.ExecContext(ctx, s.rebind(insert), args...)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -98,6 +106,9 @@ func (s *Store) ReadFlowDiagnostics(ctx context.Context, userID string, since ti
 }
 
 func (s *Store) PurgeFlowDiagnostics(ctx context.Context, before time.Time) error {
+	if _, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM flowsync_incidents WHERE failures < 3 AND last_ns < ?`), before.UnixNano()); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM flowsync_diagnostics WHERE occurred_ns < ?`), before.UnixNano())
 	return err
 }

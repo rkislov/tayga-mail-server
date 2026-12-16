@@ -27,6 +27,7 @@ import (
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/notify"
 	"github.com/tayga/tms/internal/pop3"
+	"github.com/tayga/tms/internal/reliability"
 	"github.com/tayga/tms/internal/seed"
 	"github.com/tayga/tms/internal/settings"
 	"github.com/tayga/tms/internal/sieve"
@@ -44,6 +45,12 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "backup-keygen", "backup-full", "restore-full", "verify-full", "backup-register", "backup-rotate":
+			if err := runFullBackup(os.Args[1], os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "tayga %s: %v\n", os.Args[1], err)
+				os.Exit(1)
+			}
+			return
 		case "cluster":
 			if err := runClusterControl(os.Args[2:]); err != nil {
 				fmt.Fprintf(os.Stderr, "tayga cluster: %v\n", err)
@@ -660,10 +667,23 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 	httpSrv.SetNotify(notifyHub)
 	httpSrv.SetWebPush(pushService)
 	httpSrv.SetSIEM(siemExp)
+	var monitor *reliability.Monitor
+	if sqlStore, ok := store.(*storage.Store); ok {
+		monitor = reliability.New(cfg, sqlStore, notifyHub, func() []string { return hub.Config().HTTP.Admins }, gate, log)
+		if !cfg.Cluster.RuntimeWorkspace {
+			monitor.HistoryReady = httpSrv.FlowSyncHistoryReady
+		}
+		httpSrv.SetReliability(monitor.Snapshot)
+	}
 	if err := httpSrv.Start(ctx); err != nil {
 		return fmt.Errorf("http: %w", err)
 	}
 
+	if monitor != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); monitor.Run(ctx) }()
+		defer func() { stopRuntime(); <-done }()
+	}
 	log.Info("tayga mail server started",
 		"version", version.Version,
 		"commit", version.Commit,

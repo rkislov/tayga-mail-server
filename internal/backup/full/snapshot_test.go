@@ -137,6 +137,11 @@ func (f *fullFixture) snapshot(ctx context.Context) (*Manifest, error) {
 func TestFullSnapshotRestoresDataACLAndLogin(t *testing.T) {
 	f := newFullFixture(t)
 	ctx := context.Background()
+	f.cfg.Reliability.RotateBackups = true
+	f.cfg.Reliability.BackupDir = filepath.Join(f.parent, "source-backups")
+	configBytes, err := yaml.Marshal(f.cfg)
+	must(t, err)
+	must(t, os.WriteFile(f.cfgFile, configBytes, 0600))
 	// Larger than the legacy restore's 64 MiB per-file limit.
 	largePath := filepath.Join(f.cfg.Mailstore.Root, "large-file.bin")
 	large, err := os.Create(largePath)
@@ -165,6 +170,11 @@ func TestFullSnapshotRestoresDataACLAndLogin(t *testing.T) {
 	target := filepath.Join(f.parent, "recovered")
 	_, err = Restore(ctx, RestoreOptions{Input: f.output, Identity: f.keyFile, Target: target})
 	must(t, err)
+	recoveredCfg, err := config.Load(filepath.Join(target, m.Header.Config))
+	must(t, err)
+	if recoveredCfg.Reliability.RotateBackups || recoveredCfg.Reliability.BackupDir != "" {
+		t.Fatal("restored install still manages source backups")
+	}
 	largeInfo, err := os.Stat(filepath.Join(target, "maildir", "large-file.bin"))
 	must(t, err)
 	if largeInfo.Size() != int64(len(block)*80) {

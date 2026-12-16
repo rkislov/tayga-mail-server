@@ -131,6 +131,11 @@ func (h *Hub) ListAll() (map[string]any, error) {
 		return nil, err
 	}
 	sections["storage"] = bootstrap
+	reliability, err := toJSONMap(&cfg.Reliability)
+	if err != nil {
+		return nil, err
+	}
+	sections["reliability"] = reliability
 	clusterBootstrap, err := toJSONMap(&cfg.Cluster)
 	if err != nil {
 		return nil, err
@@ -151,7 +156,7 @@ func (h *Hub) ListAll() (map[string]any, error) {
 		"sections":         EditableSections,
 		"settings":         sections,
 		"restart_required": h.RestartRequired(),
-		"locked":           []string{"storage", "cluster", "sip", "meetings", "mailstore.root"},
+		"locked":           []string{"reliability", "storage", "cluster", "sip", "meetings", "mailstore.root"},
 	}, nil
 }
 

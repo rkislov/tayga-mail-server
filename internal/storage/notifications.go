@@ -27,39 +27,50 @@ func (s *Store) AppendUserNotification(ctx context.Context, user string, event *
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO notification_sequences(user_id,last_sequence) VALUES(?,0) ON CONFLICT(user_id) DO NOTHING`), user); err != nil {
+	added, err := s.appendNotification(ctx, tx, user, event, pushPayload)
+	if err != nil || !added {
 		return err
 	}
+	return tx.Commit()
+}
+
+// appendNotification uses the caller's transaction for atomic state changes.
+// A duplicate must roll back, including the sequence allocation.
+func (s *Store) appendNotification(ctx context.Context, tx *sql.Tx, user string, event *UserNotification, pushPayload string) (bool, error) {
+	var err error
+	if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO notification_sequences(user_id,last_sequence) VALUES(?,0) ON CONFLICT(user_id) DO NOTHING`), user); err != nil {
+		return false, err
+	}
 	if err = tx.QueryRowContext(ctx, s.rebind(`UPDATE notification_sequences SET last_sequence=last_sequence+1 WHERE user_id=? RETURNING last_sequence`), user).Scan(&event.Sequence); err != nil {
-		return err
+		return false, err
 	}
 	var existing int64
 	err = tx.QueryRowContext(ctx, s.rebind(`SELECT sequence FROM user_notifications WHERE user_id=? AND event_id=?`), user, event.EventID).Scan(&existing)
 	if err == nil {
 		event.Sequence = existing
-		return nil
+		return false, nil
 	} // rollback also undoes the sequence increment
 	if err != sql.ErrNoRows {
-		return err
+		return false, err
 	}
 	event.CreatedAt = event.CreatedAt.UTC()
 	if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO user_notifications(user_id,sequence,event_id,payload,created_at) VALUES(?,?,?,?,?)`), user, event.Sequence, event.EventID, event.Payload, event.CreatedAt); err != nil {
-		return err
+		return false, err
 	}
 	if _, err = tx.ExecContext(ctx, s.rebind(`DELETE FROM user_notifications WHERE user_id=? AND sequence<=?`), user, event.Sequence-NotificationRetention); err != nil {
-		return err
+		return false, err
 	}
 	if pushPayload != "" {
 		if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO webpush_jobs(id,endpoint,payload,next_attempt) SELECT ? || endpoint,endpoint,?,? FROM webpush_subscriptions WHERE user_id=? AND (SELECT COUNT(*) FROM webpush_jobs)<10000 ON CONFLICT(id) DO NOTHING`), event.EventID, pushPayload, time.Now().Unix(), user); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if s.dialect == DialectPostgres {
 		if _, err = tx.ExecContext(ctx, `SELECT pg_notify('tayga_notifications',current_schema() || E'\t' || $1)`, user); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return tx.Commit()
+	return true, nil
 }
 
 // ListUserNotifications returns oldest first. after<0 selects recent history.

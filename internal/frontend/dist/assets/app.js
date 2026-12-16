@@ -2028,7 +2028,8 @@ function clearSession() {
   $("sip-supervisor-dialog")?.close();
   state.tokens = null;
   state.me = null;
- monitorRequest++;
+  monitorRequest++;
+  $("monitor-reliability")?.remove();
   state.challenge = "";
   state.methods = [];
   if (!mobileWorkspace) localStorage.removeItem("tayga.tokens");
@@ -2212,6 +2213,7 @@ async function loadMe() {
   try {
     const me = await api("/api/v1/me");
     state.me = me;
+    if (!me.is_global_admin) $("monitor-reliability")?.remove();
     $("sip-supervisor-open")?.classList.toggle("hidden", !me.can_view_sip_queues);
     $("mm-chat-sip")?.classList.toggle("hidden", !me.sip_web_enabled);
     if (!$("app-profile")?.classList.contains("hidden")) refreshPhoneAssignments();
@@ -2448,11 +2450,144 @@ function renderDeployment(deployment) {
   root.innerHTML=content;
 }
 
+function renderMonitorReliability(snapshot) {
+  const previous = $("monitor-reliability");
+  if (!snapshot || !state.me?.is_global_admin) {
+    previous?.remove();
+    return;
+  }
+  const tr = mailImageText;
+  const locale = tr("ru-RU", "en-GB");
+  const date = new Intl.DateTimeFormat(locale, {dateStyle:"short", timeStyle:"medium"});
+  const time = iso => {
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) && !String(iso).startsWith("0001") ? date.format(ms) : "—";
+  };
+  const percent = new Intl.NumberFormat(locale, {style:"percent", maximumFractionDigits:1});
+  const make = (tag, text, cls) => {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    if (cls) el.className = cls;
+    return el;
+  };
+  const badge = (text, tone) => make("span", text, "badge " + tone);
+  const pair = (parent, name, value) => {
+    const row = make("div");
+    row.append(make("dt", name), make("dd", value));
+    parent.append(row);
+  };
+  const root = make("section", null, "chart-card");
+  root.id = "monitor-reliability";
+  root.setAttribute("aria-labelledby", "reliability-title");
+  const header = make("header");
+  const title = make("h3", tr("Надёжность", "Reliability"));
+  title.id = "reliability-title";
+  header.append(title, make("span", tr("Проверено ", "Checked ") + time(snapshot.checked_at), "meta"));
+
+  const columns = make("div", null, "reliability-columns");
+  const disks = make("section");
+  const limits = [];
+  if (snapshot.min_free_bytes > 0) limits.push(fmtBytes(snapshot.min_free_bytes));
+  if (snapshot.min_free_percent > 0) limits.push(percent.format(snapshot.min_free_percent / 100));
+  disks.append(make("h4", tr("Свободное место на диске", "Free disk space")));
+  if (limits.length) disks.append(make("p", tr("Порог предупреждения · ", "Alert threshold · ") + limits.join(" / "), "meta"));
+  const roles = {mail:tr("Почта", "Mail"), database:tr("База данных", "Database"), backups:tr("Резервные копии", "Backups"), logs:tr("Журналы", "Logs")};
+  const diskList = make("ul");
+  for (const disk of snapshot.disks || []) {
+    const item = make("li");
+    item.append(make("span", Object.hasOwn(roles, disk.role) ? roles[disk.role] : "—"));
+    if ((disk.state === "ok" || disk.state === "low") && disk.total_bytes > 0 && disk.available_bytes >= 0) {
+      const free = fmtBytes(disk.available_bytes) + tr(" из ", " of ") + fmtBytes(disk.total_bytes);
+      item.append(make("span", free + " · " + percent.format(disk.available_bytes / disk.total_bytes)),
+        disk.state === "low" ? badge(tr("Мало места", "Low space"), "warn") : badge(tr("В норме", "OK"), "ok"));
+    } else item.append(badge(tr("Нет данных", "Unavailable"), "neutral"));
+    diskList.append(item);
+  }
+  if (diskList.children.length) disks.append(diskList);
+  else disks.append(make("p", tr("Нет данных", "Unavailable"), "meta"));
+
+  const rotation = snapshot.rotation;
+  const backup = make("section");
+  const rotationHeader = make("header");
+  const states = {
+    off:tr("Отключена", "Off"), pending:tr("Ожидает запуска", "Pending"), running:tr("Выполняется", "Running"),
+    ok:tr("Завершена", "Completed"), failed:tr("Ошибка", "Failed")
+  };
+  const status = rotation.enabled ? rotation.state : "off";
+  rotationHeader.append(make("h4", tr("Ротация резервных копий", "Backup rotation")),
+    badge(Object.hasOwn(states, status) ? states[status] : "—", status === "failed" ? "warn" : status === "ok" ? "ok" : "neutral"));
+  const policy = make("dl");
+  pair(policy, tr("Сколько последних копий хранить", "Latest backups to keep"), rotation.keep_last);
+  pair(policy, tr("Срок хранения, дней", "Retention in days"), rotation.keep_days);
+  if (rotation.last_run) pair(policy, tr("Последний запуск", "Last run"), time(rotation.last_run));
+  if (status === "ok") {
+    pair(policy, tr("Проверено копий", "Backups checked"), rotation.managed);
+    pair(policy, tr("Удалено копий", "Backups removed"), rotation.removed + " · " + fmtBytes(rotation.bytes));
+  }
+  backup.append(rotationHeader, policy);
+  columns.append(disks, backup);
+
+  const sync = make("section", null, "reliability-sync");
+  const syncHeader = make("header");
+  syncHeader.append(make("h4", tr("Синхронизация почты", "Mail sync")));
+  sync.append(syncHeader);
+  let restoreFocus;
+  if (!snapshot.sync_available) {
+    syncHeader.append(badge(tr("Нет данных", "Unavailable"), "neutral"));
+  } else {
+    const rows = snapshot.sync || [];
+    syncHeader.append(snapshot.sync_total
+      ? badge(tr("Активные сбои · ", "Active issues · ") + snapshot.sync_total, "warn")
+      : badge(tr("Повторных сбоев нет", "No repeated failures"), "ok"));
+    const note = tr("Учитываются три ошибки подряд за 15 минут в одном потоке.", "A sync stream is flagged after three consecutive errors in 15 minutes.");
+    const count = snapshot.sync_total > rows.length ? tr(` Показано ${rows.length} из ${snapshot.sync_total}.`, ` Showing ${rows.length} of ${snapshot.sync_total}.`) : "";
+    sync.append(make("p", note + count, "meta"));
+    const protocols = {ews:"EWS", activesync:"ActiveSync", "mapi-http":"MAPI/HTTP"};
+    const account = state.me;
+    const actor = account.id;
+    const focused = previous?.querySelector(".reliability-sync button:focus");
+    const issues = make("ul");
+    for (const row of rows) {
+      const item = make("li");
+      const protocol = Object.hasOwn(protocols, row.protocol) ? protocols[row.protocol] : "—";
+      const address = make("bdi", row.email);
+      if (typeof row.user_id === "string" && row.user_id.trim()) {
+        const button = make("button");
+        button.type = "button";
+        button.title = tr("Открыть диагностику FlowSync", "Open FlowSync diagnostics");
+        button.setAttribute("aria-label", [row.email, protocol, button.title].join(" · "));
+        button.setAttribute("aria-haspopup", "dialog");
+        button.append(address);
+        button.onclick = () => {
+          if (!button.isConnected || !state.tokens?.access_token || state.me !== account ||
+              state.me.id !== actor || !state.me.is_global_admin) return;
+          openFlowSyncDiagnostics({id:row.user_id, email:row.email});
+        };
+        // Polling can reorder rows while the administrator is using the keyboard.
+        button.dataset.syncKey = JSON.stringify([row.user_id, row.protocol]);
+        if (button.dataset.syncKey === focused?.dataset.syncKey) restoreFocus = button;
+        item.append(button);
+      } else item.append(address);
+      item.append(make("span", protocol),
+        make("span", tr("Ошибок · ", "Errors · ") + row.failures),
+        make("span", tr("Первая · ", "First · ") + time(row.since), "meta"),
+        make("span", tr("Последняя · ", "Last · ") + time(row.last), "meta"));
+      issues.append(item);
+    }
+    if (issues.children.length) sync.append(issues);
+  }
+  root.append(header, columns, sync);
+  if (previous) previous.replaceWith(root);
+  else $("monitor-grid").after(root);
+  restoreFocus?.focus({preventScroll:true});
+}
+
 async function refreshMonitor() {
+  const request = ++monitorRequest;
+  const actor = state.me?.id;
   try {
-    const request=++monitorRequest;
-    const [d,history] = await Promise.all([api("/api/v1/admin/status"),api("/api/v1/admin/metrics/history?period="+($('monitor-period')?.value||'hour'))]);
-    if(request!==monitorRequest)return;
+    const [d,history] = await Promise.all([api("/api/v1/admin/status", {cache:"no-store"}),api("/api/v1/admin/metrics/history?period="+($('monitor-period')?.value||'hour'))]);
+    if (request !== monitorRequest || state.me?.id !== actor) return;
     const ten = d.tenant || {};
     const s = d.server || {};
     const g = d.go || {};
@@ -2475,10 +2610,13 @@ async function refreshMonitor() {
     ).join("");
     monitorLastHistory=history;
     renderDeployment(d.deployment);
+    renderMonitorReliability(d.reliability);
     renderMonitorHistory(history);
     setMsg($("monitor-msg"), "", "");
     return d;
   } catch (err) {
+    if (request !== monitorRequest || state.me?.id !== actor) return;
+    $("monitor-reliability")?.remove();
     setMsg($("monitor-msg"), err.message, "err");
   }
 }
@@ -4036,8 +4174,17 @@ function enterAccount(tokens, email) {
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
-    const params = new URL(location.href).searchParams;
-    if (state.tokens !== tokens || !state.me || params.get('app') !== 'vks') return;
+    if (state.tokens !== tokens || !state.me) return;
+    const url = new URL(location.href);
+    const params = url.searchParams;
+    // A push can launch a new tab before the account's role is known.
+    if (params.get('notification') === 'admin') {
+      params.delete('notification');
+      history.replaceState(null, '', url);
+      openNotifyHref('admin');
+      return;
+    }
+    if (params.get('app') !== 'vks') return;
     const room = params.get('room');
     if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
     else showApp('vks');
@@ -4134,6 +4281,13 @@ function videoInviteRoom(href) {
 
 function openNotifyHref(href) {
   if (!href) return;
+  if (href === "admin") {
+    if (state.me?.is_global_admin) {
+      showApp("monitor");
+      $("app-monitor").scrollTop = 0;
+    }
+    return;
+  }
   const room = videoInviteRoom(href);
   if (room) { window.TaygaMeetings?.open(room); return; }
   if (href === "files") { showApp("files"); openReceivedDocuments(); return; }

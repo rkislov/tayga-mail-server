@@ -303,7 +303,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		object = mapiObject{}
 	}
 	if trace := traceRequestFromContext(ctx); trace != nil && trace.diagnostics != nil && object.folder != 0 && op != ropOpenFolder {
-		trace.setMAPIRole(b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: object.folder}))
+		trace.setMAPIRole(b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: object.folder}), object.folder)
 	}
 	switch op {
 	case ropRelease:
@@ -685,7 +685,7 @@ func (b *mapiROPBatch) openFolder(ctx context.Context, r *mapiReader, object map
 			if !r.bad && len(response) >= 6 {
 				role := b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: fid})
 				if trace.diagnostics != nil {
-					trace.setMAPIRole(role)
+					trace.setMAPIRole(role, fid)
 				}
 				if len(trace.MAPIFolderOpens) >= mapiMaxLoggedReads {
 					return

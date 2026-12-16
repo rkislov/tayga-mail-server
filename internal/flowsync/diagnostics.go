@@ -97,6 +97,7 @@ func (d *Diagnostics) record(t *requestTrace, protocol, id, agent string, status
 	e, syncOp := diagnosticResult(t, protocol, status)
 	e.RequestID = id
 	e.Client = diagnosticClient(agent)
+	results := syncResults(t, e, agent)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
@@ -125,7 +126,7 @@ func (d *Diagnostics) record(t *requestTrace, protocol, id, agent string, status
 		h.lastSync[protocol] = e
 	}
 	if d.writer != nil {
-		d.writer.enqueue(t.User, e, syncOp)
+		d.writer.enqueue(t.User, e, syncOp, results)
 	}
 }
 
@@ -332,16 +333,20 @@ var diagnosticROPNames = map[byte]string{
 	ropSyncConfigure: "RopSynchronizationConfigure", ropSyncImportMessage: "RopSynchronizationImportMessageChange",
 	ropSyncImportHierarchy: "RopSynchronizationImportHierarchyChange", ropSyncImportRead: "RopSynchronizationImportReadStateChanges",
 	ropSyncImportMove: "RopSynchronizationImportMessageMove", ropSyncImportDeletes: "RopSynchronizationImportDeletes",
+	ropSyncStateBegin: "RopSynchronizationUploadStateStreamBegin", ropSyncStateContinue: "RopSynchronizationUploadStateStreamContinue",
+	ropSyncStateEnd:         "RopSynchronizationUploadStateStreamEnd",
 	ropSyncGetTransferState: "RopSynchronizationGetTransferState", ropSyncOpenCollector: "RopSynchronizationOpenCollector",
 }
 
 // Record the input handle's role at the same index as its ROP. The final
 // status may be updated by commitWrites after the whole batch is parsed.
-func (t *requestTrace) setMAPIRole(role string) {
+func (t *requestTrace) setMAPIRole(role string, fid uint64) {
 	if t.mapiRoles == nil {
 		t.mapiRoles = make(map[int]string)
+		t.mapiFolders = make(map[int]uint64)
 	}
 	t.mapiRoles[len(t.MAPIOperations)] = role
+	t.mapiFolders[len(t.MAPIOperations)] = fid
 }
 
 func diagnosticResult(t *requestTrace, protocol string, status int) (DiagnosticEvent, bool) {

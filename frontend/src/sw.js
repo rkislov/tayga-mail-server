@@ -8,7 +8,7 @@ self.addEventListener('push', event => {
     const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
     if (windows.some(window => window.visibilityState === 'visible')) return;
     const validVideoInvite = /^vks\?room=tms-[a-f0-9]{32}$/.test(data.href);
-    const href = validVideoInvite || ['mail', 'calendar', 'chat', 'tasks', 'files'].includes(data.href) ? data.href : 'mail';
+    const href = validVideoInvite || ['mail', 'calendar', 'chat', 'tasks', 'files', 'admin'].includes(data.href) ? data.href : 'mail';
     await self.registration.showNotification(data.title || 'Tayga Mail', {
       tag: data.tag || 'tayga', data: {href}, body: 'Откройте Tayga Mail для просмотра.'
     });

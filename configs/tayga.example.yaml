@@ -11,6 +11,16 @@ storage:
   postgres:
     # Run the local PostgreSQL bootstrap script or set a private DSN.
     dsn: ""
+# Host-local paths and retention policy are bootstrap-only.
+reliability:
+  backup_dir: ""       # private absolute directory for backup-register
+  database_dir: ""     # optional local mount for PostgreSQL, never inferred from DSN
+  rotate_backups: false
+  keep_last: 3
+  keep_days: 14
+  min_free_bytes: 2147483648
+  min_free_percent: 10
+
 mailstore:
   root: ./data/maildir
 

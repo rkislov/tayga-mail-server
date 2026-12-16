@@ -165,6 +165,10 @@ func relocate(ctx context.Context, stage, target string, m *Manifest) error {
 		return err
 	}
 	rebaseConfig(cfg, m.Header.Root, target)
+	// A restored installation must never rotate its source's backup set.
+	cfg.Reliability.RotateBackups = false
+	cfg.Reliability.BackupDir = ""
+	cfg.Reliability.DatabaseDir = ""
 	b, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err

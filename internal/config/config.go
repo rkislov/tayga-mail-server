@@ -46,6 +46,7 @@ type VKSConfig struct {
 
 // Config is the top-level server configuration loaded from YAML.
 type Config struct {
+	Reliability           ReliabilityConfig           `yaml:"reliability"`
 	SIP                   SIPConfig                   `yaml:"sip"`
 	VKS                   VKSConfig                   `yaml:"vks"`
 	Meetings              MeetingsConfig              `yaml:"meetings"`
@@ -576,7 +577,8 @@ func Load(path string) (*Config, error) {
 // Default returns sensible defaults used before YAML overlay.
 func Default() *Config {
 	return &Config{
-		Server: ServerConfig{Hostname: "localhost"},
+		Reliability: ReliabilityConfig{KeepLast: 3, KeepDays: 14, MinFreeBytes: 2 << 30, MinFreePercent: 10},
+		Server:      ServerConfig{Hostname: "localhost"},
 		Storage: StorageConfig{
 			Driver: "sqlite",
 			SQLite: SQLiteConfig{Path: "./data/tayga.db"},
@@ -740,6 +742,9 @@ func Default() *Config {
 
 // Validate checks required fields.
 func (c *Config) Validate() error {
+	if err := c.Reliability.validate(); err != nil {
+		return err
+	}
 	if err := c.ClientCertificateAuth.Validate(c.HTTP, c.Cluster); err != nil {
 		return err
 	}

@@ -47,6 +47,9 @@ func TestConfigSchemaCoversEveryField(t *testing.T) {
 	if count < 200 {
 		t.Fatalf("unexpectedly small schema: %d fields", count)
 	}
+	if !schema["reliability"].ReadOnly || isEditable("reliability") {
+		t.Fatal("backup policy must be bootstrap-only")
+	}
 	if !schema["storage"].ReadOnly {
 		t.Fatal("bootstrap storage is editable")
 	}

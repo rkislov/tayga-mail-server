@@ -4205,6 +4205,118 @@ dialog>header strong,dialog>header h2 {
 .workspace-monitor-extra>.btn-secondary {
   align-self:start
 }
+#monitor-reliability {
+  container-type:inline-size;
+  margin-bottom:16px;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere
+}
+#monitor-reliability header,
+#monitor-reliability li,
+#monitor-reliability dl>div {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px 10px
+}
+#monitor-reliability h3,
+#monitor-reliability h4 {
+  margin:0
+}
+#monitor-reliability h3 {
+  font-size:17px
+}
+#monitor-reliability .badge {
+  border-radius:7px;
+  padding:3px 8px;
+  font-size:11px;
+  font-weight:600
+}
+#monitor-reliability .badge.warn {
+  color:var(--work-text)
+}
+#monitor-reliability .badge.neutral {
+  color:var(--work-muted);
+  background:var(--work-raised);
+  border:1px solid var(--work-line)
+}
+.reliability-columns {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));
+  gap:14px 28px;
+  margin:14px 0
+}
+#monitor-reliability p,
+#monitor-reliability dl,
+#monitor-reliability ul {
+  margin-top:5px
+}
+#monitor-reliability li,
+#monitor-reliability dl>div {
+  padding:5px 0
+}
+#monitor-reliability li+li,
+#monitor-reliability dl>div+div,
+.reliability-sync {
+  border-top:1px solid var(--work-line)
+}
+#monitor-reliability dt {
+  color:var(--work-muted)
+}
+#monitor-reliability dd,
+#monitor-reliability bdi {
+  font-weight:600
+}
+.reliability-columns li>span:first-child {
+  margin-right:auto
+}
+.reliability-sync {
+  padding-top:12px
+}
+.reliability-sync button {
+  justify-self:start;
+  min-width:0;
+  max-width:100%;
+  min-height:28px;
+  color:var(--work-accent);
+  text-align:start;
+  text-decoration:underline;
+  text-underline-offset:3px;
+  overflow-wrap:anywhere
+}
+.reliability-sync button:hover {
+  text-decoration-thickness:2px
+}
+.reliability-sync button:focus-visible {
+  outline:2px solid currentColor;
+  outline-offset:2px;
+  border-radius:3px
+}
+#monitor-reliability .reliability-sync li {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 6rem 6rem auto auto;
+  column-gap:16px;
+  padding:8px 0
+}
+@container (max-width:57rem) {
+  #monitor-reliability .reliability-sync li {
+    grid-template-columns:1fr 1fr
+  }
+  .reliability-sync li>:first-child {
+    grid-column:1/-1
+  }
+}
+@container (max-width:28rem) {
+  .reliability-columns li>span:nth-child(2):not(.badge) {
+    order:1;
+    flex-basis:100%
+  }
+  .reliability-sync li .meta {
+    grid-column:1/-1
+  }
+}
 .workspace-service-list {
   margin-top:20px
 }

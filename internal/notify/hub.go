@@ -116,6 +116,16 @@ func (h *Hub) Recent(userID string, limit int) []Event {
 
 // Publish sends an event to a user's subscribers and keeps a short ring buffer.
 func (h *Hub) Publish(userID string, ev Event) error {
+	return h.publish(userID, ev, true)
+}
+
+// DeliverCommitted fans out an event already committed with its push outbox.
+// The regular sink would enqueue it a second time.
+func (h *Hub) DeliverCommitted(userID string, ev Event) {
+	_ = h.publish(userID, ev, false)
+}
+
+func (h *Hub) publish(userID string, ev Event, persist bool) error {
 	if h == nil || userID == "" {
 		return nil
 	}
@@ -139,7 +149,7 @@ func (h *Hub) Publish(userID string, ev Event) error {
 	}
 	sink := h.sink
 	h.mu.Unlock()
-	if sink != nil {
+	if persist && sink != nil {
 		return sink(userID, ev)
 	}
 	return nil

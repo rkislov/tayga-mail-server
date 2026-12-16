@@ -12,6 +12,8 @@ import (
 
 	"filippo.io/age"
 	"github.com/tayga/tms/internal/backup/full"
+	"github.com/tayga/tms/internal/backup/rotation"
+	"github.com/tayga/tms/internal/config"
 )
 
 func runFullBackup(command string, args []string) error {
@@ -19,6 +21,40 @@ func runFullBackup(command string, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	switch command {
+	case "backup-register":
+		dir := fs.String("dir", "", "private, absolute backup directory")
+		name := fs.String("name", "", "completed file or directory basename")
+		series := fs.String("series", "", "retention group for comparable restore points")
+		verified := fs.Bool("verified", false, "confirm this immutable backup passed independent restore checks")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 || !*verified || *dir == "" || *name == "" || *series == "" {
+			return errors.New("require -dir, -name, -series and explicit -verified after checking the backup")
+		}
+		if err := rotation.Register(ctx, *dir, *name, *series); err != nil {
+			return err
+		}
+		fmt.Printf("registered %q in series %q\n", *name, *series)
+		return nil
+	case "backup-rotate":
+		defaults := config.Default().Reliability
+		dir := fs.String("dir", "", "private, absolute backup directory")
+		last := fs.Int("keep-last", defaults.KeepLast, "minimum copies per series")
+		days := fs.Int("keep-days", defaults.KeepDays, "also protect copies registered within these days")
+		apply := fs.Bool("apply", false, "apply verified plan (default preview only)")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 || *dir == "" {
+			return errors.New("use -dir and no positional arguments")
+		}
+		report, err := rotation.Run(ctx, *dir, rotation.Policy{KeepLast: *last, KeepDays: *days}, *apply)
+		fmt.Printf("apply=%t managed=%d candidates=%d candidate_bytes=%d removed=%d\n", *apply, report.Managed, report.Candidates, report.Bytes, report.Removed)
+		for _, name := range report.Names {
+			fmt.Printf("candidate %q\n", name)
+		}
+		return err
 	case "backup-keygen":
 		out := fs.String("out", "", "new private age identity file; keep off the server")
 		if err := fs.Parse(args); err != nil {
@@ -65,6 +101,10 @@ func runFullBackup(command string, args []string) error {
 		identity := fs.String("identity", "", "private age identity file")
 		target := fs.String("target", "", "new installation directory (must not exist)")
 		scratch := fs.String("scratch", os.TempDir(), "parent directory for isolated verification")
+		var series string
+		if command == "verify-full" {
+			fs.StringVar(&series, "register-series", "", "register the verified file for rotation in this series")
+		}
 		max := fs.Int64("max-bytes", 100<<30, "maximum restored file bytes")
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -83,8 +123,21 @@ func runFullBackup(command string, args []string) error {
 		} else if *target == "" {
 			return errors.New("-target is required")
 		}
-		m, err := full.Restore(ctx, full.RestoreOptions{Input: *in, Identity: *identity, Target: *target, MaxBytes: *max, VerifyOnly: verify})
-		if err != nil {
+		var m *full.Manifest
+		restore := func() error {
+			var err error
+			m, err = full.Restore(ctx, full.RestoreOptions{Input: *in, Identity: *identity, Target: *target, MaxBytes: *max, VerifyOnly: verify})
+			return err
+		}
+		if series != "" {
+			if !filepath.IsAbs(*in) || filepath.Clean(*in) != *in {
+				return errors.New("-register-series requires a clean absolute -in path")
+			}
+			if err := rotation.RegisterVerified(ctx, filepath.Dir(*in), filepath.Base(*in), series, restore); err != nil {
+				return err
+			}
+			fmt.Printf("registered verified file in series %q\n", series)
+		} else if err := restore(); err != nil {
 			return err
 		}
 		if verify {

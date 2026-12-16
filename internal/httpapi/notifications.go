@@ -95,6 +95,23 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 		fileError(w, err)
 		return
 	}
+	// Standalone installations keep ordinary notices in the in-memory ring.
+	// Recover committed health notifications after a restart as well.
+	if s.reliabilitySnapshot != nil {
+		if u, err := s.store.GetUserByID(r.Context(), au.ID); err == nil && s.isGlobalAdminUser(u) {
+			rows, err := s.store.ListUserNotifications(r.Context(), au.ID, -1, limit)
+			if err != nil {
+				http.Error(w, "notification journal unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			for _, row := range rows {
+				var ev notify.Event
+				if strings.HasPrefix(row.EventID, "health-") && json.Unmarshal([]byte(row.Payload), &ev) == nil {
+					received = append(received, ev)
+				}
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, e := range evs {
 		seen[e.ID] = true

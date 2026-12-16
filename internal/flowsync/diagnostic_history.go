@@ -23,6 +23,7 @@ type savedDiagnostic struct {
 type pendingDiagnostic struct {
 	event         DiagnosticEvent
 	user, summary string
+	results       []storage.FlowSyncResult
 }
 
 type diagnosticWriter struct {
@@ -34,12 +35,12 @@ type diagnosticWriter struct {
 	dropped     time.Time
 }
 
-func (w *diagnosticWriter) enqueue(user string, e DiagnosticEvent, synced bool) {
+func (w *diagnosticWriter) enqueue(user string, e DiagnosticEvent, synced bool, results []storage.FlowSyncResult) {
 	if len(w.pending) >= 4096 {
 		w.dropped = e.At
 		return
 	}
-	p := pendingDiagnostic{user: user, event: e}
+	p := pendingDiagnostic{user: user, event: e, results: results}
 	if e.Code != "" {
 		p.summary = "failure"
 	} else if synced {
@@ -52,6 +53,14 @@ func (w *diagnosticWriter) enqueue(user string, e DiagnosticEvent, synced bool) 
 		default:
 		}
 	}
+}
+
+// HistoryReady distinguishes missing recent diagnostics from a healthy inbox.
+func (d *Diagnostics) HistoryReady() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	w := d.writer
+	return d.enabled && w != nil && !w.unavailable && time.Since(w.dropped) > 15*time.Minute
 }
 
 // StartHistory binds the writer to the HTTP server lifetime. Stop it after
@@ -132,7 +141,7 @@ func (d *Diagnostics) flushHistory(ctx context.Context, w *diagnosticWriter, sto
 			if err != nil {
 				return err
 			}
-			rows = append(rows, storage.FlowDiagnostic{UserID: p.user, RequestID: p.event.RequestID, At: p.event.At, Summary: p.summary, Details: string(raw)})
+			rows = append(rows, storage.FlowDiagnostic{UserID: p.user, RequestID: p.event.RequestID, At: p.event.At, Summary: p.summary, Details: string(raw), Sync: p.results})
 		}
 		if err := store.WriteFlowDiagnostics(ctx, rows, w.started); err != nil {
 			return err // leave the batch queued for a retry

@@ -10,9 +10,14 @@ import (
 	"github.com/tayga/tms/internal/backup"
 	"github.com/tayga/tms/internal/mattermost"
 	"github.com/tayga/tms/internal/metrics"
+	"github.com/tayga/tms/internal/reliability"
 	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/version"
 )
+
+func (s *Server) SetReliability(snapshot func() *reliability.Snapshot) {
+	s.reliabilitySnapshot = snapshot
+}
 
 var startedAt = time.Now().UTC()
 
@@ -70,7 +75,11 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var deployment any
+	var health *reliability.Snapshot
 	if s.isGlobalAdminUser(admin) {
+		if s.reliabilitySnapshot != nil {
+			health = s.reliabilitySnapshot()
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		snap, err := s.deployment.Snapshot(ctx)
 		cancel()
@@ -87,13 +96,14 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"deployment": deployment,
-		"hostname":   s.cfg.Server.Hostname,
-		"version":    version.Version,
-		"commit":     version.Commit,
-		"build_date": version.Date,
-		"uptime_sec": int(time.Since(startedAt).Seconds()),
-		"started_at": startedAt.Format(time.RFC3339),
+		"deployment":  deployment,
+		"reliability": health,
+		"hostname":    s.cfg.Server.Hostname,
+		"version":     version.Version,
+		"commit":      version.Commit,
+		"build_date":  version.Date,
+		"uptime_sec":  int(time.Since(startedAt).Seconds()),
+		"started_at":  startedAt.Format(time.RFC3339),
 		"go": map[string]any{
 			"version":    runtime.Version(),
 			"goroutines": runtime.NumGoroutine(),

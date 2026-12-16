@@ -156,8 +156,10 @@ func (h *easHandler) syncCollections(ctx context.Context, u *storage.User, dev *
 		if err != nil {
 			return "", err
 		}
-		if trace != nil && trace.diagnostics != nil && trace.easCode == "" {
-			if code := easDiagnosticStatus("sync", result); code != "" {
+		if trace != nil && trace.diagnostics != nil {
+			code := easDiagnosticStatus("sync", result)
+			trace.easCollections = append(trace.easCollections, easSyncResult{role: trace.collection, id: trace.collectionID, failed: code != ""})
+			if code != "" && trace.easCode == "" {
 				trace.easCode = code
 				failedRole, failedID = trace.collection, trace.collectionID
 			}
@@ -176,12 +178,9 @@ func (h *easHandler) syncOne(ctx context.Context, u *storage.User, dev *storage.
 	id, key := request.value("CollectionId"), request.value("SyncKey")
 	kind, err := h.resolveCollection(ctx, u.ID, id)
 	if trace := traceRequestFromContext(ctx); trace != nil && trace.diagnostics != nil {
-		trace.collection, trace.collectionID = "folder", ""
+		trace.collection, trace.collectionID = "folder", id
 		if err == nil {
 			trace.collection = [...]string{kindMail: "mail", kindCalendar: "calendar", kindNotes: "notes", kindContacts: "contacts", kindTasks: "tasks"}[kind]
-			if kind == kindMail {
-				trace.collectionID = id
-			}
 		}
 	}
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/tayga/tms/internal/metrics"
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/notify"
+	"github.com/tayga/tms/internal/reliability"
 	"github.com/tayga/tms/internal/settings"
 	"github.com/tayga/tms/internal/siem"
 	"github.com/tayga/tms/internal/sipserver"
@@ -38,6 +39,7 @@ import (
 
 // Server exposes health, metrics, auth API, and the embedded Web UI.
 type Server struct {
+	reliabilitySnapshot     func() *reliability.Snapshot
 	clientCertificateIssuer *clientCertificateIssuer
 	deployment              *topology.Provider
 	backgroundOnce          sync.Once
@@ -117,6 +119,8 @@ func (s *Server) cfgLive() *config.Config {
 	}
 	return s.cfg
 }
+
+func (s *Server) FlowSyncHistoryReady() bool { return s.flowDiagnostics.HistoryReady() }
 
 // StartFlowSyncHistory is also used by the mail backend in a cluster.
 func (s *Server) StartFlowSyncHistory() func() {

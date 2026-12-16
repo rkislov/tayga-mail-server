@@ -17,6 +17,9 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	if err != nil {
 		return ewsOperationError("SyncFolderItems", "ErrorFolderNotFound", "folder unavailable"), nil
 	}
+	if trace := traceRequestFromContext(ctx); trace != nil && trace.diagnostics != nil {
+		trace.collectionID = folder
+	}
 	// Resolve and check ownership before loading any state or listing items.
 	if err := h.readableEWSCollection(ctx, u, folder); err != nil && systemFolderName(u, folder) == "" {
 		return ewsOperationError("SyncFolderItems", "ErrorAccessDenied", "folder unavailable"), nil
@@ -200,6 +203,9 @@ func (h *ewsHandler) syncEWSHierarchy(ctx context.Context, u *storage.User, body
 		id, err := h.resolveEWSFolder(ctx, u, ref.render())
 		if err != nil {
 			return ewsOperationError("SyncFolderHierarchy", "ErrorFolderNotFound", "Folder unavailable"), nil
+		}
+		if trace := traceRequestFromContext(ctx); trace != nil && trace.diagnostics != nil {
+			trace.collectionID = id
 		}
 		includeSystem = id == ewsStoreRootID(u)
 		if !includeSystem && h.isOwnedEWSRecoveryFolder(ctx, u, id) {

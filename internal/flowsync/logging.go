@@ -15,6 +15,8 @@ type traceKey struct{}
 type requestTrace struct {
 	diagnostics                                        *Diagnostics
 	mapiRoles                                          map[int]string
+	mapiFolders                                        map[int]uint64
+	easCollections                                     []easSyncResult
 	collection, collectionID                           string
 	deviceRow, easCode                                 string
 	EWSFolderErrors                                    []string
