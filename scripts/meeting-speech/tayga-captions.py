@@ -35,6 +35,15 @@ def clean(text):
                             else " " for ch in text).split())[-320:]
 
 
+def compute_type():
+    # Allow a wrapper to select FP32 on older x86 hosts where the default
+    # quantized kernels are much slower. Other hosts retain the model default.
+    mode = os.getenv("TAYGA_CAPTION_COMPUTE_TYPE", "default")
+    if mode not in ("default", "float32"):
+        raise ValueError("invalid caption compute type")
+    return mode
+
+
 class Pair:
     def __init__(self, base, src, dst):
         root = base / (src + "_" + dst)
@@ -43,8 +52,12 @@ class Pair:
             raise ValueError("wrong language pair")
         self.sp = sentencepiece.SentencePieceProcessor(
             model_file=str(root / "sentencepiece.model"))
+        mode = compute_type()
         self.model = ctranslate2.Translator(str(root / "model"), device="cpu",
-                                           inter_threads=1, intra_threads=1)
+                                           inter_threads=1, intra_threads=1, compute_type=mode)
+        if mode == "float32":
+            # Initialize math kernels before signalling readiness. Discard output.
+            self.translate(".", False)
 
     def translate(self, text, final):
         tokens = self.sp.encode(text, out_type=str)[-160:]

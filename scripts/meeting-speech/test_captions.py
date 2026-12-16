@@ -2,6 +2,7 @@
 """Queue tests. Neither native models nor network are needed."""
 from concurrent.futures import Future
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -11,6 +12,19 @@ spec = importlib.util.spec_from_file_location("captions", Path(__file__).with_na
 captions = importlib.util.module_from_spec(spec)
 with patch.dict(sys.modules, {"ctranslate2": object(), "sentencepiece": object()}):
     spec.loader.exec_module(captions)
+
+
+class ComputeTypeTest(unittest.TestCase):
+    def test_allowed_modes(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(captions.compute_type(), "default")
+            for mode in ("default", "float32"):
+                os.environ["TAYGA_CAPTION_COMPUTE_TYPE"] = mode
+                self.assertEqual(captions.compute_type(), mode)
+            for mode in ("", "auto", "float16", "float32 "):
+                os.environ["TAYGA_CAPTION_COMPUTE_TYPE"] = mode
+                with self.assertRaises(ValueError):
+                    captions.compute_type()
 
 
 class QueueTest(unittest.TestCase):
