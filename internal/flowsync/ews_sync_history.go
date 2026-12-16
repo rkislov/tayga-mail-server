@@ -11,16 +11,24 @@ const (
 	ewsHistoryChanges = 2048
 )
 
+// An empty After means this client has finished this generation. A missing
+// marker means the client last synced before any recovery was requested.
+type ewsMailRefresh struct {
+	Generation int64
+	After      string `json:",omitempty"`
+}
+
 type ewsMailDelta struct {
+	Refresh *ewsMailRefresh `json:",omitempty"`
 	KeyHash string
 	Before  map[string]string // An empty hash means absent in this older snapshot.
 }
 
 // History is newest first. Never substitute an empty folder for an unknown
 // cursor: doing so loses deletions and turns existing mail into new messages.
-func (s collectionState) mailSnapshot(key string) (map[string]string, bool) {
+func (s collectionState) mailSnapshot(key string) (map[string]string, *ewsMailRefresh, bool) {
 	if key == "" || s.Key == "" {
-		return nil, false
+		return nil, nil, false
 	}
 	target := digest(key)
 	for i, page := range s.MailHistory {
@@ -40,9 +48,9 @@ func (s collectionState) mailSnapshot(key string) (map[string]string, bool) {
 				}
 			}
 		}
-		return items, true
+		return items, page.Refresh, true
 	}
-	return nil, false
+	return nil, nil, false
 }
 
 func (s collectionState) mailHistoryAfter(next map[string]string) []ewsMailDelta {
@@ -65,7 +73,7 @@ func (s collectionState) mailHistoryAfter(next map[string]string) []ewsMailDelta
 	if len(before) > ewsHistoryChanges {
 		return nil
 	}
-	out := []ewsMailDelta{{KeyHash: digest(s.Key), Before: before}}
+	out := []ewsMailDelta{{KeyHash: digest(s.Key), Before: before, Refresh: s.MailRefresh}}
 	remaining := ewsHistoryChanges - len(before)
 	for _, page := range s.MailHistory {
 		if len(out) >= ewsHistoryPages || len(page.Before) > remaining {

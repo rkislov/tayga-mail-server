@@ -1,9 +1,11 @@
 package flowsync
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"strconv"
@@ -243,6 +245,61 @@ func TestOutlookAppDiscoveryTraceExcludesValuesOtherThanVersions(t *testing.T) {
 	if strings.Contains(string(raw), "private-secret-marker") || trace.AppSchemaVersion != "1.1.0.0" || len(trace.AppRequestFields) != 2 {
 		t.Fatal("unsafe or missing discovery diagnostics")
 	}
+}
+
+func TestOutlookAppManifestLogging(t *testing.T) {
+	ctx, st, u, _, _, _ := syncFixture(t)
+	var logs bytes.Buffer
+	h := logRequests(slog.New(slog.NewJSONHandler(&logs, nil)), "ews", &ewsHandler{store: st}, true)
+	const manifest = "<OfficeApp>private-manifest-marker</OfficeApp>"
+	encoded := base64.StdEncoding.EncodeToString([]byte(manifest))
+	request := func(body, code string, requested, count any) {
+		t.Helper()
+		logs.Reset()
+		r := httptest.NewRequest("POST", "/EWS/Exchange.asmx?password=query-secret", strings.NewReader(soapEnvelope(body)))
+		r.Header.Set("Authorization", "Bearer token-secret")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r.WithContext(withUser(ctx, u)))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "<m:ResponseCode>"+code+"</m:ResponseCode>") {
+			t.Fatalf("expected EWS response %s", code)
+		}
+		for _, secret := range []string{"private-manifest-marker", encoded, "flag-secret", "query-secret", "token-secret"} {
+			if strings.Contains(logs.String(), secret) {
+				t.Fatal("request or protocol trace exposed private data")
+			}
+		}
+		var fields map[string]any
+		if err := json.NewDecoder(&logs).Decode(&fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields["app_manifest_requested"] != requested || fields["app_manifest_count"] != count {
+			t.Fatalf("logged requested=%v count=%v, want %v and %v", fields["app_manifest_requested"], fields["app_manifest_count"], requested, count)
+		}
+		if count != nil && float64(strings.Count(w.Body.String(), encoded)) != count {
+			t.Fatal("logged count disagrees with returned manifests")
+		}
+	}
+
+	request(`<m:GetAppManifests/>`, "NoError", true, 0.0)
+	for _, id := range []string{"one", "two", "disabled"} {
+		if err := st.InstallOutlookApp(ctx, u.ID, id, []byte(manifest)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.DisableOutlookApp(ctx, u.ID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	request(`<m:GetAppManifests/>`, "NoError", true, 2.0)
+	request(`<m:GetAppManifests><m:ApiVersionSupported>1.14</m:ApiVersionSupported></m:GetAppManifests>`, "NoError", true, 2.0)
+	for _, tt := range []struct {
+		flag      string
+		requested bool
+		count     float64
+	}{{"1", true, 2}, {"true", true, 2}, {"0", false, 0}, {"false", false, 0}} {
+		request(`<m:GetAppManifests><m:IncludeManifestData>`+tt.flag+`</m:IncludeManifestData></m:GetAppManifests>`, "NoError", tt.requested, tt.count)
+	}
+	request(`<m:GetAppManifests><m:IncludeManifestData>flag-secret</m:IncludeManifestData></m:GetAppManifests>`, "ErrorInvalidRequest", nil, nil)
+	request(`<m:GetAppMarketplaceUrl/>`, "NoError", nil, nil)
 }
 
 func TestOutlookArchiveFolderDiscovery(t *testing.T) {

@@ -633,10 +633,10 @@ func (s *Store) EnsureMailbox(ctx context.Context, userID, name, path string) (*
 
 func (s *Store) GetMailbox(ctx context.Context, userID, name string) (*Mailbox, error) {
 	mb := &Mailbox{}
-	q := s.rebind(`SELECT id, user_id, name, path, uidnext, uidvalidity, created_at
+	q := s.rebind(`SELECT id, user_id, name, path, uidnext, uidvalidity, created_at, ews_recovery_ns
 		FROM mailboxes WHERE user_id = ? AND name = ?`)
 	err := s.db.QueryRowContext(ctx, q, userID, name).Scan(
-		&mb.ID, &mb.UserID, &mb.Name, &mb.Path, &mb.UIDNext, &mb.UIDValidity, &mb.CreatedAt,
+		&mb.ID, &mb.UserID, &mb.Name, &mb.Path, &mb.UIDNext, &mb.UIDValidity, &mb.CreatedAt, &mb.EWSRecoveryNS,
 	)
 	if err != nil {
 		return nil, mapErr(err)
@@ -646,10 +646,10 @@ func (s *Store) GetMailbox(ctx context.Context, userID, name string) (*Mailbox, 
 
 func (s *Store) GetMailboxByID(ctx context.Context, id string) (*Mailbox, error) {
 	mb := &Mailbox{}
-	q := s.rebind(`SELECT id, user_id, name, path, uidnext, uidvalidity, created_at
+	q := s.rebind(`SELECT id, user_id, name, path, uidnext, uidvalidity, created_at, ews_recovery_ns
 		FROM mailboxes WHERE id = ?`)
 	err := s.db.QueryRowContext(ctx, q, id).Scan(
-		&mb.ID, &mb.UserID, &mb.Name, &mb.Path, &mb.UIDNext, &mb.UIDValidity, &mb.CreatedAt,
+		&mb.ID, &mb.UserID, &mb.Name, &mb.Path, &mb.UIDNext, &mb.UIDValidity, &mb.CreatedAt, &mb.EWSRecoveryNS,
 	)
 	if err != nil {
 		return nil, mapErr(err)

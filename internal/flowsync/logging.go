@@ -21,11 +21,15 @@ type requestTrace struct {
 	EWSSubscriptionEvents                              []string
 	EWSCursorRecovered, EWSFirstPageReused             bool
 	EWSStreamRecovered, EWSStreamNewMail               bool
+	EWSFolderRefresh                                   string
+	MAPIWaitDisconnected                               bool
 	EWSItemProjection                                  []string
 	EWSItemDateFilter                                  string
 	EWSPeopleInvalidPage                               string
 	AppRequestFields                                   []string
 	AppAPIVersion, AppSchemaVersion, AppDiscoveryError string
+	AppManifestRequested                               *bool // nil until GetAppManifests arguments have been validated
+	AppManifestCount                                   int
 	User, Command, Result, Folders                     string
 	MAPIEndpoint                                       string
 	MAPIPropertyReads                                  []*mapiPropertyRead
@@ -140,6 +144,12 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			if t.EWSFirstPageReused {
 				fields = append(fields, "ews_first_page_reused", true)
 			}
+			if t.EWSFolderRefresh != "" {
+				fields = append(fields, "ews_folder_refresh", t.EWSFolderRefresh)
+			}
+			if t.MAPIWaitDisconnected {
+				fields = append(fields, "mapi_wait_disconnected", true)
+			}
 			if t.EWSCursorRecovered {
 				fields = append(fields, "ews_cursor_recovered", true)
 			}
@@ -160,6 +170,12 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if len(t.AppRequestFields) > 0 || t.AppDiscoveryError != "" {
 				fields = append(fields, "app_request_fields", t.AppRequestFields, "app_api_version", t.AppAPIVersion, "app_schema_version", t.AppSchemaVersion, "app_discovery_error", t.AppDiscoveryError)
+			}
+			if t.AppManifestRequested != nil {
+				fields = append(fields, "app_manifest_requested", *t.AppManifestRequested)
+				if t.Result == "" && status == http.StatusOK {
+					fields = append(fields, "app_manifest_count", t.AppManifestCount)
+				}
 			}
 			if t.RecoveredMIMEItems > 0 {
 				fields = append(fields, "recovered_mime_items", t.RecoveredMIMEItems)

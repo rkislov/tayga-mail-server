@@ -25,6 +25,7 @@ type collectionState struct {
 	ItemPreferences *syncPreferences `json:",omitempty"`
 	ReadKeys        []string         `json:",omitempty"`
 	MailHistory     []ewsMailDelta   `json:",omitempty"`
+	MailRefresh     *ewsMailRefresh  `json:",omitempty"`
 }
 
 func (s collectionState) itemPreferences() syncPreferences {
@@ -87,9 +88,17 @@ func saveCollectionState(ctx context.Context, st storage.Driver, user, client, c
 // Synchronization state records only acknowledged/sent item hashes. A window
 // advances the snapshot by precisely those changes included in that response.
 func diffItems(previous map[string]string, current map[string]string, limit int) ([]string, map[string]string, bool) {
+	return diffItemPage(previous, current, limit, nil)
+}
+
+// During an EWS refresh merge unchanged IDs after the last page boundary with
+// real changes. A real update below the boundary must still be sent. The
+// underlying snapshot keeps its content hashes, so all refresh-only pages
+// reuse the same storage blob, even with MaxChangesReturned=1.
+func diffItemPage(previous, current map[string]string, limit int, refreshAfter *string) ([]string, map[string]string, bool) {
 	ids := []string{}
 	for id, hash := range current {
-		if previous[id] != hash {
+		if previous[id] != hash || (refreshAfter != nil && id > *refreshAfter) {
 			ids = append(ids, id)
 		}
 	}

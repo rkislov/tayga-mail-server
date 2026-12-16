@@ -34,7 +34,7 @@ func (s *Store) scanMessage(row interface{ Scan(dest ...any) error }) (*Message,
 }
 
 func (s *Store) ListMailboxes(ctx context.Context, userID string) ([]*Mailbox, error) {
-	q := s.rebind(`SELECT id, user_id, name, path, uidnext, uidvalidity, created_at
+	q := s.rebind(`SELECT id, user_id, name, path, uidnext, uidvalidity, created_at, ews_recovery_ns
 		FROM mailboxes WHERE user_id = ? ORDER BY name`)
 	rows, err := s.db.QueryContext(ctx, q, userID)
 	if err != nil {
@@ -45,7 +45,7 @@ func (s *Store) ListMailboxes(ctx context.Context, userID string) ([]*Mailbox, e
 	var out []*Mailbox
 	for rows.Next() {
 		mb := &Mailbox{}
-		if err := rows.Scan(&mb.ID, &mb.UserID, &mb.Name, &mb.Path, &mb.UIDNext, &mb.UIDValidity, &mb.CreatedAt); err != nil {
+		if err := rows.Scan(&mb.ID, &mb.UserID, &mb.Name, &mb.Path, &mb.UIDNext, &mb.UIDValidity, &mb.CreatedAt, &mb.EWSRecoveryNS); err != nil {
 			return nil, err
 		}
 		out = append(out, mb)

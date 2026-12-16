@@ -58,12 +58,12 @@ func (h *ewsHandler) getFolder(ctx context.Context, u *storage.User, body string
 					children++
 				}
 			}
-			raw := ewsMailFolderXML(id, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, children, "msgfolderroot", false)
+			raw := ewsMailFolderXML(id, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, children, "msgfolderroot", false, 0)
 			parsed, _ := parseProtocolXML([]byte(raw))
 			f = parsed.Children[0]
 		}
 		if err == nil && id == ewsStoreRootID(u) {
-			raw := ewsMailFolderXML(id, "", "Root", storage.MailboxMessageCounts{}, 2, "root", false)
+			raw := ewsMailFolderXML(id, "", "Root", storage.MailboxMessageCounts{}, 2, "root", false, 0)
 			parsed, _ := parseProtocolXML([]byte(raw))
 			f = parsed.Children[0]
 		}

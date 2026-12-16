@@ -56,6 +56,7 @@ type mapiSession struct {
 	expires                time.Time
 	busy                   bool
 	waitCancel             context.CancelFunc
+	waitDisconnected       bool // set under h.mu only by an accepted Disconnect
 	notifications          mapiNotifications
 	mailbox                mapiMailboxSession
 	directory              mapiDirectorySession
@@ -338,6 +339,7 @@ func (h *mapiHTTP) advance(w http.ResponseWriter, r *http.Request, user *storage
 	}
 	if closing {
 		if session.waitCancel != nil {
+			session.waitDisconnected = operation == "Disconnect"
 			session.waitCancel()
 		}
 		delete(h.sessions, cookie.Value)

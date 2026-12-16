@@ -16295,8 +16295,8 @@ function openUserClientCertificates(user) {
   }
   load().catch(error => { if (active()) setMsg(status, error.message, 'err'); });
 }
-// Read-only per-account diagnostics. Keep requests and polling bound to the
-// login that opened the dialog, including retries after token refresh.
+// Keep diagnostics and recovery bound to the login that opened the dialog,
+// including retries after token refresh.
 function openFlowSyncDiagnostics(user) {
   if (!user || !state.me?.is_admin) return;
   const tr = mailImageText;
@@ -16368,7 +16368,110 @@ function openFlowSyncDiagnostics(user) {
   const list = make('section','fs-list');
   const foot = make('p','fs-note');
   dialog.append(toolbar,summary,devices,failure,filters,warning,list,foot);
-  let snapshot, timer;
+  let snapshot, timer, recovery;
+  function showRecovery() {
+    if (!snapshot?.enabled) {
+      recovery?.remove();
+      recovery = null;
+      return;
+    }
+    // Polling the diagnostics must not reset a selection or resubmit a request.
+    if (recovery) return;
+    const section = recovery = make('details','fs-recovery');
+    const content = make('div','fs-recovery-content');
+    const notice = make('div','fs-note');
+    notice.setAttribute('role','status');
+    const controls = make('div','fs-recovery-row');
+    const base = endpoint + '/folders';
+    const available = () => active() && snapshot?.enabled && recovery === section;
+    const options = {signal:controller.signal,cache:'no-store',_guard:() => {
+      if (!available()) throw new Error(t('session_expired'));
+    }};
+    const roles = {...folderLabels, sent:folderLabels.sentitems, trash:folderLabels.deleteditems, junk:folderLabels.junkemail};
+    const number = new Intl.NumberFormat(tr('ru-RU','en-GB'));
+    const name = f => Object.hasOwn(roles,f.role) && roles[f.role] !== f.name ? roles[f.role]+' ('+f.name+')' : f.name;
+    const count = f => tr('Писем в папке','Messages in folder')+' · '+number.format(f.total);
+    let busy = false;
+    section.append(make('summary','',tr('Восстановление синхронизации папки EWS','Recover EWS folder sync')),content);
+    content.append(controls,notice);
+    failure.after(section);
+    section.ontoggle = () => {
+      if (busy) return;
+      controls.replaceChildren();
+      if (section.open) void loadFolders();
+    };
+    function report(text, error = false) {
+      notice.className = error ? 'fs-error' : 'fs-note';
+      notice.textContent = text;
+    }
+    async function loadFolders() {
+      if (busy || !available() || !section.open) return;
+      busy = true;
+      controls.replaceChildren();
+      report(tr('Загрузка папок…','Loading folders…'));
+      try {
+        const {folders} = await api(base,options);
+        if (!available() || !section.open) return;
+        if (!folders.length) return report(tr('В ящике нет доступных папок.','No folders are available in this mailbox.'));
+        const select = make('select','field-input');
+        const prompt = tr('Выберите папку','Select a folder');
+        select.setAttribute('aria-label',prompt);
+        select.add(new Option(prompt,''));
+        for (const f of folders) select.add(new Option(name(f),f.id));
+        const selected = () => folders.find(f => f.id && f.id === select.value);
+        const review = directoryButton(tr('Продолжить','Continue'), () => {
+          const f = selected();
+          if (busy || !available() || !section.open || !f) return;
+          const cancel = directoryButton(tr('Отмена','Cancel'), () => {
+            controls.replaceChildren(select,review);
+            select.onchange();
+            select.focus();
+          });
+          const confirm = directoryButton(tr('Подтвердить восстановление','Confirm recovery'), () => {
+            if (controls.contains(confirm)) void schedule(f);
+          }, true);
+          const target = make('strong','fs-recovery-target');
+          target.append(make('bdi','',user.email),' · ',make('bdi','',name(f)),' · '+count(f));
+          controls.replaceChildren(target,cancel,confirm);
+          report(tr('При следующей синхронизации все EWS-клиенты пользователя получат обновления этой папки. Возможна повторная загрузка писем. Письма на сервере не изменятся.',
+            'All EWS clients for this user will receive updates for this folder on their next sync. Messages may download again. Mail on the server will stay unchanged.'));
+          cancel.focus();
+        });
+        select.onchange = () => {
+          const f = selected();
+          review.disabled = !f;
+          report(f ? count(f)+(f.requested_at ? tr(' · Последний запрос ',' · Last request ')+time(f.requested_at) : '') : '');
+        };
+        select.onchange();
+        controls.replaceChildren(select,review);
+      } catch {
+        if (!available()) return;
+        report(tr('Не удалось загрузить список папок.','Could not load folders.'),true);
+        controls.replaceChildren(directoryButton(tr('Повторить','Retry'),loadFolders));
+      } finally { busy = false; }
+    }
+    async function schedule(f) {
+      if (busy || !available() || !section.open) return;
+      busy = true;
+      controls.replaceChildren();
+      report(tr('Отправка запроса…','Sending request…'));
+      try {
+        const result = await api(base+'/'+encodeURIComponent(f.id)+'/recover',{
+          ...options,method:'POST',body:JSON.stringify({folder_id:f.id})
+        });
+        if (!available()) return;
+        if (result?.status !== 'scheduled') throw new Error();
+        report(tr('Запрос принят','Recovery scheduled')+' · '+name(f)+' · '+time(result.requested_at));
+      } catch (error) {
+        if (!available()) return;
+        if (error.status === 409) report(tr('Восстановление этой папки уже запрошено.','Recovery was already requested for this folder.'));
+        else report(tr('Не удалось подтвердить отправку запроса. Обновите список папок.','Could not confirm the request. Refresh the folder list.'),true);
+      } finally {
+        busy = false;
+        if (available()) controls.replaceChildren(directoryButton(tr('Обновить папки','Refresh folders'),loadFolders));
+      }
+    }
+  }
   function showDevices() {
     const rows = snapshot.devices;
     devices.hidden = !rows.length;
@@ -16469,7 +16572,16 @@ function openFlowSyncDiagnostics(user) {
       const source = make('span','',protocols[e.protocol]);
       const client = [e.client,e.device?.slice(0,8)].filter(Boolean).join(' · ');
       if (client) source.append(make('small','fs-note',client));
-      const result = e.code || [e.recovered && tr('Поток восстановлен','Recovered stream'),e.new_mail && tr('Новая почта','New mail')].filter(Boolean).join(' · ') || 'HTTP '+e.http;
+      const result = e.code || [
+        e.app_manifest_requested === false && tr('Клиент не запросил манифесты','Client skipped manifests'),
+        e.app_manifest_requested === true && Number.isInteger(e.app_manifest_count) &&
+          tr('Выдано манифестов','Manifests served')+' · '+e.app_manifest_count,
+        e.wait_disconnected && tr('Клиент закрыл сеанс · MAPI 10','Client disconnected · MAPI 10'),
+        e.folder_refresh === 'page' && tr('Восстановление папки','Folder refresh'),
+        e.folder_refresh === 'last' && tr('Выдана последняя страница восстановления','Last refresh page served'),
+        e.recovered && tr('Поток восстановлен','Recovered stream'),
+        e.new_mail && tr('Новая почта','New mail')
+      ].filter(Boolean).join(' · ') || 'HTTP '+e.http;
       title.append(make('time','',time(e.at)),source,make('span','',operation(e)),make('span',e.code?'fs-error':'',result));
       const detail = make('div','fs-event-detail');
       detail.append(make('div','',[e.command,'HTTP '+e.http,e.duration_ms+tr(' мс',' ms')].join(' · ')),make('code','','ID '+e.request_id));
@@ -16494,11 +16606,13 @@ function openFlowSyncDiagnostics(user) {
       showSummary();
       showDevices();
       showFailure();
+      showRecovery();
       showEvents();
       status.textContent = tr('Обновлено в ','Updated at ')+new Date().toLocaleTimeString(tr('ru-RU','en-GB'));
     } catch {
       if (!active()) return;
       snapshot = null;
+      showRecovery();
       for (const box of [summary,devices,failure,list,start,foot]) box.replaceChildren();
       devices.hidden = period.hidden = warning.hidden = true;
       status.textContent = tr('Не удалось получить данные','Could not load data');

@@ -378,7 +378,7 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 		if mb.UserID == u.ID && mb.Name == "Trash" {
 			alias = "deleteditems"
 		}
-		b.WriteString(ewsMailFolderXML(mb.ID, parent, displayName, count, children, alias, isEWSRecoveryFolder(mb.Name)))
+		b.WriteString(ewsMailFolderXML(mb.ID, parent, displayName, count, children, alias, isEWSRecoveryFolder(mb.Name), mb.EWSRecoveryNS))
 	}
 	defaultCalendar := make(map[string]string)
 	for _, cal := range cals {
@@ -434,7 +434,7 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 
 	if includeSystem {
 		ipmChildren += calendarChildren["root:"+u.ID] + len(abs) + len(nfs) + 2 // GAL and Tasks.
-		b.WriteString(ewsMailFolderXML("root:"+u.ID, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, ipmChildren, "msgfolderroot", false))
+		b.WriteString(ewsMailFolderXML("root:"+u.ID, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, ipmChildren, "msgfolderroot", false, 0))
 	}
 
 	b.WriteString(`</t:Folders></m:RootFolder></m:FindFolderResponseMessage></m:ResponseMessages></m:FindFolderResponse>`)

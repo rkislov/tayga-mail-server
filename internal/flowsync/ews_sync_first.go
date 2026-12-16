@@ -29,12 +29,20 @@ func mailMAC(secret, value string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (h *ewsHandler) firstMailKey(ctx context.Context, user, client, folder string, items map[string]string) (string, error) {
+func (h *ewsHandler) firstMailKey(ctx context.Context, user, client, folder string, items map[string]string, refresh *ewsMailRefresh) (string, error) {
 	// JSON sorts map keys, so a retry sees the same checkpoint even if the
 	// underlying store returns the rows in a different order.
 	snapshot, err := json.Marshal(items)
 	if err != nil {
 		return "", err
+	}
+	if refresh != nil {
+		// Keep the first page immutable across different recovery generations.
+		encoded, err := json.Marshal(refresh)
+		if err != nil {
+			return "", err
+		}
+		snapshot = append(snapshot, encoded...)
 	}
 	seed := mailMAC(firstMailIssuer(), user+"\x00"+folder+"\x00"+string(snapshot))
 	id := digest(seed)
@@ -44,7 +52,7 @@ func (h *ewsHandler) firstMailKey(ctx context.Context, user, client, folder stri
 		return "", err
 	}
 	if prior == "" {
-		if err := saveCollectionState(ctx, h.store, user, slot, folder, collectionState{Key: seed, Items: items}); err != nil {
+		if err := saveCollectionState(ctx, h.store, user, slot, folder, collectionState{Key: seed, Items: items, MailRefresh: refresh}); err != nil {
 			return "", err
 		}
 	} else if trace := traceRequestFromContext(ctx); trace != nil {
@@ -66,5 +74,5 @@ func (h *ewsHandler) firstMailSnapshot(ctx context.Context, user, client, folder
 		return collectionState{}, nil
 	}
 	// Begin normal per-device history using the key the client acknowledged.
-	return collectionState{Key: key, Items: saved.Items}, nil
+	return collectionState{Key: key, Items: saved.Items, MailRefresh: saved.MailRefresh}, nil
 }

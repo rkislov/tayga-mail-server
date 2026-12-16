@@ -192,6 +192,11 @@ func verifyAdminFlowSyncDiagnostics(t *testing.T, cfg *config.Config, st storage
 		s.LastSync["ews"].BeforeStart || s.LastSync["ews"].RequestID != s.Events[0].RequestID {
 		t.Fatalf("history after next sync: %+v", s)
 	}
+	t.Run("EWSFolderRecovery", func(t *testing.T) {
+		verifyEWSFolderRecovery(t, st, ms, user, other, token, adminToken, request, func() {
+			handler = New(cfg, nil, st, layer, ms, nil, nil).Handler()
+		})
+	})
 	if err := st.SetDomainAdminDomains(ctx, admin, []string{two.ID}); err != nil {
 		t.Fatal(err)
 	}

@@ -164,3 +164,17 @@ func TestDiagnosticSyncBatchPicksFailedCollection(t *testing.T) {
 		t.Fatalf("wrong collection %+v", event)
 	}
 }
+
+func TestDiagnosticManifestsDistinguishEmptyFromError(t *testing.T) {
+	for _, requested := range []bool{false, true} {
+		tr := &requestTrace{Command: "GetAppManifests", AppManifestRequested: &requested}
+		e, sync := diagnosticResult(tr, "ews", 200)
+		if sync || e.AppManifestRequested == nil || *e.AppManifestRequested != requested || e.AppManifestCount == nil || *e.AppManifestCount != 0 {
+			t.Fatalf("missing empty result %+v", e)
+		}
+		tr.Result = "ErrorInvalidRequest"
+		if failed, _ := diagnosticResult(tr, "ews", 200); failed.AppManifestCount != nil {
+			t.Fatal("failed response reported as empty")
+		}
+	}
+}

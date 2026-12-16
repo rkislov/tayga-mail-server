@@ -6782,6 +6782,14 @@ dialog.fs-diagnostics { width:min(940px,calc(100vw - 28px)); overflow-wrap:anywh
 .fs-metric { background:var(--work-raised); padding:14px; border-radius:12px; display:grid; align-content:start; gap:5px; font-size:13px; }
 .fs-devices { margin-bottom:16px; font-size:13px; }
 .fs-diagnostics summary { cursor:pointer; }
+.fs-recovery { margin-bottom:16px; border:1px solid var(--work-line); border-radius:12px; font-size:13px; }
+.fs-recovery summary { padding:11px 14px; font-weight:600; }
+.fs-recovery-content { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:0 14px 14px; }
+.fs-recovery-content>div:empty { display:none; }
+.fs-recovery-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.fs-recovery-row select, .fs-recovery-target { flex:1 1 270px; min-width:0; font-size:13px; }
+.fs-recovery-row button { white-space:normal; }
+.fs-recovery-row button:disabled { opacity:.55; cursor:default; }
 .fs-device { padding:8px 0; border-bottom:1px solid var(--work-line); }
 .fs-device strong { margin-right:auto; }
 .fs-failure { padding:12px 16px; border-left:3px solid #d88a3a; background:color-mix(in srgb,#db8a39 9%,var(--work-panel)); border-radius:6px 12px 12px 6px; margin-bottom:16px; display:grid; gap:4px; }
@@ -6806,6 +6814,8 @@ html[data-color-mode=dark] .fs-error { color:#ffa994; }
   .fs-toolbar { justify-content:space-between; }
   .fs-diagnostics .fs-toolbar:has(select) { gap:8px; }
   .fs-toolbar select.field-input { flex:1 1 124px; min-width:0; }
+  .fs-recovery-row select, .fs-recovery-target { flex-basis:100%; }
+  .fs-recovery-row button { flex:auto; min-height:40px; }
   .fs-overview { grid-template-columns:1fr; gap:6px; }
   .fs-metric { grid-template-columns:96px 1fr; padding:10px; align-items:center; }
   .fs-metric h3 { font-size:13px; }

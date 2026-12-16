@@ -46,6 +46,10 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(path, "/")
+	if len(parts) >= 3 && parts[0] != "" && parts[1] == "flowsync" && parts[2] == "folders" {
+		s.handleAdminEWSFolders(w, r, admin, parts[0], parts[3:])
+		return
+	}
 	if len(parts) == 2 && parts[0] != "" && parts[1] == "flowsync" {
 		w.Header().Set("Cache-Control", "private, no-store")
 		if r.Method != http.MethodGet {

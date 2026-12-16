@@ -211,6 +211,10 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		if op == "GetAppMarketplaceUrl" {
 			return appOperationResponse(op, "NoError", "", `<m:AppMarketplaceUrl>https://appsource.microsoft.com/marketplace/apps?product=office%3Boutlook</m:AppMarketplaceUrl>`), nil
 		}
+		trace := traceRequestFromContext(ctx)
+		if trace != nil {
+			trace.AppManifestRequested = &manifestRequested
+		}
 		modern := modernFlags || root.child("ApiVersionSupported") != nil || root.child("SchemaVersionSupported") != nil
 		if !manifestRequested {
 			return appOperationResponse(op, "NoError", "", `<m:Apps/>`), nil
@@ -236,6 +240,9 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 				content.WriteString(`<t:App><t:Manifest>` + encoded + `</t:Manifest></t:App>`)
 			} else {
 				content.WriteString(`<m:Manifest>` + encoded + `</m:Manifest>`)
+			}
+			if trace != nil {
+				trace.AppManifestCount++
 			}
 		}
 		if modern {

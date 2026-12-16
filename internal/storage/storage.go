@@ -419,6 +419,8 @@ type Driver interface {
 	NoteRightsForUser(ctx context.Context, noteID, userID string) (string, error)
 
 	FlowSyncOverview(ctx context.Context, userID string) (FlowSyncOverview, error)
+	ListEWSRecoveryFolders(ctx context.Context, userID string) ([]EWSRecoveryFolder, error)
+	ScheduleEWSFolderRecovery(ctx context.Context, userID, folderID string) (time.Time, error)
 	WriteFlowDiagnostics(ctx context.Context, events []FlowDiagnostic, started time.Time) error
 	ReadFlowDiagnostics(ctx context.Context, userID string, since time.Time) ([]FlowDiagnostic, error)
 	PurgeFlowDiagnostics(ctx context.Context, before time.Time) error
@@ -613,13 +615,14 @@ type Alias struct {
 }
 
 type Mailbox struct {
-	ID          string
-	UserID      string
-	Name        string
-	Path        string
-	UIDNext     int64
-	UIDValidity int64
-	CreatedAt   time.Time
+	EWSRecoveryNS int64 `json:"-"`
+	ID            string
+	UserID        string
+	Name          string
+	Path          string
+	UIDNext       int64
+	UIDValidity   int64
+	CreatedAt     time.Time
 }
 
 type Message struct {

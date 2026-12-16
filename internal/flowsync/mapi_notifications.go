@@ -372,6 +372,9 @@ func (h *mapiHTTP) waitForNotification(w http.ResponseWriter, r *http.Request, u
 	h.notificationWaits--
 	s.waitCancel = nil
 	if h.sessions[cookie.Value] != s {
+		if t := traceRequest(r); t != nil {
+			t.MAPIWaitDisconnected = s.waitDisconnected
+		}
 		h.mu.Unlock()
 		respond(mapiSessionNotFound, "notification session closed", nil)
 		return

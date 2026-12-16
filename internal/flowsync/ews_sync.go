@@ -3,11 +3,13 @@ package flowsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/tayga/tms/internal/storage"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tayga/tms/internal/storage"
 )
 
 func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body string) (string, error) {
@@ -54,23 +56,24 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	}
 	// Only the owner of a mail folder can resume an older page. Calendar,
 	// delegated and other collections keep their strict access/replay rules.
-	ownedMail := false
-	if token != "" || shape.idOnly {
-		mb, e := h.store.GetMailboxByID(ctx, folder)
-		ownedMail = e == nil && mb != nil && mb.UserID == u.ID
+	// Recovery is scoped to the owner's mail collections, never delegates.
+	mb, err := h.store.GetMailboxByID(ctx, folder)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return "", err
 	}
+	ownedMail := mb != nil && mb.UserID == u.ID
 	if ownedMail && state.Key == "" && strings.HasPrefix(key, "p1.") {
 		state, err = h.firstMailSnapshot(ctx, u.ID, client, folder, key)
 		if err != nil {
 			return "", err
 		}
 	}
-	previous := state.Items
+	previous, refresh := state.Items, state.MailRefresh
 	resuming := token != "" && (state.Key == "" || state.Key != key)
 	if resuming {
 		var ok bool
 		if ownedMail {
-			previous, ok = state.mailSnapshot(key)
+			previous, refresh, ok = state.mailSnapshot(key)
 		}
 		if !ok {
 			return ewsOperationError("SyncFolderItems", "ErrorInvalidSyncStateData", "invalid sync state"), nil
@@ -104,14 +107,34 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	if limit > 512 {
 		limit = 512
 	}
-	ids, nextItems, more := diffItems(previous, hashes, limit)
+	// New clients already see Create for the whole folder. Only clients
+	// with a valid prior cursor need a pass of Update for known items.
+	var boundary *string
+	if ownedMail && mb.EWSRecoveryNS > 0 {
+		generation := mb.EWSRecoveryNS
+		switch {
+		case token == "":
+			refresh = &ewsMailRefresh{Generation: generation}
+		case refresh == nil || refresh.Generation != generation:
+			boundary = new(string)
+		case refresh.After != "":
+			boundary = &refresh.After
+		}
+	}
+	ids, nextItems, more := diffItemPage(previous, hashes, limit, boundary)
+	if boundary != nil {
+		refresh = &ewsMailRefresh{Generation: mb.EWSRecoveryNS}
+		if more {
+			refresh.After = max(*boundary, ids[len(ids)-1])
+		}
+	}
 	// Idle polling must not consume the replay window or invalidate the
 	// last cursor the mail client actually wrote to disk.
-	unchanged := ownedMail && key != "" && !resuming && len(ids) == 0
+	unchanged := ownedMail && key != "" && !resuming && boundary == nil && len(ids) == 0
 	next := key
 	firstPage := ownedMail && token == "" && more && shape.idOnly && !shape.mime && len(shape.fields) == 0 && len(shape.extended) == 0
 	if firstPage {
-		next, err = h.firstMailKey(ctx, u.ID, client, folder, nextItems)
+		next, err = h.firstMailKey(ctx, u.ID, client, folder, nextItems, refresh)
 		if err != nil {
 			return "", err
 		}
@@ -150,11 +173,16 @@ func (h *ewsHandler) syncEWSItems(ctx context.Context, u *storage.User, body str
 	saved := collectionState{Key: next, Items: nextItems, PreviousKey: key, RequestHash: fingerprint, Response: result}
 	if ownedMail {
 		saved.MailHistory = state.mailHistoryAfter(nextItems)
+		saved.MailRefresh = refresh
 	}
 	err = saveCollectionState(ctx, h.store, u.ID, client, folder, saved)
-	if err == nil && resuming {
-		if trace := traceRequestFromContext(ctx); trace != nil {
-			trace.EWSCursorRecovered = true
+	if trace := traceRequestFromContext(ctx); err == nil && trace != nil {
+		trace.EWSCursorRecovered = resuming
+		if boundary != nil {
+			trace.EWSFolderRefresh = "last"
+			if more {
+				trace.EWSFolderRefresh = "page"
+			}
 		}
 	}
 	return result, err

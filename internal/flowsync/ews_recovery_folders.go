@@ -28,7 +28,13 @@ func ewsRecoveryFolderAlias(name string) string {
 	}
 }
 
-func ewsMailFolderXML(id, parent, displayName string, count storage.MailboxMessageCounts, children int, distinguished string, hidden bool) string {
+func ewsMailFolderXML(id, parent, displayName string, count storage.MailboxMessageCounts, children int, distinguished string, hidden bool, recoveryNS int64) string {
+	// One new folder version wakes ModifiedEvent subscribers. Individual
+	// messages retain their real change keys and generate no false new mail.
+	key := "0"
+	if recoveryNS > 0 {
+		key = digest(fmt.Sprintf("ews-folder:%s:%d", id, recoveryNS))
+	}
 	parentXML := ""
 	if parent != "" {
 		parentXML = fmt.Sprintf(`<t:ParentFolderId Id="%s"/>`, xmlEscape(parent))
@@ -40,8 +46,8 @@ func ewsMailFolderXML(id, parent, displayName string, count storage.MailboxMessa
 	if distinguished != "" {
 		properties += "<t:DistinguishedFolderId>" + xmlEscape(distinguished) + "</t:DistinguishedFolderId>"
 	}
-	return fmt.Sprintf(`<t:Folder><t:FolderId Id="%s" ChangeKey="0"/>%s<t:FolderClass>IPF.Note</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount>%s<t:UnreadCount>%d</t:UnreadCount></t:Folder>`,
-		xmlEscape(id), parentXML, xmlEscape(displayName), count.Total, children, properties, count.Unread)
+	return fmt.Sprintf(`<t:Folder><t:FolderId Id="%s" ChangeKey="%s"/>%s<t:FolderClass>IPF.Note</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount>%s<t:UnreadCount>%d</t:UnreadCount></t:Folder>`,
+		xmlEscape(id), key, parentXML, xmlEscape(displayName), count.Total, children, properties, count.Unread)
 }
 
 func ewsFolderDescendant(parents map[string]string, id, ancestor string, deep bool) bool {

@@ -40,21 +40,25 @@ type diagnosticHistory struct {
 }
 
 type DiagnosticEvent struct {
-	mailbox     uuid.UUID // server-side lookup key, never exposed by the API
-	At          time.Time `json:"at"`
-	RequestID   string    `json:"request_id"`
-	Protocol    string    `json:"protocol"`
-	Client      string    `json:"client"`
-	Device      string    `json:"device,omitempty"`
-	Command     string    `json:"command"`
-	Folder      string    `json:"folder,omitempty"`
-	Operation   string    `json:"operation,omitempty"`
-	Code        string    `json:"code,omitempty"`
-	HTTP        int       `json:"http"`
-	Duration    int64     `json:"duration_ms"`
-	Recovered   bool      `json:"recovered,omitempty"`
-	NewMail     bool      `json:"new_mail,omitempty"`
-	BeforeStart bool      `json:"before_start,omitempty"`
+	AppManifestRequested *bool     `json:"app_manifest_requested,omitempty"`
+	AppManifestCount     *int      `json:"app_manifest_count,omitempty"`
+	mailbox              uuid.UUID // server-side lookup key, never exposed by the API
+	At                   time.Time `json:"at"`
+	RequestID            string    `json:"request_id"`
+	Protocol             string    `json:"protocol"`
+	Client               string    `json:"client"`
+	Device               string    `json:"device,omitempty"`
+	Command              string    `json:"command"`
+	Folder               string    `json:"folder,omitempty"`
+	Operation            string    `json:"operation,omitempty"`
+	Code                 string    `json:"code,omitempty"`
+	HTTP                 int       `json:"http"`
+	Duration             int64     `json:"duration_ms"`
+	Recovered            bool      `json:"recovered,omitempty"`
+	NewMail              bool      `json:"new_mail,omitempty"`
+	BeforeStart          bool      `json:"before_start,omitempty"`
+	WaitDisconnected     bool      `json:"wait_disconnected,omitempty"`
+	FolderRefresh        string    `json:"folder_refresh,omitempty"`
 }
 
 type DiagnosticSnapshot struct {
@@ -346,6 +350,7 @@ func diagnosticResult(t *requestTrace, protocol string, status int) (DiagnosticE
 	switch protocol {
 	case "ews":
 		syncOp = e.Command == "SyncFolderItems" || e.Command == "SyncFolderHierarchy"
+		e.FolderRefresh = t.EWSFolderRefresh
 		if len(t.EWSFolderErrors) > 0 {
 			folder, _, _ := strings.Cut(t.EWSFolderErrors[0], ":")
 			e.Folder = diagnosticFolder(t.User, folder)
@@ -397,6 +402,10 @@ func diagnosticResult(t *requestTrace, protocol string, status int) (DiagnosticE
 	result, _, _ := strings.Cut(t.Result, ":")
 	switch {
 	case result == "", result == "compose_accepted", strings.HasPrefix(result, "meeting_response_ok_") && strings.HasSuffix(result, "_failed_0"):
+	case protocol == "mapi-http" && e.Command == "NotificationWait" && status == 200 && t.MAPIWaitDisconnected && result == "mapi_status_10":
+		// Only an in-flight wait on the exact session closed by Disconnect
+		// qualifies. A new wait using a stale cookie is still a failure.
+		e.WaitDisconnected = true
 	case strings.HasPrefix(result, "calendar_"):
 		e.Code = "calendar_write_failed"
 	default:
@@ -404,6 +413,14 @@ func diagnosticResult(t *requestTrace, protocol string, status int) (DiagnosticE
 	}
 	if e.Code == "" && status >= 400 {
 		e.Code = "HTTP " + strconv.Itoa(status)
+	}
+	if protocol == "ews" && e.Command == "GetAppManifests" && t.AppManifestRequested != nil {
+		e.AppManifestRequested = t.AppManifestRequested
+		if e.Code == "" && status == 200 {
+			// A pointer preserves an explicit zero without retaining the trace.
+			count := t.AppManifestCount
+			e.AppManifestCount = &count
+		}
 	}
 	return e, syncOp && e.Code == "" && status >= 200 && status < 300
 }
