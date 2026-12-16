@@ -7,7 +7,10 @@ export DEBIAN_FRONTEND=noninteractive
 install_package() {
     case "$family" in
         deb) apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends "$package" openssl ;;
-        alt) apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y "$package" openssl ;;
+        alt)
+            . "$(dirname "$0")/ci/alt-apt.sh"
+            alt_install "$package" openssl
+            ;;
         rpm) timeout 300 dnf --setopt=timeout=30 --setopt=retries=3 install -y "$package" openssl ;;
         *) exit 2 ;;
     esac

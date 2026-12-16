@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Test ALT repository failover
+        run: sh scripts/ci/test-alt-apt.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
