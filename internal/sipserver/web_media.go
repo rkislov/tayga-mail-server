@@ -175,7 +175,37 @@ func (m *webMedia) toSIP(track *webrtc.TrackRemote) {
 	}
 }
 
+// Pion keeps one outbound SSRC for this WebRTC track, even when a REFER
+// replaces its SIP sender. Map the new sender's random sequence and clock
+// onto that stream so the SRTP receiver does not discard it as old audio.
+// Keep relative timing and packet reordering within each leg.
+type webAudioClock struct {
+	source               netip.AddrPort
+	ssrc                 uint32
+	sequence, offset     uint16
+	nextTime, timeOffset uint32
+}
+
+func (c *webAudioClock) translate(source netip.AddrPort, p *rtp.Packet) {
+	changed := source != c.source || p.SSRC != c.ssrc
+	if changed && c.source.IsValid() {
+		c.offset = c.sequence + 1 - p.SequenceNumber
+		c.timeOffset = c.nextTime - p.Timestamp
+		p.Marker = true
+	}
+	p.SequenceNumber += c.offset
+	p.Timestamp += c.timeOffset
+	if changed || int16(p.SequenceNumber-c.sequence) > 0 {
+		c.source = source
+		c.ssrc = p.SSRC
+		c.sequence = p.SequenceNumber
+		// One byte per sample for both G.711 codecs.
+		c.nextTime = p.Timestamp + uint32(len(p.Payload))
+	}
+}
+
 func (m *webMedia) fromSIP(track *webrtc.TrackLocalStaticRTP) {
+	var clock webAudioClock
 	buf := make([]byte, 2048)
 	for {
 		n, source, err := m.conn.ReadFromUDPAddrPort(buf)
@@ -194,6 +224,7 @@ func (m *webMedia) fromSIP(track *webrtc.TrackLocalStaticRTP) {
 		if pkt.PayloadType == 8 {
 			pkt.Payload = g711.Alaw2Ulaw(pkt.Payload)
 		}
+		clock.translate(source, &pkt)
 		_ = track.WriteRTP(&pkt)
 	}
 }

@@ -39,15 +39,17 @@ var (
 )
 
 type WebRequest struct {
-	Action  string `json:"action"`
-	Session string `json:"session"`
-	CallID  string `json:"call_id"`
-	Number  string `json:"number"`
-	Offer   string `json:"offer"`
-	Digit   string `json:"digit"`
+	AcceptTransfer bool   `json:"accept_transfer,omitempty"`
+	Action         string `json:"action"`
+	Session        string `json:"session"`
+	CallID         string `json:"call_id"`
+	Number         string `json:"number"`
+	Offer          string `json:"offer"`
+	Digit          string `json:"digit"`
 }
 
 type WebState struct {
+	Transfer  bool          `json:"transfer,omitempty"`
 	Available bool          `json:"available"`
 	Session   string        `json:"session,omitempty"`
 	Extension string        `json:"extension,omitempty"`
@@ -102,6 +104,8 @@ type webPhone struct {
 }
 
 type webCall struct {
+	redirect  chan string
+	referring bool
 	WebCallState
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -129,7 +133,7 @@ func (s *Server) WebPhone(ctx context.Context, user *storage.User, req WebReques
 		return WebState{Available: true, Extension: account.Number}, nil
 	}
 	if req.Action == "start" {
-		p, err := s.startWebPhone(account)
+		p, err := s.startWebPhone(account, req.AcceptTransfer)
 		if err != nil {
 			return WebState{}, err
 		}
@@ -150,6 +154,8 @@ func (s *Server) WebPhone(ctx context.Context, user *storage.User, req WebReques
 		return WebState{Available: true, Extension: p.extension}, nil
 	case "dial":
 		return p.dial(ctx, req)
+	case "transfer":
+		return p.transfer(ctx, req)
 	case "answer", "hangup", "dtmf":
 		return p.control(ctx, req)
 	default:
@@ -157,7 +163,7 @@ func (s *Server) WebPhone(ctx context.Context, user *storage.User, req WebReques
 	}
 }
 
-func (s *Server) startWebPhone(account *storage.SIPExtension) (*webPhone, error) {
+func (s *Server) startWebPhone(account *storage.SIPExtension, acceptTransfer bool) (*webPhone, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing || s.ctx.Err() != nil {
@@ -206,6 +212,11 @@ func (s *Server) startWebPhone(account *storage.SIPExtension) (*webPhone, error)
 	p.server.OnInvite(p.incoming)
 	p.server.OnAck(p.ack)
 	p.server.OnBye(p.bye)
+	if acceptTransfer {
+		p.server.OnRefer(p.receiveTransfer)
+	} else {
+		p.server.OnRefer(func(req *sip.Request, tx sip.ServerTransaction) { respond(req, tx, 603, "Transfer disabled") })
+	}
 	p.renew()
 	s.webPhones[p.userID], s.webSources[p.source] = p, p
 	s.handlers.Go(p.run)
@@ -250,7 +261,7 @@ func (p *webPhone) online() bool {
 func (p *webPhone) state() WebState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	state := WebState{Available: true, Session: p.session, Extension: p.extension}
+	state := WebState{Transfer: true, Available: true, Session: p.session, Extension: p.extension}
 	if p.call != nil {
 		call := p.call.WebCallState
 		state.Call = &call
@@ -307,7 +318,7 @@ func (p *webPhone) newCall(direction, number, name, state string, allowWaiting b
 		return nil, ErrWebConflict
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
-	c := &webCall{WebCallState: WebCallState{ID: storage.NewID(), Direction: direction, Number: number, Name: name, State: state}, ctx: ctx, cancel: cancel, accept: make(chan *webMedia)}
+	c := &webCall{redirect: make(chan string, 1), WebCallState: WebCallState{ID: storage.NewID(), Direction: direction, Number: number, Name: name, State: state}, ctx: ctx, cancel: cancel, accept: make(chan *webMedia)}
 	if occupied {
 		p.waiting = c
 	} else {
@@ -384,7 +395,7 @@ func (p *webPhone) control(ctx context.Context, req WebRequest) (WebState, error
 	}
 	if req.Action == "dtmf" {
 		out := c.out
-		if c.State != "active" || out == nil || len(req.Digit) != 1 || !strings.Contains("0123456789*#", req.Digit) {
+		if c.referring || c.State != "active" || out == nil || len(req.Digit) != 1 || !strings.Contains("0123456789*#", req.Digit) {
 			p.mu.Unlock()
 			return WebState{}, ErrWebRequest
 		}

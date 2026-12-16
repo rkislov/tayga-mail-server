@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>ru</string>
+  <key>CFBundleIdentifier</key><string>ru.tayga.workspace.desktop</string>
+  <key>CFBundleExecutable</key><string>tayga</string>
+  <key>CFBundleName</key><string>Тайга</string>
+  <key>CFBundleDisplayName</key><string>Тайга</string>
+  <key>CFBundleIconFile</key><string>Tayga.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>VERSION</string>
+  <key>CFBundleVersion</key><string>VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>Камера нужна для передачи видео участникам встречи в Тайге.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Микрофон нужен для передачи голоса участникам встречи в Тайге.</string>
+</dict>
+</plist>

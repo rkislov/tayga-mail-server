@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tayga
+Name[ru]=Тайга
+Comment=Tayga mail, chats and meetings
+Comment[ru]=Почта, чаты и видеовстречи Тайги
+Exec=tayga-desktop
+Icon=tayga-desktop
+Terminal=false
+Categories=Network;Email;InstantMessaging;VideoConference;
+StartupNotify=false

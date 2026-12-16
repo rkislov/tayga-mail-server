@@ -14,8 +14,24 @@ import (
 
 func (p *webPhone) outgoing(c *webCall, m *webMedia) {
 	defer m.close()
-	status := 503
-	defer func() { c.cancel(); p.update(c, "ended", status) }()
+	status := p.routeWebCall(c, m)
+	c.cancel()
+	p.update(c, "ended", status)
+}
+
+// A blind transfer replaces only the SIP dialog. The same browser media
+// connection and call ID survive across legs, including mute and hangup.
+func (p *webPhone) routeWebCall(c *webCall, m *webMedia) int {
+	for {
+		status, next := p.outgoingLeg(c, m)
+		if next == "" || c.ctx.Err() != nil {
+			return status
+		}
+		p.retarget(c, m, next)
+	}
+}
+func (p *webPhone) outgoingLeg(c *webCall, m *webMedia) (status int, next string) {
+	status = 503
 	select {
 	case <-p.ready:
 	case <-c.ctx.Done():
@@ -91,7 +107,8 @@ func (p *webPhone) outgoing(c *webCall, m *webMedia) {
 	}
 	status = 200
 	p.update(c, "active", 200)
-	p.wait(c, out.Bye)
+	next = p.wait(c, out.Bye)
+	return
 }
 
 func (p *webPhone) incoming(req *sip.Request, tx sip.ServerTransaction) {
@@ -157,7 +174,10 @@ func (p *webPhone) incoming(req *sip.Request, tx sip.ServerTransaction) {
 		}
 		status = 200
 		p.update(c, "active", 200)
-		p.wait(c, in.Bye)
+		if target := p.wait(c, in.Bye); target != "" && c.ctx.Err() == nil {
+			p.retarget(c, m, target)
+			status = p.routeWebCall(c, m)
+		}
 	case <-in.Context().Done():
 		status = 487
 	case <-c.ctx.Done():
@@ -169,16 +189,18 @@ func (p *webPhone) incoming(req *sip.Request, tx sip.ServerTransaction) {
 	}
 }
 
-func (p *webPhone) wait(c *webCall, bye func(context.Context) error) {
+func (p *webPhone) wait(c *webCall, bye func(context.Context) error) (next string) {
 	timer := time.NewTimer(maxCallTime)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
+	case next = <-c.redirect:
 	case <-c.ctx.Done():
 	}
 	if !c.remoteEnded.Load() {
 		p.hangup(bye)
 	}
+	return
 }
 
 func (p *webPhone) hangup(bye func(context.Context) error) {
