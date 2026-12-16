@@ -9,7 +9,7 @@
 
 Основной прикладной сервер `tayga-mail` объединяет рабочие приложения и администрирование. FlowSync подключает совместимые почтовые и календарные клиенты. Встроенный SIP-сервер связывает телефоны и браузерный клиент, а отдельный медиасервер `tayga-media` обслуживает WebRTC-встречи и демонстрацию экрана.
 
-**Стабильный выпуск 1.3.31.** В карточке пользователя появилась диагностика FlowSync с историей запросов до и после перезапуска сервера. Скриншоты сняты на отдельном демонстрационном стенде линии 1.3.13. [Выпуск на GitHub](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.31) · [Изменения](docs/release-1.3.31.md) · [Установка](docs/setup.md).
+**Стабильный выпуск 1.3.32.** В админке можно настроить резервное копирование почты по расписанию, проверить восстановление и следить за свободным местом и сбоями FlowSync. Скриншоты сняты на отдельном демонстрационном стенде линии 1.3.13. [Выпуск на GitHub](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.32) · [Изменения](docs/release-1.3.32.md) · [Установка](docs/setup.md).
 
 [Обзор платформы и состав компонентов](docs/platform.md) · [SIP-телефония](docs/sip.md) · [Медиасервер и видеовстречи](docs/meetings.md)
 
@@ -106,7 +106,7 @@ SPF, DKIM, DMARC и ARC, TLS, политики доставки, огранич�
 
 ![Мониторинг платформы «Тайга»](docs/screenshots/platform-2026-12-03/monitor.jpg)
 
-[Журнал доставки](docs/mail-delivery-logs.md) · [Миграция](docs/migration.md) · [Резервные копии](docs/backup-full.md) · [Высокая доступность](docs/ha.md)
+[Журнал доставки](docs/mail-delivery-logs.md) · [Миграция](docs/migration.md) · [Копирование почты по расписанию](docs/backup-center.md) · [Мониторинг и ротация](docs/reliability.md) · [Полные копии SQLite](docs/backup-full.md) · [Высокая доступность](docs/ha.md)
 
 ## Совместимость и интеграции
 
@@ -138,7 +138,7 @@ SPF, DKIM, DMARC и ARC, TLS, политики доставки, огранич�
 ```bash
 git clone https://github.com/rkislov/tayga-mail-server.git
 cd tayga-mail-server
-git checkout v1.3.13
+git checkout v1.3.32
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
 # Отдельный узел для видеоконференций:
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-media ./cmd/tayga-media
@@ -154,7 +154,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-media ./cmd/tayga-med
 - [Руководство администратора](docs/admin-guide.md) — настройка и эксплуатация.
 - [Галерея интерфейса](docs/screenshots/README.md) — пользовательские разделы и администрирование.
 - [Состав платформы](docs/platform.md), [SIP](docs/sip.md) и [Tayga SFU](docs/meetings.md) — устройство платформы и состав выпуска.
-- [Стабильный выпуск 1.3.31](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.31) и [дорожная карта](docs/roadmap.md).
+- [Стабильный выпуск 1.3.32](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.32) и [дорожная карта](docs/roadmap.md).
 - [Сравнение решений](docs/product-comparison.md) — отдельный обзор с указанием даты и источников.
 
 Скриншоты сделаны в работающем приложении на демонстрационных данных. Возможности в дорожной карте обозначают планы, а не состав текущего выпуска.

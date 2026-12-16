@@ -9,7 +9,7 @@
 
 The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-media` SFU for WebRTC meetings and screen sharing.
 
-**Stable release 1.3.31.** The admin console now shows per-user FlowSync diagnostics with request history across server restarts. Screenshots were captured on an isolated demonstration instance of the 1.3.13 line. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.31) · [Release notes](docs/release-1.3.31.md) · [Installation](docs/setup.md).
+**Stable release 1.3.32.** Administrators can schedule mail backups, verify restores and monitor free disk space and FlowSync failures in the web console. Screenshots were captured on an isolated demonstration instance of the 1.3.13 line. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.32) · [Release notes](docs/release-1.3.32.md) · [Installation](docs/setup.md).
 
 [Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/meetings.md)
 
@@ -106,7 +106,7 @@ Operational features include Prometheus metrics, data migration and encrypted fu
 
 ![Tayga platform monitoring](docs/screenshots/platform-2026-12-03/monitor.jpg)
 
-[Delivery logs](docs/mail-delivery-logs.md) · [Migration](docs/migration.md) · [Full backups](docs/backup-full.md) · [High availability](docs/ha.md)
+[Delivery logs](docs/mail-delivery-logs.md) · [Migration](docs/migration.md) · [Scheduled mail backups](docs/backup-center.md) · [Monitoring and retention](docs/reliability.md) · [Full SQLite backups](docs/backup-full.md) · [High availability](docs/ha.md)
 
 ## Compatibility and integrations
 
@@ -138,7 +138,7 @@ The following commands build the published stable version. Use the Go version sp
 ```bash
 git clone https://github.com/rkislov/tayga-mail-server.git
 cd tayga-mail-server
-git checkout v1.3.13
+git checkout v1.3.32
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
 # Separate media node for video meetings:
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-media ./cmd/tayga-media
@@ -154,7 +154,7 @@ To modify the interface, run `npm --prefix frontend ci` and `npm --prefix fronte
 - [Administrator guide](docs/admin-guide.md) — configuration and operation.
 - [Interface gallery](docs/screenshots/README.md) — personal workspace and administration.
 - [Platform components](docs/platform.md), [SIP](docs/sip.md) and [Tayga SFU](docs/meetings.md) — architecture and release components.
-- [Stable release 1.3.31](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.31) and [roadmap](docs/roadmap.md).
+- [Stable release 1.3.32](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.32) and [roadmap](docs/roadmap.md).
 - [Product comparison](docs/product-comparison.md) — a separate review with dates and sources.
 
 Most detailed guides are currently in Russian; the [architecture overview](docs/architecture.md) is in English. Screenshots show the running application with demonstration data. Roadmap items describe planned work, not features included in the current release.
