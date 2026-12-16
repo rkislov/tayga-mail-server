@@ -136,7 +136,19 @@ func (h *ewsHandler) currentChatApp(ctx context.Context, u *storage.User, raw []
 	return len(expected) != 0 && bytes.Equal(raw, expected)
 }
 
-func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body string) (string, error) {
+// Exchange 2013 SP1 (EWS 2.5) introduced Apps/App in place of Manifests
+// even when the caller doesn't provide API or schema hints in the body.
+func outlookAppsTarget(target string) bool {
+	major, minor, ok := strings.Cut(strings.TrimSpace(target), ".")
+	if !ok {
+		return false
+	}
+	ma, err := strconv.ParseUint(major, 10, 16)
+	mi, err2 := strconv.ParseUint(minor, 10, 16)
+	return err == nil && err2 == nil && (ma > 2 || ma == 2 && mi >= 5)
+}
+
+func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body, target string) (string, error) {
 	fail := func(code, message string) (string, error) {
 		if op == "GetAppManifests" {
 			if t := traceRequestFromContext(ctx); t != nil {
@@ -222,7 +234,11 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		if trace != nil {
 			trace.AppManifestRequested = &manifestRequested
 		}
-		modern := modernFlags || root.child("ApiVersionSupported") != nil || root.child("SchemaVersionSupported") != nil
+		modern := modernFlags || root.child("ApiVersionSupported") != nil || root.child("SchemaVersionSupported") != nil || outlookAppsTarget(target)
+		switch nodeAttr(doc.child("Envelope").child("Header").child("RequestServerVersion"), "Version") {
+		case "Exchange2013_SP1", "Exchange2016":
+			modern = true
+		}
 		if !manifestRequested {
 			return appOperationResponse(op, "NoError", "", `<m:Apps/>`), nil
 		}
@@ -239,8 +255,19 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		for _, app := range apps {
 			// Only enabled manifests are eligible for activation. This store does
 			// not supply a separate entitlements or organization catalog.
-			if !app.Enabled || (app.ID == outlookchat.ID && !h.currentChatApp(ctx, u, app.Manifest)) {
+			if !app.Enabled {
 				continue
+			}
+			if app.ID == outlookchat.ID {
+				current := outlookchat.MailboxManifest(ctx, h.store, u, h.publicURL, h.mattermostEnabled)
+				if !outlookchat.MatchesInstallation(app.Manifest, current) {
+					continue
+				}
+				// Serve updates for opted-in users without writing during discovery.
+				app.Manifest = current
+				if trace != nil {
+					trace.AppChatOffered = true
+				}
 			}
 			encoded := base64.StdEncoding.EncodeToString(app.Manifest)
 			if modern {

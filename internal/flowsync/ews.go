@@ -126,7 +126,7 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GetUserPhoto":
 		soap, err = h.getUserPhotoEWS(r.Context(), u, doc.find(op))
 	case "GetAppManifests", "InstallApp", "DisableApp", "UninstallApp", "GetAppMarketplaceUrl", "GetClientAccessToken":
-		soap, err = h.outlookAppsEWS(r.Context(), u, op, string(body))
+		soap, err = h.outlookAppsEWS(r.Context(), u, op, string(body), r.Header.Get("X-EWS-TargetVersion"))
 	case "GetDelegate", "AddDelegate", "UpdateDelegate", "RemoveDelegate":
 		soap, err = h.delegatesEWS(r.Context(), u, op, string(body))
 	case getUserOofSettings + "Request", setUserOofSettings + "Request":
@@ -222,6 +222,10 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if t := traceRequest(r); t != nil {
 		t.EWSStreamNewMail = op == "GetStreamingEvents" && strings.Contains(soap, "<t:NewMailEvent>")
+		if op == "GetItem" || op == "FindItem" || op == "SyncFolderItems" || op == "ResolveNames" {
+			// Batch rendering may drop the t: prefix. Record a count only.
+			t.EWSChatLinks = strings.Count(soap, "BusinessHomePage>https://")
+		}
 		decoder := xml.NewDecoder(strings.NewReader(soap))
 		for {
 			token, e := decoder.Token()
@@ -897,7 +901,7 @@ func ewsContactWithChatXML(o *storage.AddressObject, chatURL string) string {
 		name = c.Org
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<t:Contact><t:ItemId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Contact</t:ItemClass><t:Subject>%s</t:Subject><t:FileAs>%s</t:FileAs><t:FileAsMapping>None</t:FileAsMapping><t:DisplayName>%s</t:DisplayName><t:GivenName>%s</t:GivenName><t:MiddleName>%s</t:MiddleName><t:CompleteName><t:FirstName>%s</t:FirstName><t:MiddleName>%s</t:MiddleName><t:LastName>%s</t:LastName><t:FullName>%s</t:FullName></t:CompleteName><t:CompanyName>%s</t:CompanyName>`, xmlEscape(o.ID), digest("contact-v2:"+o.ETag), xmlEscape(o.AddressBookID), xmlEscape(name), xmlEscape(name), xmlEscape(name), xmlEscape(c.FirstName), xmlEscape(c.MiddleName), xmlEscape(c.FirstName), xmlEscape(c.MiddleName), xmlEscape(c.LastName), xmlEscape(name), xmlEscape(c.Org))
+	fmt.Fprintf(&b, `<t:Contact><t:ItemId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Contact</t:ItemClass><t:Subject>%s</t:Subject>%s<t:FileAs>%s</t:FileAs><t:FileAsMapping>None</t:FileAsMapping><t:DisplayName>%s</t:DisplayName><t:GivenName>%s</t:GivenName><t:MiddleName>%s</t:MiddleName><t:CompleteName><t:FirstName>%s</t:FirstName><t:MiddleName>%s</t:MiddleName><t:LastName>%s</t:LastName><t:FullName>%s</t:FullName></t:CompleteName><t:CompanyName>%s</t:CompanyName>`, xmlEscape(o.ID), digest("contact-v2:"+o.ETag), xmlEscape(o.AddressBookID), xmlEscape(name), chatContactBodyXML(chatURL), xmlEscape(name), xmlEscape(name), xmlEscape(c.FirstName), xmlEscape(c.MiddleName), xmlEscape(c.FirstName), xmlEscape(c.MiddleName), xmlEscape(c.LastName), xmlEscape(name), xmlEscape(c.Org))
 	if c.Email != "" || c.Email2 != "" {
 		b.WriteString(`<t:EmailAddresses>`)
 		for i, value := range []string{c.Email, c.Email2} {

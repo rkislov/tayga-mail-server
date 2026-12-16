@@ -51,16 +51,26 @@ func TestTaygaChatOutlookAddin(t *testing.T) {
 	if err != nil || len(apps) != 1 || !bytes.Equal(apps[0].Manifest, xml) {
 		t.Fatalf("unexpected stored manifest: %v", err)
 	}
-	for _, size := range []int{16, 32, 64, 80} {
-		icon := f.call(-1, "GET", prefix+"icon-"+strconv.Itoa(size)+".png", "", 200)
+	if !bytes.Contains(xml, []byte(`<HighResolutionIconUrl DefaultValue="https://files.example.com/outlook/chat/icon-128.png"/>`)) ||
+		!bytes.Contains(xml, []byte(`id="Chat.Icon80" DefaultValue="https://files.example.com/outlook/chat/icon-80.png"`)) {
+		t.Fatal("the mail store and the ribbon use different image sizes")
+	}
+	for _, size := range []int{16, 32, 64, 80, 128} {
+		path := prefix + "icon-" + strconv.Itoa(size) + ".png"
+		icon := f.call(-1, "GET", path, "", 200)
+		head := f.call(-1, "HEAD", path, "", 200)
+		if head.Body.Len() != 0 || head.Header().Get("Content-Length") != strconv.Itoa(icon.Body.Len()) ||
+			head.Header().Get("Cache-Control") != "public, max-age=86400" || icon.Header().Get("Cache-Control") != head.Header().Get("Cache-Control") {
+			t.Fatalf("Office icons must be cacheable for GET and HEAD: %s", path)
+		}
 		im, err := png.DecodeConfig(icon.Body)
 		if err != nil || im.Width != size || im.Height != size {
 			t.Fatalf("icon %d: %v", size, err)
 		}
 	}
-	for _, name := range []string{"panel", "panel.js", "panel.css"} {
+	for _, name := range []string{"manifest.xml", "panel", "panel.js", "panel.css"} {
 		resp := f.call(-1, "GET", prefix+name, "", 200)
-		if resp.Header().Get("Referrer-Policy") != "no-referrer" || resp.Body.Len() == 0 {
+		if resp.Header().Get("Referrer-Policy") != "no-referrer" || resp.Body.Len() == 0 || resp.Header().Get("Cache-Control") != "no-store" {
 			t.Fatal(name)
 		}
 	}
@@ -75,6 +85,20 @@ func TestTaygaChatOutlookAddin(t *testing.T) {
 	}
 	if !discover(0) || discover(1) {
 		t.Fatal("EWS manifests must be mailbox-scoped")
+	}
+	// Simulate an existing 1.0.0.0 install. Do not write to the mailbox
+	// on discovery or require a profile reset to receive the new icons.
+	f.call(0, "DELETE", profile, "", 200)
+	old := bytes.Replace(xml, []byte("<Version>1.0.0.1</Version>"), []byte("<Version>1.0.0.0</Version>"), 1)
+	old = bytes.Replace(old, []byte("icon-128.png"), []byte("icon-80.png"), 1)
+	if err := f.s.store.InstallOutlookApp(t.Context(), f.users[0], outlookchat.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	if s := state(0); !s["installed"] || !s["enabled"] || s["stale"] || !discover(0) || discover(1) {
+		t.Fatalf("previously installed chat unavailable: %v", s)
+	}
+	if stored, err := f.s.store.GetOutlookApp(t.Context(), f.users[0], outlookchat.ID); err != nil || !bytes.Equal(stored.Manifest, old) {
+		t.Fatal("discovery mutated an installation")
 	}
 	f.call(1, "DELETE", profile, "", 200)
 	if !discover(0) {

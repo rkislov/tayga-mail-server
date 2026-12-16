@@ -98,7 +98,8 @@ func (h *ewsHandler) galContacts(ctx context.Context, u *storage.User) ([]galCon
 		link := chatLinks[peer.ID]
 		version := data
 		if link != "" {
-			version += "\x00" + link
+			// Refresh previously cached website-only cards as well.
+			version += "\x00chat-v2\x00" + link
 		}
 		card := &storage.AddressObject{ID: galItemPrefix(u) + peer.ID, AddressBookID: galFolderID(u), UID: peer.ID, Data: data, ETag: digest(version)}
 		out = append(out, galContact{AddressObject: card, chatURL: link})

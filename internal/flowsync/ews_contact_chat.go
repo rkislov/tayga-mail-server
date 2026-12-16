@@ -118,3 +118,13 @@ func chatHomePageXML(link string) string {
 	}
 	return "<t:BusinessHomePage>" + xmlEscape(link) + "</t:BusinessHomePage>"
 }
+
+// Some Outlook contact views hide BusinessHomePage. The notes of a
+// virtual directory card can also expose the URL as plain text. No user
+// vCard is edited, and no HTML supplied by the directory is interpreted.
+func chatContactBodyXML(link string) string {
+	if link == "" {
+		return ""
+	}
+	return "<t:Body BodyType=\"Text\">Mattermost\n" + xmlEscape(link) + "</t:Body>"
+}

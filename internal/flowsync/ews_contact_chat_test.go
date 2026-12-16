@@ -94,7 +94,7 @@ func TestEWSGALChatLinks(t *testing.T) {
 	}
 	count.users, count.classes, count.individual = 0, 0, 0
 	out := check(h.batchItems(ctx, u, "GetItem", "<GetItem><ItemIds>"+item(peer)+item(denied)+item(u)+"</ItemIds></GetItem>", h.getItem))
-	if strings.Count(out, "#chat?peer=peer%2Bteam%40example.com&amp;account=alice%40example.com") != 1 || strings.Count(out, "</Contact>") != 3 ||
+	if strings.Count(out, "#chat?peer=peer%2Bteam%40example.com&amp;account=alice%40example.com") != 2 || strings.Count(out, "</Contact>") != 3 ||
 		count.users != 1 || count.classes != 1 || count.individual != 0 {
 		t.Fatalf("batch reads users=%d classes=%d individual=%d, %s", count.users, count.classes, count.individual, out)
 	}

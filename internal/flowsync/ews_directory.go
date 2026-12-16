@@ -258,6 +258,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 				source = "Store"
 			}
 			b.WriteString("<t:Contact>")
+			b.WriteString(chatContactBodyXML(chatLinks[entry.userID]))
 			if entry.displayType != 0 {
 				fmt.Fprintf(&b, `<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x3905" PropertyType="Integer"/><t:Value>%d</t:Value></t:ExtendedProperty>`, entry.displayType)
 			}

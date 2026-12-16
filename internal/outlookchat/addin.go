@@ -55,6 +55,21 @@ func MailboxManifest(ctx context.Context, store storage.Driver, u *storage.User,
 	return Manifest(publicURL)
 }
 
+// MatchesInstallation accepts only exact bundled copies for the same origin.
+// The first release used the command's 80px image for the 128px store icon.
+// Its permissions, activation rules and destinations are unchanged.
+func MatchesInstallation(raw, current []byte) bool {
+	if len(current) == 0 || len(raw) == 0 {
+		return false
+	}
+	if bytes.Equal(raw, current) {
+		return true
+	}
+	previous := bytes.Replace(current, []byte("<Version>1.0.0.1</Version>"), []byte("<Version>1.0.0.0</Version>"), 1)
+	previous = bytes.Replace(previous, []byte("/outlook/chat/icon-128.png"), []byte("/outlook/chat/icon-80.png"), 1)
+	return bytes.Equal(raw, previous)
+}
+
 // Managed recognizes the exact bundled template, including installations
 // made before a server URL change. The ID alone is not proof of ownership.
 func Managed(raw []byte) bool {
@@ -66,7 +81,7 @@ func Managed(raw []byte) bool {
 	if len(raw) == 0 || xml.Unmarshal(raw, &doc) != nil {
 		return false
 	}
-	return bytes.Equal(raw, Manifest(doc.Support.URL))
+	return MatchesInstallation(raw, Manifest(doc.Support.URL))
 }
 
 var icons = sync.OnceValue(func() map[string][]byte {
@@ -79,7 +94,7 @@ var icons = sync.OnceValue(func() map[string][]byte {
 	if err != nil {
 		return files
 	}
-	for _, size := range []int{16, 32, 64, 80} {
+	for _, size := range []int{16, 32, 64, 80, 128} {
 		dst := image.NewRGBA(image.Rect(0, 0, size, size))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), im, im.Bounds(), draw.Src, nil)
 		var b bytes.Buffer
@@ -125,8 +140,17 @@ func Serve(w http.ResponseWriter, r *http.Request, publicURL string) {
 		return
 	}
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Cache-Control", "no-store")
+	// Office requires cacheable command images. Only the public, fixed
+	// images are shared. Do not cache the tenant's XML or pane assets.
+	if mime == "image/png" {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", mime)
-	w.Write(content)
+	w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+	if r.Method != http.MethodHead {
+		w.Write(content)
+	}
 }

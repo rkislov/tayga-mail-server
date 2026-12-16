@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"errors"
 	"net/http"
 
@@ -73,7 +72,7 @@ func (s *Server) handleOutlookChat(w http.ResponseWriter, r *http.Request) {
 		state := map[string]bool{"available": allowed, "installed": app != nil}
 		if app != nil {
 			state["enabled"] = app.Enabled
-			state["stale"] = len(manifest) != 0 && !bytes.Equal(app.Manifest, manifest)
+			state["stale"] = len(manifest) != 0 && !outlookchat.MatchesInstallation(app.Manifest, manifest)
 		}
 		writeJSON(w, 200, state)
 	case http.MethodPost:

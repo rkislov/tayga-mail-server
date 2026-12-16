@@ -320,13 +320,21 @@ func (h *ewsHandler) syncEWSHierarchy(ctx context.Context, u *storage.User, body
 // belong to item synchronization; treating them as folder renames can prevent
 // native clients from advancing their hierarchy cursor.
 func ewsHierarchyHash(folder *protocolNode) string {
+	ref := folder.child("FolderId")
+	id := nodeAttr(ref, "Id")
 	fields := []string{
-		folder.Name.Local, nodeAttr(folder.child("FolderId"), "Id"),
+		folder.Name.Local, id,
 		nodeAttr(folder.child("ParentFolderId"), "Id"),
 		folder.value("DisplayName"), folder.value("FolderClass"),
 	}
 	if alias := folder.value("DistinguishedFolderId"); alias != "" {
 		fields = append(fields, alias)
+	}
+	// A subscription created after restart has no event for earlier directory
+	// changes. The virtual GAL's per-viewer key lets cached clients discover
+	// those contact updates on their next hierarchy sync.
+	if folder.Name.Local == "ContactsFolder" && strings.HasPrefix(id, "ews-gal:") {
+		fields = append(fields, nodeAttr(ref, "ChangeKey"))
 	}
 	return "hierarchy-v2:" + digest(strings.Join(fields, "\x00"))
 }

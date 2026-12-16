@@ -237,7 +237,7 @@ func TestOutlookAppDiscoveryTraceExcludesValuesOtherThanVersions(t *testing.T) {
 	h := &ewsHandler{store: st}
 	trace := &requestTrace{}
 	ctx = context.WithValue(ctx, traceKey{}, trace)
-	_, err := h.outlookAppsEWS(ctx, u, "GetAppManifests", `<GetAppManifests><ApiVersionSupported>private-secret-marker</ApiVersionSupported><SchemaVersionSupported>1.1.0.0</SchemaVersionSupported></GetAppManifests>`)
+	_, err := h.outlookAppsEWS(ctx, u, "GetAppManifests", `<GetAppManifests><ApiVersionSupported>private-secret-marker</ApiVersionSupported><SchemaVersionSupported>1.1.0.0</SchemaVersionSupported></GetAppManifests>`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +326,30 @@ func TestOutlookArchiveFolderDiscovery(t *testing.T) {
 		folder := group.Children[i].find("Folder")
 		if folder == nil || folder.Children[2].Name.Local != "FolderClass" || folder.Children[3].Name.Local != "DisplayName" {
 			t.Fatalf("folder properties are not in EWS schema order: %s", result.render())
+		}
+	}
+}
+
+func TestOutlookAppsEmptyDiscoveryTarget(t *testing.T) {
+	ctx, st, u, _, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st}
+	for _, tc := range []struct {
+		target, version string
+		modern          bool
+	}{
+		{"", "", false}, {"2.4", "Exchange2013", false}, {"2.5", "", true}, {"2.10", "", true}, {"3.0", "", true}, {"2.5unknown", "", false}, {"", "Exchange2013_SP1", true}, {"", "Exchange2016", true},
+	} {
+		body := soapEnvelope(`<m:GetAppManifests xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages"/>`)
+		if tc.version != "" {
+			body = strings.Replace(body, "</s:Header>", `<t:RequestServerVersion xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" Version="`+tc.version+`"/></s:Header>`, 1)
+		}
+		req := httptest.NewRequest("POST", "/EWS/Exchange.asmx", strings.NewReader(body))
+		req.Header.Set("X-EWS-TargetVersion", tc.target)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req.WithContext(withUser(ctx, u)))
+		doc, err := parseProtocolXML(w.Body.Bytes())
+		if w.Code != 200 || err != nil || (doc.find("Apps") != nil) != tc.modern || (doc.find("Manifests") != nil) == tc.modern {
+			t.Fatalf("target %q SOAP version %q response %s", tc.target, tc.version, w.Body.String())
 		}
 	}
 }

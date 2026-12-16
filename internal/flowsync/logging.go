@@ -32,6 +32,8 @@ type requestTrace struct {
 	AppAPIVersion, AppSchemaVersion, AppDiscoveryError string
 	AppManifestRequested                               *bool // nil until GetAppManifests arguments have been validated
 	AppManifestCount                                   int
+	AppChatOffered                                     bool
+	EWSChatLinks                                       int
 	User, Command, Result, Folders                     string
 	MAPIEndpoint                                       string
 	MAPIPropertyReads                                  []*mapiPropertyRead
@@ -176,8 +178,11 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			if t.AppManifestRequested != nil {
 				fields = append(fields, "app_manifest_requested", *t.AppManifestRequested)
 				if t.Result == "" && status == http.StatusOK {
-					fields = append(fields, "app_manifest_count", t.AppManifestCount)
+					fields = append(fields, "app_manifest_count", t.AppManifestCount, "app_chat_offered", t.AppChatOffered)
 				}
+			}
+			if t.EWSChatLinks > 0 {
+				fields = append(fields, "ews_chat_links", t.EWSChatLinks)
 			}
 			if t.RecoveredMIMEItems > 0 {
 				fields = append(fields, "recovered_mime_items", t.RecoveredMIMEItems)
