@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Чат в Тайге</title>
   <link rel="stylesheet" href="panel.css">
-  <script defer src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script src="https://officeapis.public.onecdn.static.microsoft/1/office.js"></script>
   <script defer src="panel.js"></script>
 </head>
 <body>
   <main>
     <header><img src="icon-32.png" alt="" width="32" height="32"><h1 id="title">Чат в Тайге</h1></header>
-    <p id="status" role="status">Откройте письмо в Outlook, чтобы выбрать собеседника.</p>
+    <p id="status" role="status">Загружаем участников письма…</p>
     <ul id="people"></ul>
-    <a id="organization" hidden href="/#organization" target="_blank" rel="noopener noreferrer"></a>
+    <a id="organization" href="/#organization" target="_blank" rel="noopener noreferrer">Справочник и оргструктура ↗</a>
     <footer id="notice">Откроется личный диалог в Mattermost. Текст письма останется в Outlook.</footer>
   </main>
 </body>

@@ -190,6 +190,35 @@ func TestOutlookChatFromGALToDirectChannel(t *testing.T) {
 	if err = f.s.store.PutSetting(ctx, "domain.gal."+viewer.DomainID, "true"); err != nil {
 		t.Fatal(err)
 	}
+	checkDirectory := func(enabled bool) {
+		t.Helper()
+		var directory struct {
+			Users []struct {
+				Email   string
+				CanChat *bool `json:"chat_available"`
+			}
+		}
+		if err := json.Unmarshal(f.call(0, "GET", "/api/v1/directory", "", 200).Body.Bytes(), &directory); err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]bool{}
+		for _, u := range directory.Users {
+			if u.CanChat == nil {
+				t.Fatal("missing chat availability")
+			}
+			found[u.Email] = *u.CanChat
+		}
+		if self, ok := found[viewer.Email]; !ok || self {
+			t.Fatal("unexpected own entry")
+		}
+		if peer, ok := found["reader@example.com"]; !ok || peer != enabled {
+			t.Fatalf("peer chat availability=%v, want %v", peer, enabled)
+		}
+	}
+	checkDirectory(true)
+	f.s.cfg.Mattermost.Enabled = false
+	checkDirectory(false)
+	f.s.cfg.Mattermost.Enabled = true
 	soap := `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages"><s:Body><m:ResolveNames SearchScope="ActiveDirectory" ReturnFullContactData="true"><m:UnresolvedEntry>reader@example.com</m:UnresolvedEntry></m:ResolveNames></s:Body></s:Envelope>`
 	raw := f.call(0, "POST", "/EWS/Exchange.asmx", soap, 200, "Content-Type", "text/xml").Body.Bytes()
 	var envelope struct {

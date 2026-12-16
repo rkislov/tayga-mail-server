@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/tayga/tms/internal/chat"
-	"github.com/tayga/tms/internal/mmsettings"
 	"github.com/tayga/tms/internal/outlookchat"
 	"github.com/tayga/tms/internal/storage"
 )
@@ -46,69 +45,23 @@ func (h *ewsHandler) contactChatURL(email, account string) string {
 	return origin + "/#chat?peer=" + url.QueryEscape(email) + "&account=" + url.QueryEscape(account)
 }
 
-// Use the same class policy as the Mattermost API, with a single tenant-wide
-// read even when the directory contains many different classes.
-type galServiceClasses struct {
-	storage.Driver
-	classes map[string]*storage.ServiceClass
-}
-
-func (s galServiceClasses) GetServiceClass(_ context.Context, id string) (*storage.ServiceClass, error) {
-	if class := s.classes[id]; class != nil {
-		return class, nil
-	}
-	return nil, storage.ErrNotFound
-}
-
-// Call only after checking GAL visibility. Personal address books are never
-// matched by email. A missing policy or directory read hides the optional link.
 func (h *ewsHandler) contactChatLinks(ctx context.Context, viewer *storage.User, users []*storage.User) map[string]string {
-	if !h.mattermostEnabled || !viewer.Enabled || viewer.ID == "" || viewer.DomainID == "" || viewer.TenantID == "" || h.publicURL == "" {
+	if h.publicURL == "" {
 		return nil
 	}
-	policy := mmsettings.Service{Store: h.store, Defaults: mmsettings.Defaults{Enabled: true}}
-	resolved, err := policy.Resolve(ctx, mmsettings.Scope{TenantID: viewer.TenantID, DomainID: viewer.DomainID})
-	if err != nil || !resolved.Enabled {
+	peers := outlookchat.DirectoryChatPeers(ctx, h.store, viewer, users, h.mattermostEnabled)
+	if len(peers) == 0 {
 		return nil
 	}
-	classes := galServiceClasses{Driver: h.store}
-	links := make(map[string]string)
-	allowed := false
+	links := make(map[string]string, len(peers))
 	for _, peer := range users {
-		if !peer.Enabled || peer.ID == "" || peer.TenantID != viewer.TenantID || peer.DomainID != viewer.DomainID {
-			continue
-		}
-		switch peer.AuthSource {
-		case "local", "ldap", "oidc":
-		default:
-			continue
-		}
-		if peer.ServiceClassID != "" && classes.classes == nil {
-			list, err := h.store.ListServiceClasses(ctx, viewer.TenantID)
-			if err != nil {
-				return nil
-			}
-			classes.classes = make(map[string]*storage.ServiceClass, len(list))
-			for _, class := range list {
-				classes.classes[class.ID] = class
-			}
-		}
-		if !storage.ServiceAllowed(ctx, classes, peer, "mattermost") {
-			continue
-		}
-		// The authenticated user can be older than a long-lived streaming
-		// subscription. Check the current directory record for both parties.
-		if peer.ID == viewer.ID {
-			allowed = strings.EqualFold(peer.Email, viewer.Email)
+		if peer == nil || !peers[peer.ID] {
 			continue
 		}
 		if link := h.contactChatURL(peer.Email, viewer.Email); link != "" {
 			// Do not open an old directory link with a new owner of the same address.
 			links[peer.ID] = link + "&peer_id=" + chat.ID(peer.ID) + "&account_id=" + chat.ID(viewer.ID)
 		}
-	}
-	if !allowed {
-		return nil
 	}
 	return links
 }

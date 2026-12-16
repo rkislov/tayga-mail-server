@@ -126,7 +126,7 @@ test('Outlook opens the organization on the Tayga origin without including recip
   assert.match(org.textContent, /оргструктура/);
   assert.equal(clickHandled(w, org), true);
   assert.deepEqual(opened, [origin + '/#organization']);
-  assert.ok(panel(t, null).w.document.getElementById('organization').hidden);
+  assert.equal(panel(t, null).w.document.getElementById('organization').href, origin + '/#organization');
 });
 
 const addinPath = '/api/v1/me/outlook-chat';
@@ -239,4 +239,41 @@ test('Unavailable chat and a late status from the previous profile cannot re-ena
   assert.equal(f.card.hidden, true);
   assert.equal(f.button.onclick, null);
   assert.deepEqual(f.writes(), []);
+});
+
+test('Mac may finish loading Office.js with a replacement mailbox context', t => {
+  const w = fixture(t, panelHTML, origin + '/outlook/chat/panel');
+  let done;
+  w.Office = {onReady(fn) {done=fn;}};
+  w.eval(panelJS);
+  w.Office = {context:{mailbox:{userProfile:{emailAddress:'me@example.test'},item:{from:{emailAddress:'qa@example.test'}}}}};
+  done();
+  assert.equal(w.document.querySelector('#people a').href, origin+'/#chat?peer=qa%40example.test&account=me%40example.test');
+});
+
+test('if Office never resolves, a usable directory link remains without exposing recipients', t => {
+  const w = fixture(t, panelHTML, origin + '/outlook/chat/panel');
+  let deadline;
+  w.setTimeout = fn => {deadline = fn;};
+  w.Office = {onReady() {}};
+  w.eval(panelJS);
+  deadline();
+  assert.equal(w.document.querySelector('#people a'), null);
+  const org=w.document.getElementById('organization');
+  assert.equal(org.href, origin+'/#organization');
+  assert.equal(org.hidden,false);
+  assert.match(w.document.getElementById('status').textContent, /directory/);
+});
+
+test('only a currently available account and email can yield a recipient link after a late callback', t => {
+  const w = fixture(t, panelHTML, origin + '/outlook/chat/panel');
+  let retry;
+  w.setTimeout = fn => {retry = fn;};
+  const mailbox = {userProfile:{emailAddress:'me@example.test'}};
+  w.Office = {context:{mailbox}, onReady(fn) {fn();}};
+  w.eval(panelJS);
+  assert.equal(w.document.querySelector('#people a'), null);
+  mailbox.item = {to:{0:{emailAddress:'test@example.test'},length:1}};
+  retry();
+  assert.equal(w.document.querySelectorAll('#people a').length,1);
 });

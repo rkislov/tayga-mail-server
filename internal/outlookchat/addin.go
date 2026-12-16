@@ -124,7 +124,7 @@ func Serve(w http.ResponseWriter, r *http.Request, publicURL string) {
 	case "panel":
 		content, _ = assets.ReadFile("panel.html")
 		mime = "text/html; charset=utf-8"
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://outlook.office.com https://outlook.office365.com https://outlook.cloud.microsoft")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' https://officeapis.public.onecdn.static.microsoft; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://outlook.office.com https://outlook.office365.com https://outlook.cloud.microsoft")
 	case "panel.css":
 		content, _ = assets.ReadFile(name)
 		mime = "text/css; charset=utf-8"

@@ -15919,6 +15919,25 @@ async function openOrganization(domainID='') {
   }
   sourceControls();
   function compose(email){dialog.close();openCompose({to:email});}
+  const account=state.me?.email;
+  function canChat(user){
+    if(admin||!login||state.login!==login||!state.tokens?.access_token||!account||state.me?.email!==account)return false;
+    if(state.me.features?.mattermost===false||state.me.enabled===false||typeof mmChat==='undefined'||typeof mmChat?.openPeer!=='function')return false;
+    if(!user.enabled||user.id===state.me.id||user.chat_available!==true||!user.email)return false;
+    const peer=user.email.toLowerCase(),self=account.toLowerCase();
+    return peer!==self&&/^[^@\s]+@[^@\s]+$/.test(peer)&&peer.split('@')[1]===self.split('@')[1];
+  }
+  function chatButton(user){
+    const button=directoryButton(directoryLabel('В чат','Open chat'),event=>{
+      event.stopPropagation();
+      if(!button.isConnected||!dialog.open||!canChat(user))return;
+      dialog.close();
+      showApp('chat');
+      void mmChat.openPeer(user.email,account);
+    });
+    button.setAttribute('aria-label',button.textContent+' · '+(user.name||user.email));
+    return button;
+  }
   function select(id){selected=id;page=0;render();}
   function render(){
     if(!data||!dialog.isConnected)return;
@@ -16007,14 +16026,28 @@ async function openOrganization(domainID='') {
       button.className='org-sort';
       if(sortColumn===column){th.setAttribute('aria-sort',sortDirection===1?'ascending':'descending');button.append(document.createTextNode(sortDirection===1?' ↑':' ↓'));}
       th.append(button);row.append(th);
-    });head.append(row);table.append(head);
+    });
+    const pageUsers=visible.slice(page*25,(page+1)*25),withChat=pageUsers.some(canChat);
+    if(withChat){
+      const th=document.createElement('th');th.scope='col';th.dataset.sortMounted='true';
+      th.textContent=directoryLabel('Чат','Chat');row.append(th);
+    }
+    head.append(row);table.append(head);
     const body=document.createElement('tbody');
-    for(const user of visible.slice(page*25,(page+1)*25)){
+    for(const user of pageUsers){
       const tr=document.createElement('tr');tr.className='org-person-row';tr.tabIndex=0;tr.setAttribute('aria-label',directoryLabel('Написать: ','Write to: ')+(user.name||user.email));
       const name=document.createElement('td'),email=document.createElement('td'),departments=document.createElement('td');
       name.textContent=user.name||user.email;if(!user.enabled)name.append(document.createTextNode(directoryLabel(' · отключён',' · disabled')));
       email.textContent=user.email;departments.textContent=departmentsOf(user)||'—';
-      tr.append(name,email,departments);tr.onclick=()=>compose(user.email);tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();compose(user.email);}};body.append(tr);
+      tr.append(name,email,departments);
+      if(withChat){
+        const chat=document.createElement('td');
+        if(canChat(user))chat.append(chatButton(user));
+        tr.append(chat);
+      }
+      tr.onclick=()=>compose(user.email);
+      tr.onkeydown=e=>{if(e.target===tr&&(e.key==='Enter'||e.key===' ')){e.preventDefault();compose(user.email);}};
+      body.append(tr);
     }
     table.append(body);wrap.append(table);detail.append(wrap);
     if(!visible.length){const empty=document.createElement('p');empty.className='meta';empty.textContent=directoryLabel('Сотрудники не найдены','No employees found');detail.append(empty);}

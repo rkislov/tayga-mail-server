@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tayga/tms/internal/auth"
+	"github.com/tayga/tms/internal/outlookchat"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -26,10 +27,10 @@ func (s *Server) handleDirectory(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.writeDirectory(w, r, user.DomainID, false)
+	s.writeDirectory(w, r, user.DomainID, false, user)
 }
 
-func (s *Server) writeDirectory(w http.ResponseWriter, r *http.Request, domainID string, admin bool) {
+func (s *Server) writeDirectory(w http.ResponseWriter, r *http.Request, domainID string, admin bool, viewer *storage.User) {
 	domain, err := s.store.GetDomainByID(r.Context(), domainID)
 	if err != nil {
 		http.NotFound(w, r)
@@ -45,6 +46,7 @@ func (s *Server) writeDirectory(w http.ResponseWriter, r *http.Request, domainID
 		writeJSON(w, 500, map[string]string{"error": "directory unavailable"})
 		return
 	}
+	canChat := outlookchat.DirectoryChatPeers(r.Context(), s.store, viewer, users, !admin && s.cfgLive().ChatAvailable())
 	members := []map[string]any{}
 	visible := map[string]bool{}
 	for _, user := range users {
@@ -52,7 +54,11 @@ func (s *Server) writeDirectory(w http.ResponseWriter, r *http.Request, domainID
 			continue
 		}
 		visible[user.ID] = true
-		members = append(members, map[string]any{"id": user.ID, "name": user.DisplayLabel(), "email": user.Email, "enabled": user.Enabled})
+		member := map[string]any{"id": user.ID, "name": user.DisplayLabel(), "email": user.Email, "enabled": user.Enabled}
+		if !admin {
+			member["chat_available"] = canChat[user.ID]
+		}
+		members = append(members, member)
 	}
 	for _, group := range groups {
 		ids := []string{}
@@ -110,7 +116,7 @@ func (s *Server) handleAdminDirectory(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/directory"), "/")
 	switch {
 	case r.Method == http.MethodGet && id == "":
-		s.writeDirectory(w, r, domainID, true)
+		s.writeDirectory(w, r, domainID, true, nil)
 	case r.Method == http.MethodPut && id == "source":
 		source := storage.DefaultDirectorySource()
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&source); err != nil {

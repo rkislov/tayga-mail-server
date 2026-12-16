@@ -16,7 +16,8 @@ function fixture(t) {
   });
   t.after(() => w.close());
   const f = {w, reads:[], books:[{id:'gal'}]};
-  const me = {email:'me@example.test', is_admin:true};
+  const me = {id:'self',email:'me@example.test',enabled:true,is_admin:true,features:{mattermost:true}};
+  f.users=[me];
   w.$ = id => w.document.getElementById(id);
   w.HTMLDialogElement.prototype.showModal = function(){this.open=true;};
   w.HTMLDialogElement.prototype.close = function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
@@ -33,7 +34,9 @@ function fixture(t) {
     f.reads.push([url,opts.method||'GET']);
     if(url==='/api/v1/me')return me;
     if(url==='/api/v1/contacts/books')return {books:await f.books};
-    if(url==='/api/v1/directory')return {domain:{name:'example.test'},groups:[],users:[me],editable:true};
+    if(url==='/api/v1/directory'||url==='/api/v1/admin/directory?domain_id=example'){
+      return {domain:{name:'example.test'},groups:[],users:[...f.users],editable:true};
+    }
     throw Error('Unexpected request');
   };
   w.eval(enter+read('directory.js'));
@@ -111,4 +114,86 @@ test('a malformed link, absent GAL or a session switch cannot open the directory
   await settle();
   assert.equal(f.dialog(),null);
   assert.deepEqual(f.reads,[reads[0],reads[0]]);
+});
+
+async function chatDirectory(t) {
+  const f=fixture(t),w=f.w;
+  f.users.push(
+    {id:'alice',email:'alice@example.test',name:'Алиса',enabled:true,chat_available:true},
+    {id:'off',email:'off@example.test',enabled:false,chat_available:true},
+    {id:'restricted',email:'restricted@example.test',enabled:true,chat_available:false},
+    {id:'unknown',email:'unknown@example.test',enabled:true},
+    {id:'alias',email:'ME@example.test',enabled:true,chat_available:true},
+    {id:'outsider',email:'other@outside.test',enabled:true,chat_available:true}
+  );
+  f.users[0].chat_available=true;
+  f.actions=[];
+  w.openCompose=({to})=>f.actions.push(['mail',to]);
+  w.mmChat.openPeer=(...args)=>f.actions.push(['peer',...args]);
+  w.mailImageText=ru=>ru;
+  f.login();
+  await settle();
+  w.showApp=name=>f.actions.push(['app',name]);
+  f.follow('#organization');
+  await settle();
+  return f;
+}
+
+test('В чат opens only the selected colleague after an explicit click, without composing or sending',async t=>{
+  const f=await chatDirectory(t),w=f.w;
+  assert.deepEqual(f.actions,[]);
+  const buttons=f.dialog().querySelectorAll('.org-person-row button');
+  assert.equal(buttons.length,1);
+  const [button]=buttons;
+  assert.equal(button.type,'button');
+  assert.equal(button.textContent,'В чат');
+  assert.match(button.getAttribute('aria-label'),/Алиса/);
+  for(const key of ['Enter',' ']){
+    const event=new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true});
+    button.dispatchEvent(event);
+    assert.equal(event.defaultPrevented,false);
+  }
+  assert.deepEqual(f.actions,[]);
+  button.click();
+  assert.equal(f.dialog(),null);
+  assert.deepEqual(f.actions,[['app','chat'],['peer','alice@example.test','me@example.test']]);
+  assert.deepEqual(f.reads,reads);
+});
+
+test('ordinary row clicks and keyboard activation still compose email',async t=>{
+  const f=await chatDirectory(t),w=f.w;
+  for(const key of [null,'Enter',' ']){
+    const row=f.dialog().querySelector('.org-person-row button').closest('tr');
+    if(key)row.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    else row.cells[1].click();
+    assert.equal(f.dialog(),null);
+    assert.deepEqual(f.actions.splice(0),[['mail','alice@example.test']]);
+    await w.openOrganization();
+  }
+});
+
+test('no chat from an admin dialog, disabled client or stale account',async t=>{
+  const f=await chatDirectory(t),w=f.w;
+  const chat=()=>f.dialog().querySelector('.org-person-row button');
+  const stale=chat();
+  w.state.login=Symbol();
+  stale.click();
+  assert.deepEqual(f.actions,[]);
+  f.dialog().close();
+  await w.openOrganization('example');
+  assert.equal(chat(),null);
+  f.dialog().close();
+  w.state.me.features.mattermost=false;
+  await w.openOrganization();
+  assert.equal(chat(),null);
+  f.dialog().close();
+  delete w.state.me.features;
+  await w.openOrganization();
+  assert.ok(chat(),'explicit server permission also works without a local feature map');
+  f.dialog().close();
+  delete w.mmChat.openPeer;
+  await w.openOrganization();
+  assert.equal(chat(),null);
+  assert.deepEqual(f.actions,[]);
+  assert.ok(f.reads.every(([,method])=>method==='GET'));
 });
