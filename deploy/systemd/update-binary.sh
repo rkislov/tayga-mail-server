@@ -12,7 +12,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 new_binary="${TAYGA_NEW_BINARY:-$script_dir/../../tayga-mail}"
 new_binary="$(readlink -f -- "$new_binary")"
 [[ -f "$new_binary" && -x "$new_binary" ]] || { echo 'Set TAYGA_NEW_BINARY to the extracted release binary.' >&2; exit 1; }
-expected_version="${TAYGA_EXPECTED_VERSION:-1.3.32}"
+expected_version="${TAYGA_EXPECTED_VERSION:-1.3.33}"
 [[ "$expected_version" =~ ^[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.+-]+)?$ ]] || { echo "Invalid TAYGA_EXPECTED_VERSION." >&2; exit 1; }
 new_version="$("$new_binary" version)"
 [[ "$new_version" == "tayga-mail $expected_version "* ]] || { echo "Expected $expected_version, received $new_version" >&2; exit 1; }

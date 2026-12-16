@@ -78,8 +78,8 @@ package_macos() {
     codesign --verify --strict --all-architectures --verbose "$app"
     ln -s /Applications "$mac/Applications"
     dmg="$work/out/Tayga-$version-macOS-universal.dmg"
-    hdiutil create -quiet -volname Тайга -fs HFS+ -srcfolder "$mac" -format UDZO "$dmg"
-    hdiutil verify -quiet "$dmg"
+    hdiutil create -volname Тайга -fs HFS+ -srcfolder "$mac" -format UDZO "$dmg"
+    hdiutil verify "$dmg"
 }
 
 package_windows() {
@@ -137,7 +137,11 @@ package_windows & windows_pid=$!
 package_linux & linux_pid=$!
 failed=0
 for pid in "$mac_pid" "$windows_pid" "$linux_pid"; do
-    wait "$pid" || failed=1
+    wait "$pid" || {
+        rc=$?
+        echo "Package step failed (pid=$pid, mac=$mac_pid, windows=$windows_pid, linux=$linux_pid, exit=$rc)" >&2
+        failed=1
+    }
 done
 (( failed == 0 )) || exit 1
 (cd "$work/out" && shasum -a 256 ./* >SHA256SUMS)
