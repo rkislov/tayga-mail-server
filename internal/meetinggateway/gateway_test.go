@@ -174,7 +174,7 @@ type fixture struct {
 	server       *Server
 	svc          *meetings.Service
 	owner, guest meetings.Account
-	id           string
+	id, source   string
 	gw, peer     *net.UDPConn
 }
 
@@ -183,6 +183,10 @@ func makeFixture(t *testing.T, capacity int, external bool) fixture {
 	return makeVideoFixture(t, capacity, external, "")
 }
 func makeVideoFixture(t *testing.T, capacity int, external bool, ffmpeg string) fixture {
+	t.Helper()
+	return makeVideoRooms(t, capacity, external, ffmpeg, 1)[0]
+}
+func makeVideoRooms(t *testing.T, capacity int, external bool, ffmpeg string, count int) []fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -212,8 +216,18 @@ func makeVideoFixture(t *testing.T, capacity int, external bool, ffmpeg string) 
 	owner := user("owner", "GATEWAY_TEST_A")
 	guest := user("gateway", "GATEWAY_TEST_B")
 	user("outsider", "GATEWAY_TEST_C")
-	room, err := (vks.Meetings{Store: st, Policy: vks.Effective{Enabled: true, Provider: vks.ProviderSFU}}).Create(ctx, owner, "Gateway", []string{guest.ID})
-	check(t, err)
+	var rooms []fixture
+	var routes []Route
+	for i := 0; i < count; i++ {
+		room, err := (vks.Meetings{Store: st, Policy: vks.Effective{Enabled: true, Provider: vks.ProviderSFU}}).Create(ctx, owner, "Gateway", []string{guest.ID})
+		check(t, err)
+		prefix := fmt.Sprint(700 + i)
+		rooms = append(rooms, fixture{id: uuid.MustParse(strings.TrimPrefix(room.Room, "tms-")).String(), source: prefix + "2"})
+		routes = append(routes,
+			Route{Number: prefix + "1", Room: room.Room, TokenEnv: "GATEWAY_TEST_A", Video: true},
+			Route{Number: prefix + "2", Room: room.Room, TokenEnv: "GATEWAY_TEST_B", Video: true},
+			Route{Number: prefix + "3", Room: room.Room, TokenEnv: "GATEWAY_TEST_C"})
+	}
 	const key = "test-only-private-media-token-for-gateway"
 	t.Setenv("SIP_TEST_MEDIA_TOKEN", key)
 	node, err := mediaserver.Start(ctx, mediaserver.Options{Listen: "127.0.0.1:0", Token: key, Capacity: 25})
@@ -242,11 +256,7 @@ func makeVideoFixture(t *testing.T, capacity int, external bool, ffmpeg string) 
 		gw, peer = loopback(t), loopback(t)
 		trusted = peer.LocalAddr().String()
 	}
-	server, err := New(Config{FFmpeg: ffmpeg, Listen: gw.LocalAddr().String(), TrustedPeer: trusted, Origin: web.URL, CAFile: ca, Routes: []Route{
-		{Number: "7001", Room: room.Room, TokenEnv: "GATEWAY_TEST_A", Video: true},
-		{Number: "7002", Room: room.Room, TokenEnv: "GATEWAY_TEST_B", Video: true},
-		{Number: "7003", Room: room.Room, TokenEnv: "GATEWAY_TEST_C"},
-	}})
+	server, err := New(Config{FFmpeg: ffmpeg, Listen: gw.LocalAddr().String(), TrustedPeer: trusted, Origin: web.URL, CAFile: ca, Routes: routes})
 	check(t, err)
 	done := make(chan error, 1)
 	go func() { done <- server.serve(ctx, gw) }()
@@ -257,7 +267,11 @@ func makeVideoFixture(t *testing.T, capacity int, external bool, ffmpeg string) 
 		}
 	})
 	account := func(u *storage.User) meetings.Account { return meetings.Account{TenantID: tenant.ID, UserID: u.ID} }
-	return fixture{server: server, svc: svc, owner: account(owner), guest: account(guest), id: uuid.MustParse(strings.TrimPrefix(room.Room, "tms-")).String(), gw: gw, peer: peer}
+	for i := range rooms {
+		f := &rooms[i]
+		f.server, f.svc, f.owner, f.guest, f.gw, f.peer = server, svc, account(owner), account(guest), gw, peer
+	}
+	return rooms
 }
 func exerciseCalls(t *testing.T, capacity int) {
 	f := makeFixture(t, capacity, false)

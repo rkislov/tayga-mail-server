@@ -25,7 +25,7 @@ const peerLease = 45 * time.Second
 
 type Options struct {
 	CaptionEngine, CaptionModel, CaptionTranslations, CaptionSource string
-	CaptionRooms                                                    int
+	CaptionRooms, CaptionWarm                                       int
 	RecordSpeech, RecordSpeechModel                                 string
 	RecordLiveReplica                                               bool
 	Listen, PublicIP, Token, CAFile                                 string
@@ -158,6 +158,9 @@ func Start(ctx context.Context, options Options) (*Node, error) {
 			store.jobs.Go(n.watchLive)
 		}
 	}
+	if captions != nil {
+		captions.start(ctx)
+	}
 	go n.maintain()
 	return n, nil
 }
@@ -165,6 +168,9 @@ func Start(ctx context.Context, options Options) (*Node, error) {
 func (n *Node) Close() {
 	n.cancel()
 	<-n.done
+	if n.captions != nil {
+		n.captions.preload.Wait()
+	}
 	n.closeRecorder.Do(func() { n.recorder.Close() })
 }
 

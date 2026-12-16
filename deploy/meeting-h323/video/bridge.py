@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Single inbound H.323 line to the local Tayga SIP trunk."""
+"""Bridge inbound H.323 calls to the local Tayga SIP trunk."""
 import argparse
 import contextlib
 import ipaddress
@@ -19,7 +19,11 @@ SIP = (LOCAL, 5068)
 TRUNK = (LOCAL, 5070)
 PT = (0, 96, 97)
 BASE = 24000
-PROFILES = {"baseline": "42e01f", "high": "64001f"}
+PROFILES = {
+    "baseline": ("H264/90000", "packetization-mode=1;profile-level-id=42e01f"),
+    "high": ("H264/90000", "packetization-mode=1;profile-level-id=64001f"),
+    "hevc": ("H265/90000", "profile-id=1;level-id=93;tier-flag=0"),
+}
 PROFILE = os.getenv("TAYGA_H323_PROFILE", "baseline")
 
 
@@ -36,20 +40,22 @@ def udp(ip, port):
     return sock
 
 
-def offer(ports):
+def offer(ports, profile=PROFILE):
+    codec, fmtp = PROFILES[profile]
     lines = ["v=0", f"o=- {secrets.randbits(52)} 1 IN IP4 {LOCAL}", "s=Tayga",
              "c=IN IP4 " + LOCAL, "t=0 0", f"m=audio {ports[0]} RTP/AVP 0",
              "a=rtpmap:0 PCMU/8000", "a=ptime:20", "a=sendrecv"]
     for i, pt in enumerate(PT[1:], 1):
-        lines += [f"m=video {ports[i]} RTP/AVP {pt}", f"a=rtpmap:{pt} H264/90000",
-                  f"a=fmtp:{pt} packetization-mode=1;profile-level-id={PROFILES[PROFILE]}"]
+        lines += [f"m=video {ports[i]} RTP/AVP {pt}", f"a=rtpmap:{pt} {codec}",
+                  f"a=fmtp:{pt} {fmtp}"]
         lines += ["a=sendrecv"] if i == 1 else ["a=content:slides", "a=label:32", "a=recvonly"]
     lines += ["m=application 9 TCP/BFCP *", "a=setup:active", "a=connection:new",
               "a=floorctrl:c-only", "a=bfcpver:1"]
     return "\r\n".join(lines + [""])
 
 
-def answer(body):
+def answer(body, profile=PROFILE):
+    video, fmtp = PROFILES[profile]
     parts = body.split("\r\nm=")
     if len(parts) != 5 or "c=IN IP4 127.0.0.1" not in parts[0].splitlines():
         raise ValueError("missing media")
@@ -58,14 +64,14 @@ def answer(body):
         line, *attrs = desc.splitlines()
         pt = PT[i]
         media = "video" if i else "audio"
-        codec = "H264/90000" if i else "PCMU/8000"
+        codec = video if i else "PCMU/8000"
         m = re.fullmatch(rf"{media} ([0-9]{{1,5}}) RTP/AVP {pt}", line)
-        if not m or f"a=rtpmap:{pt} {codec}" not in attrs:
+        if not m or [a for a in attrs if a.startswith("a=rtpmap:")] != [f"a=rtpmap:{pt} {codec}"]:
             raise ValueError("unsupported codec")
         if any(a.startswith("c=") and a != "c=IN IP4 127.0.0.1" for a in attrs):
             raise ValueError("unexpected address")
-        if i and f"a=fmtp:{pt} packetization-mode=1;profile-level-id={PROFILES[PROFILE]}" not in attrs:
-            raise ValueError("wrong H.264 profile or packetization")
+        if i and [a for a in attrs if a.startswith("a=fmtp:")] != [f"a=fmtp:{pt} {fmtp}"]:
+            raise ValueError("wrong video profile or packetization")
         if ("a=content:slides" in attrs) != (i == 2):
             raise ValueError("wrong stream role")
         if i == 2 and "a=label:32" not in attrs:
@@ -94,7 +100,8 @@ def branch():
 
 
 class Dialog:
-    def __init__(self, sock, number):
+    def __init__(self, sock, number, profile=PROFILE):
+        self.profile = profile
         self.socket = sock
         self.id = secrets.token_hex(16) + "@127.0.0.1"
         self.origin = "<sip:h323@127.0.0.1:5070>;tag=" + secrets.token_hex(8)
@@ -155,7 +162,7 @@ class Dialog:
         self.target = h["to"]
         self.connected = True
         try:
-            return answer(body)
+            return answer(body, self.profile)
         except ValueError:
             # The SIP leg may legitimately reject video if its encoder pool
             # is full. End this dialog, keep the line available for retry.
@@ -185,7 +192,8 @@ def stop(p):
         p.stdout.close()
 
 
-def call(bind, peer, numbers):
+def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFILE, stopping=None):
+    base = BASE + 8*slot
     with contextlib.ExitStack() as stack:
         sel = stack.enter_context(selectors.DefaultSelector())
 
@@ -194,11 +202,21 @@ def call(bind, peer, numbers):
             sel.register(sock, selectors.EVENT_READ, name)
             return sock
 
-        trunk = register(*TRUNK, "sip")
-        h323 = [register(bind, BASE + 2*i, ("terminal", i)) for i in range(3)]
-        sip = [register(LOCAL, 25000 + 2*i, ("gateway", i)) for i in range(3)]
-        worker = subprocess.Popen(["tayga-h323-video", bind, peer, str(BASE), "listen"],
+        if trunk is None:
+            trunk = register(*TRUNK, "sip")
+        else:
+            sel.register(trunk, selectors.EVENT_READ, "sip")
+        h323 = [register(bind, base + 2*i, ("terminal", i)) for i in range(3)]
+        sip = [register(LOCAL, 25000 + 8*slot + 2*i, ("gateway", i)) for i in range(3)]
+        args = ["tayga-h323-video", bind, peer, str(base), "listen"]
+        fds = ()
+        if signal is not None:
+            fds = (signal.fileno(),)
+            args.append(str(signal.fileno()))
+        worker = subprocess.Popen(args, pass_fds=fds, env=dict(os.environ, TAYGA_H323_PROFILE=profile),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        if signal is not None:
+            signal.close()
         stack.callback(stop, worker)
         sel.register(worker.stdout, selectors.EVENT_READ, "control")
         dialog = None
@@ -207,9 +225,9 @@ def call(bind, peer, numbers):
         floor = None
         sharing = requested = False
         connected = False
-        deadline = float("inf")
+        deadline = float("inf") if signal is None else time.monotonic() + 10
         retry_at = float("inf")
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not (stopping and stopping.is_set()):
             if floor and time.monotonic() > floor.deadline:
                 sel.unregister(floor.sock)
                 floor.sock.close()
@@ -241,13 +259,13 @@ def call(bind, peer, numbers):
                     if msg == "READY":
                         print("READY", flush=True)
                     elif msg == "CALL":
-                        if args[0] not in numbers:
+                        if dialog is not None or args[0] not in numbers:
                             worker.stdin.write(b"DENY\n")
                             deadline = time.monotonic() + 2
                             continue
-                        dialog = Dialog(trunk, args[0])
+                        dialog = Dialog(trunk, args[0], profile)
                         stack.callback(dialog.close)
-                        invite = dialog.request("INVITE", offer([s.getsockname()[1] for s in sip]), new=False)
+                        invite = dialog.request("INVITE", offer([s.getsockname()[1] for s in sip], profile), new=False)
                         delay = .5
                         retry_at = time.monotonic() + delay
                         deadline = time.monotonic() + 35
@@ -314,8 +332,14 @@ def main():
     parser.add_argument("--once", action="store_true", help="exit after a single call")
     args = parser.parse_args()
     if PROFILE not in PROFILES:
-        raise SystemExit("unsupported H.264 profile")
+        raise SystemExit("unsupported video profile")
     bind = address(os.getenv("TAYGA_H323_BIND", LOCAL))
+    if "TAYGA_H323_PEERS" in os.environ:
+        from pool import serve
+        if args.once or "TAYGA_H323_PEER" in os.environ or "TAYGA_H323_NUMBERS" in os.environ:
+            raise SystemExit("pool requires its own explicit terminal settings")
+        serve(bind)
+        return
     peer = address(os.getenv("TAYGA_H323_PEER", LOCAL))
     numbers = os.getenv("TAYGA_H323_NUMBERS", "7001").split(",")
     if len(numbers) > 64 or len(set(numbers)) != len(numbers) or not all(

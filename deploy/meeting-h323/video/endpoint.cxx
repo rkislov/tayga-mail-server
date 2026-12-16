@@ -7,6 +7,7 @@
 #include <h323pdu.h>
 #include <h245.h>
 #include <codec/opalplugin.h>
+#include <cstring>
 #include <mutex>
 #include <sstream>
 #include <iostream>
@@ -38,6 +39,47 @@ public:
     }
     PString GetFormatName() const override { return "Tayga-H.264"; }
     H323Codec *CreateCodec(H323Codec::Direction) const override { return NULL; }
+};
+
+// H.241 does not assign an HEVC capability. Use a distinct H.245 UUID
+// for the complete Tayga profile: Main, Main tier, level 3.1, RFC 7798
+// single stream without DON, 90 kHz clock, parameter sets in-band.
+static const BYTE hevcUUID[16] = {
+    0xae,0x33,0x08,0x5d,0xb4,0x65,0x42,0x4b,0xab,0x31,0xba,0xa3,0x63,0x41,0xad,0x12
+};
+
+class HEVC : public H323GenericVideoCapability {
+    PCLASSINFO(HEVC, H323GenericVideoCapability);
+public:
+    // The base class initialises an ASN.1 OID. Change the CHOICE before
+    // use, so a private profile never claims a standard codec OID.
+    HEVC() : H323GenericVideoCapability("0.0", 20480) {
+        identifier->SetTag(H245_CapabilityIdentifier::e_uuid);
+        PASN_OctetString &uuid = *identifier;
+        uuid.SetValue(hevcUUID, sizeof(hevcUUID));
+    }
+    PObject *Clone() const override { return new HEVC(*this); }
+    PString GetIdentifier() const override { return "uuid:ae33085d-b465-424b-ab31-baa36341ad12"; }
+    PString GetFormatName() const override { return "Tayga-H.265"; }
+    H323Codec *CreateCodec(H323Codec::Direction) const override { return NULL; }
+    Comparison Compare(const PObject &obj) const override {
+        return PIsDescendant(&obj, HEVC) ? EqualTo : LessThan;
+    }
+    PBoolean IsMatch(const PASN_Choice &pdu) const override {
+        if (pdu.GetTag() != H245_VideoCapability::e_genericVideoCapability) return false;
+        const H245_GenericCapability &cap = (const H245_GenericCapability &)pdu.GetObject();
+        if (cap.m_capabilityIdentifier.GetTag() != H245_CapabilityIdentifier::e_uuid) return false;
+        const PASN_OctetString &uuid = cap.m_capabilityIdentifier;
+        return uuid.GetValue().GetSize() == sizeof(hevcUUID) &&
+               std::memcmp((const BYTE *)uuid.GetValue(),hevcUUID,sizeof(hevcUUID)) == 0;
+    }
+    PBoolean OnReceivedPDU(const H245_VideoCapability &pdu, CommandType type) override {
+        if (!IsMatch(pdu)) return false;
+        const H245_GenericCapability &cap = pdu;
+        if (cap.HasOptionalField(H245_GenericCapability::e_collapsing) ||
+            cap.HasOptionalField(H245_GenericCapability::e_transport)) return false;
+        return H323GenericVideoCapability::OnReceivedPDU(pdu, type);
+    }
 };
 
 static void parameter(OpalMediaFormat &fmt, const char *name, int id, int value, bool bits) {
@@ -123,7 +165,7 @@ public:
 class Endpoint : public H323EndPoint {
     PCLASSINFO(Endpoint, H323EndPoint);
 public:
-    Endpoint(const OpalVideoFormat &fmt) {
+    Endpoint(const OpalVideoFormat &fmt, bool hevc) {
         DisableFastStart(true);
         DisableH245Tunneling(false);
         SetLocalUserName(terminal ? "Tayga-Test" : "Tayga");
@@ -132,10 +174,13 @@ public:
         autoStartReceiveExtVideo = terminal;
         SetInitialBandwidth(60000);
         SetCapability(0,0,new H323_G711Capability(H323_G711Capability::muLaw));
-        auto avc = new AVC; avc->GetWritableMediaFormat() = fmt;
-        SetCapability(0,1,avc);
+        H323GenericVideoCapability *video;
+        if (hevc) video = new HEVC;
+        else video = new AVC;
+        video->GetWritableMediaFormat() = fmt;
+        SetCapability(0,1,video);
         auto slides = new H323CodecExtendedVideoCapability;
-        slides->AddCapability(avc);
+        slides->AddCapability(video);
         SetCapability(0,2,slides);
         SetCapability(0,3,new H323ControlExtendedVideoCapability);
     }
@@ -165,30 +210,75 @@ public:
     }
 };
 
+// In a pool the dispatcher has already accepted the TCP socket and verified
+// its source address. Hand the original non-blocking descriptor to PTLib so
+// signalling and tunnelled control retain the real peer, with no TCP proxy.
+class AcceptedSocket : public PTCPSocket {
+public:
+    explicit AcceptedSocket(int fd) : PTCPSocket(1720) { os_handle = fd; }
+};
+
+class AcceptedListener : public H323ListenerTCP {
+    int fd;
+public:
+    AcceptedListener(H323EndPoint &ep, int socket)
+        : H323ListenerTCP(ep, PIPSocket::Address(localIP), 1720), fd(socket) {}
+    H323TransportAddress GetTransportAddress() const override {
+        return H323TransportAddress(localAddress, 1720);
+    }
+    PBoolean Open() override {
+        // H323ListenerTCP's dispatch thread calls Accept while listener is
+        // open. Never accept traffic from this short-lived loopback socket.
+        listener.SetPort(0);
+        return listener.Listen(PIPSocket::Address("127.0.0.1"), 1);
+    }
+    H323Transport *Accept(const PTimeInterval &) override {
+        listener.Close();
+        auto socket = new AcceptedSocket(fd);
+        H323Transport *channel = CreateTransport(PIPSocket::Address(localIP));
+        channel->FinaliseSecurity(socket);
+        if (channel->Open(socket) && channel->SecureAccept()) return channel;
+        delete channel;
+        event("END");
+        return NULL;
+    }
+};
+
 class Handler : public PProcess {
     PCLASSINFO(Handler, PProcess);
 public:
     Handler() : PProcess("Tayga","H323Video",1,0,ReleaseCode,1) {}
     void Main() override {
         PArgList &args = GetArguments();
-        if (args.GetCount()!=4) { SetTerminationValue(64); return; }
+        if (args.GetCount()!=4 && (args.GetCount()!=5 || args[3]!="listen")) { SetTerminationValue(64); return; }
         if (getenv("H323_TEST_TRACE")) PTrace::Initialise(5,NULL,PTrace::FileAndLine);
         localIP = args[0];
         remoteIP = args[1];
         rtpBase = args[2].AsUnsigned();
         terminal = args[3] != "listen";
-        OpalVideoFormat video("Tayga-H.264",(RTP_DataFrame::PayloadTypes)96,1280,720,30,2048000);
-        const char *profile = getenv("TAYGA_H323_PROFILE");
-        profileMask = profile && std::string(profile) == "high" ? 8 : 64;
-        parameter(video,"Generic Parameter 41",41,profileMask,true);
-        parameter(video,"Generic Parameter 42",42,71,false);
-        video.AddOption(new OpalMediaOptionString(PLUGINCODEC_MEDIA_PACKETIZATION,true,
-                         OpalPluginCodec_Identifer_H264_NonInterleaved));
-        Endpoint ep(video);
+        const char *value = getenv("TAYGA_H323_PROFILE");
+        std::string profile = value ? value : "baseline";
+        bool hevc = profile == "hevc";
+        if (!hevc && profile != "high" && profile != "baseline") { SetTerminationValue(64); return; }
+        OpalVideoFormat video(hevc ? "Tayga-H.265" : "Tayga-H.264",
+                              (RTP_DataFrame::PayloadTypes)96,1280,720,30,2048000);
+        if (!hevc) {
+            profileMask = profile == "high" ? 8 : 64;
+            parameter(video,"Generic Parameter 41",41,profileMask,true);
+            parameter(video,"Generic Parameter 42",42,71,false);
+            video.AddOption(new OpalMediaOptionString(PLUGINCODEC_MEDIA_PACKETIZATION,true,
+                             OpalPluginCodec_Identifer_H264_NonInterleaved));
+        }
+        Endpoint ep(video,hevc);
         if (terminal) {
-            if (!ep.MakeCall(args[3] + "@" + remoteIP + ":1720",callToken)) { event("END");return; }
+            // Pool checks use two real caller addresses in the network namespace.
+            H323Transport *tx = localIP == remoteIP ? NULL : new H323TransportTCP(ep,PIPSocket::Address(localIP));
+            if (!ep.MakeCall(args[3] + "@" + remoteIP + ":1720",tx,callToken)) { event("END");return; }
         } else {
-            if (!ep.StartListener(new H323ListenerTCP(ep,PIPSocket::Address(localIP),1720))) {
+            H323ListenerTCP *listener = args.GetCount() == 5
+                ? new AcceptedListener(ep, args[4].AsUnsigned())
+                : new H323ListenerTCP(ep, PIPSocket::Address(localIP),1720);
+            if (!ep.StartListener(listener)) {
                 SetTerminationValue(1);return;
             }
             event("READY");

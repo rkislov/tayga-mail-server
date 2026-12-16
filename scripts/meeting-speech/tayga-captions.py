@@ -1,12 +1,15 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
 """Offline, single-room streaming worker. No microphone, network or file output."""
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import ctypes as c
 import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
+import time
 import unicodedata
 
 import ctranslate2
@@ -41,7 +44,7 @@ class Pair:
         self.sp = sentencepiece.SentencePieceProcessor(
             model_file=str(root / "sentencepiece.model"))
         self.model = ctranslate2.Translator(str(root / "model"), device="cpu",
-                                           inter_threads=1, intra_threads=2)
+                                           inter_threads=1, intra_threads=1)
 
     def translate(self, text, final):
         tokens = self.sp.encode(text, out_type=str)[-160:]
@@ -68,9 +71,66 @@ class Translator:
                        else self.from_en[lang].translate(en, final)) for lang in wanted}
 
 
-def stream(lib, rec, translator):
+class LiveTranslation:
+    """One bounded translation queue per room, separate from PCM ingestion."""
+
+    def __init__(self, translator, executor):
+        self.translator = translator
+        self.executor = executor
+        self.original = 1 << LANGUAGES.index(translator.source)
+        self.pending = deque()
+        self.active = None
+        self.previous = ("", 0)
+
+    def advance(self, text, mask, final):
+        # The SFU expects exactly one response to every 100 ms of sound.
+        # Return the original as soon as possible. Completed translations
+        # are collected on subsequent ticks, including during silence.
+        lines = {}
+        update = text and (final or self.previous != (text, mask))
+        self.previous = ("", 0) if final else (text, mask)
+        if update and mask & self.original:
+            lines[self.translator.source] = text
+        targets = mask & ~self.original
+
+        # A listener can leave or switch languages while a job is running.
+        # Remove cancelled outputs even if a language is re-enabled later.
+        if self.active:
+            self.allowed &= targets
+        if self.pending:
+            self.pending = deque((value, langs & targets, done)
+                                 for value, langs, done in self.pending if langs & targets)
+        if update and targets:
+            # There is no value in queuing every revision of the same words.
+            # Keep each final in order, even if two utterances are identical.
+            if self.pending and not self.pending[-1][2]:
+                self.pending.pop()
+            if len(self.pending) >= 4:
+                raise RuntimeError("translation backlog exceeded")
+            self.pending.append((text, targets, final))
+
+        if self.active:
+            # Do not tag an interim translation as final (or the reverse).
+            # If their flags differ, the translation goes on the next tick.
+            if self.active.done() and (not lines or self.final == final):
+                translated = self.active.result()
+                for i, lang in enumerate(LANGUAGES):
+                    if self.allowed & (1 << i) and translated.get(lang):
+                        lines[lang] = translated[lang]
+                        final = self.final
+                self.active = None
+            elif time.monotonic() - self.started > 5:
+                raise TimeoutError("translation unavailable")
+        if not self.active and self.pending:
+            value, self.allowed, self.final = self.pending.popleft()
+            self.started = time.monotonic()
+            self.active = self.executor.submit(self.translator.lines, value, self.allowed, self.final)
+        return {"lines": lines, "final": bool(final)} if lines else {}
+
+
+def stream(lib, rec, translator, executor):
     print("ready", flush=True)
-    previous = ("", 0)
+    live = LiveTranslation(translator, executor)
     while True:
         packet = sys.stdin.buffer.read(BATCH)
         if not packet:
@@ -84,11 +144,7 @@ def stream(lib, rec, translator):
             text = json.loads(lib.vosk_recognizer_result(rec)).get("text", "")
         else:
             text = json.loads(lib.vosk_recognizer_partial_result(rec)).get("partial", "")
-        text = clean(text)
-        result = {}
-        if text and (final or (text, packet[0]) != previous):
-            result = {"lines": translator.lines(text, packet[0], final), "final": bool(final)}
-        previous = ("", 0) if final else (text, packet[0])
+        result = live.advance(clean(text), packet[0], bool(final))
         print(json.dumps(result, ensure_ascii=True, separators=(",", ":")), flush=True)
 
 
@@ -107,7 +163,8 @@ def main():
         if not rec:
             raise RuntimeError("recognizer unavailable")
         try:
-            stream(lib, rec, trans)
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                stream(lib, rec, trans, executor)
         finally:
             lib.vosk_recognizer_free(rec)
     finally:

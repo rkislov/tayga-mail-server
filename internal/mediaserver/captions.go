@@ -2,14 +2,11 @@
 package mediaserver
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,10 +33,14 @@ func languageBit(code string) uint32 {
 type captionPool struct {
 	engine, model, translations, source string
 	slots                               chan struct{}
+	cold                                chan struct{}
+	warm                                chan *captionWorker
+	idle                                atomic.Int32
+	preload                             sync.WaitGroup
 }
 
 func newCaptionPool(o Options) (*captionPool, error) {
-	if o.CaptionEngine == "" && o.CaptionModel == "" && o.CaptionTranslations == "" {
+	if o.CaptionEngine == "" && o.CaptionModel == "" && o.CaptionTranslations == "" && o.CaptionWarm == 0 {
 		return nil, nil
 	}
 	if o.CaptionRooms == 0 {
@@ -47,6 +48,9 @@ func newCaptionPool(o Options) (*captionPool, error) {
 	}
 	if o.CaptionSource == "" {
 		o.CaptionSource = "ru"
+	}
+	if o.CaptionWarm < 0 || o.CaptionWarm > min(8, o.CaptionRooms) {
+		return nil, errors.New("invalid live caption reserve")
 	}
 	if o.CaptionEngine == "" || languageBit(o.CaptionSource) == 0 || o.CaptionRooms < 1 || o.CaptionRooms > 250 || !filepath.IsAbs(o.CaptionTranslations) {
 		return nil, errors.New("invalid live caption settings")
@@ -68,7 +72,12 @@ func newCaptionPool(o Options) (*captionPool, error) {
 			}
 		}
 	}
-	return &captionPool{engine: o.CaptionEngine, model: o.CaptionModel, translations: o.CaptionTranslations, source: o.CaptionSource, slots: make(chan struct{}, o.CaptionRooms)}, nil
+	return &captionPool{
+		engine: o.CaptionEngine, model: o.CaptionModel, translations: o.CaptionTranslations, source: o.CaptionSource,
+		slots: make(chan struct{}, o.CaptionRooms),
+		cold:  make(chan struct{}, o.CaptionRooms-o.CaptionWarm),
+		warm:  make(chan *captionWorker),
+	}, nil
 }
 
 type captionRoom struct {
@@ -320,32 +329,17 @@ func (h *captionRoom) work(r *captionRun) {
 			h.status(s, code)
 		}
 	}()
-	cmd := exec.CommandContext(r.ctx, h.pool.engine, h.pool.model, h.pool.translations, h.pool.source)
-	cmd.Dir = h.pool.translations
-	cmd.Env = []string{"LANG=C", "PATH=/usr/bin:/bin", "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "TOKENIZERS_PARALLELISM=false"}
-	cmd.Stderr = io.Discard
-	cmd.WaitDelay = time.Second
-	in, err := cmd.StdinPipe()
-	if err != nil {
+	worker, release := h.pool.acquire(r.ctx)
+	if worker == nil {
 		return
 	}
-	defer in.Close()
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return
-	}
-	defer out.Close()
-	if cmd.Start() != nil {
-		return
-	}
-	defer func() { r.cancel(); _ = cmd.Wait() }()
-	scan := bufio.NewScanner(out)
-	scan.Buffer(make([]byte, 4096), 32768)
-	deadline := time.AfterFunc(20*time.Second, r.cancel)
+	defer release()
+	stop := context.AfterFunc(r.ctx, worker.cancel)
+	defer stop()
+	in, scan := worker.stdin, worker.scan
+	deadline := time.AfterFunc(6*time.Second, worker.cancel)
+	deadline.Stop()
 	defer deadline.Stop()
-	if !scan.Scan() || scan.Text() != "ready" || !deadline.Stop() {
-		return
-	}
 	h.mu.Lock()
 	if h.running.Load() != r {
 		h.mu.Unlock()
@@ -365,6 +359,8 @@ func (h *captionRoom) work(r *captionRun) {
 	for {
 		select {
 		case <-r.ctx.Done():
+			return
+		case <-worker.done:
 			return
 		case f := <-r.frames:
 			if time.Since(f.at) > 1500*time.Millisecond {

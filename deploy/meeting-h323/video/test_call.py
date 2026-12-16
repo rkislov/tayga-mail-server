@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from bridge import LOCAL, udp, forward, BASE, PROFILE, SIP, TRUNK, parse
+from bridge import LOCAL, udp, forward, BASE, PROFILE, SIP, TRUNK, parse, offer, answer
 from floor import granted, parameters
 
 CALLER_BASE = 26000
@@ -24,7 +24,29 @@ def check(ok, reason):
         raise AssertionError(reason)
 
 
-def annex_b(payload):
+def annex_b(payload, profile=PROFILE):
+    if profile == "hevc":
+        # RFC 7798, single RTP stream, no decoding-order number.
+        check(len(payload) >= 3 and payload[1] & 7, "bad HEVC NAL header")
+        kind = (payload[0] >> 1) & 63
+        if kind < 48:
+            return START + payload
+        if kind == 49:  # FU
+            check(len(payload) >= 4 and payload[2] & 63 < 48 and payload[2] & 192 != 192,
+                  "bad HEVC FU")
+            head = b""
+            if payload[2] & 128:
+                head = START + bytes([(payload[0] & 129) | ((payload[2] & 63) << 1), payload[1]])
+            return head + payload[3:]
+        check(kind == 48, "unexpected HEVC packet type")
+        out = bytearray()
+        b = payload[2:]
+        while b:  # AP
+            n = int.from_bytes(b[:2], "big")
+            check(2 < n <= len(b)-2, "bad HEVC AP length")
+            out.extend(START + b[2:n+2])
+            b = b[n+2:]
+        return out
     kind = payload[0] & 31
     if 1 <= kind <= 23:
         return START + payload
@@ -44,14 +66,23 @@ def annex_b(payload):
     return out
 
 
-def decode(video, role, target):
-    args = [FFMPEG, "-v", "error", "-f", "h264", "-i", "pipe:0",
+def decode(video, role, target, profile=PROFILE):
+    codec = "hevc" if profile == "hevc" else "h264"
+    args = [FFMPEG, "-v", "error", "-f", codec, "-i", "pipe:0",
             "-vf", "scale=2:2:flags=area,format=yuv420p", "-frames:v", "1",
             "-f", "rawvideo", "pipe:1"]
     raw = subprocess.check_output(args, input=video, timeout=5)
     check(len(raw) >= 4 and abs(raw[0]-target) < 12, f"incorrect decoded {role}")
+    if profile == "hevc":
+        nals = [unit for unit in video.split(START) if len(unit) >= 3]
+        check({32, 33, 34} <= {unit[0] >> 1 & 63 for unit in nals}, "missing VPS/SPS/PPS")
+        sps = next(unit for unit in nals if (unit[0] >> 1 & 63) == 33)
+        rbsp = sps[2:].replace(b"\x00\x00\x03", b"\x00\x00")
+        check(len(rbsp) >= 13 and rbsp[1] == 1 and rbsp[12] == 93, "wrong HEVC profile/tier/level")
+        print(f"H.265 {role} verified Y={raw[0]} profile_idc=1 tier=0 level=93")
+        return
     i = video.find(START + b"\x67")
-    check(i >= 0 and video[i+5] == {"baseline": 66, "high": 100}[PROFILE], "wrong SPS profile")
+    check(i >= 0 and video[i+5] == {"baseline": 66, "high": 100}[profile], "wrong SPS profile")
     print(f"H.264 {role} verified Y={raw[0]} profile_idc={video[i+5]}")
 
 
@@ -218,6 +249,83 @@ def call(fixture):
         print("PASS H.323 / H.239 / BFCP / SIP / WebRTC")
 
 
+def test_mixed_codecs():
+    # The profiles have the same dynamic PT numbers. The H.245 capabilities,
+    # not PTs, must select whether the video channels can be opened.
+    with contextlib.ExitStack() as stack:
+        sel = stack.enter_context(selectors.DefaultSelector())
+
+        def run(profile, base, mode):
+            proc = subprocess.Popen(["tayga-h323-video", LOCAL, LOCAL, str(base), mode],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    env=dict(os.environ, TAYGA_H323_PROFILE=profile), bufsize=0)
+            stack.callback(terminate, proc)
+            sel.register(proc.stdout, selectors.EVENT_READ, proc)
+            return proc
+
+        receiver = run("hevc", BASE, "listen")
+        channels = set()
+        connected = set()
+        audio_ready = None
+        stopping = False
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            for key, _ in sel.select(0.1):
+                line = key.fileobj.readline().strip()
+                proc = key.data
+                check(line, "H.245 worker stopped unexpectedly")
+                if line == b"READY":
+                    run("baseline", CALLER_BASE, "7001")
+                elif line == b"CALL 7001":
+                    receiver.stdin.write(b"OK\n")
+                elif line == b"UP":
+                    connected.add(proc)
+                elif line.startswith(b"MEDIA "):
+                    _, slot, direction, *_ = line.split()
+                    check(slot == b"0", "incompatible H.245 video channel opened")
+                    channels.add((proc, direction))
+                elif line == b"END":
+                    check(stopping, "unexpected call termination")
+                    print("PASS H.245 HEVC and AVC only share audio")
+                    return
+            if len(connected) == 2 and len(channels) == 4 and audio_ready is None:
+                audio_ready = time.monotonic()
+            if audio_ready is not None and time.monotonic() - audio_ready > 0.5 and not stopping:
+                receiver.stdin.write(b"END\n")
+                stopping = True
+        raise AssertionError("H.245 mixed-codec call timed out")
+
+
+def test_hevc_profile():
+    ports = [25000, 25002, 25004]
+    body = offer(ports, "hevc").replace("recvonly", "sendonly").replace(
+        "9 TCP/BFCP", "32000 TCP/BFCP").replace("setup:active", "setup:passive").replace(
+        "floorctrl:c-only", "floorctrl:s-only")
+    body += "a=floorid:1 mstrm:32\r\na=confid:7\r\na=userid:5\r\n"
+    check(answer(body, "hevc") == (ports, (32000, 7, 5)), "HEVC SDP mismatch")
+    for profile, invalid in (
+        ("baseline", body), ("high", body),
+        ("hevc", body.replace("H265", "H264", 1)),
+        ("hevc", body.replace("a=label:32", "a=label:32\r\na=rtpmap:97 H264/90000")),
+        ("hevc", body.replace("profile-id=1", "profile-id=2")),
+        ("hevc", body.replace("tier-flag=0", "tier-flag=1")),
+        ("hevc", body.replace("level-id=93", "level-id=120")),
+        ("hevc", body.replace("tier-flag=0", "tier-flag=0;sprop-max-don-diff=2")),
+        ("hevc", body.replace("a=label:32", "a=label:32\r\na=fmtp:97 profile-id=2")),
+    ):
+        try:
+            answer(invalid, profile)
+        except ValueError:
+            continue
+        raise AssertionError("incompatible HEVC parameters accepted")
+    pair = annex_b(bytes.fromhex("6001 0003 4001a0 0003 4201b0"), "hevc")
+    check(pair == START + bytes.fromhex("4001a0") + START + bytes.fromhex("4201b0"), "HEVC AP")
+    fragments = [bytes.fromhex(f"6201 {data}") for data in ("93a0", "13b0", "53c0")]
+    check(b"".join(annex_b(p, "hevc") for p in fragments) == START + bytes.fromhex("2601a0b0c0"),
+          "HEVC FU")
+    print("PASS HEVC SDP, AP and FU")
+
+
 def test_floor():
     valid = ("application 32000 TCP/BFCP *\r\na=setup:passive\r\na=connection:new\r\n"
              "a=floorctrl:s-only\r\na=floorid:1 mstrm:32\r\na=bfcpver:1\r\na=confid:7\r\na=userid:5\r\n")
@@ -243,7 +351,10 @@ if __name__ == "__main__":
     parser.add_argument("--fixture")
     opt = parser.parse_args()
     test_floor()
+    test_hevc_profile()
     if opt.fixture:
         test_denial("7002")
         test_denial("7001")
+        if PROFILE == "hevc":
+            test_mixed_codecs()
         call(opt.fixture)

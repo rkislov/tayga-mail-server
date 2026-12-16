@@ -54,7 +54,7 @@ func testVideoSource(t *testing.T, f fixture, ffmpeg string, stage int) (*meetin
 	trunk, err := f.server.negotiateSDP([]byte(offer), true)
 	check(t, err)
 	t.Cleanup(trunk.close)
-	local, err := f.server.join(t.Context(), f.server.routes["7002"], trunk)
+	local, err := f.server.join(t.Context(), f.server.routes[f.source], trunk)
 	check(t, err)
 	t.Cleanup(local.leave)
 	local.active.Store(true)
