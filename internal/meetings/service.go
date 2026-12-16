@@ -71,10 +71,11 @@ type MediaState struct {
 }
 
 type Participant struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Slot  int    `json:"slot"`
-	Guest bool   `json:"guest,omitempty"`
+	AudioChannels *meetingmedia.AudioChannels `json:"audio_channels,omitempty"`
+	ID            string                      `json:"id"`
+	Name          string                      `json:"name"`
+	Slot          int                         `json:"slot"`
+	Guest         bool                        `json:"guest,omitempty"`
 	MediaState
 }
 
@@ -93,19 +94,35 @@ type Join struct {
 }
 
 type State struct {
-	Room          Room           `json:"room"`
-	Participants  []Participant  `json:"participants"`
-	WaitingGuests []WaitingGuest `json:"waiting_guests,omitempty"`
+	Recording          bool           `json:"recording,omitempty"`
+	RecordingAutomatic bool           `json:"recording_automatic,omitempty"`
+	RecordingSpeech    bool           `json:"recording_speech,omitempty"`
+	RecordingPart      int            `json:"recording_part,omitempty"`
+	CanRecord          bool           `json:"can_record,omitempty"`
+	RecordingID        string         `json:"recording_id,omitempty"`
+	RecordingStatus    string         `json:"recording_status,omitempty"`
+	CanManageAudio     bool           `json:"can_manage_audio,omitempty"`
+	ActiveSpeaker      string         `json:"active_speaker,omitempty"`
+	Reconnect          bool           `json:"reconnect,omitempty"`
+	ICEServers         []ICEServer    `json:"ice_servers,omitempty"`
+	Room               Room           `json:"room"`
+	Participants       []Participant  `json:"participants"`
+	WaitingGuests      []WaitingGuest `json:"waiting_guests,omitempty"`
 }
 
 type meetingRoom struct {
+	record                   recordingState
+	restores                 []restorePart
+	recordBusy               bool
+	shards                   []*mediaNode
 	id, title, tenant, owner string
 	expires, emptySince      time.Time
 	members                  map[string]*member
 	byUser                   map[string]*member
 	lobby                    map[string]*lobbyEntry
 	speakers                 map[string]int
-	slots                    [Capacity]*member
+	banned                   map[string]string // user or guest identity to removed session
+	slots                    [meetingmedia.MaxStageSize]*member
 	mediaSlots               int
 	ready                    int
 	stage                    *mediaNode
@@ -117,9 +134,12 @@ type mediaNode struct {
 	client                   meetingmedia.Client
 	capacity, used, reserved int
 	unavailableUntil         time.Time
+	onUnavailable            func(time.Time)
 }
 
 type member struct {
+	channels           *meetingmedia.AudioChannels
+	windows            int
 	id, user, name     string
 	slot               int
 	expires            time.Time
@@ -127,11 +147,23 @@ type member struct {
 	ctx                context.Context
 	node               *mediaNode
 	negotiating, ready bool
+	reconnect          bool
 	guestInvite        string
+	joinKey            string // digest of a caller-supplied idempotency key
 	state              MediaState
 }
 
 type Service struct {
+	nodesPerRoom     int
+	recordingEnabled bool
+	autoRecord       bool
+	// Set only on a command-scoped cluster instance.
+	joinKey      string
+	ended        bool
+	beforeJoin   func(bool) error
+	relocating   bool
+	afterCommit  []func()
+	mediaErr     error
 	mu           sync.Mutex
 	rooms        map[string]*meetingRoom
 	nodes        []*mediaNode
@@ -165,10 +197,13 @@ func Start(ctx context.Context, cfg config.MeetingsConfig) (*Service, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Service{rooms: make(map[string]*meetingRoom), http: client, turnURLs: slices.Clone(cfg.TURNURLs),
-		turnSecret: turnSecret, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+		nodesPerRoom: cfg.NodesPerRoom, recordingEnabled: cfg.Recording, autoRecord: cfg.AutoRecord, turnSecret: turnSecret, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	for _, node := range cfg.Nodes {
 		s.roomCapacity = max(s.roomCapacity, min(Capacity, node.Capacity))
 		s.nodes = append(s.nodes, &mediaNode{client: meetingmedia.Client{Origin: node.URL, Token: token, HTTP: client}, capacity: node.Capacity})
+	}
+	if cfg.RoomCapacity != 0 {
+		s.roomCapacity = cfg.RoomCapacity
 	}
 	go s.maintain()
 	return s, nil
@@ -260,6 +295,15 @@ func (s *Service) List(account Account) []Room {
 	return result
 }
 
+// HasRoom also counts expired rooms until the service has detached their
+// members and released the corresponding media reservations.
+func (s *Service) HasRoom(tenant, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.rooms[id]
+	return r != nil && r.tenant == tenant
+}
+
 func (s *Service) Room(account Account, id string) (Room, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -280,7 +324,13 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 	if r == nil {
 		return Join{}, ErrNotFound
 	}
-	if r.byUser[account.UserID] != nil {
+	if r.banned[account.UserID] != "" {
+		return Join{}, ErrNotFound
+	}
+	if old := r.byUser[account.UserID]; old != nil {
+		if s.joinKey != "" && old.joinKey == s.joinKey && old.guestInvite == account.GuestInvite && time.Now().Before(old.expires) {
+			return Join{Session: old.id, Slot: old.slot, Room: r.view(), ICEServers: s.iceServers(r, old)}, nil
+		}
 		return Join{}, ErrConflict
 	}
 	if account.GuestInvite != "" {
@@ -311,7 +361,20 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 	if slot >= 0 && r.slots[slot] != nil {
 		return Join{}, ErrConflict
 	}
+	if s.beforeJoin != nil {
+		if err := s.beforeJoin(r.webinar); err != nil {
+			return Join{}, err
+		}
+		if !r.reserved {
+			r.stage = nil
+		}
+	}
 	reserve := r.stageSize()
+	if !r.webinar && r.mediaSlots > meetingmedia.StageSize && !r.reserved && s.nodesPerRoom > 1 {
+		if err := s.reserveShards(r); err != nil {
+			return Join{}, err
+		}
+	}
 	if r.stage == nil {
 		stage := s.selectNode(reserve)
 		if stage == nil {
@@ -327,7 +390,7 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 		r.stage.reserved += reserve
 		r.reserved = true
 	}
-	node := r.stage
+	node := r.nodeForSlot(slot)
 	if slot < 0 {
 		node = s.selectNode(1)
 		if node == nil {
@@ -341,6 +404,7 @@ func (s *Service) Join(account Account, id string) (Join, error) {
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	p := &member{id: storage.NewID(), user: account.UserID, name: account.Name, guestInvite: account.GuestInvite, slot: slot, expires: time.Now().Add(memberLease), ctx: ctx, cancel: cancel, node: node}
+	p.joinKey = s.joinKey
 	r.members[p.id], r.byUser[p.user] = p, p
 	if account.GuestInvite != "" {
 		delete(r.lobby, account.UserID)
@@ -366,6 +430,10 @@ func (s *Service) selectNode(cost int) *mediaNode {
 }
 
 func (s *Service) Negotiate(ctx context.Context, account Account, id, session, offer string) (string, error) {
+	return s.NegotiateWindows(ctx, account, id, session, offer, 0)
+}
+
+func (s *Service) NegotiateWindows(ctx context.Context, account Account, id, session, offer string, windows int) (string, error) {
 	if len(offer) == 0 || len(offer) > MaxOfferSize {
 		return "", ErrInvalid
 	}
@@ -376,30 +444,89 @@ func (s *Service) Negotiate(ctx context.Context, account Account, id, session, o
 		s.mu.Unlock()
 		return "", ErrNotFound
 	}
+	if !meetingmedia.ValidVideoWindows(r.mediaSlots, windows) {
+		s.mu.Unlock()
+		return "", ErrInvalid
+	}
 	if p.negotiating || p.ready {
 		s.mu.Unlock()
 		return "", ErrConflict
 	}
 	p.negotiating = true
 	upstream := ""
-	if p.node != r.stage {
+	if p.slot < 0 && p.node != r.stage {
 		upstream = r.stage.client.Origin
 	}
+	origin := p.node
+	mediaClient := origin.client.WithAudio(p.channels)
+	request := meetingmedia.Offer{SDP: offer, Slot: p.slot, StageSize: r.mediaSlots, Upstream: upstream, VideoWindows: windows}
+	if b := r.bridges(origin); b != nil {
+		request.BridgeOrigin, request.Bridges = b.BridgeOrigin, b.Bridges
+	}
+	nodes := slices.Clone(s.nodes)
+	retrying := p.reconnect
 	s.mu.Unlock()
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
-	answer, err := p.node.client.Connect(setup, id, session, meetingmedia.Offer{SDP: offer, Slot: p.slot, StageSize: r.mediaSlots, Upstream: upstream})
+	answer, err := mediaClient.Connect(setup, id, session, request)
+	var spare map[*mediaNode]int
+	if retrying && errors.Is(err, meetingmedia.ErrUnavailable) && ctx.Err() == nil {
+		spare = probeReplacements(ctx, nodes, origin)
+	}
 	s.mu.Lock()
+	if r.members[p.id] != p {
+		s.mu.Unlock()
+		return "", ErrNotFound
+	}
+	if spare != nil {
+		p.negotiating = false
+		e := s.relocate(ctx, r, origin, spare)
+		s.mu.Unlock()
+		if e != nil {
+			return "", e
+		}
+		// The next client attempt reuses the same session on the new node.
+		return "", ErrUnavailable
+	}
+	if s.beforeJoin != nil && errors.Is(err, meetingmedia.ErrGeneration) {
+		// Never detach or send a compensating DELETE on behalf of an
+		// unacknowledged incarnation. Roll back the command instead.
+		s.mediaErr = err
+		s.mu.Unlock()
+		return "", ErrUnavailable
+	}
 	if err == nil && setup.Err() == nil && r.members[p.id] == p && time.Now().Before(r.expires) {
-		p.negotiating, p.ready, p.expires = false, true, time.Now().Add(memberLease)
+		p.windows = windows
+		p.negotiating, p.ready, p.reconnect, p.expires = false, true, false, time.Now().Add(memberLease)
 		r.ready++
+		// Commit the policy decision with the offer. An existing intent (including
+		// an explicit stop) must never be replaced by a repeat offer.
+		if s.recordingEnabled && s.autoRecord && r.record.ID == "" && r.organizer(p) {
+			r.record = newRecording(p.id, "grid", "combined", true)
+		}
 		s.mu.Unlock()
 		return answer, nil
 	}
 	if errors.Is(err, meetingmedia.ErrUnavailable) && setup.Err() == nil {
 		p.node.unavailableUntil = time.Now().Add(5 * time.Second)
+		if p.node.onUnavailable != nil {
+			p.node.onUnavailable(p.node.unavailableUntil)
+		}
+	}
+	if p.reconnect && time.Now().Before(p.expires) {
+		p.negotiating = false
+		s.mu.Unlock()
+		// A lost answer may have left a live peer. Keep the reservation,
+		// but dispose of the abandoned negotiation before the next offer.
+		if !errors.Is(err, meetingmedia.ErrInvalid) {
+			s.release(id, p)
+		}
+		if errors.Is(err, meetingmedia.ErrInvalid) {
+			return "", ErrInvalid
+		}
+		return "", ErrUnavailable
 	}
 	s.detach(r, p, time.Now())
 	s.mu.Unlock()
@@ -417,37 +544,196 @@ func (s *Service) Negotiate(ctx context.Context, account Account, id, session, o
 }
 
 func (s *Service) State(ctx context.Context, account Account, id, session string, input MediaState) (State, error) {
+	return s.Sync(ctx, account, id, session, StateRequest{MediaState: input})
+}
+
+type AudioAssignment struct {
+	Target string  `json:"target"`
+	Send   *uint16 `json:"send"`
+	Listen *uint16 `json:"listen"`
+}
+
+type StateRequest struct {
+	RecordingAction string           `json:"recording_action,omitempty"`
+	RecordingLayout string           `json:"recording_layout,omitempty"`
+	RecordingScreen string           `json:"recording_screen,omitempty"`
+	AudioAssignment *AudioAssignment `json:"audio_assignment,omitempty"`
+	MediaState
+	Subscriptions SubscriptionSlots `json:"subscriptions,omitzero"`
+	Restart       bool              `json:"restart,omitempty"`
+}
+
+func (s *Service) Sync(ctx context.Context, account Account, id, session string, input StateRequest) (State, error) {
 	s.mu.Lock()
 	r := s.room(account, id)
 	p := r.member(account, session)
-	if p == nil || !p.ready {
+	if p == nil || !p.ready && !p.reconnect {
 		s.mu.Unlock()
 		return State{}, ErrNotFound
 	}
+	// Webinar organizers can record their stage. Audio-channel assignment
+	// remains specific to ordinary meetings, including for the organizer.
+	organizer := r.organizer(p)
+	canManageAudio := organizer && !r.webinar
+	previousRecord := r.record
+	rec, action, recErr := s.recordRequest(r, p, organizer, input)
+	if recErr != nil {
+		s.mu.Unlock()
+		return State{}, recErr
+	}
+	if a := input.AudioAssignment; a != nil {
+		if !canManageAudio || input.Restart || a.Send == nil || a.Listen == nil || *a.Send > meetingmedia.AllChannels || *a.Listen > meetingmedia.AllChannels ||
+			a.Target != "*" && (r.members[a.Target] == nil || !r.members[a.Target].ready) {
+			s.mu.Unlock()
+			return State{}, ErrInvalid
+		}
+	}
+	var body any
+	if input.Subscriptions != nil {
+		if r.mediaSlots <= meetingmedia.StageSize || len(input.Subscriptions) > max(p.windows, meetingmedia.SubscriptionSize) {
+			s.mu.Unlock()
+			return State{}, ErrInvalid
+		}
+		for i, slot := range input.Subscriptions {
+			if slot < 0 || slot >= r.mediaSlots || slot == p.slot || slices.Contains(input.Subscriptions[:i], slot) {
+				s.mu.Unlock()
+				return State{}, ErrInvalid
+			}
+		}
+		body = meetingmedia.Subscriptions{Slots: input.Subscriptions}
+	}
+	if p.reconnect {
+		s.retryStandalone(r, time.Now())
+		reply := s.reconnectState(r, p)
+		s.mu.Unlock()
+		return reply, nil
+	}
+	if action != "" {
+		if r.recordBusy {
+			s.mu.Unlock()
+			return State{}, ErrUnavailable
+		}
+		r.recordBusy = true
+		// A coincident outage must not turn an explicit stop into a new part.
+		if action == "stop" {
+			r.record = rec
+			previousRecord = rec
+		}
+	}
+	node := p.node
+	mediaClient := node.client.WithAudio(p.channels).WithBridges(r.bridges(node))
+	nodes := slices.Clone(s.nodes)
 	s.mu.Unlock()
-	call, cancel := context.WithTimeout(ctx, 3*time.Second)
+	call, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	err := p.node.client.Call(call, http.MethodPut, id+"/peers/"+session, nil, nil)
+	var speaker string
+	var err error
+	if input.Restart {
+		err = node.client.Call(call, http.MethodDelete, id+"/peers/"+session, nil, nil)
+	} else {
+		speaker, err = mediaClient.Refresh(call, id, session, body)
+	}
+	uncertain := false
+	if err == nil && action != "" {
+		rec, uncertain = rec.issue(ctx, node.client, id, action, meetingmedia.ArchiveScope(r.tenant, r.owner, id))
+	}
+	var spare map[*mediaNode]int
+	if errors.Is(err, meetingmedia.ErrUnavailable) && ctx.Err() == nil {
+		spare = probeReplacements(ctx, nodes, node)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if r.members[p.id] != p || errors.Is(err, meetingmedia.ErrNotFound) {
-		s.detach(r, p, time.Now())
+	// A standalone room is authoritative as soon as the locked transition
+	// completes. Cluster rooms dispatch only from the commit hook.
+	if s.beforeJoin == nil && s.rooms[id] == r {
+		defer func() { s.retryStandalone(r, time.Now()) }()
+	}
+	if action != "" {
+		r.recordBusy = false
+		// Preserve the intent even if the caller went away after the SFU accepted it.
+		if err == nil && previousRecord == r.record && r.member(account, session) == p && !p.reconnect && s.rooms[id] == r {
+			r.record = rec
+		}
+	}
+	if ctx.Err() != nil {
+		return State{}, ctx.Err()
+	}
+	current := r.member(account, session)
+	if current == nil || s.rooms[id] != r {
 		return State{}, ErrNotFound
+	}
+	if current != p || p.reconnect {
+		if current.reconnect {
+			return s.reconnectState(r, current), nil
+		}
+		return State{}, ErrUnavailable
+	}
+	if s.beforeJoin != nil && errors.Is(err, meetingmedia.ErrGeneration) {
+		s.mediaErr = err
+		return State{}, ErrUnavailable
+	}
+	if errors.Is(err, meetingmedia.ErrNotFound) || input.Restart && err == nil {
+		r.resumeRecording(p.id, s.recordingEnabled && input.RecordingAction != "stop")
+		p.ready, p.reconnect = false, true
+		r.ready--
+		return s.reconnectState(r, p), nil
+	}
+	if spare != nil {
+		if e := s.relocate(ctx, r, node, spare); e != nil {
+			return State{}, e
+		}
+		return s.reconnectState(r, r.members[session]), nil
 	}
 	if err != nil {
 		return State{}, ErrUnavailable
 	}
-	p.expires = time.Now().Add(memberLease)
-	if p.slot >= 0 {
-		p.state = input
+	// State polling can be much faster than the peer lease. Persist a lease
+	// renewal at most once per 5s, but never defer actual media state changes.
+	if s.beforeJoin == nil || time.Until(p.expires) <= memberLease-5*time.Second {
+		p.expires = time.Now().Add(memberLease)
 	}
-	result := State{Room: r.view(), Participants: []Participant{}}
+	if p.slot >= 0 {
+		p.state = input.MediaState
+	}
+	// Store the assignment in the same transaction as the state command.
+	// The next lease update (or a new offer after failover) applies it at
+	// the media node. Never accept channel masks directly from a listener.
+	if a := input.AudioAssignment; a != nil {
+		channels := &meetingmedia.AudioChannels{Send: *a.Send, Listen: *a.Listen}
+		if a.Target == "*" {
+			for _, member := range r.members {
+				if member.ready {
+					member.channels = channels
+				}
+			}
+		} else if target := r.members[a.Target]; target != nil && target.ready {
+			target.channels = channels
+		} else {
+			return State{}, ErrNotFound
+		}
+	}
+	result := State{Room: r.view(), Participants: []Participant{}, CanManageAudio: canManageAudio, Recording: r.record.Status == "recording", RecordingPart: r.record.Part, RecordingAutomatic: r.record.Automatic, RecordingSpeech: r.record.Speech}
+	if organizer {
+		result.CanRecord = s.recordingEnabled
+		result.RecordingID, result.RecordingStatus = r.record.ID, r.record.Status
+		if uncertain {
+			result.RecordingStatus = "unavailable"
+		}
+	}
 	if account.UserID == r.owner {
 		result.WaitingGuests = r.waitingGuests(time.Now())
 	}
 	for _, other := range r.slots[:r.mediaSlots] {
 		if other != nil && other.ready {
-			result.Participants = append(result.Participants, Participant{ID: other.id, Name: other.name, Slot: other.slot, Guest: other.guestInvite != "", MediaState: other.state})
+			if other.id == speaker && other.state.Mic && other.channels.Effective().Send&p.channels.Effective().Listen != 0 {
+				result.ActiveSpeaker = speaker
+			}
+			entry := Participant{ID: other.id, Name: other.name, Slot: other.slot, Guest: other.guestInvite != "", MediaState: other.state}
+			if canManageAudio {
+				audio := other.channels.Effective()
+				entry.AudioChannels = &audio
+			}
+			result.Participants = append(result.Participants, entry)
 		}
 	}
 	return result, nil
@@ -463,7 +749,11 @@ func (s *Service) Leave(account Account, id, session string) error {
 	}
 	s.detach(r, p, time.Now())
 	s.mu.Unlock()
-	s.release(r.id, p)
+	if s.beforeJoin != nil {
+		s.afterCommit = append(s.afterCommit, func() { s.release(r.id, p) })
+	} else {
+		s.release(r.id, p)
+	}
 	return nil
 }
 
@@ -489,7 +779,11 @@ func (s *Service) RevokeGuests(tenantID, roomID, invite string) {
 	}
 	s.mu.Unlock()
 	for _, p := range removed {
-		go s.release(roomID, p)
+		if s.beforeJoin != nil {
+			s.afterCommit = append(s.afterCommit, func() { s.release(roomID, p) })
+		} else {
+			go s.release(roomID, p)
+		}
 	}
 }
 
@@ -508,6 +802,10 @@ func (r *meetingRoom) member(account Account, id string) *member {
 		}
 	}
 	return nil
+}
+
+func (r *meetingRoom) organizer(p *member) bool {
+	return p != nil && p.user == r.owner && p.guestInvite == "" && p.slot >= 0
 }
 
 func (r *meetingRoom) capacity() int {
@@ -542,6 +840,7 @@ func (s *Service) detach(r *meetingRoom, p *member, now time.Time) {
 	if r.members[p.id] != p {
 		return
 	}
+	r.interruptRecording(p.id)
 	delete(r.members, p.id)
 	delete(r.byUser, p.user)
 	if p.ready {
@@ -555,7 +854,15 @@ func (s *Service) detach(r *meetingRoom, p *member, now time.Time) {
 	if len(r.members) == 0 {
 		r.emptySince = now
 		if r.reserved {
-			r.stage.reserved -= r.stageSize()
+			if len(r.shards) > 0 {
+				for i, n := range r.shards {
+					n.reserved -= r.shardSize(i)
+				}
+				r.shards = nil
+				r.stage = nil
+			} else {
+				r.stage.reserved -= r.stageSize()
+			}
 			r.reserved = false
 		}
 	}
@@ -598,6 +905,8 @@ func (s *Service) reap(now time.Time, shutdown bool) {
 		r.pruneLobby(now)
 		if expired || len(r.members) == 0 && len(r.lobby) == 0 && !now.Before(r.emptySince.Add(roomIdle)) {
 			delete(s.rooms, id)
+		} else {
+			s.retryStandalone(r, now)
 		}
 	}
 }

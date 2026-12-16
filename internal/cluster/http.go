@@ -49,6 +49,7 @@ func SetRouteHeaders(h http.Header, route Route) {
 type HTTPFrontend struct {
 	Directory *Directory
 	Account   AccountResolver
+	Meeting   MeetingResolver
 	TLS       *tls.Config
 }
 
@@ -73,13 +74,15 @@ func (f *HTTPFrontend) Handler() (http.Handler, error) {
 			http.Error(w, "private cluster endpoint", http.StatusForbidden)
 			return
 		}
-		account, err := f.Account(r)
-		if err != nil || account == "" {
-			http.Error(w, "authentication required", http.StatusUnauthorized)
+		account, meeting, err := resolveTarget(r, f.Account, f.Meeting)
+		if err != nil {
+			writeRouteError(w, err)
 			return
 		}
 		var route Route
-		if account == AuthIngressAccount {
+		if meeting != nil {
+			route, err = f.Directory.ResolveMeeting(r.Context(), *meeting)
+		} else if account == AuthIngressAccount {
 			if !AuthIngressRequest(r) {
 				http.Error(w, "authentication transport required", http.StatusForbidden)
 				return
@@ -89,7 +92,7 @@ func (f *HTTPFrontend) Handler() (http.Handler, error) {
 			route, err = f.Directory.Resolve(r.Context(), account)
 		}
 		if err != nil {
-			http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
+			writeRouteError(w, err)
 			return
 		}
 		target, err := url.Parse(route.URL)
@@ -123,6 +126,8 @@ type HTTPBackend struct {
 	Node      Node
 	Frontends map[string]bool // verified certificate CommonNames, pinned by the operator
 	Account   AccountResolver
+	Meeting   MeetingResolver
+	inFlight  meetingRequests
 	// AllowMailIngress permits only the restricted native ingress transport.
 	// It never grants mailbox ownership or HTTP application access.
 	AllowMailIngress bool
@@ -148,12 +153,19 @@ func (b *HTTPBackend) Handler(next http.Handler) (http.Handler, error) {
 			http.Error(w, "wrong backend incarnation", http.StatusConflict)
 			return
 		}
-		account, err := b.Account(r)
+		account, meeting, err := resolveTarget(r, b.Account, b.Meeting)
 		if err != nil || account == "" || route.Account != account {
 			http.Error(w, "account does not match route", http.StatusForbidden)
 			return
 		}
-		if route.Account == AuthIngressAccount {
+		if meeting != nil {
+			if !b.inFlight.start(account) {
+				http.Error(w, "room closing", http.StatusServiceUnavailable)
+				return
+			}
+			defer b.inFlight.finish(account)
+			err = b.Directory.CheckMeeting(r.Context(), *meeting, route)
+		} else if route.Account == AuthIngressAccount {
 			if !b.AllowAuthIngress || !AuthIngressRequest(r) {
 				http.Error(w, "authentication transport required", http.StatusForbidden)
 				return

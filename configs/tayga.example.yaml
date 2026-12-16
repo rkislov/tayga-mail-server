@@ -159,6 +159,8 @@ log:
 
 # Optional conferencing nodes. See docs/meetings.md.
 # meetings:
+#   recording: false      # enable only with a private archive on every SFU
+#   auto_record: false    # meetings and webinars, start on organizer connection, allow manual stop
 #   media_token_env: TAYGA_MEDIA_TOKEN
 #   media_ca_file: /etc/tayga/media-ca.pem
 #   nodes:

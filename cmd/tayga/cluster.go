@@ -8,10 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/config"
+	"github.com/tayga/tms/internal/meetings"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -19,17 +22,19 @@ import (
 // frontend/backend serving roles.
 func runClusterControl(args []string) error {
 	if len(args) == 0 {
-		return errors.New("expected init, status, inspect, resolve, drain, resume, retire, recover, reassign or record-fence")
+		return errors.New("expected init, status, coordinators, meeting-media, inspect, resolve, drain, resume, retire, recover, reassign or record-fence")
 	}
 	action := args[0]
 	switch action {
-	case "init", "status", "inspect", "resolve", "drain", "resume", "retire", "recover", "reassign", "record-fence":
+	case "init", "status", "coordinators", "meeting-media", "inspect", "resolve", "drain", "resume", "retire", "recover", "reassign", "record-fence":
 	default:
 		return fmt.Errorf("unknown action %q", action)
 	}
 	fs := flag.NewFlagSet("cluster "+action, flag.ContinueOnError)
 	cfgPath := fs.String("config", "configs/tayga.example.yaml", "TMS bootstrap YAML; PostgreSQL required")
 	account := fs.String("account", "", "canonical account UUID")
+	tenant := fs.String("tenant", "", "tenant identifier for meeting-media")
+	room := fs.String("room", "", "room UUID or tms- identifier for meeting-media")
 	node := fs.String("node", "", "backend node ID")
 	incarnation := fs.String("incarnation", "", "exact backend boot UUID")
 	evidence := fs.String("evidence", "", "operator fencing report/reference; records proof, does not power off a VM")
@@ -44,6 +49,13 @@ func runClusterControl(args []string) error {
 	}
 	if action == "resolve" && *account == "" {
 		return errors.New("-account is required")
+	}
+	if action == "meeting-media" {
+		id, e := uuid.Parse(strings.TrimPrefix(*room, "tms-"))
+		if *tenant == "" || e != nil || id == uuid.Nil || (*room != id.String() && *room != "tms-"+strings.ReplaceAll(id.String(), "-", "")) {
+			return errors.New("meeting-media requires -tenant and -room (UUID or tms- identifier)")
+		}
+		*room = id.String()
 	}
 	if (action == "drain" || action == "resume" || action == "retire" || action == "record-fence" || action == "recover") && (*node == "" || *incarnation == "") {
 		return errors.New("-node and -incarnation are required")
@@ -91,6 +103,21 @@ func runClusterControl(args []string) error {
 		}
 	case "status":
 		result, err = d.Nodes(ctx)
+	case "coordinators":
+		result, err = d.Coordinators(ctx)
+	case "meeting-media":
+		if !cfg.Cluster.MeetingRouting || len(cfg.Meetings.Nodes) == 0 {
+			return errors.New("meeting-media requires coordinator configuration with meetings.nodes")
+		}
+		// Inspection does not issue client credentials.
+		media := cfg.Meetings
+		media.TURNURLs, media.TURNSecretEnv = nil, ""
+		s, e := meetings.Start(ctx, media)
+		if e != nil {
+			return e
+		}
+		defer s.Close()
+		result, err = s.InspectMedia(ctx, db, *tenant, *room)
 	case "inspect":
 		result, err = d.Inspect(ctx, *account)
 	case "reassign":

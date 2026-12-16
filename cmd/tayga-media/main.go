@@ -31,12 +31,38 @@ func run() error {
 	cert := flag.String("cert", "", "HTTPS certificate chain PEM")
 	key := flag.String("key", "", "HTTPS private key PEM")
 	ca := flag.String("peer-ca", "", "optional CA PEM for other media nodes")
+	recordSite := flag.String("record-site", "", "local site ID for two-site archive replication")
+	recordReplicaSite := flag.String("record-replica-site", "", "expected remote archive site ID")
+	recordReplicaURL := flag.String("record-replica-url", "", "HTTPS control origin of the media node at the remote site")
+	restoreLive := flag.String("record-restore-live", "", "queue recovery of a confirmed part by UUID after isolating its source, then exit")
+	captionEngine := flag.String("caption-engine", "", "local streaming caption executable (empty disables captions)")
+	captionModel := flag.String("caption-model", "", "absolute directory of the offline speech model")
+	captionTranslations := flag.String("caption-translations", "", "absolute directory of offline translation models")
+	captionSource := flag.String("caption-source", "ru", "language spoken on the main floor: ru, en, zh, ar")
+	captionRooms := flag.Int("caption-rooms", 4, "maximum simultaneous caption workers per SFU")
+	recordLive := flag.Bool("record-live-replica", false, "transfer in-progress capture checkpoints to the paired site")
+	recordSpeech := flag.String("record-speech", "", "absolute path to the local offline recognizer")
+	recordSpeechModel := flag.String("record-speech-model", "", "absolute path to the installed speech model")
+	recordDir := flag.String("record-dir", "", "private absolute archive path (empty disables recording)")
+	recordFFmpeg := flag.String("record-ffmpeg", "ffmpeg", "path to FFmpeg with VP8, libx264 and AAC")
+	recordAudio := flag.String("record-audio", "aac", "mixed and per-microphone files: aac (48 kbps mix and 32-48 kbps microphone M4A) or wav (PCM)")
+	recordHeight := flag.Int("record-height", 720, "MP4 output height: 360, 720, 1080, 2160")
+	recordKbps := flag.Int("record-kbps", 0, "MP4 video peak kbps, 128..50000 (0 selects by height)")
+	recordLimit := flag.Duration("record-limit", 2*time.Hour, "maximum recording time, up to 2h")
+	recordRetention := flag.Duration("record-retention", 0, "archive retention (0 keeps files)")
 	capacity := flag.Int("capacity", 128, "maximum simultaneous WebRTC connections")
 	tokenEnv := flag.String("token-env", "TAYGA_MEDIA_TOKEN", "environment variable containing the shared media control token")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version.For("tayga-media"))
+		return nil
+	}
+	if *restoreLive != "" {
+		if err := mediaserver.QueueLiveRecovery(*recordDir, *recordReplicaSite, *restoreLive); err != nil {
+			return err
+		}
+		fmt.Println("Recovery queued. The paired media service checks requests at startup and once a minute.")
 		return nil
 	}
 	token := os.Getenv(*tokenEnv)
@@ -47,6 +73,11 @@ func run() error {
 	defer cancel()
 	node, err := mediaserver.Start(ctx, mediaserver.Options{
 		Listen: *listen, PublicIP: *public, Token: token, CAFile: *ca, Capacity: *capacity,
+		RecordSite: *recordSite, RecordReplicaSite: *recordReplicaSite, RecordReplicaURL: *recordReplicaURL,
+		CaptionEngine: *captionEngine, CaptionModel: *captionModel, CaptionTranslations: *captionTranslations, CaptionSource: *captionSource, CaptionRooms: *captionRooms,
+		RecordLiveReplica: *recordLive, RecordSpeech: *recordSpeech, RecordSpeechModel: *recordSpeechModel,
+		RecordAudio: *recordAudio,
+		RecordDir:   *recordDir, RecordFFmpeg: *recordFFmpeg, RecordHeight: *recordHeight, RecordKbps: *recordKbps, RecordLimit: *recordLimit, RecordRetention: *recordRetention,
 	})
 	if err != nil {
 		return err

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,29 +14,70 @@ import (
 // ClusterConfig is bootstrap-only. Workspace and Files have exclusive service
 // groups; mail, collaboration and Mattermost accounts use active backend owners.
 type ClusterConfig struct {
-	RuntimeMailWorker  bool          `yaml:"-" json:"-"`
-	RuntimeWorkspace   bool          `yaml:"-" json:"-"`
-	MailSharding       bool          `yaml:"mail_sharding"`
-	MailPeers          []string      `yaml:"mail_peers"`
-	RuntimeIncarnation string        `yaml:"-" json:"-"`
-	Role               string        `yaml:"role"`
-	NodeID             string        `yaml:"node_id"`
-	Listen             string        `yaml:"listen"`
-	Endpoint           string        `yaml:"endpoint"`
-	Capacity           int           `yaml:"capacity"`
-	Timeout            time.Duration `yaml:"timeout"`
-	Heartbeat          time.Duration `yaml:"heartbeat"`
-	CertFile           string        `yaml:"cert_file"`
-	KeyFile            string        `yaml:"key_file"`
-	CAFile             string        `yaml:"ca_file"`
-	Frontends          []string      `yaml:"frontends"`
+	RuntimeMailWorker        bool          `yaml:"-" json:"-"`
+	RuntimeWorkspace         bool          `yaml:"-" json:"-"`
+	MailSharding             bool          `yaml:"mail_sharding"`
+	MailPeers                []string      `yaml:"mail_peers"`
+	MeetingRouting           bool          `yaml:"meeting_routing"`
+	MeetingRooms             int           `yaml:"meeting_rooms"`
+	MeetingSite              string        `yaml:"meeting_site"`
+	MeetingTenantSlots       int           `yaml:"meeting_tenant_slots"`
+	MeetingExclusiveWebinars bool          `yaml:"meeting_exclusive_webinars"`
+	RuntimeIncarnation       string        `yaml:"-" json:"-"`
+	Role                     string        `yaml:"role"`
+	NodeID                   string        `yaml:"node_id"`
+	Listen                   string        `yaml:"listen"`
+	Endpoint                 string        `yaml:"endpoint"`
+	Capacity                 int           `yaml:"capacity"`
+	Timeout                  time.Duration `yaml:"timeout"`
+	Heartbeat                time.Duration `yaml:"heartbeat"`
+	CertFile                 string        `yaml:"cert_file"`
+	KeyFile                  string        `yaml:"key_file"`
+	CAFile                   string        `yaml:"ca_file"`
+	Frontends                []string      `yaml:"frontends"`
 	// BasePort reserves ten loopback ports, or twenty with MailSharding.
 	BasePort    int    `yaml:"base_port"`
 	VolumeID    string `yaml:"volume_id"`
 	FenceHelper string `yaml:"fence_helper"`
 }
 
+var meetingSitePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+func (c *ClusterConfig) validateMeetingRouting(server *Config) error {
+	if !c.MeetingRouting {
+		if c.MeetingRooms != 0 || c.MeetingSite != "" || c.MeetingTenantSlots != 0 || c.MeetingExclusiveWebinars {
+			return fmt.Errorf("meeting coordinator options require cluster.meeting_routing")
+		}
+		return nil
+	}
+	if c.Role == "" {
+		return fmt.Errorf("cluster.meeting_routing requires a dynamic cluster role")
+	}
+	if c.MeetingTenantSlots < 0 || c.MeetingTenantSlots > 2147483647 {
+		return fmt.Errorf("cluster.meeting_tenant_slots must be between 0 and 2147483647")
+	}
+	if c.MeetingSite != "" && !meetingSitePattern.MatchString(c.MeetingSite) {
+		return fmt.Errorf("cluster.meeting_site must contain 1..64 ASCII letters, digits, dots, underscores or hyphens")
+	}
+	if c.MeetingRooms == 0 {
+		return nil
+	}
+	if c.Role != "backend" || c.MeetingRooms < 1 || c.MeetingRooms > 1024 {
+		return fmt.Errorf("cluster.meeting_rooms must be zero or 1..1024 on a backend")
+	}
+	if c.MeetingSite == "" {
+		return fmt.Errorf("cluster.meeting_site is required on a meeting coordinator")
+	}
+	if len(server.Meetings.Nodes) == 0 {
+		return fmt.Errorf("cluster.meeting_rooms requires meetings.nodes")
+	}
+	return nil
+}
+
 func (c *ClusterConfig) Validate(server *Config) error {
+	if err := c.validateMeetingRouting(server); err != nil {
+		return err
+	}
 	if c.Role == "" {
 		return nil
 	}

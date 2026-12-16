@@ -13,6 +13,7 @@ type RecoveryWorker struct {
 	Directory *Directory
 	Self      string
 	Fencer    Fencer
+	Meetings  bool // only clusters with the coordinator schema enabled
 	Interval  time.Duration
 	OnError   func(string, error)
 }
@@ -48,6 +49,18 @@ func (w *RecoveryWorker) Run(ctx context.Context) error {
 				w.OnError(node.ID, err)
 			}
 		}
+		// A live drain or an existing fence proof is enough. Never use
+		// heartbeat expiry alone to replace a meeting coordinator.
+		moreMeetings := false
+		if w.Meetings && ctx.Err() == nil {
+			batchCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+			moved, moveErr := w.Directory.ReassignMeetings(batchCtx, 256)
+			stop()
+			if moveErr != nil && ctx.Err() == nil && w.OnError != nil {
+				w.OnError("", moveErr)
+			}
+			moreMeetings = moveErr == nil && moved.Transferred > 0 && moved.Remaining > 0
+		}
 		// Reassignment also runs without a helper: an operator may already
 		// have recorded verified infrastructure fencing through the CLI.
 		batchCtx, stop := context.WithTimeout(ctx, 5*time.Second)
@@ -56,7 +69,7 @@ func (w *RecoveryWorker) Run(ctx context.Context) error {
 		if reassignErr != nil && ctx.Err() == nil && w.OnError != nil {
 			w.OnError("", reassignErr)
 		}
-		if reassignErr == nil && report.Transferred > 0 && report.Remaining > 0 {
+		if moreMeetings || reassignErr == nil && report.Transferred > 0 && report.Remaining > 0 {
 			continue
 		}
 		select {

@@ -115,6 +115,9 @@ func (r *conference) consumeCascade(input io.Reader) {
 			sources[slot][media] = version
 			translated[slot][media] = r.version.Add(1)
 		}
+		if h := r.mix.captions; h != nil && media == audioMedia && h.running.Load() != nil && slot < len(h.audience) {
+			r.ingestAudio(h.audience[slot], &packet)
+		}
 		r.forward(r.routes.Load(), slot, media, translated[slot][media], &packet)
 	}
 }

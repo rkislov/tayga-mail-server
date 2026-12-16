@@ -3,6 +3,8 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/mmsettings"
 	"github.com/tayga/tms/internal/vks"
 	"io"
@@ -32,7 +34,7 @@ func (s *Server) vksAvailable(policy vks.Effective) bool {
 	case vks.ProviderJitsi:
 		return s.jitsiConfigured()
 	case vks.ProviderSFU:
-		return s.meetings != nil
+		return s.meetings != nil || s.cfgLive().Cluster.MeetingRouting
 	case vks.ProviderKontur:
 		_, err := vks.KonturSpace(policy.KonturURL)
 		return err == nil
@@ -43,6 +45,10 @@ func (s *Server) vksAvailable(policy vks.Effective) bool {
 
 func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if strings.HasPrefix(r.URL.Path, recordingsPrefix) {
+		s.handleMeetingArchive(w, r)
+		return
+	}
 	cfg := s.cfgLive().VKS
 	if strings.HasPrefix(r.URL.Path, "/.well-known/vks/keys/") {
 		if !cfg.Enabled {
@@ -122,6 +128,10 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if roomPath, ok := strings.CutPrefix(r.URL.Path, "/api/v1/vks/sfu/"); ok {
+		if s.meetings == nil {
+			http.NotFound(w, r)
+			return
+		}
 		s.handleVKSSFU(w, r, user, policy, roomPath)
 		return
 	}
@@ -184,7 +194,18 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 		if !decodeVKS(w, r, &req) {
 			return
 		}
+		if route, ok := cluster.RequestRoute(r.Context()); ok && route.Account == cluster.MeetingCatalogKey {
+			meetings.CreateKey = r.Header.Get("Idempotency-Key")
+			if len(meetings.CreateKey) > 128 || len(r.Header.Values("Idempotency-Key")) > 1 {
+				writeJSON(w, 400, map[string]string{"error": "invalid idempotency key"})
+				return
+			}
+		}
 		meeting, e := meetings.CreateWithWebinar(r.Context(), user, req.Title, req.Participants, req.Webinar)
+		if errors.Is(e, vks.ErrMeetingCreateConflict) {
+			writeJSON(w, 409, map[string]string{"error": "meeting_create_conflict"})
+			return
+		}
 		if e != nil {
 			writeJSON(w, 400, map[string]string{"error": e.Error()})
 			return

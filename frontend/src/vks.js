@@ -23,7 +23,12 @@ async function refreshVKS() {
     try { await navigator.clipboard.writeText(link.href);setMsg($('vks-msg'),mailImageText('Ссылка скопирована','Link copied'),'ok'); }
     catch { setMsg($('vks-msg'),mailImageText('Не удалось скопировать ссылку','Could not copy the link'),'err'); }
    });
-   actions.append(join,share);item.append(title,actions);$('vks-meetings').append(item);
+   actions.append(join,share);item.append(title,actions);
+   if(native && account && meeting.owner_id === account) {
+    const archive=window.TaygaMeetings?.archive(meeting.room,account);
+    if(archive) item.append(archive);
+   }
+   $('vks-meetings').append(item);
   }
   if (!out.meetings?.length) {
    const empty=document.createElement('p');empty.className='meta';

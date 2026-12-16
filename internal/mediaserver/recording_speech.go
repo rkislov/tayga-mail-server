@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+package mediaserver
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	speechRate     int64 = 48000
+	speechWindow         = 30 * speechRate
+	speechOverlap        = speechRate
+	maxSpeechBytes       = 4 << 20
+	maxSpeechLines       = 30000
+)
+
+func validateSpeech(tool, model string) error {
+	if tool == "" && model == "" {
+		return nil
+	}
+	if !filepath.IsAbs(tool) || !filepath.IsAbs(model) {
+		return errors.New("speech requires an absolute executable and model directory")
+	}
+	bin, err := os.Stat(tool)
+	if err != nil || !bin.Mode().IsRegular() || bin.Mode().Perm()&0111 == 0 {
+		return errors.New("speech executable unavailable")
+	}
+	dir, err := os.Stat(model)
+	if err != nil || !dir.IsDir() {
+		return errors.New("speech model directory unavailable")
+	}
+	return nil
+}
+
+// Snapshot only committed sample counts. The worker reads completed PCM ranges
+// via its own descriptors and never touches the recorder's mutable stream map.
+type speechProgress struct {
+	dir, tool, model string
+	offsets          map[string]int64
+	lines            []speechLine
+	bytes            int
+	done             chan struct{}
+	cancel           context.CancelFunc
+	err              error
+}
+
+type speechLine struct {
+	start, end    int64 // ms relative to this part
+	speaker, text string
+}
+
+func (w *archiveWriter) speechState() *speechProgress {
+	if w.speechProgress == nil {
+		w.speechProgress = &speechProgress{dir: w.job.path, tool: w.job.store.speech, model: w.job.store.speechModel, offsets: make(map[string]int64)}
+	}
+	return w.speechProgress
+}
+
+func (w *archiveWriter) speechSnapshot() map[string]int64 {
+	tracks := make(map[string]int64, len(w.microphones))
+	for id, a := range w.microphones {
+		if a.samples > 0 {
+			tracks[id] = a.samples
+		}
+	}
+	return tracks
+}
+
+func (w *archiveWriter) checkpointSpeech() {
+	if w.job.store.speech == "" || w.duration < time.Duration((speechWindow+speechOverlap)/speechRate)*time.Second {
+		return
+	}
+	p := w.speechState()
+	if p.done != nil {
+		select {
+		case <-p.done:
+			p.done = nil
+		default:
+			return
+		}
+	}
+	if p.err != nil {
+		return
+	}
+	for id, a := range w.microphones {
+		if a.samples-p.offsets[id] < speechWindow+speechOverlap {
+			continue
+		}
+		snapshot := w.speechSnapshot()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		done := make(chan struct{})
+		p.done, p.cancel = done, cancel
+		go func() {
+			defer close(done)
+			defer cancel()
+			p.err = p.consume(ctx, snapshot, false)
+		}()
+		return
+	}
+}
+
+func (w *archiveWriter) stopSpeech() {
+	if p := w.speechProgress; p != nil && p.done != nil {
+		p.cancel()
+		<-p.done
+		p.done = nil
+	}
+}
+
+func (w *archiveWriter) transcribe() error {
+	p := w.speechState()
+	if p.done != nil {
+		<-p.done
+		p.done = nil
+	}
+	if p.err != nil {
+		return p.err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), min(10*time.Minute, max(time.Minute, w.duration)))
+	defer cancel()
+	if err := p.consume(ctx, w.speechSnapshot(), true); err != nil {
+		return err
+	}
+	slices.SortStableFunc(p.lines, func(x, y speechLine) int {
+		if c := cmp.Compare(x.start, y.start); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.speaker, y.speaker)
+	})
+	transcript, minutes := speechDocuments(w.job, p.lines)
+	if err := storeMetadata(p.dir, "transcript.txt", []byte(transcript)); err != nil {
+		return errors.New("cannot save transcript")
+	}
+	if err := storeMetadata(p.dir, "minutes.txt", []byte(minutes)); err != nil {
+		_ = os.Remove(filepath.Join(p.dir, "transcript.txt"))
+		return errors.New("cannot save minutes")
+	}
+	return nil
+}
+
+func (p *speechProgress) consume(ctx context.Context, tracks map[string]int64, final bool) error {
+	root, err := os.OpenRoot(p.dir)
+	if err != nil {
+		return errors.New("cannot open recording folder")
+	}
+	defer root.Close()
+	for id, n := range tracks {
+		if !validID(id) || n < 0 || n > speechRate*(7200+3) {
+			return errors.New("invalid microphone track")
+		}
+		from := p.offsets[id]
+		if n < from {
+			return errors.New("microphone track length regressed")
+		}
+		if n == from || !final && n-from < speechWindow+speechOverlap {
+			continue
+		}
+		f, info := regularFile(root, "mic-"+id+".wav")
+		if f == nil {
+			return errors.New("microphone unavailable")
+		}
+		if info.Size() < 44+2*n {
+			f.Close()
+			return errors.New("short microphone input")
+		}
+		for from < n && (final || n-from >= speechWindow+speechOverlap) {
+			to := min(n, from+speechWindow)
+			first, last := max(0, from-speechOverlap), min(n, to+speechOverlap)
+			if err = p.chunk(ctx, f, id, first, last, from, to); err != nil {
+				break
+			}
+			from = to
+			p.offsets[id] = from
+		}
+		f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type speechWord struct {
+	Word  string  `json:"word"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+type speechOutput struct{ buf bytes.Buffer }
+
+func (out *speechOutput) Write(b []byte) (int, error) {
+	if out.buf.Len()+len(b) > 256<<10 {
+		return 0, errors.New("speech output too large")
+	}
+	return out.buf.Write(b)
+}
+
+func (p *speechProgress) chunk(ctx context.Context, f *os.File, id string, first, last, from, to int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pcm := make([]byte, 2*(last-first))
+	if _, err := f.ReadAt(pcm, 44+2*first); err != nil {
+		return errors.New("cannot read PCM")
+	}
+	if len(bytes.Trim(pcm, "\x00")) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.tool, p.model)
+	out := new(speechOutput)
+	cmd.Dir, cmd.Env = p.dir, []string{"LANG=C", "PATH=/usr/bin:/bin", "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(pcm), out, io.Discard
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		return errors.New("local speech engine failed")
+	}
+	var words []speechWord
+	data := out.buf.Bytes()
+	if !utf8.Valid(data) || json.Unmarshal(data, &words) != nil || words == nil || len(words) > 1500 {
+		return errors.New("invalid speech response")
+	}
+	return p.appendWords(id, first, last, from, to, words)
+}
+
+func (p *speechProgress) appendWords(id string, first, last, from, to int64, words []speechWord) error {
+	var line speechLine
+	prev := 0.0
+	for _, word := range words {
+		if word.Start < prev || word.End <= word.Start || word.End > float64(last-first)/float64(speechRate)+0.25 ||
+			len(word.Word) > 512 || strings.TrimSpace(word.Word) == "" ||
+			strings.IndexFunc(word.Word, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }) >= 0 {
+			return errors.New("invalid speech word")
+		}
+		prev = word.Start
+		a, b := first+int64(word.Start*float64(speechRate)), min(last, first+int64(word.End*float64(speechRate)))
+		// A second of surrounding context prevents most cut words at boundaries.
+		// Assign a word to the block containing its midpoint, never both.
+		if mid := (a + b) / 2; b <= a || mid < from || mid >= to {
+			continue
+		}
+		start, end := a/48, b/48
+		if line.text != "" && (start-line.end >= 600 || end-line.start > 15000 || len(line.text) > 512) {
+			p.lines = append(p.lines, line)
+			line = speechLine{}
+		}
+		if line.text == "" {
+			line.start = start
+			line.speaker = id
+		} else {
+			line.text += " "
+		}
+		line.text += word.Word
+		line.end = end
+		p.bytes += len(word.Word) + 1
+		if p.bytes > maxSpeechBytes || len(p.lines) >= maxSpeechLines {
+			return errors.New("speech document limit reached")
+		}
+	}
+	if line.text != "" {
+		p.lines = append(p.lines, line)
+	}
+	return nil
+}

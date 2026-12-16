@@ -38,7 +38,7 @@ func (s *Service) RequestGuestAdmission(account Account, id string) (LobbyStatus
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.room(account, id)
-	if r == nil || account.GuestInvite == "" {
+	if r == nil || account.GuestInvite == "" || r.banned[account.UserID] != "" {
 		return "", ErrNotFound
 	}
 	if r.byUser[account.UserID] != nil {

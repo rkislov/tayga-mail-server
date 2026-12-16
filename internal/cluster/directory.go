@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tayga/tms/internal/meetings"
 )
 
 var (
@@ -83,7 +84,7 @@ CREATE TABLE IF NOT EXISTS dynamic_cluster_rate_limits (
  scope TEXT NOT NULL, key_hash TEXT NOT NULL, hits BIGINT NOT NULL,
  expires_at TIMESTAMPTZ NOT NULL, PRIMARY KEY(scope,key_hash)
 );
-CREATE INDEX IF NOT EXISTS dynamic_cluster_rate_limits_expiry ON dynamic_cluster_rate_limits(expires_at);`)
+CREATE INDEX IF NOT EXISTS dynamic_cluster_rate_limits_expiry ON dynamic_cluster_rate_limits(expires_at);`+meetingSchema+meetings.ClusterStateSchema+meetings.ClusterCapacitySchema)
 	if err != nil {
 		return err
 	}
@@ -274,6 +275,9 @@ func (d *Directory) Fence(ctx context.Context, id, incarnation, evidence string)
 }
 
 func (d *Directory) Resolve(ctx context.Context, account string) (Route, error) {
+	if strings.HasPrefix(account, meetingPrefix) {
+		return Route{}, errors.New("cluster: use authenticated meeting placement for room routes")
+	}
 	if account == MailIngressAccount || account == AuthIngressAccount {
 		return Route{}, errors.New("cluster: ingress is a transport route, not an account assignment")
 	}
@@ -347,6 +351,9 @@ func (d *Directory) Resolve(ctx context.Context, account string) (Route, error) 
 // Check is read-only and never acquires an account for a caller. Backend
 // adapters invoke it before work and must retain fencing protection in flight.
 func (d *Directory) Check(ctx context.Context, r Route) error {
+	if strings.HasPrefix(r.Account, meetingPrefix) {
+		return ErrStale
+	}
 	if d == nil || d.DB == nil {
 		return ErrUnavailable
 	}

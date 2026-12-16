@@ -11,6 +11,10 @@ import (
 
 // MeetingsConfig enables browser meetings when external media nodes are configured.
 type MeetingsConfig struct {
+	NodesPerRoom  int                 `yaml:"nodes_per_room"`
+	Recording     bool                `yaml:"recording"`
+	AutoRecord    bool                `yaml:"auto_record"`
+	RoomCapacity  int                 `yaml:"room_capacity"`
 	Nodes         []MeetingNodeConfig `yaml:"nodes"`
 	MediaTokenEnv string              `yaml:"media_token_env"`
 	MediaCAFile   string              `yaml:"media_ca_file"`
@@ -26,6 +30,30 @@ type MeetingNodeConfig struct {
 var mediaEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (c MeetingsConfig) Validate() error {
+	if c.AutoRecord && (!c.Recording || len(c.Nodes) == 0) {
+		return fmt.Errorf("meetings.auto_record requires recording and configured media nodes")
+	}
+	if c.NodesPerRoom < 0 || c.NodesPerRoom > len(c.Nodes) || c.NodesPerRoom > 8 || c.NodesPerRoom > 1 && c.RoomCapacity <= meetingmedia.StageSize {
+		return fmt.Errorf("meetings.nodes_per_room requires 2..8 configured nodes and room_capacity above 20, or 0/1 for single-node placement")
+	}
+	if c.RoomCapacity != 0 {
+		if c.RoomCapacity < meetingmedia.WebinarStageSize || c.RoomCapacity > meetingmedia.MaxStageSize {
+			return fmt.Errorf("meetings.room_capacity must be 0 (legacy) or 6..500")
+		}
+		count := max(1, c.NodesPerRoom)
+		fits, larger := 0, 0
+		for _, node := range c.Nodes {
+			if node.Capacity >= c.RoomCapacity/count {
+				fits++
+			}
+			if node.Capacity > c.RoomCapacity/count {
+				larger++
+			}
+		}
+		if fits < count || larger < c.RoomCapacity%count {
+			return fmt.Errorf("meetings.room_capacity exceeds configured media group capacity")
+		}
+	}
 	if len(c.Nodes) == 0 {
 		if c.MediaTokenEnv != "" || c.MediaCAFile != "" || len(c.TURNURLs) != 0 || c.TURNSecretEnv != "" {
 			return fmt.Errorf("meetings.nodes is required when configuring video meetings")

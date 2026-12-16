@@ -48,6 +48,7 @@ func mediaAPI(settings webrtc.SettingEngine) (*webrtc.API, error) {
 type outboundTrack struct {
 	local              *webrtc.TrackLocalStaticRTP
 	mu                 sync.Mutex
+	binding            *subscription
 	version            uint64
 	seqOffset, lastSeq uint16
 	tsOffset, lastTS   uint32
@@ -62,11 +63,11 @@ type publishedTrack struct {
 }
 
 type feedbackChannel struct {
-	slot, media int
+	lane, media int
 	sender      *webrtc.RTPSender
 }
 
-func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offer string) (string, error) {
+func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offer string, g commandGeneration) (string, error) {
 	pc, err := n.api.NewPeerConnection(webrtc.Configuration{BundlePolicy: webrtc.BundlePolicyMaxBundle})
 	if err != nil {
 		return "", err
@@ -88,12 +89,21 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 			inbound[transceiver.Receiver()] = media
 		}
 	}
-	var receives [Capacity][mediaCount]*outboundTrack
-	for slot := range room.stageSize {
-		if slot == peer.slot {
+	var receives [meetingmedia.MaxVideoWindows][mediaCount]*outboundTrack
+	lanes := room.stageSize
+	if room.stageSize > meetingmedia.StageSize {
+		lanes = peer.subscriptionLimit()
+	}
+	for slot := range lanes {
+		if room.stageSize <= meetingmedia.StageSize && slot == peer.slot {
 			continue
 		}
 		for media := range mediaCount {
+			// A windowed client has one room-wide audio track and one
+			// screen-share track. Remaining positions carry cameras only.
+			if peer.windows > 0 && slot != 0 && media != cameraMedia {
+				continue
+			}
 			codec := vp8
 			if media == audioMedia {
 				codec = opus
@@ -111,6 +121,13 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 			feedback = append(feedback, feedbackChannel{slot, media, transceiver.Sender()})
 		}
 	}
+	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		if hub := room.mix.captions; hub != nil && dc.Label() == captionLabel && dc.Protocol() == "" {
+			hub.bind(peer, dc)
+		} else {
+			dc.OnOpen(func() { _ = dc.Close() })
+		}
+	})
 	pc.OnTrack(func(track *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 		if media, ok := inbound[receiver]; ok {
 			room.publish(peer, media, pc, track)
@@ -121,10 +138,10 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			n.remove(room, peer)
 		case webrtc.PeerConnectionStateConnected:
-			for slot := range room.stageSize {
-				if slot != peer.slot {
-					room.requestKeyframe(slot, cameraMedia)
-					room.requestKeyframe(slot, screenMedia)
+			for lane := range lanes {
+				if room.stageSize > meetingmedia.StageSize || lane != peer.slot {
+					room.requestForLane(peer, lane, cameraMedia)
+					room.requestForLane(peer, lane, screenMedia)
 				}
 			}
 		}
@@ -133,7 +150,7 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		return "", meetingmedia.ErrInvalid
 	}
 	answer, err := pc.CreateAnswer(nil)
-	if err != nil || len(pc.GetTransceivers()) != room.stageSize*mediaCount {
+	if err != nil || len(pc.GetTransceivers()) != transceiverCount(room.stageSize, peer.slot, peer.windows) {
 		return "", meetingmedia.ErrInvalid
 	}
 	ready := webrtc.GatheringCompletePromise(pc)
@@ -150,6 +167,12 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		return "", meetingmedia.ErrUnavailable
 	}
 	n.mu.Lock()
+	// Gathering can outlive a generation handover. Never publish or expose
+	// a connection authorized by a superseded coordinator.
+	if n.generations[room.id].commandGeneration != g {
+		n.mu.Unlock()
+		return "", meetingmedia.ErrGeneration
+	}
 	if n.ctx.Err() != nil || room.peers[peer.id] != peer || !time.Now().Before(peer.expires) {
 		n.mu.Unlock()
 		return "", meetingmedia.ErrNotFound
@@ -160,29 +183,66 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 	n.mu.Unlock()
 	keep = true
 	for _, control := range feedback {
-		go room.receiveFeedback(control)
+		go room.receiveFeedback(peer, control)
 	}
 	return local.SDP, nil
 }
 
-func validOffer(wire string, slot, stageSize int) bool {
+func transceiverCount(stageSize, slot, windows int) int {
+	if windows > 0 {
+		return mediaCount + windows + 2 // publications, cameras, audio mix and screen
+	}
+	bundles := meetingmedia.ReceiveCount(stageSize, slot)
+	if slot >= 0 {
+		bundles++
+	}
+	return bundles * mediaCount
+}
+
+func validOffer(wire string, slot, stageSize, windows int) bool {
+	if !meetingmedia.ValidVideoWindows(stageSize, windows) || windows != 0 && slot < 0 {
+		return false
+	}
 	var offer sdp.SessionDescription
 	if len(wire) == 0 || len(wire) > meetingmedia.MaxOfferSize || offer.UnmarshalString(wire) != nil ||
-		len(offer.MediaDescriptions) != stageSize*mediaCount {
+		len(offer.MediaDescriptions) < transceiverCount(stageSize, slot, windows) || len(offer.MediaDescriptions) > transceiverCount(stageSize, slot, windows)+1 {
 		return false
 	}
 	seen := make(map[string]bool)
 	for i, medium := range offer.MediaDescriptions {
 		mid, _ := medium.Attribute("mid")
+		if i == transceiverCount(stageSize, slot, windows) {
+			// Optional final, bundled WebRTC caption data channel. It has no RTP slot.
+			m := medium.MediaName
+			port, _ := medium.Attribute("sctp-port")
+			if mid == "" || seen[mid] || m.Media != "application" || strings.Join(m.Protos, "/") != "UDP/DTLS/SCTP" || len(m.Formats) != 1 || m.Formats[0] != "webrtc-datachannel" || port != "5000" {
+				return false
+			}
+			seen[mid] = true
+			continue
+		}
 		direction := "recvonly"
 		if slot >= 0 && i < mediaCount {
 			direction = "sendonly"
 		}
-		_, expectedDirection := medium.Attribute(direction)
+		directions := 0
+		for _, attribute := range medium.Attributes {
+			switch attribute.Key {
+			case "sendonly", "recvonly", "sendrecv", "inactive":
+				if attribute.Key != direction {
+					return false
+				}
+				directions++
+			}
+		}
 		_, simulcast := medium.Attribute("simulcast")
 		_, rid := medium.Attribute("rid")
-		if mid == "" || seen[mid] || medium.MediaName.Media != mediaKinds[i%mediaCount].String() ||
-			!expectedDirection || simulcast || rid {
+		kind := mediaKinds[i%mediaCount]
+		if windows > 0 && i >= 2*mediaCount {
+			kind = webrtc.RTPCodecTypeVideo
+		}
+		if mid == "" || seen[mid] || medium.MediaName.Media != kind.String() ||
+			directions != 1 || simulcast || rid {
 			return false
 		}
 		seen[mid] = true
@@ -225,8 +285,15 @@ func (r *conference) publish(peer *peer, media int, pc *webrtc.PeerConnection, t
 		if routes.stages[peer.slot] != peer {
 			return
 		}
-		r.forward(routes, peer.slot, media, source.version, &packet)
-		if len(routes.links) > 0 {
+		if len(routes.bridges) > 0 {
+			// Only the local WebRTC read loop can export media. Never
+			// re-export an already relayed packet to another SFU.
+			r.sendBridge(routes, peer, media, source.version, buf[:n])
+		}
+		r.deliver(routes, peer, media, source.version, &packet)
+		// The webinar cascade does not carry channel masks. Only main-floor
+		// audio may reach the audience or its caption engine.
+		if len(routes.links) > 0 && (media != audioMedia || peer.channels.Load().Effective().Send&1 != 0) {
 			frame := encodeFrame(peer.slot, media, source.version, buf[:n])
 			for _, link := range routes.links {
 				select {
@@ -239,15 +306,46 @@ func (r *conference) publish(peer *peer, media int, pc *webrtc.PeerConnection, t
 	}
 }
 
+func (r *conference) deliver(routes *routeTable, source *peer, media int, version uint64, packet *rtp.Packet) {
+	if media == audioMedia {
+		r.ingestAudio(source, packet)
+	}
+	r.recordRTP(source.id, source.slot, media, version, packet)
+	r.forward(routes, source.slot, media, version, packet)
+}
+
 func (r *conference) forward(routes *routeTable, slot, media int, version uint64, packet *rtp.Packet) {
+	var send uint16 = 1
+	if media == audioMedia && routes.stages[slot] != nil {
+		send = routes.stages[slot].channels.Load().Effective().Send
+		if send == 0 {
+			return
+		}
+	}
+	if r.stageSize > meetingmedia.StageSize {
+		if list := r.listeners[slot].Load(); list != nil {
+			for _, s := range *list {
+				if media == audioMedia && (s.target.windows > 0 || s.target.channels.Load().Effective().Listen&send == 0) {
+					continue // only the mixer can write the shared audio track
+				}
+				if out := s.target.receives[s.lane][media]; out != nil {
+					out.forward(s, version, packet, media)
+				}
+			}
+		}
+		return
+	}
 	for _, target := range routes.peers {
+		if media == audioMedia && target.channels.Load().Effective().Listen&send == 0 {
+			continue
+		}
 		if out := target.receives[slot][media]; out != nil {
-			out.forward(version, packet, media)
+			out.forward(nil, version, packet, media)
 		}
 	}
 }
 
-func (r *conference) receiveFeedback(channel feedbackChannel) {
+func (r *conference) receiveFeedback(p *peer, channel feedbackChannel) {
 	for {
 		packets, _, err := channel.sender.ReadRTCP()
 		if err != nil {
@@ -259,7 +357,7 @@ func (r *conference) receiveFeedback(channel feedbackChannel) {
 		for _, packet := range packets {
 			switch packet.(type) {
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-				r.requestKeyframe(channel.slot, channel.media)
+				r.requestForLane(p, channel.lane, channel.media)
 			}
 		}
 	}
@@ -267,7 +365,9 @@ func (r *conference) receiveFeedback(channel feedbackChannel) {
 
 func (r *conference) requestKeyframe(slot, media int) {
 	if owner := r.routes.Load().stages[slot]; owner != nil {
-		if source := owner.publishes[media].Load(); source != nil {
+		if owner.remote != nil {
+			owner.remote.requestKeyframe(slot, media)
+		} else if source := owner.publishes[media].Load(); source != nil {
 			source.requestKeyframe()
 		}
 	} else if r.upstream != "" {
@@ -283,13 +383,18 @@ func (r *conference) requestKeyframe(slot, media int) {
 	}
 }
 
-func (t *outboundTrack) forward(version uint64, packet *rtp.Packet, media int) {
+func (t *outboundTrack) forward(binding *subscription, version uint64, packet *rtp.Packet, media int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if version < t.version {
+	// A packet may have read the previous list immediately before a switch.
+	// A newly selected publisher can have an older version than the last.
+	if binding != nil && binding.target.selection.Load().at(binding.lane) != binding {
 		return
 	}
-	if version != t.version {
+	if binding == t.binding && version < t.version {
+		return
+	}
+	if binding != t.binding || version != t.version {
 		if t.version != 0 {
 			step := uint32(3000)
 			if media == audioMedia {
@@ -298,7 +403,7 @@ func (t *outboundTrack) forward(version uint64, packet *rtp.Packet, media int) {
 			t.seqOffset = t.lastSeq + 1 - packet.SequenceNumber
 			t.tsOffset = t.lastTS + step - packet.Timestamp
 		}
-		t.version = version
+		t.binding, t.version = binding, version
 		t.lastSeq = packet.SequenceNumber + t.seqOffset
 		t.lastTS = packet.Timestamp + t.tsOffset
 	}

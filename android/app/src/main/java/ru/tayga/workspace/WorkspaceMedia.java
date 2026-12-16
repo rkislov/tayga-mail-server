@@ -32,12 +32,12 @@ import org.webrtc.VideoCapturer;
 import org.webrtc.VideoSource;
 import org.webrtc.VideoTrack;
 
-final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
+final class WorkspaceMedia implements AutoCloseable {
+    static final int PAGE_SIZE = 6;
     private static boolean initialized;
     private final Context context;
-    private final BiConsumer<String, VideoTrack> remoteVideo;
-    private final CountDownLatch gathering = new CountDownLatch(1);
-    private final List<IceCandidate> candidates = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private volatile Events events;
+    private volatile boolean stopped;
     private EglBase egl;
     private PeerConnectionFactory factory;
     private PeerConnection peer;
@@ -60,7 +60,6 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
 
     WorkspaceMedia(Context context, List<PeerConnection.IceServer> ice, BiConsumer<String, VideoTrack> remoteVideo) throws Exception {
         this.context = context.getApplicationContext();
-        this.remoteVideo = remoteVideo;
         audioManager = context.getSystemService(android.media.AudioManager.class);
         oldMode = audioManager.getMode();
         try {
@@ -74,12 +73,7 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
                 builder.setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));
             }
             factory = builder.createPeerConnectionFactory();
-            var config = new PeerConnection.RTCConfiguration(ice);
-            config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
-            config.bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE;
-            config.enableIceGatheringOnAnyAddressPorts = true;
-            peer = factory.createPeerConnection(config, this);
-            if (peer == null) throw new IOException("Cannot create peer connection");
+            createPeer(ice, remoteVideo);
             audioManager.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
         } catch (LinkageError e) {
             close();
@@ -90,6 +84,38 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
         }
     }
 
+    private void createPeer(List<PeerConnection.IceServer> ice, BiConsumer<String, VideoTrack> remoteVideo) throws IOException {
+        if (stopped) throw new IOException("Media closed");
+        var config = new PeerConnection.RTCConfiguration(ice);
+        config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
+        config.bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE;
+        config.enableIceGatheringOnAnyAddressPorts = true;
+        events = new Events(remoteVideo);
+        peer = factory.createPeerConnection(config, events);
+        if (peer == null) throw new IOException("Cannot create peer connection");
+    }
+
+    boolean failed() { return events != null && events.failed; }
+    boolean connected() { return events != null && events.connected; }
+    static int receiverCount(int seats, int slot) {
+        return seats > 20 ? PAGE_SIZE : seats - (slot < 0 ? 0 : 1);
+    }
+
+    // Only the transport changes. Keep the existing capture tracks, including
+    // mute state. A restart must never request permission or open a device.
+    void restartMeeting(List<PeerConnection.IceServer> ice, BiConsumer<String, VideoTrack> remoteVideo,
+            int slot, int seats) throws IOException {
+        if (peer != null) {
+            peer.dispose();
+            peer = null;
+        }
+        micSender = cameraSender = null;
+        createPeer(ice, remoteVideo);
+        prepareMeeting(slot, seats);
+        if (audio != null && !micSender.setTrack(audio, false)) throw new IOException("Cannot restore microphone");
+        if (video != null && !cameraSender.setTrack(video, false)) throw new IOException("Cannot restore camera");
+    }
+
     void preparePhone() {
         audioSource = factory.createAudioSource(new MediaConstraints());
         audio = factory.createAudioTrack("tayga-phone", audioSource);
@@ -98,17 +124,18 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
     }
 
     void prepareMeeting(int slot, int seats) throws IOException {
-        if (seats < 1 || seats > 256 || slot >= seats || slot < -1) throw new IOException("Invalid SFU slots");
+        if (seats < 1 || seats > 500 || slot >= seats || slot < -1) throw new IOException("Invalid SFU slots");
         if (slot >= 0) {
             micSender = transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, true).getSender();
             cameraSender = transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, true).getSender();
             transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, true);
         }
-        for (int i = 0; i < seats; i++) {
-            if (i == slot) continue;
-            transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, false);
+        int receivers = receiverCount(seats, slot);
+        for (int i = 0; i < receivers; i++) {
+            // Large rooms mix once and share only the first lane's screen.
+            if (seats <= 20 || i == 0) transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, false);
             transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, false);
-            transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, false);
+            if (seats <= 20 || i == 0) transceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, false);
         }
     }
 
@@ -129,7 +156,9 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
         var applied = new CompletableFuture<SessionDescription>();
         peer.setLocalDescription(new DescriptionObserver(applied), created.get(5, TimeUnit.SECONDS));
         applied.get(5, TimeUnit.SECONDS);
-        gathering.await(8, TimeUnit.SECONDS);
+        events.gathering.await(8, TimeUnit.SECONDS);
+        if (stopped) throw new IOException("Media closed");
+        var candidates = events.candidates;
         var description = peer.getLocalDescription();
         if (description == null) throw new IOException("No local description");
         String sdp = description.description;
@@ -149,7 +178,8 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
         applied.get(5, TimeUnit.SECONDS);
     }
 
-    void microphone(boolean enabled) {
+    synchronized void microphone(boolean enabled) {
+        if (stopped) return;
         if (enabled && audio == null && micSender != null) {
             audioSource = factory.createAudioSource(new MediaConstraints());
             audio = factory.createAudioTrack("tayga-microphone", audioSource);
@@ -158,7 +188,8 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
         if (audio != null) audio.setEnabled(enabled);
     }
 
-    void camera(boolean enabled) throws Exception {
+    synchronized void camera(boolean enabled) throws Exception {
+        if (stopped) return;
         if (!enabled) {
             if (cameraSender != null) cameraSender.setTrack(null, false);
             closeCamera();
@@ -199,7 +230,16 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
         if (texture != null) { texture.dispose(); texture = null; }
     }
 
-    @Override public void close() {
+    // Called on exit even while the worker is waiting for ICE or HTTP.
+    synchronized void silence() {
+        stopped = true;
+        if (events != null) events.gathering.countDown();
+        if (audio != null) audio.setEnabled(false);
+        if (video != null) video.setEnabled(false);
+    }
+
+    @Override public synchronized void close() {
+        silence();
         closeCamera();
         if (peer != null) { peer.dispose(); peer = null; }
         if (audio != null) { audio.dispose(); audio = null; }
@@ -224,23 +264,37 @@ final class WorkspaceMedia implements AutoCloseable, PeerConnection.Observer {
         return result;
     }
 
-    @Override public void onTrack(RtpTransceiver transceiver) {
-        if (remoteVideo != null && transceiver.getReceiver().track() instanceof VideoTrack track) {
-            remoteVideo.accept(transceiver.getMid(), track);
+    // Each peer owns its callbacks and gathering latch. Late events from
+    // a replaced peer cannot provide candidates to the next offer.
+    private static final class Events implements PeerConnection.Observer {
+        final BiConsumer<String, VideoTrack> remoteVideo;
+        final CountDownLatch gathering = new CountDownLatch(1);
+        final List<IceCandidate> candidates = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile boolean failed, connected;
+
+        Events(BiConsumer<String, VideoTrack> remoteVideo) { this.remoteVideo = remoteVideo; }
+
+        @Override public void onTrack(RtpTransceiver transceiver) {
+            if (remoteVideo != null && transceiver.getReceiver().track() instanceof VideoTrack track) {
+                remoteVideo.accept(transceiver.getMid(), track);
+            }
         }
+        @Override public void onIceGatheringChange(PeerConnection.IceGatheringState state) {
+            if (state == PeerConnection.IceGatheringState.COMPLETE) gathering.countDown();
+        }
+        @Override public void onSignalingChange(PeerConnection.SignalingState state) {}
+        @Override public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
+            failed = state == PeerConnection.IceConnectionState.FAILED;
+            connected = state == PeerConnection.IceConnectionState.CONNECTED || state == PeerConnection.IceConnectionState.COMPLETED;
+        }
+        @Override public void onIceConnectionReceivingChange(boolean receiving) {}
+        @Override public void onIceCandidate(IceCandidate candidate) { candidates.add(candidate); }
+        @Override public void onIceCandidatesRemoved(IceCandidate[] candidates) {}
+        @Override public void onAddStream(MediaStream stream) {}
+        @Override public void onRemoveStream(MediaStream stream) {}
+        @Override public void onDataChannel(DataChannel channel) {}
+        @Override public void onRenegotiationNeeded() {}
     }
-    @Override public void onIceGatheringChange(PeerConnection.IceGatheringState state) {
-        if (state == PeerConnection.IceGatheringState.COMPLETE) gathering.countDown();
-    }
-    @Override public void onSignalingChange(PeerConnection.SignalingState state) {}
-    @Override public void onIceConnectionChange(PeerConnection.IceConnectionState state) {}
-    @Override public void onIceConnectionReceivingChange(boolean receiving) {}
-    @Override public void onIceCandidate(IceCandidate candidate) { candidates.add(candidate); }
-    @Override public void onIceCandidatesRemoved(IceCandidate[] candidates) {}
-    @Override public void onAddStream(MediaStream stream) {}
-    @Override public void onRemoveStream(MediaStream stream) {}
-    @Override public void onDataChannel(DataChannel channel) {}
-    @Override public void onRenegotiationNeeded() {}
 
     private record DescriptionObserver(CompletableFuture<SessionDescription> result) implements SdpObserver {
         @Override public void onCreateSuccess(SessionDescription value) { result.complete(value); }

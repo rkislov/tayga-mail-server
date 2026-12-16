@@ -19,6 +19,7 @@ import (
 func (s *Server) SetMeetings(service *meetings.Service) { s.meetings = service }
 
 type sfuJoinResponse struct {
+	CaptionChannel bool `json:"caption_channel,omitempty"`
 	meetings.Join
 	Watermark string `json:"watermark,omitempty"`
 }
@@ -47,6 +48,11 @@ func (s *Server) handleVKSSFU(w http.ResponseWriter, r *http.Request, user *stor
 		writeMeetingError(w, meetings.ErrNotFound)
 		return
 	}
+	s.serveSFURoom(w, r, user, policy, meeting, parts)
+}
+
+// serveSFURoom uses the exact meeting record authorized by the caller.
+func (s *Server) serveSFURoom(w http.ResponseWriter, r *http.Request, user *storage.User, policy vks.Effective, meeting vks.Meeting, parts []string) {
 	id, err := uuid.Parse(strings.TrimPrefix(meeting.Room, "tms-"))
 	if err != nil {
 		writeMeetingError(w, meetings.ErrNotFound)
@@ -87,7 +93,7 @@ func (s *Server) handleVKSSFU(w http.ResponseWriter, r *http.Request, user *stor
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case len(parts) >= 3 && parts[1] == "participants" && len(parts[2]) == 36:
-		s.meetingParticipant(w, r, s.meetings, account, roomID, parts[2:])
+		s.meetingParticipant(w, r, account, roomID, parts[2:], meeting.DomainID, policy)
 	default:
 		writeMeetingError(w, meetings.ErrNotFound)
 	}
@@ -116,7 +122,7 @@ func (s *Server) joinSFURoom(w http.ResponseWriter, r *http.Request, account mee
 	}
 	joined.Room.ID = meeting.Room
 	joined.CanModerateGuests = meeting.IsCalendar() && account.UserID == meeting.OwnerID
-	response := sfuJoinResponse{Join: joined}
+	response := sfuJoinResponse{Join: joined, CaptionChannel: true}
 	brand, err := s.resolveBranding(r.Context(), meeting.TenantID, meeting.DomainID)
 	if err != nil {
 		s.log.Warn("cannot load SFU meeting branding", "error", err)
@@ -163,7 +169,8 @@ func (s *Server) vksICE(policy vks.Effective, tenantID, domainID, userID string)
 	return ice.Credentials(time.Now(), tenantID, domainID, userID)
 }
 
-func (s *Server) meetingParticipant(w http.ResponseWriter, r *http.Request, service *meetings.Service, account meetings.Account, room string, path []string) {
+func (s *Server) meetingParticipant(w http.ResponseWriter, r *http.Request, account meetings.Account, room string, path []string, domainID string, policy vks.Effective) {
+	service := s.meetings
 	session := path[0]
 	switch {
 	case len(path) == 1 && r.Method == http.MethodDelete:
@@ -174,13 +181,14 @@ func (s *Server) meetingParticipant(w http.ResponseWriter, r *http.Request, serv
 		w.WriteHeader(http.StatusNoContent)
 	case len(path) == 2 && path[1] == "offer" && r.Method == http.MethodPost:
 		var offer struct {
-			SDP string `json:"sdp"`
+			VideoWindows int    `json:"video_windows,omitempty"`
+			SDP          string `json:"sdp"`
 		}
 		if err := decodeMeetingRequest(w, r, &offer, 2*meetings.MaxOfferSize); err != nil {
 			writeMeetingError(w, meetings.ErrInvalid)
 			return
 		}
-		answer, err := service.Negotiate(r.Context(), account, room, session, offer.SDP)
+		answer, err := service.NegotiateWindows(r.Context(), account, room, session, offer.SDP, offer.VideoWindows)
 		if err != nil {
 			if !errors.Is(err, meetings.ErrInvalid) && !errors.Is(err, meetings.ErrNotFound) &&
 				!errors.Is(err, meetings.ErrConflict) && !errors.Is(err, context.Canceled) {
@@ -191,15 +199,30 @@ func (s *Server) meetingParticipant(w http.ResponseWriter, r *http.Request, serv
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"sdp": answer})
 	case len(path) == 2 && path[1] == "state" && r.Method == http.MethodPost:
-		var input meetings.MediaState
+		var input meetings.StateRequest
 		if err := decodeMeetingRequest(w, r, &input, 1024); err != nil {
 			writeMeetingError(w, meetings.ErrInvalid)
 			return
 		}
-		state, err := service.State(r.Context(), account, room, session, input)
+		state, err := service.Sync(r.Context(), account, room, session, input)
 		if err != nil {
 			writeMeetingError(w, err)
 			return
+		}
+		if state.Reconnect {
+			// A user's effective TURN policy may differ from the default
+			// meeting service. Reissue time-limited credentials as on join.
+			ice, e := s.vksICE(policy, account.TenantID, domainID, account.UserID)
+			if e != nil {
+				writeMeetingError(w, meetings.ErrUnavailable)
+				return
+			}
+			if len(ice.ICEServers) > 0 {
+				state.ICEServers = nil
+				for _, server := range ice.ICEServers {
+					state.ICEServers = append(state.ICEServers, meetings.ICEServer(server))
+				}
+			}
 		}
 		writeJSON(w, http.StatusOK, state)
 	default:

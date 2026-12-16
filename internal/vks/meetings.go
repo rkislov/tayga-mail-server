@@ -41,7 +41,12 @@ type Meeting struct {
 type Meetings struct {
 	Store  storage.Driver
 	Policy Effective
+	// Only the coordinator sets this, after authentication. An empty value
+	// preserves the ordinary create semantics on standalone installations.
+	CreateKey string
 }
+
+var ErrMeetingCreateConflict = errors.New("meeting creation key already used with different parameters")
 
 func (v Meeting) Backend() Provider {
 	if v.Provider == "" {
@@ -136,7 +141,11 @@ func (m Meetings) CreateWithWebinar(ctx context.Context, u *storage.User, title 
 		return out, errors.New("authenticated domain identity required")
 	}
 	title = strings.TrimSpace(title)
-	if len(title) == 0 || len(title) > 240 || len(participants) > 100 {
+	maxInvites := 100
+	if m.Policy.Provider == ProviderSFU && !webinar {
+		maxInvites = meetingmedia.MaxStageSize - 1
+	}
+	if len(title) == 0 || len(title) > 240 || len(participants) > maxInvites {
 		return out, errors.New("invalid meeting title or participant count")
 	}
 	if webinar && (m.Policy.Provider != ProviderSFU || len(participants) > meetingmedia.WebinarStageSize-1) {
@@ -157,6 +166,9 @@ func (m Meetings) CreateWithWebinar(ctx context.Context, u *storage.User, title 
 		}
 		if err != nil || !p.Enabled || p.TenantID != u.TenantID || p.DomainID != u.DomainID {
 			return out, errors.New("participant must be an active user of this domain")
+		}
+		if seen[p.ID] {
+			continue
 		}
 		seen[p.ID] = true
 		ids = append(ids, p.ID)
@@ -183,10 +195,60 @@ func (m Meetings) save(ctx context.Context, meeting Meeting) (Meeting, error) {
 	if err != nil {
 		return Meeting{}, err
 	}
+	if m.CreateKey != "" {
+		return m.createOnce(ctx, meeting, raw)
+	}
 	if err = m.Store.PutSetting(ctx, "vks.meeting:"+meeting.Room, string(raw)); err != nil {
 		return Meeting{}, err
 	}
 	return meeting, nil
+}
+
+// Commit the request identity and metadata together. A lost HTTP response
+// must not generate a second permanent link on the next coordinator.
+func (m Meetings) createOnce(ctx context.Context, meeting Meeting, raw []byte) (Meeting, error) {
+	request := sha256.Sum256([]byte(meeting.TenantID + "\x00" + meeting.DomainID + "\x00" + meeting.OwnerID + "\x00" + m.CreateKey))
+	params := meeting
+	params.CreatedAt, params.Room = time.Time{}, ""
+	wire, err := json.Marshal(params)
+	if err != nil {
+		return Meeting{}, err
+	}
+	payload := sha256.Sum256(wire)
+	tx, err := m.Store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return Meeting{}, err
+	}
+	defer tx.Rollback()
+	row, err := tx.ExecContext(ctx, `INSERT INTO dynamic_cluster_meeting_creates(request_hash,payload_hash,room_name)
+ VALUES($1,$2,$3) ON CONFLICT(request_hash) DO NOTHING`, request[:], payload[:], meeting.Room)
+	if err != nil {
+		return Meeting{}, err
+	}
+	n, err := row.RowsAffected()
+	if err != nil {
+		return Meeting{}, err
+	}
+	if n == 1 {
+		_, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,$2,$3)`, "vks.meeting:"+meeting.Room, string(raw), meeting.CreatedAt)
+		if err != nil {
+			return Meeting{}, err
+		}
+	} else {
+		var same bool
+		var saved string
+		err = tx.QueryRowContext(ctx, `SELECT c.payload_hash=$2,s.value FROM dynamic_cluster_meeting_creates c
+ JOIN settings s ON s.key='vks.meeting:'||c.room_name WHERE c.request_hash=$1`, request[:], payload[:]).Scan(&same, &saved)
+		if err != nil {
+			return Meeting{}, err
+		}
+		var old Meeting
+		if !same || json.Unmarshal([]byte(saved), &old) != nil || old.TenantID != meeting.TenantID || old.OwnerID != meeting.OwnerID || old.DomainID != meeting.DomainID {
+			return Meeting{}, ErrMeetingCreateConflict
+		}
+		meeting = old
+	}
+	return meeting, tx.Commit()
 }
 
 func (m Meetings) CreateForChannel(ctx context.Context, u *storage.User, channelID string) (Meeting, error) {

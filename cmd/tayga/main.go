@@ -651,7 +651,9 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 		defer sipSrv.Close()
 	}
 	httpSrv := httpapi.New(cfg, log, store, authn, ms, tlsMgr, hub)
-	if len(cfg.Meetings.Nodes) > 0 {
+	// The cluster owns all active SFU sessions, including calendar guests.
+	// A second service in workspace would allocate outside the shared ledger.
+	if !cfg.Cluster.MeetingRouting && len(cfg.Meetings.Nodes) > 0 {
 		service, err := meetings.Start(ctx, cfg.Meetings)
 		if err != nil {
 			return fmt.Errorf("meetings: %w", err)

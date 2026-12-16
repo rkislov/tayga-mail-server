@@ -24,10 +24,8 @@ import (
 	"github.com/tayga/tms/internal/meetings"
 )
 
-func TestCalendarVideoGuestInvitation(t *testing.T) {
-	f := newFileFixture(t)
-	ctx := t.Context()
-	f.s.cfg.VKS = config.VKSConfig{Enabled: true, Provider: "tayga_sfu"}
+func testCalendarGuestMedia(t *testing.T) *meetings.Service {
+	t.Helper()
 	t.Setenv("TAYGA_CALENDAR_GUEST_TEST_MEDIA", "guest-test-token-at-least-thirty-two-characters")
 	node := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -41,7 +39,7 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: node.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	service, err := meetings.Start(ctx, config.MeetingsConfig{
+	service, err := meetings.Start(t.Context(), config.MeetingsConfig{
 		MediaTokenEnv: "TAYGA_CALENDAR_GUEST_TEST_MEDIA",
 		MediaCAFile:   ca,
 		Nodes:         []config.MeetingNodeConfig{{URL: node.URL, Capacity: 20}},
@@ -49,7 +47,15 @@ func TestCalendarVideoGuestInvitation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	t.Cleanup(service.Close)
+	return service
+}
+
+func TestCalendarVideoGuestInvitation(t *testing.T) {
+	f := newFileFixture(t)
+	ctx := t.Context()
+	f.s.cfg.VKS = config.VKSConfig{Enabled: true, Provider: "tayga_sfu"}
+	service := testCalendarGuestMedia(t)
 	f.s.SetMeetings(service)
 	owner, err := f.s.store.GetUserByID(ctx, f.users[0])
 	if err != nil {

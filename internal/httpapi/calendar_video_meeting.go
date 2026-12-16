@@ -16,7 +16,7 @@ import (
 )
 
 func (s *Server) calendarVideoMeetingBase(ctx context.Context, organizer *storage.User) *url.URL {
-	if s.meetings == nil || !organizer.Enabled || organizer.AuthSource == "resource" {
+	if !organizer.Enabled || organizer.AuthSource == "resource" {
 		return nil
 	}
 	policy, err := s.vksPolicies().Resolve(ctx, vks.Scope{TenantID: organizer.TenantID, DomainID: organizer.DomainID})

@@ -1632,62 +1632,255 @@ final class NativeWorkspace {
     }
 
     private void enterMeeting(JSONObject room) {
-        screen(value(room, "title", "Встреча"), true);
+        var header = screen(value(room, "title", "Встреча"), true, true, null);
         String path = API + "vks/sfu/" + Uri.encode(room.optString("room"));
         var media = new MediaPage(path);
         mediaPage = media;
+        // Keep the indicator above the scrollable video list for everyone,
+        // including viewers without permission to control the recording.
+        media.recording = text("● Идёт запись", 13, Color.WHITE);
+        media.recording.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        media.recording.setContentDescription("Идёт запись встречи");
+        media.recording.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        media.recording.setPadding(dp(9), dp(5), dp(9), dp(5));
+        var badge = new GradientDrawable();
+        badge.setCornerRadius(dp(14));
+        badge.setColor(0xffad2935);
+        media.recording.setBackground(badge);
+        media.recording.setVisibility(View.GONE);
+        header.addView(media.recording);
         TextView state = text("Подключение…", 14, MUTED);
         body.addView(state);
-        LinearLayout videos = new LinearLayout(activity);
-        videos.setOrientation(LinearLayout.VERTICAL);
-        body.addView(videos);
         action("Выйти из встречи", false, this::back);
         run(() -> {
             JSONObject joined = client.request("POST", path + "/join", new JSONObject());
             media.remotePath = path + "/participants/" + Uri.encode(joined.getString("session"));
-            int seat = joined.getInt("slot");
-            var connection = new WorkspaceMedia(activity, WorkspaceMedia.iceServers(joined), (mid, track) -> {
-                activity.runOnUiThread(() -> {
-                    if (mediaPage != media || media.detached || media.rtc == null || media.videos.containsKey(mid)) return;
-                    var renderer = new org.webrtc.SurfaceViewRenderer(activity);
-                    renderer.setVisibility(View.GONE);
-                    renderer.init(media.rtc.videoContext(), new org.webrtc.RendererCommon.RendererEvents() {
-                        @Override public void onFirstFrameRendered() {
-                            activity.runOnUiThread(() -> {
-                                if (mediaPage == media) renderer.setVisibility(View.VISIBLE);
-                            });
-                        }
-                        @Override public void onFrameResolutionChanged(int width, int height, int rotation) {}
-                    });
-                    renderer.setEnableHardwareScaler(true);
-                    track.addSink(renderer);
-                    media.videos.put(mid, new RemoteVideo(track, renderer));
-                    videos.addView(renderer, new LinearLayout.LayoutParams(-1, dp(170)));
-                });
-            });
-            media.rtc = connection;
-            connection.prepareMeeting(seat, joined.getJSONObject("room").getInt("stage_size"));
-            String sdp = connection.offer();
+            media.slot = joined.getInt("slot");
+            media.seats = joined.getJSONObject("room").getInt("stage_size");
             if (media.detached) throw new java.io.IOException("Meeting closed");
-            JSONObject answer = client.request("POST", media.remotePath + "/offer", new JSONObject().put("sdp", sdp));
-            connection.accept(answer.getString("sdp"));
-            return new JoinedMeeting(seat, MeetingWatermark.decode(joined.optString("watermark")));
-        }, joined -> {
+            media.rtc = new WorkspaceMedia(activity, WorkspaceMedia.iceServers(joined), videoReceiver(media));
+            media.rtc.prepareMeeting(media.slot, media.seats);
+            media.offer();
+            return MeetingWatermark.decode(joined.optString("watermark"));
+        }, logo -> {
             if (mediaPage != media) return;
-            if (joined.logo() != null) {
-                media.watermark = new MeetingWatermark(activity, joined.logo());
+            if (logo != null) {
+                media.watermark = new MeetingWatermark(activity, logo);
                 root.addView(media.watermark, new FrameLayout.LayoutParams(-1, -1));
             }
-            if (joined.seat() >= 0) {
+            if (media.slot >= 0) {
                 action("Микрофон", false, () -> toggleMeetingMedia(media, false));
                 action("Камера", false, () -> toggleMeetingMedia(media, true));
             }
-            media.refresh = () -> pollMedia(media, state);
-            pollMedia(media, state);
+            if (media.large()) {
+                var bar = new LinearLayout(activity);
+                media.previous = dialButton("Назад");
+                media.next = dialButton("Далее");
+                media.previous.setOnClickListener(v -> turnMeetingPage(media, state, -1));
+                media.next.setOnClickListener(v -> turnMeetingPage(media, state, 1));
+                bar.addView(media.previous, dialCell(50));
+                bar.addView(media.next, dialCell(50));
+                body.addView(bar);
+                body.addView(text("Докладчик и демонстрация остаются на экране. Звук сохраняется при смене страницы.", 13, MUTED));
+            }
+            media.videoPanel = new LinearLayout(activity);
+            media.videoPanel.setOrientation(LinearLayout.VERTICAL);
+            body.addView(media.videoPanel);
+            media.refresh = () -> pollMeeting(media, state);
+            media.refresh.run();
         }, null, () -> {
             state.setText("Не удалось подключиться.");
             disconnectMedia();
         });
+    }
+
+    private java.util.function.BiConsumer<String, org.webrtc.VideoTrack> videoReceiver(MediaPage media) {
+        int epoch = media.epoch;
+        return (mid, track) -> activity.runOnUiThread(() -> {
+            if (mediaPage != media || media.detached || media.epoch != epoch ||
+                    media.tracks.size() >= media.videoCount() || media.tracks.containsKey(mid)) return;
+            media.tracks.put(mid, track);
+            if (media.showVideos) renderVideo(media, mid, track);
+        });
+    }
+
+    private void renderVideo(MediaPage media, String mid, org.webrtc.VideoTrack track) {
+        if (media.videos.containsKey(mid)) return;
+        var source = media.sources.get(track.id());
+        if (media.large() && source == null) return;
+        var renderer = new org.webrtc.SurfaceViewRenderer(activity);
+        renderer.setVisibility(View.GONE);
+        renderer.init(media.rtc.videoContext(), new org.webrtc.RendererCommon.RendererEvents() {
+            @Override public void onFirstFrameRendered() {
+                activity.runOnUiThread(() -> {
+                    var attached = media.videos.get(mid);
+                    if (mediaPage == media && attached != null && attached.renderer() == renderer) {
+                        renderer.setVisibility(View.VISIBLE);
+                    }
+                });
+            }
+            @Override public void onFrameResolutionChanged(int width, int height, int rotation) {}
+        });
+        renderer.setEnableHardwareScaler(true);
+        media.videos.put(mid, new RemoteVideo(track, renderer));
+        track.addSink(renderer);
+        int height = 170;
+        if (source != null) {
+            if (source.featured()) height = 230;
+            media.videoPanel.addView(text(source.caption(), source.featured() ? 17 : 14, source.featured() ? GREEN : INK));
+        }
+        media.videoPanel.addView(renderer, new LinearLayout.LayoutParams(-1, dp(height)));
+    }
+
+    private void turnMeetingPage(MediaPage media, TextView state, int step) {
+        int page = media.page + step;
+        if (mediaPage != media || page < 0 || page * media.pageSize() >= media.people.size()) return;
+        media.page = page;
+        media.clearVideos();
+        state.setText("Переключение участников…");
+        media.refresh.run();
+    }
+
+    private void pollMeeting(MediaPage media, TextView state) {
+        if (mediaPage != media || closed || media.polling) return;
+        badgeHandler.removeCallbacks(media.refresh);
+        media.polling = true;
+        List<MeetingSeat> requested = media.subscriptions();
+        worker.execute(() -> {
+            try {
+                if (media.detached) return;
+                JSONObject report = media.meetingState(requested);
+                activity.runOnUiThread(() -> {
+                    if (mediaPage != media) return;
+                    // A transport restart may omit room state altogether.
+                    if (!report.optBoolean("reconnect") || report.has("recording")) {
+                        media.recording.setVisibility(report.optBoolean("recording") ? View.VISIBLE : View.GONE);
+                    }
+                    if (report.optBoolean("reconnect")) {
+                        reconnectMeeting(media, state, report);
+                        return;
+                    }
+                    media.polling = false;
+                    media.failures = 0;
+                    if (media.rtc.connected()) media.restarts = 0;
+                    List<JSONObject> people = objects(report, "participants");
+                    String speakerId = report.optString("active_speaker");
+                    String speaking = people.stream().filter(p -> !speakerId.isEmpty() && speakerId.equals(p.optString("id")))
+                            .map(p -> p.optString("name")).findFirst().orElse("");
+                    String range = "";
+                    if (media.large()) {
+                        var rows = new java.util.TreeMap<Integer, JSONObject>();
+                        for (var person : people) {
+                            int slot = person.optInt("slot", -1);
+                            if (slot >= 0 && slot < media.seats && slot != media.slot && !person.optString("id").isEmpty()) {
+                                rows.put(slot, person);
+                            }
+                        }
+                        // Screen is carried only by the first lane. Reserve an
+                        // additional camera for the speaker on every page.
+                        media.fixed.clear();
+                        rows.values().stream().filter(p -> p.optBoolean("screen")).findFirst().ifPresent(media.fixed::add);
+                        rows.values().stream().filter(p -> speakerId.equals(p.optString("id")) && !media.fixed.contains(p))
+                                .findFirst().ifPresent(media.fixed::add);
+                        media.people = new ArrayList<>(rows.values());
+                        media.people.removeAll(media.fixed);
+                        media.page = Math.min(media.page, Math.max(0, media.people.size() - 1) / media.pageSize());
+                        int start = media.page * media.pageSize();
+                        int end = Math.min(start + media.pageSize(), media.people.size());
+                        if (end > start) range = " · " + (start + 1) + "–" + end + " из " + media.people.size();
+                        media.previous.setEnabled(start > 0);
+                        media.next.setEnabled(end < media.people.size());
+                        if (!requested.equals(media.subscriptions())) {
+                            // Even the same slot may now belong to a different person.
+                            media.clearVideos();
+                            state.setText("Переключение участников…");
+                            badgeHandler.postDelayed(media.refresh, media.following ? 600 : 0);
+                            media.following = true;
+                            return;
+                        }
+                        media.following = false;
+                        people = media.visiblePeople();
+                        var sources = new java.util.LinkedHashMap<String, VideoSource>();
+                        for (int i = 0; i < people.size(); i++) {
+                            var person = people.get(i);
+                            boolean featured = speakerId.equals(person.optString("id"));
+                            String name = person.optString("name", "Участник");
+                            if (i == 0 && person.optBoolean("screen")) {
+                                sources.put("slot-0-screen", new VideoSource("Демонстрация · " + name, true));
+                            }
+                            if (person.optBoolean("camera")) {
+                                sources.put("slot-" + i + "-camera", new VideoSource((featured ? "Говорит · " : "") + name, featured));
+                            }
+                        }
+                        if (!sources.equals(media.sources)) {
+                            media.clearVideos();
+                            media.sources.clear();
+                            media.sources.putAll(sources);
+                        }
+                    }
+                    String names = people.stream().map(person -> person.optString("name")).filter(name -> !name.isBlank())
+                            .collect(java.util.stream.Collectors.joining(", "));
+                    JSONObject room = report.optJSONObject("room");
+                    int count = room != null ? room.optInt("participants", people.size()) : people.size();
+                    state.setText("Участники · " + count + range + (speaking.isEmpty() ? "" : "\nГоворит · " + speaking)
+                            + (names.isEmpty() ? "" : "\n" + names));
+                    media.showVideos = !media.large() || !people.isEmpty();
+                    if (media.showVideos) {
+                        if (!media.large()) media.tracks.forEach((mid, track) -> renderVideo(media, mid, track));
+                        else media.sources.forEach((id, source) -> media.tracks.forEach((mid, track) -> {
+                            if (id.equals(track.id())) renderVideo(media, mid, track);
+                        }));
+                    }
+                    badgeHandler.postDelayed(media.refresh, 2500);
+                });
+            } catch (Exception error) {
+                activity.runOnUiThread(() -> meetingError(media, state, error));
+            }
+        });
+    }
+
+    private void reconnectMeeting(MediaPage media, TextView state, JSONObject report) {
+        if (++media.restarts > 3) {
+            finishMeeting(media, state);
+            return;
+        }
+        state.setText("Восстанавливаем связь…");
+        media.resetReceivers();
+        var receiver = videoReceiver(media);
+        worker.execute(() -> {
+            if (media.detached) return;
+            try {
+                media.restart = true;
+                media.rtc.restartMeeting(WorkspaceMedia.iceServers(report), receiver, media.slot, media.seats);
+                media.offer();
+                media.restart = false;
+                activity.runOnUiThread(() -> {
+                    if (mediaPage != media) return;
+                    media.polling = false;
+                    media.refresh.run();
+                });
+            } catch (Exception error) {
+                activity.runOnUiThread(() -> meetingError(media, state, error));
+            }
+        });
+    }
+
+    private void meetingError(MediaPage media, TextView state, Exception error) {
+        if (mediaPage != media) return;
+        media.polling = false;
+        int code = error instanceof WorkspaceServer.Rejected rejected ? rejected.status : 0;
+        if (code == 401 || code == 403 || code == 404 || code == 410 || ++media.failures >= 7) {
+            finishMeeting(media, state);
+            return;
+        }
+        state.setText("Связь с сервером прервана. Повторяем подключение…");
+        badgeHandler.postDelayed(media.refresh, 2000);
+    }
+
+    private void finishMeeting(MediaPage media, TextView state) {
+        state.setText("Связь прервалась или встреча завершена.");
+        media.remotePath = "";
+        disconnectMedia();
     }
 
     private void toggleMeetingMedia(MediaPage media, boolean camera) {
@@ -1700,8 +1893,12 @@ final class NativeWorkspace {
                 else media.rtc.microphone(enabled);
                 if (camera) media.camera = enabled;
                 else media.mic = enabled;
-                return media.meetingState();
-            }, data -> notice((camera ? "Камера" : "Микрофон") + (enabled ? " включён." : " выключен.")));
+                return enabled;
+            }, data -> {
+                if (mediaPage != media) return;
+                notice((camera ? "Камера" : "Микрофон") + (enabled ? " включён." : " выключен."));
+                media.refresh.run();
+            });
         };
         if (enabled) activity.withMediaPermission(camera, toggle, () -> notice("Нет разрешения на " + (camera ? "камеру." : "микрофон.")));
         else toggle.run();
@@ -1768,26 +1965,18 @@ final class NativeWorkspace {
             JSONObject data = null;
             try {
                 if (!media.detached) {
-                    data = media.roomPath.isEmpty() ? media.phoneCommand("status", new JSONObject()) : media.meetingState();
+                    data = media.phoneCommand("status", new JSONObject());
                     JSONObject call = data.optJSONObject("call");
-                    if (media.roomPath.isEmpty()) {
-                        if (call == null || "ended".equals(call.optString("state"))) media.closePeer();
-                        else if (media.rtc != null) media.rtc.microphone(!media.detached && !media.muted && "active".equals(call.optString("state")));
-                    }
+                    if (call == null || "ended".equals(call.optString("state"))) media.closePeer();
+                    else if (media.rtc != null) media.rtc.microphone(!media.detached && !media.muted && "active".equals(call.optString("state")));
                 }
             } catch (Exception ignored) { /* Retry while the page is open. */ }
             JSONObject result = data;
             activity.runOnUiThread(() -> {
                 if (mediaPage != media || media.detached) return;
                 if (result == null) state.setText("Связь с сервером прервана. Повторяем подключение…");
-                else if (media.roomPath.isEmpty()) applyPhoneStatus(media, state, result);
-                else {
-                    List<JSONObject> people = objects(result, "participants");
-                    String names = people.stream().map(person -> person.optString("name")).filter(name -> !name.isBlank())
-                            .collect(java.util.stream.Collectors.joining(", "));
-                    state.setText("Участники · " + people.size() + (names.isEmpty() ? "" : "\n" + names));
-                }
-                badgeHandler.postDelayed(media.refresh, media.roomPath.isEmpty() ? 1000 : 2500);
+                else applyPhoneStatus(media, state, result);
+                badgeHandler.postDelayed(media.refresh, 1000);
             });
         });
     }
@@ -1833,12 +2022,11 @@ final class NativeWorkspace {
         if (media == null) return;
         mediaPage = null;
         media.detached = true;
+        if (media.recording != null) media.recording.setVisibility(View.GONE);
         if (media.watermark != null) root.removeView(media.watermark);
-        for (RemoteVideo video : media.videos.values()) {
-            video.track().removeSink(video.renderer());
-            video.renderer().release();
-        }
-        media.videos.clear();
+        var peer = media.rtc;
+        if (peer != null && !media.roomPath.isEmpty()) peer.silence();
+        media.resetReceivers();
         media.stopRingtone();
         if (media.refresh != null) badgeHandler.removeCallbacks(media.refresh);
         worker.execute(media::leave);
@@ -1846,11 +2034,21 @@ final class NativeWorkspace {
 
     private record RemoteVideo(org.webrtc.VideoTrack track, org.webrtc.SurfaceViewRenderer renderer) {}
 
-    private record JoinedMeeting(int seat, android.graphics.Bitmap logo) {}
+    private record MeetingSeat(int slot, String id) {}
+    private record VideoSource(String caption, boolean featured) {}
 
     private final class MediaPage {
         final String roomPath;
         final java.util.Map<String, RemoteVideo> videos = new java.util.LinkedHashMap<>();
+        final java.util.Map<String, org.webrtc.VideoTrack> tracks = new java.util.LinkedHashMap<>();
+        List<JSONObject> people = List.of();
+        final List<JSONObject> fixed = new ArrayList<>();
+        final java.util.Map<String, VideoSource> sources = new java.util.LinkedHashMap<>();
+        int slot, seats, page, restarts, failures, epoch;
+        boolean polling, showVideos, restart, following;
+        Button previous, next;
+        TextView recording;
+        LinearLayout videoPanel;
         volatile boolean detached;
         String session = "";
         String remotePath = "";
@@ -1867,9 +2065,63 @@ final class NativeWorkspace {
 
         MediaPage(String roomPath) { this.roomPath = roomPath; }
 
-        JSONObject meetingState() throws Exception {
-            return client.request("POST", remotePath + "/state",
-                    new JSONObject().put("mic", mic).put("camera", camera).put("screen", false));
+        boolean large() { return seats > 20; }
+        int videoCount() { return large() ? WorkspaceMedia.PAGE_SIZE + 1 : 2 * WorkspaceMedia.receiverCount(seats, slot); }
+        int pageSize() { return WorkspaceMedia.PAGE_SIZE - fixed.size(); }
+
+        void clearVideos() {
+            showVideos = false;
+            for (RemoteVideo video : videos.values()) {
+                video.track().removeSink(video.renderer());
+                video.renderer().release();
+            }
+            videos.clear();
+            if (videoPanel != null) videoPanel.removeAllViews();
+        }
+
+        void resetReceivers() {
+            epoch++;
+            clearVideos();
+            tracks.clear();
+            people = List.of();
+            fixed.clear();
+            sources.clear();
+        }
+
+        List<JSONObject> visiblePeople() {
+            var result = new ArrayList<>(fixed);
+            int start = page * pageSize();
+            if (start < people.size()) result.addAll(people.subList(start, Math.min(start + pageSize(), people.size())));
+            return result;
+        }
+
+        List<MeetingSeat> subscriptions() {
+            var selected = new ArrayList<MeetingSeat>();
+            for (var person : visiblePeople()) {
+                selected.add(new MeetingSeat(person.optInt("slot"), person.optString("id")));
+            }
+            return selected;
+        }
+
+        void offer() throws Exception {
+            String sdp = rtc.offer();
+            if (detached) throw new java.io.IOException("Meeting closed");
+            var body = new JSONObject().put("sdp", sdp);
+            if (large()) body.put("video_windows", WorkspaceMedia.PAGE_SIZE);
+            JSONObject answer = client.request("POST", remotePath + "/offer", body);
+            if (detached) throw new java.io.IOException("Meeting closed");
+            rtc.accept(answer.getString("sdp"));
+        }
+
+        JSONObject meetingState(List<MeetingSeat> requested) throws Exception {
+            var body = new JSONObject().put("mic", mic).put("camera", camera).put("screen", false);
+            if (large()) {
+                var slots = new JSONArray();
+                for (var person : requested) slots.put(person.slot());
+                body.put("subscriptions", slots);
+            }
+            if (restart || rtc.failed()) body.put("restart", true);
+            return client.request("POST", remotePath + "/state", body);
         }
 
         JSONObject phoneCommand(String action, JSONObject fields) throws Exception {
@@ -1971,7 +2223,7 @@ final class NativeWorkspace {
         screen(title, navigation, showTabs, null);
     }
 
-    private void screen(String title, boolean navigation, boolean showTabs, Section section) {
+    private LinearLayout screen(String title, boolean navigation, boolean showTabs, Section section) {
         stopVoice();
         disconnectMedia();
         phonePanel = null;
@@ -2020,6 +2272,7 @@ final class NativeWorkspace {
         body.addView(offlineLabel);
         showConnection();
         body.addView(status);
+        return header;
     }
 
     private Button toolbarButton(String description, String icon, Runnable click) {

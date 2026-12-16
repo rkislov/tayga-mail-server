@@ -28,6 +28,7 @@ import (
 	"github.com/tayga/tms/internal/mailgateway"
 	"github.com/tayga/tms/internal/mailstore"
 	"github.com/tayga/tms/internal/mattermost"
+	"github.com/tayga/tms/internal/meetings"
 	"github.com/tayga/tms/internal/metrics"
 	"github.com/tayga/tms/internal/settings"
 	"github.com/tayga/tms/internal/storage"
@@ -154,6 +155,14 @@ func runDynamicCluster(parent context.Context, bootstrap *config.Config) error {
 	if _, err = directory.Nodes(ctx); err != nil {
 		return fmt.Errorf("cluster directory unavailable (run cluster init): %w", err)
 	}
+	if cfg.Cluster.MeetingRouting {
+		if _, err = directory.DB.ExecContext(ctx, `SELECT s.revision,r.release_after,n.observed_at,c.request_hash FROM dynamic_cluster_meeting_state s,dynamic_cluster_sfu_reservations r,dynamic_cluster_sfu_nodes n,dynamic_cluster_meeting_creates c LIMIT 0`); err != nil {
+			return fmt.Errorf("meeting state unavailable (run cluster init before starting nodes): %w", err)
+		}
+		if _, err = directory.Coordinators(ctx); err != nil {
+			return fmt.Errorf("meeting directory unavailable (run cluster init before starting nodes): %w", err)
+		}
+	}
 	if cfg.Cluster.MailSharding {
 		if err = directory.CheckMailSchema(ctx); err != nil {
 			return fmt.Errorf("cluster mail schema unavailable (run cluster init before starting nodes): %w", err)
@@ -170,6 +179,7 @@ func runClusterFrontend(ctx, parent context.Context, cancel context.CancelCauseF
 	deployment := topology.New(cfg, directory.DB, "")
 	metricHandler := metrics.Handler(layer.Store, deployment)
 	frontend := &cluster.HTTPFrontend{Directory: directory, TLS: clientTLS, Account: func(r *http.Request) (string, error) { return dynamicAccount(cfg, layer, r) }}
+	frontend.Meeting = clusterMeetingResolver(cfg, layer)
 	handler, err := frontend.Handler()
 	if err != nil {
 		return err
@@ -185,7 +195,7 @@ func runClusterFrontend(ctx, parent context.Context, cancel context.CancelCauseF
 		},
 	}).Handler()
 	uiHandler := embeddedUI.Handler()
-	httpHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var httpHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cfg.Cluster.MailSharding && embeddedUI.IsAssetPath(r.URL.Path) {
 			uiHandler.ServeHTTP(w, r)
 			return
@@ -226,6 +236,9 @@ func runClusterFrontend(ctx, parent context.Context, cancel context.CancelCauseF
 		}
 		handler.ServeHTTP(w, r)
 	})
+	if cfg.Cluster.MeetingRouting {
+		httpHandler = clusterMeetingPages(httpHandler)
+	}
 	tlsManager, err := tlsutil.NewManager(cfg)
 	if err != nil {
 		return err
@@ -478,6 +491,23 @@ func runClusterBackend(ctx, parent context.Context, cancel context.CancelCauseFu
 	workspace := &workspaceRuntime{ctx: ctx, cancel: cancel, directory: directory, node: node, cfg: cfg, started: make(chan struct{}), run: runServer}
 	workspace.ctx = context.WithValue(ctx, deploymentRuntimeKey{}, deployment)
 	workspace.deployment = deployment
+	var coordinator *meetings.Service
+	var meetingHandler http.Handler
+	if cfg.Cluster.MeetingRouting && cfg.Cluster.MeetingRooms > 0 {
+		coordinator, err = meetings.Start(ctx, cfg.Meetings)
+		if err != nil {
+			return fmt.Errorf("start meeting coordinator: %w", err)
+		}
+		defer coordinator.Close()
+		if err = directory.RegisterCoordinator(ctx, node, cfg.Cluster.MeetingSite, cfg.Cluster.MeetingRooms); err != nil {
+			return fmt.Errorf("register meeting coordinator: %w", err)
+		}
+		meetingAPI := httpapi.New(cfg, nil, store, layer, nil, nil, nil)
+		meetingAPI.SetMeetings(coordinator)
+		meetingHandler = meetingAPI.DurableMeetingHandler(directory.DB)
+		go meetingAPI.MaintainMeetingRooms(ctx, directory.DB, node)
+		go coordinator.MonitorClusterCapacity(ctx, directory.DB)
+	}
 	var mail *mailRuntime
 	if cfg.Cluster.MailSharding {
 		mail, err = newMailRuntime(ctx, cfg, node, directory, store, layer, clientTLS)
@@ -528,6 +558,14 @@ func runClusterBackend(ctx, parent context.Context, cancel context.CancelCauseFu
 	}
 	tunnel := cluster.TunnelHandler(ctx, targets, tunnelReady, true)
 	application := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if route, ok := cluster.RequestRoute(r.Context()); ok && route.IsMeeting() {
+			if meetingHandler == nil {
+				http.Error(w, "meeting coordinator unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			meetingHandler.ServeHTTP(w, r)
+			return
+		}
 		if mail != nil && cluster.AuthIngressRequest(r) {
 			mail.authHandler.ServeHTTP(w, r)
 			return
@@ -583,6 +621,7 @@ func runClusterBackend(ctx, parent context.Context, cancel context.CancelCauseFu
 		frontends[name] = true
 	}
 	guard := &cluster.HTTPBackend{Directory: directory, Node: node, Frontends: frontends, AllowMailIngress: mail != nil, AllowAuthIngress: mail != nil, Account: func(r *http.Request) (string, error) { return dynamicAccount(cfg, layer, r) }}
+	guard.Meeting = clusterMeetingResolver(cfg, layer)
 	handler, err := guard.Handler(application)
 	if err != nil {
 		return err
@@ -631,11 +670,15 @@ func runClusterBackend(ctx, parent context.Context, cancel context.CancelCauseFu
 	if err = directory.Activate(ctx, node.ID, node.Incarnation); err != nil {
 		return err
 	}
+	if coordinator != nil {
+		go collectMeetingAssignments(ctx, guard, coordinator)
+	}
 	deployment.Start(ctx)
 	if mail != nil {
 		go mail.warmFiles()
 	}
 	recovery := cluster.RecoveryWorker{Directory: directory, Self: node.ID, OnError: func(id string, err error) { slog.Warn("cluster recovery failed", "node", id, "error", err) }}
+	recovery.Meetings = coordinator != nil
 	if cfg.Cluster.FenceHelper != "" {
 		recovery.Fencer = cluster.CommandFencer{Path: cfg.Cluster.FenceHelper}
 	}

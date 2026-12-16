@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -10,54 +12,144 @@ import (
 
 	"github.com/tayga/tms/internal/calutil"
 	"github.com/tayga/tms/internal/meetings"
+	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/vks"
 )
 
 const calendarGuestPath = "/api/v1/vks/guest/"
 
+// A preview needs a valid invitation but does not open a room. Both the
+// normal handler and the cluster resolver use the same authorization checks.
+type calendarGuestRequest struct {
+	roomID    string
+	parts     []string
+	account   meetings.Account
+	meeting   vks.Meeting
+	policy    vks.Effective
+	scheduled bool
+}
+
+// calendarGuestRoom is also used to invalidate restored sessions. Preserve
+// storage errors so a failed read isn't interpreted as a revoked invitation.
+func (s *Server) calendarGuestRoom(ctx context.Context, record storage.CalendarVideoMeeting) (*calendarGuestRequest, error) {
+	if record.GuestTokenHash == "" {
+		return nil, storage.ErrNotFound
+	}
+	event, err := s.store.GetCalendarObjectByID(ctx, record.EventID)
+	if err != nil {
+		return nil, err
+	}
+	meet := vks.Meetings{Store: s.store}
+	meeting, err := meet.CalendarMeetingFromEvent(ctx, record, event)
+	if err != nil {
+		return nil, err
+	}
+	if meeting.TenantID == "" || meeting.DomainID == "" || meeting.OwnerID == "" || !meeting.IsCalendar() {
+		return nil, storage.ErrNotFound
+	}
+	policy, err := s.vksPolicies().Resolve(ctx, vks.Scope{TenantID: meeting.TenantID, DomainID: meeting.DomainID})
+	if err != nil {
+		return nil, err
+	}
+	if !policy.Enabled || policy.Provider != vks.ProviderSFU {
+		return nil, storage.ErrNotFound
+	}
+	return &calendarGuestRequest{meeting: meeting, policy: policy, scheduled: calendarGuestScheduled(event.Data, time.Now())}, nil
+}
+
+func validCalendarGuestAction(method string, parts []string) bool {
+	switch len(parts) {
+	case 1:
+		return method == http.MethodGet
+	case 2:
+		switch parts[1] {
+		case "join":
+			return method == http.MethodPost
+		case "waiting":
+			return method == http.MethodPost || method == http.MethodGet || method == http.MethodDelete
+		}
+	case 3, 4:
+		return parts[1] == "participants" && validClusterSFUAction(method, parts)
+	}
+	return false
+}
+
+func (s *Server) calendarGuestRequest(r *http.Request) (*calendarGuestRequest, error) {
+	path, ok := strings.CutPrefix(r.URL.Path, calendarGuestPath)
+	parts := strings.SplitN(path, "/", 5)
+	roomID, validRoom := calendarMeetingID(parts[0])
+	if !ok || !validRoom || r.URL.EscapedPath() != r.URL.Path || !validCalendarGuestAction(r.Method, parts) {
+		return nil, meetings.ErrNotFound
+	}
+	invite := r.Header.Values("X-Tayga-Guest-Invite")
+	if len(invite) != 1 || !isCalendarGuestSecret(invite[0]) {
+		return nil, meetings.ErrNotFound
+	}
+	inviteHash := calendarGuestHash("invite", invite[0])
+	session := r.Header.Values("X-Tayga-Guest-Session")
+	if len(parts) > 1 && (len(session) != 1 || !isCalendarGuestSecret(session[0])) {
+		return nil, meetings.ErrNotFound
+	}
+	record, err := s.store.GetCalendarVideoMeeting(r.Context(), parts[0])
+	if err != nil || record.Room != parts[0] || subtle.ConstantTimeCompare([]byte(record.GuestTokenHash), []byte(inviteHash)) != 1 {
+		return nil, meetings.ErrNotFound
+	}
+	req, err := s.calendarGuestRoom(r.Context(), record)
+	if err != nil {
+		return nil, meetings.ErrNotFound
+	}
+	req.roomID, req.parts = roomID, parts
+	if len(parts) > 1 {
+		req.account = meetings.Account{TenantID: req.meeting.TenantID, GuestInvite: inviteHash,
+			UserID: "guest:" + calendarGuestHash("session:"+inviteHash, session[0])}
+	}
+	return req, nil
+}
+
+// ClusterGuestInvite returns the only invitation that may keep existing
+// guests or admission requests alive. A calendar edit may have been committed
+// on a different node, including while a coordinator was unavailable.
+func (s *Server) ClusterGuestInvite(ctx context.Context, tenant, roomID string) (string, error) {
+	room := "tms-" + strings.ReplaceAll(roomID, "-", "")
+	if id, ok := calendarMeetingID(room); !ok || id != roomID || tenant == "" {
+		return "", nil
+	}
+	record, err := s.store.GetCalendarVideoMeeting(ctx, room)
+	if errors.Is(err, storage.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	req, err := s.calendarGuestRoom(ctx, record)
+	if errors.Is(err, storage.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if req.meeting.TenantID != tenant || req.meeting.Room != room || !req.scheduled {
+		return "", nil
+	}
+	return record.GuestTokenHash, nil
+}
+
 func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	roomPath := strings.TrimPrefix(r.URL.Path, calendarGuestPath)
-	parts := strings.Split(roomPath, "/")
-	roomID, validRoom := calendarMeetingID(parts[0])
-	invite := r.Header.Get("X-Tayga-Guest-Invite")
-	if !validRoom || !isCalendarGuestSecret(invite) || s.meetings == nil {
+	req, err := s.calendarGuestRequest(r)
+	if err != nil || s.meetings == nil {
 		writeMeetingError(w, meetings.ErrNotFound)
 		return
 	}
-	inviteHash := calendarGuestHash("invite", invite)
-	record, err := s.store.GetCalendarVideoMeeting(r.Context(), parts[0])
-	if err != nil || subtle.ConstantTimeCompare([]byte(record.GuestTokenHash), []byte(inviteHash)) != 1 {
-		writeMeetingError(w, meetings.ErrNotFound)
-		return
-	}
-	event, err := s.store.GetCalendarObjectByID(r.Context(), record.EventID)
-	if err != nil {
-		writeMeetingError(w, meetings.ErrNotFound)
-		return
-	}
-	service := vks.Meetings{Store: s.store}
-	meeting, err := service.CalendarMeetingFromEvent(r.Context(), record, event)
-	if err != nil {
-		writeMeetingError(w, meetings.ErrNotFound)
-		return
-	}
-	policy, err := s.vksPolicies().Resolve(r.Context(), vks.Scope{TenantID: meeting.TenantID, DomainID: meeting.DomainID})
-	if err != nil || policy.Provider != vks.ProviderSFU || !s.vksAvailable(policy) {
-		writeMeetingError(w, meetings.ErrNotFound)
-		return
-	}
+	s.serveCalendarVideoGuest(w, r, req)
+}
+
+func (s *Server) serveCalendarVideoGuest(w http.ResponseWriter, r *http.Request, req *calendarGuestRequest) {
+	roomID, parts, meeting, account := req.roomID, req.parts, req.meeting, req.account
 	if len(parts) == 1 && r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]string{"id": meeting.Room, "title": meeting.Title})
 		return
 	}
-	sessionSecret := r.Header.Get("X-Tayga-Guest-Session")
-	if !isCalendarGuestSecret(sessionSecret) {
-		writeMeetingError(w, meetings.ErrNotFound)
-		return
-	}
-	account := meetings.Account{TenantID: meeting.TenantID, GuestInvite: inviteHash,
-		UserID: "guest:" + calendarGuestHash("session:"+inviteHash, sessionSecret)}
 	waiting := len(parts) == 2 && parts[1] == "waiting"
 	if waiting && r.Method == http.MethodDelete {
 		s.meetings.WithdrawGuestAdmission(account, roomID)
@@ -66,10 +158,10 @@ func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request
 	}
 	participant := len(parts) >= 3 && parts[1] == "participants" && len(parts[2]) == 36
 	if participant && len(parts) == 3 && r.Method == http.MethodDelete {
-		s.meetingParticipant(w, r, s.meetings, account, roomID, parts[2:])
+		s.meetingParticipant(w, r, account, roomID, parts[2:], meeting.DomainID, req.policy)
 		return
 	}
-	if !calendarGuestScheduled(event.Data, time.Now()) {
+	if !req.scheduled {
 		if waiting {
 			s.meetings.WithdrawGuestAdmission(account, roomID)
 		}
@@ -105,9 +197,9 @@ func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request
 		status, err := s.meetings.GuestAdmission(account, roomID)
 		writeGuestAdmission(w, status, err)
 	case len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost:
-		s.joinSFURoom(w, r, account, meeting, roomID, policy)
+		s.joinSFURoom(w, r, account, meeting, roomID, req.policy)
 	case participant:
-		s.meetingParticipant(w, r, s.meetings, account, roomID, parts[2:])
+		s.meetingParticipant(w, r, account, roomID, parts[2:], meeting.DomainID, req.policy)
 	default:
 		writeMeetingError(w, meetings.ErrNotFound)
 	}

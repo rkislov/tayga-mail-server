@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pion/ice/v4"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/tayga/tms/internal/meetingmedia"
@@ -141,9 +143,28 @@ type meetingPacket struct {
 
 func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room string, slot, stageSize int, upstream string) ([mediaCount]*webrtc.TrackLocalStaticRTP, *webrtc.PeerConnection, <-chan meetingPacket) {
 	t.Helper()
+	received := make(chan meetingPacket, max(stageSize, meetingmedia.WebinarStageSize)*mediaCount)
+	tracks, pc := connectMeetingTracks(t, ctx, server, room, uuid.NewString(), slot, stageSize, upstream, func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		packet, _, err := track.ReadRTP()
+		if err == nil && len(packet.Payload) == 2 {
+			received <- meetingPacket{track.ID(), packet.Payload[1]}
+		}
+	})
+	return tracks, pc, received
+}
+
+func connectMeetingTracks(t *testing.T, ctx context.Context, server *Node, room, id string, slot, stageSize int, upstream string, receive func(*webrtc.TrackRemote, *webrtc.RTPReceiver)) ([mediaCount]*webrtc.TrackLocalStaticRTP, *webrtc.PeerConnection) {
+	t.Helper()
+	return connectMeetingLayout(t, ctx, server, room, id, meetingmedia.Offer{Slot: slot, StageSize: stageSize, Upstream: upstream}, receive)
+}
+
+func connectMeetingLayout(t *testing.T, ctx context.Context, server *Node, room, id string, request meetingmedia.Offer, receive func(*webrtc.TrackRemote, *webrtc.RTPReceiver), prepare ...func(*webrtc.PeerConnection)) ([mediaCount]*webrtc.TrackLocalStaticRTP, *webrtc.PeerConnection) {
+	t.Helper()
 	var settings webrtc.SettingEngine
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	settings.SetIncludeLoopbackCandidate(true)
+	settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	client, err := mediaAPI(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +175,7 @@ func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room st
 	}
 	t.Cleanup(func() { _ = pc.Close() })
 	var tracks [mediaCount]*webrtc.TrackLocalStaticRTP
-	if slot >= 0 {
+	if request.Slot >= 0 {
 		for i := range mediaCount {
 			codec := vp8
 			if i == audioMedia {
@@ -169,27 +190,32 @@ func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room st
 			}
 		}
 	}
-	mediaSlots := stageSize
+	mediaSlots := request.StageSize
 	if mediaSlots == 0 {
 		mediaSlots = meetingmedia.WebinarStageSize
 	}
-	for remote := range mediaSlots {
-		if remote == slot {
-			continue
+	receiveKinds := make([]webrtc.RTPCodecType, 0)
+	if request.VideoWindows > 0 {
+		receiveKinds = append(receiveKinds, webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo)
+		for range request.VideoWindows {
+			receiveKinds = append(receiveKinds, webrtc.RTPCodecTypeVideo)
 		}
-		for _, kind := range mediaKinds {
-			if _, err := pc.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
-				t.Fatal(err)
-			}
+	} else {
+		for range meetingmedia.ReceiveCount(mediaSlots, request.Slot) {
+			receiveKinds = append(receiveKinds, mediaKinds[:]...)
 		}
 	}
-	received := make(chan meetingPacket, mediaSlots*mediaCount)
-	pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-		packet, _, err := track.ReadRTP()
-		if err == nil && len(packet.Payload) == 2 {
-			received <- meetingPacket{track.ID(), packet.Payload[1]}
+	for _, kind := range receiveKinds {
+		if _, err := pc.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
+	if receive != nil {
+		pc.OnTrack(receive)
+	}
+	for _, setup := range prepare {
+		setup(pc)
+	}
 	offer, err := pc.CreateOffer(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -203,12 +229,13 @@ func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room st
 		t.Fatal(ctx.Err())
 	case <-ready:
 	}
-	answer, err := server.connect(ctx, room, uuid.NewString(), meetingmedia.Offer{Slot: slot, StageSize: stageSize, Upstream: upstream, SDP: pc.LocalDescription().SDP})
+	request.SDP = pc.LocalDescription().SDP
+	answer, err := server.connect(ctx, room, id, request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
 		t.Fatal(err)
 	}
-	return tracks, pc, received
+	return tracks, pc
 }
