@@ -192,3 +192,80 @@ func TestEWSContactExtendedCardDAVInput(t *testing.T) {
 		t.Fatal("malformed metadata")
 	}
 }
+
+func TestEWSContactExtendedMacReplaceEmail(t *testing.T) {
+	ctx, st, u, eas, _, _ := syncFixture(t)
+	h := &ewsHandler{store: st, ms: eas.ms}
+	soap := func(body string) *protocolNode {
+		t.Helper()
+		return calendarSOAP(t, h, ctx, u, body)
+	}
+	address := func(key, value string) string {
+		return `<t:EmailAddresses><t:Entry Key="` + key + `">` + value + `</t:Entry></t:EmailAddresses>`
+	}
+	create := soap(contactTestCreate(`<t:Body BodyType="Text">Keep notes</t:Body><t:CompanyName>Before</t:CompanyName>` +
+		address("EmailAddress1", "old@example.org") +
+		`<t:PhoneNumbers><t:Entry Key="MobilePhone">+12345</t:Entry></t:PhoneNumbers>`))
+	id, key := nodeAttr(create.find("ItemId"), "Id"), nodeAttr(create.find("ItemId"), "ChangeKey")
+	if id == "" || key == "" || create.findValue("ResponseCode") != "NoError" {
+		t.Fatal(create.render())
+	}
+	path := contactPath("EmailAddress1")
+	remove := func(entryKey, value string) string {
+		return `<t:DeleteItemField>` + path + `<t:Contact>` + address(entryKey, value) + `</t:Contact></t:DeleteItemField>`
+	}
+	// Outlook for Mac sends both a selector and a matching empty dictionary
+	// entry on deletion, followed by a set of that same slot on replacement.
+	prefix := contactSet(contactTestSelector, contactTestProperty(contactTestSelector, "updated")) +
+		contactSet(contactPath("CompanyName"), `<t:CompanyName>After</t:CompanyName>`)
+	clear := remove("EmailAddress1", "")
+	set := contactSet(path, address("EmailAddress1", "new@example.org"))
+	before, err := st.GetAddressObjectByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, edits := range map[string]string{
+		"nonempty delete":   remove("EmailAddress1", "old@example.org") + set,
+		"mismatched delete": remove("EmailAddress2", "") + set,
+		"set before delete": set + clear,
+	} {
+		t.Run(name, func(t *testing.T) {
+			reply := soap(contactUpdate(contactChange(id, key, prefix+edits)))
+			if reply.findValue("ResponseCode") != "ErrorInvalidPropertySet" {
+				t.Fatal(reply.render())
+			}
+			after, err := st.GetAddressObjectByID(ctx, id)
+			if err != nil || after.Data != before.Data || after.ETag != before.ETag {
+				t.Fatal("invalid replacement changed the card", err, after)
+			}
+		})
+	}
+	apply := func(edits, wantEmail string) {
+		t.Helper()
+		reply := soap(contactUpdate(contactChange(id, key, edits)))
+		next := nodeAttr(reply.find("ItemId"), "ChangeKey")
+		if reply.findValue("ResponseCode") != "NoError" || nodeAttr(reply.find("ItemId"), "Id") != id || next == "" || next == key {
+			t.Fatal(reply.render())
+		}
+		key = next
+		got := soap(`<m:GetItem><m:ItemShape><t:BaseShape>AllProperties</t:BaseShape><t:AdditionalProperties>` +
+			contactTestSelector + `</t:AdditionalProperties></m:ItemShape><m:ItemIds><t:ItemId Id="` + id + `"/></m:ItemIds></m:GetItem>`)
+		card := got.find("Contact")
+		if card == nil || nodeAttr(card.child("ItemId"), "ChangeKey") != key ||
+			card.value("GivenName") != "Анна" || card.value("Body") != "Keep notes" ||
+			card.child("PhoneNumbers").value("Entry") != "+12345" || card.value("CompanyName") != "After" ||
+			card.child("ExtendedProperty").value("Value") != "updated" {
+			t.Fatal(got.render())
+		}
+		emails := card.child("EmailAddresses")
+		if wantEmail == "" {
+			if emails != nil && len(emails.Children) != 0 {
+				t.Fatal(card.render())
+			}
+		} else if emails == nil || len(emails.Children) != 1 || nodeAttr(emails.child("Entry"), "Key") != "EmailAddress1" || emails.value("Entry") != wantEmail {
+			t.Fatal(card.render())
+		}
+	}
+	apply(prefix+clear+set, "new@example.org")
+	apply(clear, "")
+}

@@ -16,11 +16,19 @@ func contactRequestShape(root *protocolNode) []string {
 		name := n.Name.Local
 		switch name {
 		case "Contact", "Updates", "SetItemField", "DeleteItemField", "ItemChanges", "ItemChange", "UpdateItem", "DeleteItem", "ItemId",
-			"EmailAddresses", "PhoneNumbers", "Entry", "EmailAddress", "PhoneNumber", "PhysicalAddresses", "ImAddresses", "CompleteName",
+			"EmailAddresses", "PhoneNumbers", "EmailAddress", "PhoneNumber", "PhysicalAddresses", "ImAddresses", "CompleteName",
 			"ItemClass", "Body", "MimeContent", "Sensitivity", "Importance", "ReminderIsSet", "ReminderMinutesBeforeStart", "ReminderDueBy",
 			"Categories", "Children", "Companies", "Initials", "Generation", "Manager", "OfficeLocation", "Profession", "AssistantName", "ContactSource",
 			"SpouseName", "Birthday", "WeddingAnniversary", "PostalAddressIndex", "BusinessHomePage", "Culture", "ExtendedProperty", "Value", "Values",
-			"FieldURI", "IndexedFieldURI", "HasPicture", "IsDistributionList", "IsRead", "IsDraft", "Flag", "DisplayNamePrefix", "CompanyMainPhone":
+			"FieldURI", "HasPicture", "IsDistributionList", "IsRead", "IsDraft", "Flag", "DisplayNamePrefix", "CompanyMainPhone":
+		case "IndexedFieldURI", "Entry":
+			k := nodeAttr(n, "Key")
+			if name == "IndexedFieldURI" {
+				k = contactSelector(n)
+			}
+			if contactIndex("contacts:EmailAddress", k) || contactIndex("contacts:PhoneNumber", k) {
+				name += ":" + k
+			}
 		case "ExtendedFieldURI":
 			id, kind, err := attachedExtendedIdentity(n)
 			if err != nil {

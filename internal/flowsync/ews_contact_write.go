@@ -187,6 +187,10 @@ func (e contactEdits) parseUpdates(node *protocolNode) bool {
 	if updates == nil {
 		return e.addFields(node.child("Contact"), "", false)
 	}
+	// Outlook for Mac can replace an indexed value in two steps. Only an
+	// explicit indexed delete with an empty matching entry may be followed
+	// by one set of that same index. Reject all other duplicate edits.
+	cleared := make(map[string]bool)
 	for _, change := range updates.Children {
 		if len(change.Children) == 0 {
 			return false
@@ -210,10 +214,25 @@ func (e contactEdits) parseUpdates(node *protocolNode) bool {
 		switch change.Name.Local {
 		case "DeleteItemField":
 			key := contactSelector(change.Children[0])
-			if _, dup := edits[key]; dup || key == "" || len(change.Children) != 1 {
+			if _, dup := edits[key]; dup || key == "" {
 				return false
 			}
-			edits[key] = ""
+			if len(change.Children) == 1 {
+				edits[key] = ""
+				continue
+			}
+			if len(change.Children) != 2 || change.Children[0].Name.Local != "IndexedFieldURI" {
+				return false
+			}
+			item := change.Children[1]
+			if !validContactItem(item) || len(item.Children) != 1 || strings.TrimSpace(item.Text) != "" {
+				return false
+			}
+			list := item.Children[0]
+			if (list.Name.Local != "EmailAddresses" && list.Name.Local != "PhoneNumbers") || strings.TrimSpace(list.Text) != "" || !e.addFields(item, key, false) || edits[key] != "" {
+				return false
+			}
+			cleared[key] = true
 		case "SetItemField":
 			path := ""
 			if len(change.Children) == 2 {
@@ -223,6 +242,10 @@ func (e contactEdits) parseUpdates(node *protocolNode) bool {
 				}
 			} else if len(change.Children) != 1 {
 				return false
+			}
+			if cleared[path] && change.Children[0].Name.Local == "IndexedFieldURI" {
+				delete(edits, path)
+				delete(cleared, path)
 			}
 			if !e.addFields(change.Children[len(change.Children)-1], path, false) {
 				return false
