@@ -4046,6 +4046,10 @@ function enterAccount(tokens, email) {
   show("view-account");
   loadMe().then(() => {
     if (state.login !== login || !state.me) return;
+    if (location.hash === '#organization') {
+      void openOrganizationLink();
+      return;
+    }
     const url = new URL(location.href);
     const params = url.searchParams;
     // A push can launch a new tab before the account's role is known.
@@ -15840,9 +15844,36 @@ function directoryDescendants(groups, id) {
   return ids;
 }
 
+// Both restored and interactive sessions reach this once the profile is known.
+// Keep the exact fragment until then. No domain or action comes from the URL.
+async function openOrganizationLink() {
+  const login=state.login;
+  if(location.hash!=='#organization'||!login||!state.tokens?.access_token||!state.me?.email)return;
+  const url=new URL(location.href);
+  url.hash='';
+  history.replaceState(history.state,'',url);
+  if(document.querySelector('dialog.org-dialog[open]'))return;
+  const guard=()=>{if(state.login!==login)throw Error('Account changed');};
+  try{
+    // Match the visibility of the Organization button in Contacts.
+    const {books}=await api('/api/v1/contacts/books',{_guard:guard});
+    if(state.login!==login||location.hash||!books?.some(book=>book.id==='gal'))return;
+    if(!document.querySelector('dialog.org-dialog[open]'))await openOrganization();
+  }catch{
+    // A private or unavailable directory must never fall back to the admin view.
+  }
+}
+window.addEventListener('hashchange',openOrganizationLink);
+
 async function openOrganization(domainID='') {
   const admin=!!domainID;
   const dialog=directoryDialog(directoryLabel('Оргструктура','Organization'));
+  const login=state.login;
+  if(!admin){
+    const close=()=>dialog.close();
+    window.addEventListener('tms-products-session-ended',close,{once:true});
+    dialog.addEventListener('close',()=>window.removeEventListener('tms-products-session-ended',close),{once:true});
+  }
   const toolbar=document.createElement('div');toolbar.className='org-toolbar';
   const search=document.createElement('input');search.type='search';search.className='field-input';
   search.placeholder=directoryLabel('Подразделение, имя или email…','Department, name or email…');search.setAttribute('aria-label',search.placeholder);
@@ -15996,7 +16027,9 @@ async function openOrganization(domainID='') {
   async function load(){
     status.textContent=directoryLabel('Загрузка…','Loading…');refresh.disabled=true;
     try{
-      const result=await api(url);if(!dialog.isConnected)return;
+      const result=await api(url);
+      if(!dialog.isConnected)return;
+      if(!admin&&state.login!==login){dialog.close();return;}
       if(!data)result.groups.filter(g=>!g.parent_id).forEach(g=>expanded.add(g.id));
       data=result;
       data.users.sort((a,b)=>(a.name||a.email).localeCompare(b.name||b.email,lang,{numeric:true,sensitivity:'base'}));

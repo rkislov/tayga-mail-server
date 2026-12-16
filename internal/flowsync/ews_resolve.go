@@ -86,6 +86,15 @@ func (h *ewsHandler) resolveEWSFolder(ctx context.Context, u *storage.User, body
 			return "", e
 		}
 		return a.ID, nil
+	case "directory":
+		enabled, err := h.galEnabled(ctx, u)
+		if err != nil {
+			return "", err
+		}
+		if !enabled || !u.Enabled {
+			return "", storage.ErrNotFound
+		}
+		return galFolderID(u), nil
 	case "notes":
 		n, e := h.store.EnsureNoteFolder(ctx, u.ID, "notes", "Notes")
 		if e != nil {

@@ -136,6 +136,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		soap, err = h.inboxRulesEWS(r.Context(), u, op, string(body))
 	case "ResolveNames", "FindPeople", "GetRoomLists", "GetRooms", "ExpandDL":
 		soap, err = h.directoryEWS(r.Context(), u, op, string(body))
+	case "GetPersona":
+		soap = h.getPersonaEWS(r.Context(), u, doc)
 	case "Subscribe":
 		soap, err = h.subscribeEWS(r.Context(), u, string(body))
 	case "Unsubscribe":
@@ -413,6 +415,19 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 		fmt.Fprintf(&b, `<t:CalendarFolder><t:FolderId Id="%s" ChangeKey="0"/><t:ParentFolderId Id="%s"/><t:FolderClass>IPF.Appointment</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>0</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount></t:CalendarFolder>`,
 			xmlEscape(cal.ID), xmlEscape(calendarParents[cal.ID]), xmlEscape(name), calendarChildren[cal.ID])
 	}
+	// Outlook for Mac treats contact subfolders as categories. Keep stable
+	// folder IDs, so existing clients can move the GAL without a new profile.
+	galParent := "root:" + u.ID
+	for _, ab := range abs {
+		if ab.Name == "default" && ab.UserID == u.ID {
+			galParent = ab.ID
+			break
+		}
+	}
+	gal, err := h.galFolderXML(ctx, u, galParent)
+	if err != nil {
+		return "", err
+	}
 	for _, ab := range abs {
 		name := ab.DisplayName
 		if name == "" {
@@ -422,11 +437,11 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 		if err != nil {
 			return "", err
 		}
-		b.WriteString(ewsPersonalBookXML(ab, name, len(contacts)))
-	}
-	gal, err := h.galFolderXML(ctx, u)
-	if err != nil {
-		return "", err
+		children := 0
+		if gal != "" && galParent == ab.ID {
+			children++
+		}
+		b.WriteString(ewsPersonalBookXML(ab, name, len(contacts), children))
 	}
 	b.WriteString(gal)
 	for _, nf := range nfs {
@@ -444,7 +459,10 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 	b.WriteString(taskFolder)
 
 	if includeSystem {
-		ipmChildren += calendarChildren["root:"+u.ID] + len(abs) + len(nfs) + 2 // GAL and Tasks.
+		ipmChildren += calendarChildren["root:"+u.ID] + len(abs) + len(nfs) + 1 // Tasks.
+		if gal != "" && galParent == "root:"+u.ID {
+			ipmChildren++
+		}
 		b.WriteString(ewsMailFolderXML("root:"+u.ID, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, ipmChildren, "msgfolderroot", false, 0))
 	}
 

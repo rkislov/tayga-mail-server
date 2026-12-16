@@ -252,6 +252,14 @@ func (h *ewsHandler) syncEWSHierarchy(ctx context.Context, u *storage.User, body
 	if err != nil {
 		return "", err
 	}
+	// A previously returned hierarchy page may include a now hidden GAL.
+	enabled, err := h.galEnabled(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	if enabled {
+		access += "\x00gal:" + galFolderID(u)
+	}
 	fingerprint := digest(body)
 	if access != "" {
 		fingerprint = digest(body + "\x00" + access)
@@ -340,6 +348,9 @@ func ewsHierarchyHash(folder *protocolNode) string {
 	// changes. The virtual GAL's per-viewer key lets cached clients discover
 	// those contact updates on their next hierarchy sync.
 	if folder.Name.Local == "ContactsFolder" {
+		if folder.value("DistinguishedFolderId") == "contacts" {
+			fields = append(fields, folder.value("ChildFolderCount"))
+		}
 		if strings.HasPrefix(id, "ews-gal:") {
 			fields = append(fields, nodeAttr(ref, "ChangeKey"))
 		} else if rights := folder.child("EffectiveRights"); rights != nil {

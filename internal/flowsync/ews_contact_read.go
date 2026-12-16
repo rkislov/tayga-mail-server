@@ -13,13 +13,13 @@ import (
 const personalBookRights = `<t:EffectiveRights><t:CreateAssociated>false</t:CreateAssociated><t:CreateContents>true</t:CreateContents><t:CreateHierarchy>false</t:CreateHierarchy><t:Delete>false</t:Delete><t:Modify>false</t:Modify><t:Read>true</t:Read></t:EffectiveRights>`
 const personalContactRights = `<t:EffectiveRights><t:CreateAssociated>false</t:CreateAssociated><t:CreateContents>false</t:CreateContents><t:CreateHierarchy>false</t:CreateHierarchy><t:Delete>true</t:Delete><t:Modify>true</t:Modify><t:Read>true</t:Read></t:EffectiveRights>`
 
-func ewsPersonalBookXML(ab *storage.AddressBook, display string, count int) string {
+func ewsPersonalBookXML(ab *storage.AddressBook, display string, count, children int) string {
 	alias := ""
 	if ab.Name == "default" {
 		alias = "<t:DistinguishedFolderId>contacts</t:DistinguishedFolderId>"
 	}
-	return fmt.Sprintf(`<t:ContactsFolder><t:FolderId Id="%s" ChangeKey="contact-v3"/><t:ParentFolderId Id="%s"/><t:FolderClass>IPF.Contact</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>0</t:ChildFolderCount>%s%s</t:ContactsFolder>`,
-		xmlEscape(ab.ID), xmlEscape("root:"+ab.UserID), xmlEscape(display), count, personalBookRights, alias)
+	return fmt.Sprintf(`<t:ContactsFolder><t:FolderId Id="%s" ChangeKey="contact-v3-%d"/><t:ParentFolderId Id="%s"/><t:FolderClass>IPF.Contact</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount>%s%s</t:ContactsFolder>`,
+		xmlEscape(ab.ID), children, xmlEscape("root:"+ab.UserID), xmlEscape(display), count, children, personalBookRights, alias)
 }
 
 func ewsContactChangeKey(o *storage.AddressObject) string {
@@ -44,14 +44,22 @@ func ewsContactXML(o *storage.AddressObject) string {
 // Keep base and contact properties in ContactItemType schema order. The
 // caller establishes provenance; a personal card matching a directory email
 // remains a separate editable item even when both share a display name.
-func renderEWSContact(o *storage.AddressObject, v map[string]string, bodyXML string, directory bool) string {
+func renderEWSContact(o *storage.AddressObject, v map[string]string, bodyXML string, directory bool, categories ...string) string {
 	rights, source := personalContactRights, "Store"
 	if directory {
 		rights, source = galReadRights, "ActiveDirectory"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<t:Contact><t:ItemId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Contact</t:ItemClass><t:Subject>%s</t:Subject>%s%s`,
-		xmlEscape(o.ID), ewsContactChangeKey(o), xmlEscape(o.AddressBookID), xmlEscape(v["Subject"]), bodyXML, rights)
+	fmt.Fprintf(&b, `<t:Contact><t:ItemId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Contact</t:ItemClass><t:Subject>%s</t:Subject>%s`,
+		xmlEscape(o.ID), ewsContactChangeKey(o), xmlEscape(o.AddressBookID), xmlEscape(v["Subject"]), bodyXML)
+	if len(categories) > 0 {
+		b.WriteString("<t:Categories>")
+		for _, category := range categories {
+			fmt.Fprintf(&b, "<t:String>%s</t:String>", xmlEscape(category))
+		}
+		b.WriteString("</t:Categories>")
+	}
+	b.WriteString(rights)
 	field := func(key string) {
 		if value := v[key]; value != "" {
 			fmt.Fprintf(&b, "<t:%s>%s</t:%s>", key, xmlEscape(value), key)

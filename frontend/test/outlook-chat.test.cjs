@@ -119,6 +119,16 @@ test('Outlook does not offer a chat without Office, a valid account, an item or 
   }
 });
 
+test('Outlook opens the organization on the Tayga origin without including recipient data', t => {
+  const {w, opened} = panel(t, {to: [{emailAddress: 'bob@example.test'}]}, {language: 'ru-RU'});
+  const org = w.document.getElementById('organization');
+  assert.equal(org.hidden, false);
+  assert.match(org.textContent, /оргструктура/);
+  assert.equal(clickHandled(w, org), true);
+  assert.deepEqual(opened, [origin + '/#organization']);
+  assert.ok(panel(t, null).w.document.getElementById('organization').hidden);
+});
+
 const addinPath = '/api/v1/me/outlook-chat';
 const sessionsPath = '/api/v4/users/me/sessions';
 

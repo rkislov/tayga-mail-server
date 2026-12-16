@@ -120,18 +120,33 @@ func chatHomePageXML(link string) string {
 	return "<t:BusinessHomePage>" + xmlEscape(link) + "</t:BusinessHomePage>"
 }
 
-// Some Outlook contact views hide BusinessHomePage or strip formatting from
-// notes. Keep the complete URL as the visible text of the link in both cases.
 func chatContactBodyXML(link string, plain bool) string {
-	if link == "" {
+	return directoryContactBodyXML(link, "", plain)
+}
+
+// Outlook may strip formatting from notes. Keep the complete URL visible in
+// each case and escape links for HTML before escaping the outer SOAP value.
+func directoryContactBodyXML(chat, organization string, plain bool) string {
+	var lines []string
+	for _, link := range []struct{ label, url string }{
+		{"Mattermost", chat}, {"Оргструктура", organization},
+	} {
+		if link.url == "" {
+			continue
+		}
+		value := link.url
+		if !plain {
+			safe := html.EscapeString(link.url)
+			value = `<a href="` + safe + `">` + safe + `</a>`
+		}
+		lines = append(lines, link.label, value)
+	}
+	if len(lines) == 0 {
 		return ""
 	}
 	if plain {
-		return "<t:Body BodyType=\"Text\">Mattermost\n" + xmlEscape(link) + "</t:Body>"
+		return `<t:Body BodyType="Text">` + xmlEscape(strings.Join(lines, "\n")) + "</t:Body>"
 	}
-	// Only the server-generated chat URL enters this fixed HTML fragment.
-	// Escape for the HTML document first, then for its enclosing SOAP value.
-	safeLink := html.EscapeString(link)
-	body := `<html><body>Mattermost<br/><a href="` + safeLink + `">` + safeLink + `</a></body></html>`
+	body := `<html><body>` + strings.Join(lines, "<br/>") + `</body></html>`
 	return `<t:Body BodyType="HTML">` + xmlEscape(body) + "</t:Body>"
 }

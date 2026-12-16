@@ -14,6 +14,16 @@
     return domain.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part)) ? email : '';
   }
 
+  function browserLink(link) {
+    link.addEventListener('click', event => {
+      if (typeof outlook.context.ui?.openBrowserWindow !== 'function') return;
+      try {
+        outlook.context.ui.openBrowserWindow(link.href);
+        event.preventDefault();
+      } catch { /* A regular link works in clients without OpenBrowserWindow. */ }
+    });
+  }
+
   function render() {
     const mailbox = outlook?.context?.mailbox;
     const account = address(mailbox?.userProfile?.emailAddress);
@@ -27,6 +37,10 @@
       status(label('Откройте письмо в Outlook, чтобы выбрать собеседника.', 'Open an email in Outlook to choose a colleague.'));
       return;
     }
+    const organization = byID('organization');
+    organization.textContent = label('Справочник и оргструктура ↗', 'Directory and organization ↗');
+    browserLink(organization);
+    organization.hidden = false;
     const seen = new Set([account]);
     const domain = account.split('@')[1];
     // Never inspect the subject, message body, attachments or blind recipients.
@@ -48,13 +62,7 @@
       const action = document.createElement('i');
       action.textContent = label('В чат ↗', 'Chat ↗');
       link.append(name, email, action);
-      link.addEventListener('click', event => {
-        if (typeof outlook.context.ui?.openBrowserWindow !== 'function') return;
-        try {
-          outlook.context.ui.openBrowserWindow(link.href);
-          event.preventDefault();
-        } catch { /* A regular link works in clients without OpenBrowserWindow. */ }
-      });
+      browserLink(link);
       li.append(link);
       people.append(li);
     }

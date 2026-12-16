@@ -295,7 +295,7 @@ func diagnosticCommand(protocol, command string) string {
 			"GetAppManifests", "InstallApp", "DisableApp", "UninstallApp", "GetAppMarketplaceUrl", "GetClientAccessToken",
 			"GetDelegate", "AddDelegate", "UpdateDelegate", "RemoveDelegate",
 			"GetUserOofSettingsRequest", "SetUserOofSettingsRequest", "GetInboxRules", "UpdateInboxRules",
-			"ResolveNames", "FindPeople", "GetRoomLists", "GetRooms", "ExpandDL",
+			"ResolveNames", "FindPeople", "GetPersona", "GetRoomLists", "GetRooms", "ExpandDL",
 			"Subscribe", "Unsubscribe", "GetStreamingEvents",
 			"FindItem", "GetAttachment", "CreateAttachment", "DeleteAttachment", "GetItem",
 			"SendItem", "CreateItem", "UpdateItem", "MoveItem", "DeleteItem",

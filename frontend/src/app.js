@@ -2649,6 +2649,10 @@ function enterAccount(tokens, email) {
   show("view-account");
   loadMe().then(() => {
     if (state.login !== login || !state.me) return;
+    if (location.hash === '#organization') {
+      void openOrganizationLink();
+      return;
+    }
     const url = new URL(location.href);
     const params = url.searchParams;
     // A push can launch a new tab before the account's role is known.
