@@ -105,7 +105,6 @@ async function main() {
     ["files", "ui-files-tayga.png"],
     ["chat", "ui-chat-tayga.png"],
     ["tls", "ui-ca-tayga.png"],
-    ["xmpp", "ui-xmpp-tayga.png"],
     ["server", "ui-server-tayga.png"],
     ["cos", "ui-cos-tayga.png"],
     ["monitor", "ui-admin-tayga.png"],
@@ -132,7 +131,7 @@ async function main() {
 
   await theme(page, "tayga");
   await page.evaluate(() => applyColorMode("light"));
-  for (const app of ["mail", "calendar", "contacts", "notes", "files", "chat", "tls", "xmpp", "server", "cos", "monitor", "appearance"]) {
+  for (const app of ["mail", "calendar", "contacts", "notes", "files", "chat", "tls", "server", "cos", "monitor", "appearance"]) {
     await goApp(page, app);
     const name = app === "tls" ? "ca" : app === "monitor" ? "admin" : app;
     await shot(page, `ui-${name}-tayga-light.png`);

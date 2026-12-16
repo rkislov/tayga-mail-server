@@ -20,6 +20,7 @@ import (
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/settings"
 	"github.com/tayga/tms/internal/storage"
+	"github.com/tayga/tms/internal/storage/migrations"
 	"gopkg.in/yaml.v3"
 )
 
@@ -105,6 +106,15 @@ func newFullFixture(t *testing.T) *fullFixture {
 	f.put(t, "maildir/file-state/"+owner.ID+"/versions/rev/content", "previous file")
 	f.put(t, "maildir/file-state/"+owner.ID+"/trash/deleted/content", "deleted file")
 	must(t, st.SetFileAccess(ctx, owner.ID, "report.txt", reader.ID, "read"))
+	// Model an upgraded installation. These historical tables are not part of
+	// a fresh database but a full snapshot must still preserve their contents.
+	for _, file := range []string{"016_xmpp.sqlite.sql", "036_web_chat_rooms.sqlite.sql"} {
+		raw, err := migrations.FS.ReadFile("legacy/" + file)
+		must(t, err)
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		_, err = st.DB().ExecContext(ctx, up)
+		must(t, err)
+	}
 	_, err = st.DB().ExecContext(ctx, `INSERT INTO xmpp_mam(id,owner_bare_jid,with_bare_jid,stanza_id,stanza) VALUES ('message','owner@example.test','reader@example.test','stanza','<encrypted>fixture-ciphertext</encrypted>')`)
 	must(t, err)
 	_, err = st.DB().ExecContext(ctx, `INSERT INTO xmpp_pep_nodes(id,owner_bare_jid,node) VALUES ('node','owner@example.test','eu.siacs.conversations.axolotl.bundles:1')`)

@@ -15,18 +15,23 @@ import (
 )
 
 func (h *ewsHandler) createItem(ctx context.Context, u *storage.User, body string) (string, error) {
+	doc, parseErr := parseProtocolXML([]byte(body))
+	if parseErr != nil {
+		return "", parseErr
+	}
+	items := doc.find("CreateItem").child("Items")
+	if items != nil && len(items.Children) > 1 && items.child("Contact") != nil {
+		// Native and raw contacts must never consume one another's fields.
+		return h.batchCreateContacts(ctx, u, doc, items)
+	}
 	if response, handled, err := h.taygaWrite(ctx, u, body, true); handled {
 		return response, err
 	}
 	if strings.HasPrefix(extractAttr(body, "FolderId", "Id"), "ews-gal:") || strings.HasPrefix(extractAttr(body, "ParentFolderId", "Id"), "ews-gal:") {
 		return ewsFault("ErrorAccessDenied", "Directory is read-only"), nil
 	}
-	if doc, e := parseProtocolXML([]byte(body)); e == nil && doc.find("Task") != nil {
+	if doc.find("Task") != nil {
 		return h.writeTask(ctx, u, body, true)
-	}
-	doc, parseErr := parseProtocolXML([]byte(body))
-	if parseErr != nil {
-		return "", parseErr
 	}
 	if items := doc.find("Items"); items != nil && len(items.Children) == 1 {
 		switch items.Children[0].Name.Local {
@@ -65,7 +70,11 @@ func (h *ewsHandler) createItem(ctx context.Context, u *storage.User, body strin
 		return h.createCalendarItem(ctx, u, body, folderID)
 	}
 
-	if strings.Contains(body, "Contact") || strings.Contains(body, "t:Contact") {
+	contact := items.child("Contact")
+	if items == nil {
+		contact = doc.find("CreateItem").child("Contact")
+	}
+	if contact != nil {
 		if folderID == "" {
 			ab, err := h.store.GetAddressBookByName(ctx, u.ID, "default")
 			if err != nil {
@@ -73,30 +82,12 @@ func (h *ewsHandler) createItem(ctx context.Context, u *storage.User, body strin
 			}
 			folderID = ab.ID
 		}
-		if _, err := h.store.GetAddressBookByID(ctx, u.ID, folderID); err != nil {
-			return ewsFault("ErrorInvalidFolderId", err.Error()), nil
+		if err := h.ensureABOwned(ctx, u.ID, folderID); err != nil {
+			return ewsOperationError("CreateItem", "ErrorAccessDenied", "Address book unavailable"), nil
 		}
 		uid := storage.NewID()
-		fields := map[string]string{
-			"FileAs":            extractTag(body, "DisplayName"),
-			"FirstName":         extractTag(body, "GivenName"),
-			"LastName":          extractTag(body, "Surname"),
-			"Email1Address":     firstEmailFromEWS(body),
-			"MobilePhoneNumber": extractTag(body, "PhoneNumber"),
-		}
-		if fields["FileAs"] == "" {
-			fields["FileAs"] = strings.TrimSpace(fields["FirstName"] + " " + fields["LastName"])
-		}
-		o, err := h.store.UpsertAddressObject(ctx, &storage.AddressObject{
-			AddressBookID: folderID,
-			UID:           uid,
-			HrefName:      uid + ".vcf",
-			Data:          buildVCARD(uid, fields),
-		})
-		if err != nil {
-			return "", err
-		}
-		return ewsCreateResponse("Contact", o.ID), nil
+		o := &storage.AddressObject{ID: storage.NewID(), AddressBookID: folderID, UID: uid, HrefName: uid + ".vcf"}
+		return h.writeEWSContact(ctx, u, o, contact, "CreateItem")
 	}
 
 	isSticky := strings.Contains(body, "IPM.StickyNote") || strings.Contains(body, "StickyNote")
@@ -226,22 +217,11 @@ func (h *ewsHandler) updateItem(ctx context.Context, u *storage.User, body strin
 		if err := h.ensureABOwned(ctx, u.ID, o.AddressBookID); err != nil {
 			return ewsFault("ErrorAccessDenied", "forbidden"), nil
 		}
-		c := parseVCard(o.Data)
-		fields := map[string]string{
-			"FileAs":            fieldOr(extractTag(body, "DisplayName"), c.FN),
-			"FirstName":         fieldOr(extractTag(body, "GivenName"), c.FirstName),
-			"LastName":          fieldOr(extractTag(body, "Surname"), c.LastName),
-			"Email1Address":     fieldOr(firstEmailFromEWS(body), c.Email),
-			"MobilePhoneNumber": fieldOr(extractTag(body, "PhoneNumber"), c.Tel),
-		}
-		_, err = h.store.UpsertAddressObject(ctx, &storage.AddressObject{
-			ID: o.ID, AddressBookID: o.AddressBookID, UID: o.UID, HrefName: o.HrefName,
-			Data: mergeDAVProperties(o.Data, buildVCARD(o.UID, fields), "VCARD", changedDAVProperties(body, map[string]string{"DisplayName": "FN", "GivenName": "N", "Surname": "N", "EmailAddress": "EMAIL", "PhoneNumber": "TEL"})),
-		})
+		doc, err := parseProtocolXML([]byte(body))
 		if err != nil {
 			return "", err
 		}
-		return ewsUpdateResponse("Contact", o.ID), nil
+		return h.writeEWSContact(ctx, u, o, doc.find("UpdateItem"), "UpdateItem")
 	}
 
 	if msg, err := h.store.GetMessageByID(ctx, id); err == nil {
@@ -313,10 +293,11 @@ func (h *ewsHandler) deleteItem(ctx context.Context, u *storage.User, body strin
 		if err := h.ensureABOwned(ctx, u.ID, o.AddressBookID); err != nil {
 			return ewsFault("ErrorAccessDenied", "forbidden"), nil
 		}
-		if err := h.store.DeleteAddressObject(ctx, o.AddressBookID, o.HrefName); err != nil {
+		doc, err := parseProtocolXML([]byte(body))
+		if err != nil {
 			return "", err
 		}
-		return ewsDeleteResponse(), nil
+		return h.writeEWSContact(ctx, u, o, doc.find("DeleteItem"), "DeleteItem")
 	}
 	if msg, err := h.store.GetMessageByID(ctx, id); err == nil {
 		if err = h.mailboxRight(ctx, u.ID, msg.MailboxID, "t"); err != nil {
@@ -362,13 +343,6 @@ func (h *ewsHandler) ensureMailboxOwned(ctx context.Context, userID, mailboxID s
 		}
 	}
 	return storage.ErrUnauthorized
-}
-
-func firstEmailFromEWS(body string) string {
-	if v := extractTag(body, "EmailAddress"); v != "" {
-		return v
-	}
-	return extractTag(body, "Entry")
 }
 
 func ewsCreateResponse(itemType, id string) string {

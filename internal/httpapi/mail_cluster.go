@@ -27,6 +27,7 @@ func (s *Server) MailHandler() http.Handler {
 	mux.HandleFunc("/api/v1/tasks/", s.handleTasks)
 	mux.HandleFunc("/api/v1/directory", s.handleDirectory)
 	mux.HandleFunc("/api/v1/me", s.handleMe)
+	mux.HandleFunc("/api/v1/me/outlook-chat", s.handleOutlookChat)
 	mux.HandleFunc("/api/v1/me/branding", s.handleBranding)
 	mux.HandleFunc("/api/v1/me/password", s.handleChangePassword)
 	mux.HandleFunc("/api/v1/migration", s.handleMigration)

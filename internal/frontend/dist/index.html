@@ -107,12 +107,6 @@
     </div>
   </div>
 
-<dialog id="xmpp-bot-dialog" class="migration-dialog" aria-labelledby="xmpp-bot-dialog-title"><div class="pane-head"><h3 class="heading" id="xmpp-bot-dialog-title" data-i18n="xmpp_bot_create">Создать бота</h3><button type="button" class="btn-secondary" id="xmpp-bot-close" data-i18n="close">Закрыть</button></div>
-<form id="xmpp-bot-form">
-<label class="field-label" for="xmpp-bot-name" data-i18n="xmpp_bot_name">Имя бота</label><input class="field-input" id="xmpp-bot-name" type="text" required />
-<label class="field-label" for="xmpp-bot-user" data-i18n="xmpp_bot_user">Пользователь</label><select class="field-input" id="xmpp-bot-user" required></select><p class="field-hint" data-i18n="xmpp_bots_hint">Бот действует от выбранной учётной записи.</p>
-<label class="field-label" for="xmpp-bot-webhook" data-i18n="xmpp_bot_webhook">Webhook URL (опц.)</label><input class="field-input" id="xmpp-bot-webhook" type="url" placeholder="https://…" /><div class="actions"><button type="submit" class="btn-spray" id="btn-xmpp-bot-create" data-i18n="xmpp_bot_create">Создать бота</button></div>
-</form><div id="xmpp-bot-result" class="hidden"><p class="field-hint" data-i18n="xmpp_bot_token_once">Сохраните токен: он показывается только один раз.</p><pre class="secret preview-box" id="xmpp-bot-token"></pre><button type="button" class="btn-secondary" id="xmpp-bot-copy" data-i18n="xmpp_copy_token">Копировать токен</button></div><p id="xmpp-bot-dialog-msg" class="msg" role="status"></p></dialog>
 <dialog id="mig-dialog" class="migration-dialog" aria-labelledby="mig-dialog-title"><div class="pane-head"><h3 class="heading" id="mig-dialog-title"></h3><button type="button" class="btn-secondary" id="mig-dialog-close" data-i18n="close">Закрыть</button></div><p class="meta" data-i18n="mig_credentials_hint">Используйте реквизиты старого сервера. Импорт будет выполнен в текущую учётную запись.</p><form id="mig-form-imap" class="migration-form hidden" data-mig-kind="imap">
               <h4 class="heading" style="font-size:1rem">IMAP / imapsync</h4>
               <label class="field-label" for="mig-imap-host" data-i18n="mig_host">Сервер</label>
@@ -812,6 +806,14 @@
   <p id="sip-profile-device-status" class="msg" role="status"></p>
 </section>
 <section class="card"><h3 class="heading" data-i18n="signature_title"></h3><p class="field-hint" data-i18n="signature_hint"></p><form id="signature-form"><label class="field-label" for="profile-signature" data-i18n="signature_title"></label><textarea class="field-input" id="profile-signature" rows="5" maxlength="10000"></textarea><label class="field-check"><input type="checkbox" id="signature-new"/><span data-i18n="signature_new"></span></label><label class="field-check"><input type="checkbox" id="signature-reply"/><span data-i18n="signature_reply"></span></label><p class="field-label" data-i18n="signature_preview"></p><div id="signature-preview" class="signature-preview"></div><div class="actions"><button type="submit" class="btn-spray" data-i18n="save"></button></div><p class="msg" id="signature-msg" role="status"></p></form></section><h3 class="heading" data-i18n="nav_security"></h3>      <!-- SECURITY -->
+        <section id="outlook-chat-card" class="card stack-gap" aria-labelledby="outlook-chat-title" hidden>
+          <h3 id="outlook-chat-title" class="heading">Чат в Тайге для Outlook</h3>
+          <p id="outlook-chat-description" class="field-hint"></p>
+          <div class="actions">
+            <button type="button" class="btn-secondary" id="outlook-chat-action"></button>
+          </div>
+          <p id="outlook-chat-status" class="msg" role="status"></p>
+        </section>
       <div id="profile-security" class="profile-security">
         <section class="card stack-gap" id="mm-session-card" aria-labelledby="mm-session-title">
           <h3 id="mm-session-title" class="heading" data-i18n="mm_sessions_title">Сессии Mattermost</h3>
@@ -837,7 +839,7 @@
         </div>
         <div class="card">
           <h3 class="heading">Passkeys (WebAuthn)</h3>
-          <p class="field-hint" data-i18n="passkey_web_only">Passkey используется только для входа в веб-интерфейс. Добавление ключа не меняет вход по паролю в FlowSync (ActiveSync/EWS), почтовых, календарных и XMPP-клиентах. Для TOTP действует отдельная политика администратора.</p>
+          <p class="field-hint" data-i18n="passkey_web_only">Passkey используется только для входа в веб-интерфейс. Добавление ключа не меняет вход по паролю в FlowSync (ActiveSync/EWS), почтовых и календарных клиентах. Для TOTP действует отдельная политика администратора.</p>
           <div class="actions">
             <button type="button" class="btn-spray" id="btn-passkey-add" data-i18n="passkey_add">Добавить ключ доступа</button>
             <button type="button" class="btn-secondary" id="btn-passkey-refresh" data-i18n="refresh">Обновить</button>
@@ -1301,20 +1303,6 @@ keep;</textarea>
                 <button type="button" class="btn-spray" id="btn-ca-acme" data-i18n="ca_issue">Выпустить</button>
               </div>
             <p class="msg" id="ca-msg-acme" role="status"></p></dialog>          <input type="hidden" id="tls-hosts" />
-        </div>
-      </div>
-
-      <!-- ADMIN XMPP -->
-      <div id="app-xmpp" class="app-page hidden panel-page panel-page-wide">
-        <div class="card" id="card-xmpp">
-          <div class="pane-head"><h3 class="heading" data-i18n="xmpp_title">XMPP / чат</h3><button type="button" class="btn-secondary" id="btn-xmpp-refresh" data-i18n="refresh">Обновить</button></div>
-          <p class="meta" data-i18n="xmpp_lede">Внешние клиенты, компоненты и HTTP-боты.</p>
-          <div class="xmpp-section-grid">
-            <section class="xmpp-section"><h4 class="heading" data-i18n="xmpp_connections">Подключения клиентов</h4><div id="xmpp-status" role="status"></div><p class="field-hint" data-i18n="xmpp_restart_hint">Изменение слушателей требует перезапуска службы.</p><button type="button" class="btn-secondary" data-xmpp-config data-i18n="xmpp_configure">Настроить XMPP</button></section>
-            <section class="xmpp-section"><h4 class="heading" data-i18n="xmpp_components">Компоненты</h4><p class="field-hint" data-i18n="xmpp_components_hint">Подключение внешних сервисов по XEP-0114.</p><ul class="creds" id="xmpp-component-list"></ul><button type="button" class="btn-secondary" data-xmpp-config data-i18n="xmpp_manage_components">Управление компонентами</button></section>
-          </div>
-          <section class="xmpp-section xmpp-bots-section"><div class="pane-head"><h4 class="heading" data-i18n="xmpp_bots">HTTP-боты</h4><button type="button" class="btn-spray" id="btn-xmpp-bot-open" data-i18n="xmpp_bot_create">Создать бота</button></div><p class="field-hint" data-i18n="xmpp_bots_hint">Бот действует от выбранной учётной записи и может получать сообщения через webhook.</p><ul class="creds" id="xmpp-bot-list"></ul></section>
-          <p id="xmpp-msg" class="msg"></p>
         </div>
       </div>
 

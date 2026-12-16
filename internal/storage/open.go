@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -106,6 +107,8 @@ func CheckSchema(ctx context.Context, db *sql.DB, dialect Dialect) error {
 	return migrationPlan(ctx, db, dialect, false)
 }
 
+// Gaps in the version list are intentional. Historical chat tables can remain
+// in upgraded installations but are not created or required by the server.
 func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool) error {
 	var files []string
 	switch dialect {
@@ -126,8 +129,6 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"013_file_shares.sqlite.sql",
 			"014_acl_delegates.sqlite.sql",
 			"015_service_classes.sqlite.sql",
-			"016_xmpp.sqlite.sql",
-			"017_xmpp_bots.sqlite.sql",
 			"018_mail_archive_search.sqlite.sql",
 			"019_migration.sqlite.sql",
 			"020_mail_log.sqlite.sql",
@@ -144,18 +145,11 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"031_metric_history.sqlite.sql",
 			"032_ews_mail_metadata.sqlite.sql",
 			"033_tasks.sqlite.sql",
-			"034_pep_config.sqlite.sql",
-			"035_xmpp_presence_requests.sqlite.sql",
-			"036_web_chat_rooms.sqlite.sql",
 			"037_task_properties.sqlite.sql",
 			"038_webpush.sqlite.sql",
-			"039_mam_preferences.sqlite.sql",
 			"040_mail_collection.sqlite.sql",
-			"041_xmpp_push.sqlite.sql",
 			"042_inbox_rules.sqlite.sql",
-			"043_muc.sqlite.sql",
 			"044_spam_learning.sqlite.sql",
-			"045_pep_subscriptions.sqlite.sql",
 			"046_task_progress.sqlite.sql",
 			"047_task_completion_time.sqlite.sql",
 			"048_task_assignment.sqlite.sql",
@@ -166,12 +160,6 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"053_directory_source.sqlite.sql",
 			"054_aliases.sqlite.sql",
 			"055_note_versions.sqlite.sql",
-			"056_omemo_retirement.sqlite.sql",
-			"057_xmpp_device_passwords.sqlite.sql",
-			"058_room_archive.sqlite.sql",
-			"059_room_omemo.sqlite.sql",
-			"060_room_bookmarks.sqlite.sql",
-			"061_xmpp_scram.sqlite.sql",
 			"062_calendar_occurrence_proposals.sqlite.sql",
 			"063_calendar_sent_copy.sqlite.sql",
 			"064_caldav_scheduling.sqlite.sql",
@@ -265,8 +253,6 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"013_file_shares.postgres.sql",
 			"014_acl_delegates.postgres.sql",
 			"015_service_classes.postgres.sql",
-			"016_xmpp.postgres.sql",
-			"017_xmpp_bots.postgres.sql",
 			"018_mail_archive_search.postgres.sql",
 			"019_migration.postgres.sql",
 			"020_mail_log.postgres.sql",
@@ -283,18 +269,11 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"031_metric_history.postgres.sql",
 			"032_ews_mail_metadata.postgres.sql",
 			"033_tasks.postgres.sql",
-			"034_pep_config.postgres.sql",
-			"035_xmpp_presence_requests.postgres.sql",
-			"036_web_chat_rooms.postgres.sql",
 			"037_task_properties.postgres.sql",
 			"038_webpush.postgres.sql",
-			"039_mam_preferences.postgres.sql",
 			"040_mail_collection.postgres.sql",
-			"041_xmpp_push.postgres.sql",
 			"042_inbox_rules.postgres.sql",
-			"043_muc.postgres.sql",
 			"044_spam_learning.postgres.sql",
-			"045_pep_subscriptions.postgres.sql",
 			"046_task_progress.postgres.sql",
 			"047_task_completion_time.postgres.sql",
 			"048_task_assignment.postgres.sql",
@@ -305,12 +284,6 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"053_directory_source.postgres.sql",
 			"054_aliases.postgres.sql",
 			"055_note_versions.postgres.sql",
-			"056_omemo_retirement.postgres.sql",
-			"057_xmpp_device_passwords.postgres.sql",
-			"058_room_archive.postgres.sql",
-			"059_room_omemo.postgres.sql",
-			"060_room_bookmarks.postgres.sql",
-			"061_xmpp_scram.postgres.sql",
 			"062_calendar_occurrence_proposals.postgres.sql",
 			"063_calendar_sent_copy.postgres.sql",
 			"064_caldav_scheduling.postgres.sql",
@@ -410,12 +383,7 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 }
 
 func applyMigration(ctx context.Context, db *sql.DB, dialect Dialect, filename string) error {
-	raw, err := migrations.FS.ReadFile(filename)
-	if err != nil {
-		return fmt.Errorf("read migration %s: %w", filename, err)
-	}
-	up := extractGooseUp(string(raw))
-	version := strings.TrimSuffix(filename, ".sql")
+	version := strings.TrimSuffix(path.Base(filename), ".sql")
 
 	applied, err := isApplied(ctx, db, dialect, version)
 	if err != nil {
@@ -431,7 +399,19 @@ func applyMigration(ctx context.Context, db *sql.DB, dialect Dialect, filename s
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := execScript(ctx, tx, up); err != nil {
+	if err := runMigration(ctx, tx, dialect, filename); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func runMigration(ctx context.Context, tx *sql.Tx, dialect Dialect, filename string) error {
+	raw, err := migrations.FS.ReadFile(filename)
+	if err != nil {
+		return fmt.Errorf("read migration %s: %w", filename, err)
+	}
+	version := strings.TrimSuffix(path.Base(filename), ".sql")
+	if err := execScript(ctx, tx, extractGooseUp(string(raw))); err != nil {
 		return fmt.Errorf("apply migration %s: %w", version, err)
 	}
 
@@ -444,7 +424,7 @@ func applyMigration(ctx context.Context, db *sql.DB, dialect Dialect, filename s
 	if _, err := tx.ExecContext(ctx, insert, version); err != nil {
 		return fmt.Errorf("record migration %s: %w", version, err)
 	}
-	return tx.Commit()
+	return nil
 }
 
 type execer interface {

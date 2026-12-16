@@ -3,9 +3,66 @@ const mmProfileSessions = (() => {
   const status = $('mm-sessions-status');
   const reload = $('mm-sessions-refresh');
   let generation = 0;
+  const addinCard = $('outlook-chat-card');
+  const addinAction = $('outlook-chat-action');
+  const addinStatus = $('outlook-chat-status');
+  const addinPath = '/api/v1/me/outlook-chat';
+
+  function hideAddin() {
+    if (!addinCard) return;
+    addinCard.hidden = true;
+    addinAction.onclick = null;
+    setMsg(addinStatus, '');
+  }
+
+  async function loadAddin(revision, guard) {
+    if (!addinCard) return;
+    try {
+      const current = await api(addinPath, {_guard: guard});
+      guard();
+      if (!current.available && !current.installed && !current.conflict) return;
+      const installed = current.installed;
+      $('outlook-chat-title').textContent = mailImageText('Чат в Тайге для Outlook', 'Tayga Chat for Outlook');
+      $('outlook-chat-description').textContent = mailImageText(
+        'При чтении письма выберите коллегу, чтобы открыть личный диалог в Mattermost. Outlook запрашивает доступ к открытому письму. Надстройка использует только имена и адреса участников.',
+        'Open a direct message in Mattermost while reading email. Outlook asks for permission to read the current item. The add-in uses only participant names and email addresses.');
+      addinAction.hidden = !!current.conflict;
+      if (current.conflict) {
+        setMsg(addinStatus, mailImageText('Другая надстройка использует этот идентификатор. Проверьте надстройки в Outlook.', 'Another add-in uses this ID. Review your add-ins in Outlook.'), 'err');
+        addinCard.hidden = false;
+        return;
+      }
+      addinAction.textContent = installed ? mailImageText('Удалить надстройку', 'Remove add-in') : mailImageText('Добавить в Outlook', 'Add to Outlook');
+      addinAction.disabled = false;
+      setMsg(addinStatus, !installed ? '' : !current.available ? mailImageText('Чат недоступен для этого профиля.', 'Chat is unavailable for this profile.') :
+        current.stale ? mailImageText('Адрес сервера изменился. Удалите надстройку и добавьте её заново.', 'The server address has changed. Remove and reinstall the add-in.') :
+        current.enabled ? mailImageText('Надстройка добавлена в ящик. Откройте письмо и выберите «Чат в Тайге».', 'Added to this mailbox. Open a message and choose Tayga Chat.') :
+        mailImageText('Отключено в Outlook. Для повторной установки удалите надстройку.', 'Disabled in Outlook. Remove to reinstall.'));
+      addinAction.onclick = async () => {
+        if (generation !== revision || addinAction.disabled) return;
+        const prompt = installed ? mailImageText('Удалить «Чат в Тайге» из этого ящика Outlook?', 'Remove Tayga Chat from this Outlook mailbox?') :
+          mailImageText('Установить «Чат в Тайге» для этого ящика и разрешить чтение открытого письма в Outlook?', 'Install Tayga Chat for this mailbox and allow reading the open Outlook item?');
+        if (!window.confirm(prompt)) return;
+        addinAction.disabled = true;
+        try {
+          await api(addinPath, {method: installed ? 'DELETE' : 'POST', _guard: guard});
+          guard();
+          await refresh();
+        } catch (error) {
+          if (revision !== generation) return;
+          setMsg(addinStatus, mailImageText('Не удалось изменить надстройку. Обновите профиль и повторите попытку.', 'Could not change the add-in. Refresh the profile and try again.'), 'err');
+          addinAction.disabled = false;
+        }
+      };
+      addinCard.hidden = false;
+    } catch (error) {
+      if (revision === generation) hideAddin();
+    }
+  }
 
   function reset() {
     generation++;
+    hideAddin();
     list?.replaceChildren();
     if (status) setMsg(status, '');
     if (reload) reload.disabled = false;
@@ -25,6 +82,8 @@ const mmProfileSessions = (() => {
         throw new Error('Session changed');
       }
     };
+    hideAddin();
+    void loadAddin(revision, guard);
     reload.disabled = true;
     list.replaceChildren();
     setMsg(status, mailImageText('Загрузка…', 'Loading…'));

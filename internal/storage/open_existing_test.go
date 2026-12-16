@@ -165,3 +165,23 @@ func TestIMAPLeaseUpgradePreservesRunningJobAndCounters(t *testing.T) {
 		t.Fatalf("upgraded counter=%d err=%v", copied, err)
 	}
 }
+
+func TestFreshSchemaHasOnlyCurrentChat(t *testing.T) {
+	ctx := t.Context()
+	cfg := config.StorageConfig{Driver: "sqlite", SQLite: config.SQLiteConfig{Path: filepath.Join(t.TempDir(), "new.db")}}
+	st, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var retired, channels int
+	if err = st.DB().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND (name LIKE 'xmpp_%' OR name LIKE 'web_chat_%')`).Scan(&retired); err != nil || retired != 0 {
+		t.Fatalf("retired tables %d: %v", retired, err)
+	}
+	if err = st.DB().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_channels'`).Scan(&channels); err != nil || channels != 1 {
+		t.Fatalf("missing channels: %v", err)
+	}
+	if err = CheckSchema(ctx, st.DB(), DialectSQLite); err != nil {
+		t.Fatal(err)
+	}
+}

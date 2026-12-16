@@ -189,11 +189,6 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
-		// New accounts can use SCRAM immediately; legacy accounts enroll after
-		// a successful TLS XMPP login. No plaintext password is persisted.
-		if err := s.authn.EnrollXMPPSCRAM(r.Context(), u, "", req.Password); err != nil {
-			s.log.Warn("new account SCRAM enrollment deferred", "user_id", u.ID)
-		}
 		if s.ms != nil {
 			root, _ := s.ms.EnsureUser(email)
 			_, _ = s.store.EnsureMailbox(r.Context(), u.ID, "INBOX", root)

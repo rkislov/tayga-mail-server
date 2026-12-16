@@ -66,8 +66,6 @@ pop3:
   pop3s: 127.0.0.1:18995
 managesieve:
   listen: 127.0.0.1:18419
-xmpp:
-  enabled: false
 tls:
   auto_generate: true
   cert_file: /var/lib/tayga/certs/server.crt

@@ -35,7 +35,6 @@ import (
 	"github.com/tayga/tms/internal/tlsutil"
 	"github.com/tayga/tms/internal/topology"
 	"github.com/tayga/tms/internal/webpush"
-	"github.com/tayga/tms/internal/xmpp"
 )
 
 // Server exposes health, metrics, auth API, and the embedded Web UI.
@@ -81,7 +80,6 @@ type Server struct {
 	authn                   *auth.Layer
 	ms                      *mailstore.Store
 	tls                     *tlsutil.Manager
-	xmpp                    xmpp.Gateway
 	migrate                 *migrate.Service
 	collector               *fetchmail.Service
 	notify                  *notify.Hub
@@ -174,7 +172,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/calendar/subscriptions", s.handleCalendarSubscriptions)
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/readyz", s.handleReadyz)
-	mux.HandleFunc("/xmpp-websocket", s.handleXMPPWebSocket)
 	mux.HandleFunc("/.well-known/mta-sts.txt", s.handleMTASTSPolicy)
 	mux.Handle("/metrics", metrics.Handler(s.store, s.deployment))
 
@@ -201,12 +198,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("/DeploymentService/LoginService", s.sip.ServeOpenStageProvisioning)
 	}
 	mux.HandleFunc("/api/v1/me", s.handleMe)
+	mux.HandleFunc("GET /outlook/chat/", s.outlookChatAssets)
+	mux.HandleFunc("/api/v1/me/outlook-chat", s.handleOutlookChat)
 	mux.HandleFunc("/api/v1/me/avatar", s.handleAvatar)
 	mux.HandleFunc("/api/v1/me/branding", s.handleBranding)
 	mux.HandleFunc("/api/v1/admin/branding/", s.handleAdminBranding)
 	mux.HandleFunc("/api/v1/me/password", s.handleChangePassword)
-	mux.HandleFunc("/api/v1/me/xmpp-devices", s.handleXMPPDevices)
-	mux.HandleFunc("/api/v1/me/xmpp-devices/", s.handleXMPPDevices)
 	mux.HandleFunc("/api/v1/mail/signature", s.handleSignature)
 	mux.HandleFunc("/api/v1/travel", s.handleTravel)
 	mux.HandleFunc("/api/v1/travel/", s.handleTravel)
@@ -266,12 +263,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/admin/mattermost/", s.handleMattermostSettings)
 	mux.HandleFunc("/api/v1/admin/settings", s.handleAdminSettings)
 	mux.HandleFunc("/api/v1/admin/settings/", s.handleAdminSettings)
-	mux.HandleFunc("/api/v1/admin/bots", s.handleAdminBots)
-	mux.HandleFunc("/api/v1/admin/bots/", s.handleAdminBots)
-	mux.HandleFunc("/api/v1/bots/xmpp", s.handleBotXMPP)
-	mux.HandleFunc("/api/v1/bots/xmpp/", s.handleBotXMPP)
-	mux.HandleFunc("/api/v1/chat/", s.handleChat)
-	mux.HandleFunc("/api/v1/chat", s.handleChat)
 	mux.HandleFunc("/api/v1/mail-sources", s.handleMailSources)
 	mux.HandleFunc("/api/v1/mail-sources/", s.handleMailSources)
 	mux.HandleFunc("/api/v1/migration", s.handleMigration)

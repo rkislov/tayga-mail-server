@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xsi:type="MailApp">
+  <Id>{{ID}}</Id>
+  <Version>1.0.0.1</Version>
+  <ProviderName>Tayga</ProviderName>
+  <DefaultLocale>ru-RU</DefaultLocale>
+  <DisplayName DefaultValue="Чат в Тайге"><Override Locale="en-US" Value="Tayga Chat"/></DisplayName>
+  <Description DefaultValue="Открыть личный диалог с участником письма в Mattermost."/>
+  <IconUrl DefaultValue="{{Origin}}/outlook/chat/icon-64.png"/>
+  <HighResolutionIconUrl DefaultValue="{{Origin}}/outlook/chat/icon-128.png"/>
+  <SupportUrl DefaultValue="{{Origin}}/"/>
+  <Hosts><Host Name="Mailbox"/></Hosts>
+  <Requirements><Sets><Set Name="Mailbox" MinVersion="1.1"/></Sets></Requirements>
+  <FormSettings>
+    <Form xsi:type="ItemRead">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="{{Origin}}/outlook/chat/panel"/>
+        <RequestedHeight>320</RequestedHeight>
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+  <Permissions>ReadItem</Permissions>
+  <Rule xsi:type="ItemIs" ItemType="Message" FormType="Read"/>
+  <DisableEntityHighlighting>false</DisableEntityHighlighting>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Requirements><bt:Sets DefaultMinVersion="1.3"><bt:Set Name="Mailbox"/></bt:Sets></Requirements>
+    <Hosts><Host xsi:type="MailHost"><DesktopFormFactor>
+      <FunctionFile resid="Chat.Panel"/>
+      <ExtensionPoint xsi:type="MessageReadCommandSurface">
+        <OfficeTab id="TabDefault"><Group id="Tayga.Chat.Group">
+          <Label resid="Chat.Group"/>
+          <Control xsi:type="Button" id="Tayga.Chat.Open">
+            <Label resid="Chat.Label"/>
+            <Supertip><Title resid="Chat.Label"/><Description resid="Chat.Description"/></Supertip>
+            <Icon>
+              <bt:Image size="16" resid="Chat.Icon16"/>
+              <bt:Image size="32" resid="Chat.Icon32"/>
+              <bt:Image size="80" resid="Chat.Icon80"/>
+            </Icon>
+            <Action xsi:type="ShowTaskpane"><SourceLocation resid="Chat.Panel"/></Action>
+          </Control>
+        </Group></OfficeTab>
+      </ExtensionPoint>
+    </DesktopFormFactor></Host></Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Chat.Icon16" DefaultValue="{{Origin}}/outlook/chat/icon-16.png"/>
+        <bt:Image id="Chat.Icon32" DefaultValue="{{Origin}}/outlook/chat/icon-32.png"/>
+        <bt:Image id="Chat.Icon80" DefaultValue="{{Origin}}/outlook/chat/icon-80.png"/>
+      </bt:Images>
+      <bt:Urls><bt:Url id="Chat.Panel" DefaultValue="{{Origin}}/outlook/chat/panel"/></bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Chat.Group" DefaultValue="Tayga"/>
+        <bt:String id="Chat.Label" DefaultValue="Чат в Тайге"><bt:Override Locale="en-US" Value="Tayga Chat"/></bt:String>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Chat.Description" DefaultValue="Выберите коллегу и откройте личный диалог в Mattermost."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/tayga/tms/internal/outlookchat"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -14,6 +16,8 @@ import (
 // which only show mailbox folders in People. No copies enter personal contacts.
 func galFolderID(u *storage.User) string   { return "ews-gal:" + u.ID + ":" + u.DomainID }
 func galItemPrefix(u *storage.User) string { return "ews-gal-item:" + u.ID + ":" }
+
+const galDisplayName = "Общий адресный список (GAL)"
 
 const galReadRights = `<t:EffectiveRights><t:CreateAssociated>false</t:CreateAssociated><t:CreateContents>false</t:CreateContents><t:CreateHierarchy>false</t:CreateHierarchy><t:Delete>false</t:Delete><t:Modify>false</t:Modify><t:Read>true</t:Read></t:EffectiveRights>`
 
@@ -26,57 +30,81 @@ func domainGALEnabled(ctx context.Context, store storage.Driver, u *storage.User
 	return v == "true", err
 }
 
-func (h *ewsHandler) galContacts(ctx context.Context, u *storage.User) ([]*storage.AddressObject, error) {
-	enabled, err := h.galEnabled(ctx, u)
+// Only virtual, read-only contacts carry the link. The underlying card is
+// unchanged, including for consumers such as ActiveSync directory search.
+type galContact struct {
+	*storage.AddressObject
+	chatURL, orgURL string
+	categories      []string
+}
+
+type galSnapshotKey struct{ viewer *storage.User }
+
+// Batch GetItem, stream polling and sync may each read the same directory
+// multiple times. Share only within a single operation for this viewer.
+func (h *ewsHandler) withGALSnapshot(ctx context.Context, u *storage.User) context.Context {
+	load := sync.OnceValues(func() ([]galContact, error) { return h.galContacts(ctx, u) })
+	return context.WithValue(ctx, galSnapshotKey{u}, load)
+}
+
+func galChangeKey(items []galContact) string {
+	var hashes strings.Builder
+	for _, item := range items {
+		hashes.WriteString(item.ID + item.ETag)
+	}
+	return digest(hashes.String())
+}
+
+func (h *ewsHandler) galContacts(ctx context.Context, u *storage.User) ([]galContact, error) {
+	if load, ok := ctx.Value(galSnapshotKey{u}).(func() ([]galContact, error)); ok {
+		return load()
+	}
+	entries, _, chatLinks, err := h.ewsDirectoryEntries(ctx, u, true)
 	if err != nil {
 		return nil, err
 	}
-	if !enabled {
+	if entries == nil {
 		return nil, storage.ErrUnauthorized
 	}
-	users, err := h.store.ListUsersByDomain(ctx, u.DomainID)
-	if err != nil {
-		return nil, err
-	}
-	rooms, err := h.store.ListCalendarResourcesByDomain(ctx, u.DomainID, true)
-	if err != nil {
-		return nil, err
-	}
-	resources := map[string]string{}
-	for _, room := range rooms {
-		resources[room.Email] = room.DisplayName
-	}
-	sort.Slice(users, func(i, j int) bool {
-		return strings.ToLower(users[i].DisplayName+users[i].Email) < strings.ToLower(users[j].DisplayName+users[j].Email)
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		return strings.ToLower(a.name+"\x00"+a.email) < strings.ToLower(b.name+"\x00"+b.email)
 	})
-	var out []*storage.AddressObject
-	for _, peer := range users {
-		if !peer.Enabled || peer.TenantID != u.TenantID {
+	origin := outlookchat.Origin(h.publicURL)
+	out := make([]galContact, 0, len(entries))
+	for _, peer := range entries {
+		if peer.galID == "" {
 			continue
 		}
-		name := peer.DisplayName
-		if peer.AuthSource == "resource" {
-			var ok bool
-			name, ok = resources[peer.Email]
-			if !ok {
-				continue
-			}
+		categories := []string{galDisplayName}
+		if peer.kind == "PublicDL" {
+			categories = append(categories, "Подразделения")
 		}
-		if name == "" {
-			name = peer.Email
+		for _, path := range peer.paths {
+			categories = append(categories, "Оргструктура / "+path)
 		}
-		data := buildVCARD(peer.ID, map[string]string{"FileAs": name, "Email1Address": peer.Email})
-		out = append(out, &storage.AddressObject{ID: galItemPrefix(u) + peer.ID, AddressBookID: galFolderID(u), UID: peer.ID, Data: data, ETag: digest(data)})
+		organization := ""
+		if origin != "" && (len(peer.paths) > 0 || peer.kind == "PublicDL") {
+			organization = origin + "/#organization"
+		}
+		data := buildVCARD(peer.galID, map[string]string{
+			"FileAs": peer.name, "Email1Address": peer.email, "Department": peer.department,
+		})
+		link := chatLinks[peer.userID]
+		version := strings.Join(append([]string{"gal-v4", data, link, organization}, categories...), "\x00")
+		card := &storage.AddressObject{ID: galItemPrefix(u) + peer.galID, AddressBookID: galFolderID(u), UID: peer.galID, Data: data, ETag: digest(version)}
+		out = append(out, galContact{AddressObject: card, chatURL: link, orgURL: organization, categories: categories})
 	}
 	return out, nil
 }
 
-func galContactXML(o *storage.AddressObject) string {
-	// EffectiveRights belongs to ItemType, before the ContactType fields.
-	return strings.Replace(ewsContactXML(o), "<t:FileAs>", galReadRights+"<t:FileAs>", 1)
+func galContactXML(o galContact, plain bool) string {
+	v := ewsContactValues(o.Data)
+	v["BusinessHomePage"] = o.chatURL
+	return renderEWSContact(o.AddressObject, v, directoryContactBodyXML(o.chatURL, o.orgURL, plain), true, o.categories...)
 }
 
-func (h *ewsHandler) galFolderXML(ctx context.Context, u *storage.User) (string, error) {
+func (h *ewsHandler) galFolderXML(ctx context.Context, u *storage.User, parent string) (string, error) {
 	enabled, err := h.galEnabled(ctx, u)
 	if err != nil || !enabled {
 		return "", err
@@ -85,11 +113,7 @@ func (h *ewsHandler) galFolderXML(ctx context.Context, u *storage.User) (string,
 	if err != nil {
 		return "", err
 	}
-	var hashes strings.Builder
-	for _, item := range items {
-		hashes.WriteString(item.ID + item.ETag)
-	}
-	return fmt.Sprintf(`<t:ContactsFolder><t:FolderId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:DisplayName>Общий адресный список (GAL)</t:DisplayName><t:FolderClass>IPF.Contact</t:FolderClass><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>0</t:ChildFolderCount>%s</t:ContactsFolder>`, xmlEscape(galFolderID(u)), digest(hashes.String()), xmlEscape("root:"+u.ID), len(items), galReadRights), nil
+	return fmt.Sprintf(`<t:ContactsFolder><t:FolderId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:FolderClass>IPF.Contact</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>%d</t:TotalCount><t:ChildFolderCount>0</t:ChildFolderCount>%s</t:ContactsFolder>`, xmlEscape(galFolderID(u)), galChangeKey(items), xmlEscape(parent), galDisplayName, len(items), galReadRights), nil
 }
 
 func (h *ewsHandler) findGALItems(ctx context.Context, u *storage.User, body string) (string, error) {
@@ -108,10 +132,10 @@ func (h *ewsHandler) findGALItems(ctx context.Context, u *storage.User, body str
 		if len(restriction.Children) != 1 {
 			return ewsFault("ErrorInvalidRestriction", "Invalid directory filter"), nil
 		}
-		if _, valid := galMatches(restriction.Children[0], &storage.AddressObject{}); !valid {
+		if _, valid := galMatches(restriction.Children[0], galContact{AddressObject: &storage.AddressObject{}}); !valid {
 			return ewsFault("ErrorInvalidRestriction", "Unsupported directory filter"), nil
 		}
-		filtered := items[:0]
+		filtered := make([]galContact, 0, len(items))
 		for _, item := range items {
 			match, valid := galMatches(restriction.Children[0], item)
 			if !valid {
@@ -128,14 +152,15 @@ func (h *ewsHandler) findGALItems(ctx context.Context, u *storage.User, body str
 	if !ok {
 		return ewsFault("ErrorInvalidRequest", "Invalid directory page"), nil
 	}
+	plain := strings.EqualFold(strings.TrimSpace(doc.find("ItemShape").value("BodyType")), "Text")
 	var b strings.Builder
 	for _, item := range items[page.start:page.end] {
-		b.WriteString(galContactXML(item))
+		b.WriteString(galContactXML(item, plain))
 	}
 	return fmt.Sprintf(`<m:FindItemResponse%s><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:RootFolder %s><t:Items>%s</t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse>`, ewsNamespaces, page.attributes(total), b.String()), nil
 }
 
-func galMatches(n *protocolNode, item *storage.AddressObject) (bool, bool) {
+func galMatches(n *protocolNode, item galContact) (bool, bool) {
 	if n.Name.Local == "And" || n.Name.Local == "Or" {
 		result := n.Name.Local == "And"
 		for _, child := range n.Children {
@@ -158,39 +183,47 @@ func galMatches(n *protocolNode, item *storage.AddressObject) (bool, bool) {
 	if field == nil || constant == nil {
 		return false, false
 	}
-	c := parseVCard(item.Data)
-	value := ""
+	var values []string
 	switch nodeAttr(field, "FieldURI") {
 	case "contacts:DisplayName", "contacts:FileAs", "item:Subject":
-		value = c.FN
+		values = []string{parseVCard(item.Data).FN}
+	case "contacts:Department":
+		values = []string{ewsContactValues(item.Data)["Department"]}
 	case "contacts:EmailAddress", "contacts:EmailAddresses":
-		value = c.Email
+		values = []string{parseVCard(item.Data).Email}
+	case "item:Categories":
+		values = item.categories
 	default:
 		return false, false
 	}
 	query := nodeAttr(constant, "Value")
 	comparison := nodeAttr(n, "ContainmentComparison")
-	if comparison == "" || comparison == "IgnoreCase" {
-		value, query = strings.ToLower(value), strings.ToLower(query)
+	ignoreCase := comparison == "" || comparison == "IgnoreCase"
+	if ignoreCase {
+		query = strings.ToLower(query)
 	} else if comparison != "Exact" {
 		return false, false
 	}
+	mode := nodeAttr(n, "ContainmentMode")
 	if n.Name.Local == "IsEqualTo" {
-		return value == query, true
+		mode = "FullString"
 	}
-	switch nodeAttr(n, "ContainmentMode") {
-	case "", "Substring":
-		return strings.Contains(value, query), true
-	case "Prefixed":
-		return strings.HasPrefix(value, query), true
-	case "FullString":
-		return value == query, true
-	default:
+	if mode != "" && mode != "Substring" && mode != "Prefixed" && mode != "FullString" {
 		return false, false
 	}
+	for _, value := range values {
+		if ignoreCase {
+			value = strings.ToLower(value)
+		}
+		if (mode == "FullString" && value == query) || (mode == "Prefixed" && strings.HasPrefix(value, query)) ||
+			((mode == "" || mode == "Substring") && strings.Contains(value, query)) {
+			return true, true
+		}
+	}
+	return false, true
 }
 
-func (h *ewsHandler) getGALItem(ctx context.Context, u *storage.User, id string) (string, error) {
+func (h *ewsHandler) getGALItem(ctx context.Context, u *storage.User, id string, plain bool) (string, error) {
 	if !strings.HasPrefix(id, galItemPrefix(u)) {
 		return ewsFault("ErrorItemNotFound", "Directory entry unavailable"), nil
 	}
@@ -203,7 +236,7 @@ func (h *ewsHandler) getGALItem(ctx context.Context, u *storage.User, id string)
 	}
 	for _, item := range items {
 		if item.ID == id {
-			return ewsNotificationSuccess("GetItem", "<m:Items>"+galContactXML(item)+"</m:Items>"), nil
+			return ewsNotificationSuccess("GetItem", "<m:Items>"+galContactXML(item, plain)+"</m:Items>"), nil
 		}
 	}
 	return ewsFault("ErrorItemNotFound", "Directory entry unavailable"), nil

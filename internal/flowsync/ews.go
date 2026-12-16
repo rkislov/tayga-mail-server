@@ -17,17 +17,19 @@ import (
 
 	"github.com/tayga/tms/internal/calutil"
 	"github.com/tayga/tms/internal/mailstore"
+	"github.com/tayga/tms/internal/outlookchat"
 	"github.com/tayga/tms/internal/storage"
 )
 
 // EWS-compatible SOAP endpoint handled by original FlowSync engine.
 type ewsHandler struct {
-	sender    *mailSubmission
-	syncMu    sync.Mutex
-	syncLocks map[ewsSyncLockKey]*ewsSyncLock
-	store     storage.Driver
-	ms        *mailstore.Store
-	publicURL string
+	sender            *mailSubmission
+	syncMu            sync.Mutex
+	syncLocks         map[ewsSyncLockKey]*ewsSyncLock
+	store             storage.Driver
+	ms                *mailstore.Store
+	publicURL         string
+	mattermostEnabled bool
 
 	outlookRecoveryMailboxes []string
 }
@@ -125,7 +127,7 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GetUserPhoto":
 		soap, err = h.getUserPhotoEWS(r.Context(), u, doc.find(op))
 	case "GetAppManifests", "InstallApp", "DisableApp", "UninstallApp", "GetAppMarketplaceUrl", "GetClientAccessToken":
-		soap, err = h.outlookAppsEWS(r.Context(), u, op, string(body))
+		soap, err = h.outlookAppsEWS(r.Context(), u, op, string(body), r.Header.Get("X-EWS-TargetVersion"))
 	case "GetDelegate", "AddDelegate", "UpdateDelegate", "RemoveDelegate":
 		soap, err = h.delegatesEWS(r.Context(), u, op, string(body))
 	case getUserOofSettings + "Request", setUserOofSettings + "Request":
@@ -134,6 +136,8 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		soap, err = h.inboxRulesEWS(r.Context(), u, op, string(body))
 	case "ResolveNames", "FindPeople", "GetRoomLists", "GetRooms", "ExpandDL":
 		soap, err = h.directoryEWS(r.Context(), u, op, string(body))
+	case "GetPersona":
+		soap = h.getPersonaEWS(r.Context(), u, doc)
 	case "Subscribe":
 		soap, err = h.subscribeEWS(r.Context(), u, string(body))
 	case "Unsubscribe":
@@ -221,6 +225,16 @@ func (h *ewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if t := traceRequest(r); t != nil {
 		t.EWSStreamNewMail = op == "GetStreamingEvents" && strings.Contains(soap, "<t:NewMailEvent>")
+		if op == "GetItem" || op == "FindItem" || op == "SyncFolderItems" || op == "ResolveNames" {
+			// Re-encoded batches use default namespaces. Do not count
+			// ordinary personal websites or HTML anchor text as chat links.
+			if strings.Contains(soap, "ContactSource") {
+				t.EWSPersonalContacts = strings.Count(soap, ">Store</t:ContactSource>") + strings.Count(soap, ">Store</ContactSource>")
+				if origin := outlookchat.Origin(h.publicURL); origin != "" {
+					t.EWSChatLinks = strings.Count(soap, ">"+xmlEscape(origin)+"/#chat?peer=")
+				}
+			}
+		}
 		decoder := xml.NewDecoder(strings.NewReader(soap))
 		for {
 			token, e := decoder.Token()
@@ -401,6 +415,19 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 		fmt.Fprintf(&b, `<t:CalendarFolder><t:FolderId Id="%s" ChangeKey="0"/><t:ParentFolderId Id="%s"/><t:FolderClass>IPF.Appointment</t:FolderClass><t:DisplayName>%s</t:DisplayName><t:TotalCount>0</t:TotalCount><t:ChildFolderCount>%d</t:ChildFolderCount></t:CalendarFolder>`,
 			xmlEscape(cal.ID), xmlEscape(calendarParents[cal.ID]), xmlEscape(name), calendarChildren[cal.ID])
 	}
+	// Outlook for Mac treats contact subfolders as categories. Keep stable
+	// folder IDs, so existing clients can move the GAL without a new profile.
+	galParent := "root:" + u.ID
+	for _, ab := range abs {
+		if ab.Name == "default" && ab.UserID == u.ID {
+			galParent = ab.ID
+			break
+		}
+	}
+	gal, err := h.galFolderXML(ctx, u, galParent)
+	if err != nil {
+		return "", err
+	}
 	for _, ab := range abs {
 		name := ab.DisplayName
 		if name == "" {
@@ -410,12 +437,11 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&b, `<t:ContactsFolder><t:FolderId Id="%s" ChangeKey="contact-v2"/><t:ParentFolderId Id="%s"/><t:DisplayName>%s</t:DisplayName><t:FolderClass>IPF.Contact</t:FolderClass><t:TotalCount>%d</t:TotalCount></t:ContactsFolder>`,
-			xmlEscape(ab.ID), xmlEscape("root:"+u.ID), xmlEscape(name), len(contacts))
-	}
-	gal, err := h.galFolderXML(ctx, u)
-	if err != nil {
-		return "", err
+		children := 0
+		if gal != "" && galParent == ab.ID {
+			children++
+		}
+		b.WriteString(ewsPersonalBookXML(ab, name, len(contacts), children))
 	}
 	b.WriteString(gal)
 	for _, nf := range nfs {
@@ -433,7 +459,10 @@ func (h *ewsHandler) findFolderTree(ctx context.Context, u *storage.User, includ
 	b.WriteString(taskFolder)
 
 	if includeSystem {
-		ipmChildren += calendarChildren["root:"+u.ID] + len(abs) + len(nfs) + 2 // GAL and Tasks.
+		ipmChildren += calendarChildren["root:"+u.ID] + len(abs) + len(nfs) + 1 // Tasks.
+		if gal != "" && galParent == "root:"+u.ID {
+			ipmChildren++
+		}
 		b.WriteString(ewsMailFolderXML("root:"+u.ID, ewsStoreRootID(u), "Mailbox", storage.MailboxMessageCounts{}, ipmChildren, "msgfolderroot", false, 0))
 	}
 
@@ -672,7 +701,7 @@ func (h *ewsHandler) getItem(ctx context.Context, u *storage.User, body string) 
 		return ewsFault("ErrorInvalidId", "missing ItemId"), nil
 	}
 	if strings.HasPrefix(id, "ews-gal-item:") {
-		return h.getGALItem(ctx, u, id)
+		return h.getGALItem(ctx, u, id, strings.EqualFold(extractTag(body, "BodyType"), "Text"))
 	}
 	if strings.HasPrefix(id, "task-create:") {
 		var err error
@@ -707,19 +736,14 @@ func (h *ewsHandler) getItem(ctx context.Context, u *storage.User, body string) 
 		}
 		return ewsNotificationSuccess("GetItem", "<m:Items>"+taygaRawItem(item, body, "TaygaICalendar", o.Data)+"</m:Items>"), nil
 	}
-	abs, _ := h.store.ListAddressBooks(ctx, u.ID)
-	for _, ab := range abs {
-		objs, _ := h.store.ListAddressObjects(ctx, ab.ID)
-		for _, o := range objs {
-			if o.ID != id {
-				continue
-			}
-			var b strings.Builder
-			b.WriteString(`<m:GetItemResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><m:ResponseMessages><m:GetItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:Items>`)
-			b.WriteString(taygaRawItem(ewsContactXML(o), body, "TaygaVCard", o.Data))
-			b.WriteString(`</m:Items></m:GetItemResponseMessage></m:ResponseMessages></m:GetItemResponse>`)
-			return b.String(), nil
+	// GetItem batches commonly fetch every changed contact after a sync.
+	// Resolve one record per id and verify its book before exposing any data.
+	if o, err := h.store.GetAddressObjectByID(ctx, id); err == nil {
+		if _, err := h.store.GetAddressBookByID(ctx, u.ID, o.AddressBookID); err != nil {
+			return ewsOperationError("GetItem", "ErrorItemNotFound", "Contact unavailable"), nil
 		}
+		item := taygaRawItem(ewsContactXML(o), body, "TaygaVCard", o.Data)
+		return ewsNotificationSuccess("GetItem", "<m:Items>"+item+"</m:Items>"), nil
 	}
 	if _, err := h.store.NoteRightsForUser(ctx, id, u.ID); err == nil {
 		return h.getNoteItem(ctx, u, id)
@@ -756,7 +780,7 @@ func (h *ewsHandler) syncFolderItems(ctx context.Context, u *storage.User, body 
 		}
 		for _, o := range objs {
 			fmt.Fprintf(&b, `<t:Create><t:Contact><t:ItemId Id="%s" ChangeKey="%s"/></t:Contact></t:Create>`,
-				xmlEscape(o.ID), xmlEscape(o.ID))
+				xmlEscape(o.ID), ewsContactChangeKey(o))
 		}
 	} else if _, err := h.store.NoteFolderRightsForUser(ctx, folderID, u.ID); err == nil {
 		items, err := h.store.ListNoteItemsInFolder(ctx, folderID, false)
@@ -879,38 +903,4 @@ func ewsFolderReferences(body []byte) string {
 		}
 	}
 	return boundedLog(strings.Join(ids, ","))
-}
-
-// Keep base and contact properties in the EWS ContactItemType schema order.
-func ewsContactXML(o *storage.AddressObject) string {
-	c := parseVCard(o.Data)
-	name := c.FN
-	if name == "" {
-		name = c.Email
-	}
-	if name == "" {
-		name = c.Org
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, `<t:Contact><t:ItemId Id="%s" ChangeKey="%s"/><t:ParentFolderId Id="%s"/><t:ItemClass>IPM.Contact</t:ItemClass><t:Subject>%s</t:Subject><t:FileAs>%s</t:FileAs><t:FileAsMapping>None</t:FileAsMapping><t:DisplayName>%s</t:DisplayName><t:GivenName>%s</t:GivenName><t:MiddleName>%s</t:MiddleName><t:CompleteName><t:FirstName>%s</t:FirstName><t:MiddleName>%s</t:MiddleName><t:LastName>%s</t:LastName><t:FullName>%s</t:FullName></t:CompleteName><t:CompanyName>%s</t:CompanyName>`, xmlEscape(o.ID), digest("contact-v2:"+o.ETag), xmlEscape(o.AddressBookID), xmlEscape(name), xmlEscape(name), xmlEscape(name), xmlEscape(c.FirstName), xmlEscape(c.MiddleName), xmlEscape(c.FirstName), xmlEscape(c.MiddleName), xmlEscape(c.LastName), xmlEscape(name), xmlEscape(c.Org))
-	if c.Email != "" || c.Email2 != "" {
-		b.WriteString(`<t:EmailAddresses>`)
-		for i, value := range []string{c.Email, c.Email2} {
-			if value != "" {
-				fmt.Fprintf(&b, `<t:Entry Key="EmailAddress%d">%s</t:Entry>`, i+1, xmlEscape(value))
-			}
-		}
-		b.WriteString(`</t:EmailAddresses>`)
-	}
-	if c.Tel != "" || c.WorkTel != "" || c.HomeTel != "" {
-		b.WriteString(`<t:PhoneNumbers>`)
-		for _, p := range [][2]string{{"MobilePhone", c.Tel}, {"BusinessPhone", c.WorkTel}, {"HomePhone", c.HomeTel}} {
-			if p[1] != "" {
-				fmt.Fprintf(&b, `<t:Entry Key="%s">%s</t:Entry>`, p[0], xmlEscape(p[1]))
-			}
-		}
-		b.WriteString(`</t:PhoneNumbers>`)
-	}
-	fmt.Fprintf(&b, `<t:JobTitle>%s</t:JobTitle><t:Surname>%s</t:Surname></t:Contact>`, xmlEscape(c.Title), xmlEscape(c.LastName))
-	return b.String()
 }

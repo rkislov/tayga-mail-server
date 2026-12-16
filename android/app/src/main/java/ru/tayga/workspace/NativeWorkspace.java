@@ -890,8 +890,8 @@ final class NativeWorkspace {
     private void chat() {
         sectionScreen("Чат", Section.CHAT);
         paragraph(chatFilter.caption);
-        load(API + "chat/roster", data -> {
-            List<JSONObject> contacts = objects(data, "roster");
+        run(client::chatChannels, data -> {
+            List<JSONObject> contacts = objects(data, "channels");
             contacts.removeIf(contact -> switch (chatFilter) {
                 case ALL -> false;
                 case DIRECT -> contact.optBoolean("group");
@@ -899,7 +899,7 @@ final class NativeWorkspace {
             });
             if (contacts.isEmpty()) paragraph("Переписок пока нет.");
             for (JSONObject contact : contacts) {
-                item(chatName(contact), contact.optBoolean("group") ? "Канал" : contact.optString("jid"),
+                item(chatName(contact), contact.optBoolean("group") ? "Канал" : "Личная переписка",
                         () -> navigate(() -> conversation(contact)));
             }
         });
@@ -914,10 +914,13 @@ final class NativeWorkspace {
                         chat();
                     }));
         }
-        List<JSONObject> contacts = objects(data, "roster");
+        List<JSONObject> contacts = objects(data, "channels");
         chatMenuGroup(menu, contacts, true, "Каналы");
         chatMenuGroup(menu, contacts, false, "Личные");
+        if (offline) return;
         menu.heading("Управление");
+        menu.entry("profile", "Новый диалог", "", "", false,
+                () -> choose(() -> navigate(this::newDirect)));
         menu.entry("chat", "Новый канал", "", "", false,
                 () -> choose(() -> navigate(this::newChannel)));
     }
@@ -936,28 +939,23 @@ final class NativeWorkspace {
     }
 
     private static String chatName(JSONObject contact) {
-        return value(contact, "name", contact.optString("jid"));
+        return value(contact, "name", contact.optString("id"));
     }
 
-    private void conversation(JSONObject contact) {
-        String jid = contact.optString("jid");
-        screen(value(contact, "name", jid), true);
-        boolean group = contact.optBoolean("group");
-        String query = group ? "chat/rooms/history?room=" : "chat/history?with=";
-        load(API + query + Uri.encode(jid) + "&limit=40", data -> {
+    private void conversation(JSONObject channel) {
+        screen(chatName(channel), true);
+        run(() -> client.chatMessages(channel), data -> {
             EditText reply = field("Сообщение", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             action("Отправить", true, () -> {
                 String body = content(reply);
                 if (body.isBlank()) return;
-                run(() -> client.request("POST", API + "chat/send", new JSONObject().put("to", jid).put("body", body)),
-                        done -> conversation(contact));
+                run(() -> client.sendChat(channel, body), result -> {
+                    if (result.optBoolean("queued")) Toast.makeText(activity, "Сообщение в очереди.", Toast.LENGTH_SHORT).show();
+                    conversation(channel);
+                });
             });
-            action("Обновить", false, () -> conversation(contact));
-            each(data, "messages", message -> {
-                String body = message.optString("body");
-                if (message.optBoolean("encrypted") || !body.isEmpty()) item(message.optString("from"),
-                        message.optBoolean("encrypted") ? "Зашифрованное сообщение" : body, null);
-            });
+            action("Обновить", false, () -> conversation(channel));
+            each(data, "messages", message -> item(message.optString("from"), message.optString("message"), null));
         });
     }
 
@@ -1194,7 +1192,7 @@ final class NativeWorkspace {
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject change = entries.optJSONObject(i);
                 if (change == null) continue;
-                String status = switch (change.optString("state")) {
+                String status = !WorkspaceClient.supportedChange(change) ? "Только на устройстве · отправка недоступна" : switch (change.optString("state")) {
                     case "queued" -> "В очереди";
                     case "conflict" -> "Файл или запись изменились на сервере";
                     case "failed" -> "Сервер отклонил изменение";
@@ -1207,6 +1205,7 @@ final class NativeWorkspace {
 
     private static String changeName(JSONObject change) {
         String path = change.optString("path");
+        if (MattermostChat.POSTS.equals(path)) return "Сообщение Mattermost";
         if ("file".equals(change.optString("kind"))) {
             String file = Uri.parse(path).getQueryParameter("path");
             if (file != null) return file.substring(file.lastIndexOf('/') + 1);
@@ -1223,7 +1222,10 @@ final class NativeWorkspace {
         if ("file".equals(change.optString("kind")) && OfficeDocument.supports(changeName(change))) {
             action("Открыть локальную версию", true, () -> navigate(() -> officeFileLocal(changeName(change), change.optString("path"))));
         }
-        if (payload != null) paragraph(value(payload, "text", value(payload, "body", payload.optString("body_text"))));
+        if (!WorkspaceClient.supportedChange(change)) {
+            paragraph("Старая операция сохранена на устройстве. Проверьте получателя и при необходимости создайте новое сообщение вручную.");
+        }
+        if (payload != null) paragraph(value(payload, "message", value(payload, "text", value(payload, "body", payload.optString("body_text")))));
         action("Удалить из очереди", false, () -> new android.app.AlertDialog.Builder(activity)
                 .setMessage("Удалить локальную копию этого изменения?")
                 .setNegativeButton("Отмена", null).setPositiveButton("Удалить", (dialog, button) -> run(() -> {
@@ -1335,16 +1337,29 @@ final class NativeWorkspace {
         });
     }
 
+    private void newDirect() {
+        screen("Новый диалог", true, false);
+        EditText recipient = field("Электронная почта", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        action("Создать диалог", true, () -> {
+            String address = content(recipient).trim();
+            if (address.isEmpty()) return;
+            run(() -> { client.openDirect(address); return true; }, done -> selectTab(Tab.CHAT));
+        });
+    }
+
     private void newChannel() {
-        screen("Новый канал", true, false);
+        screen("Новый закрытый канал", true, false);
         EditText title = field("Название", InputType.TYPE_CLASS_TEXT);
         EditText members = field("Участники через запятую", InputType.TYPE_CLASS_TEXT);
         action("Создать", true, () -> {
             String name = content(title).trim();
             JSONArray users = addresses(content(members));
             if (name.isEmpty()) return;
-            run(() -> client.request("POST", API + "chat/rooms", new JSONObject().put("name", name).put("members", users)),
-                    done -> selectTab(Tab.CHAT));
+            run(() -> client.createChannel(name, users), remaining -> {
+                selectTab(Tab.CHAT);
+                if (remaining > 0) Toast.makeText(activity, "Канал создан. Не удалось подтвердить добавление участников: " + remaining,
+                        Toast.LENGTH_LONG).show();
+            });
         });
     }
 
@@ -2166,8 +2181,11 @@ final class NativeWorkspace {
         boolean loadCalendarPreferences = visibleCalendars == null;
         worker.execute(() -> {
             try {
-                JSONObject data = section == Section.CALENDAR ? calendarDirectory(loadCalendarPreferences) :
-                        client.get(API + section.path);
+                JSONObject data = switch (section) {
+                    case CALENDAR -> calendarDirectory(loadCalendarPreferences);
+                    case CHAT -> client.chatChannels();
+                    default -> client.get(API + section.path);
+                };
                 activity.runOnUiThread(() -> {
                     if (drawer != menu) return;
                     menu.clear();
@@ -2519,7 +2537,7 @@ final class NativeWorkspace {
 
     private enum Section {
         MAIL("Папки почты", "mail/mailboxes"), CALENDAR("Календари", "calendar/calendars"),
-        CHAT("Меню чатов", "chat/roster"), CONTACTS("Адресные книги", "contacts/books");
+        CHAT("Меню чатов", null), CONTACTS("Адресные книги", "contacts/books");
 
         final String menuTitle;
         final String path;

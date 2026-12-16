@@ -1,8 +1,9 @@
-/* Shared TMS/Mattermost chat. No XMPP requests or tokens in WebSocket URLs. */
+/* Shared TMS/Mattermost chat. WebSocket authentication stays out of URLs. */
 const mmChat = (() => {
   let generation = 0, owner = '', boot = null, socket = null, reconnect = null, heartbeat = null, poll = null;
   let me = null, team = null, channels = [], users = new Map(), memberships = new Map();
   let selected = '', posts = new Map(), page = 0, complete = false, historyBusy = false, historyRevision = 0;
+  let draftChannel = '', peerError = '', pendingLink = null;
   let sending = false, reply = '', pending = null, peopleMode = 'direct', peopleChannel = '', searchRevision = 0, searchTimer = null;
   let refreshing = null, viewBusy = false;
   let attachments = [], mediaEpoch = 0, mediaBytes = 0, mediaURLs = [], mediaController = new AbortController(), avatarCache = new Map();
@@ -12,7 +13,9 @@ const mmChat = (() => {
   const current = () => owner && owner === state.email && !!state.tokens?.access_token;
   const guard = () => { const version = generation; return () => { if (!current() || generation !== version) throw Error('Учётная запись изменилась'); }; };
   async function request(path, options = {}) {
-    const check = guard(); check();
+    const accountGuard = guard();
+    const check = () => { accountGuard(); options._guard?.(); };
+    check();
     const result = await api('/api/v4' + path, {...options, _guard: check}); check(); return result;
   }
   const errorText = error => error.data?.message || error.message;
@@ -125,7 +128,10 @@ const mmChat = (() => {
     reconnect = heartbeat = poll = null;
     const old = socket; socket = null; if (old) { old.onclose = null; old.close(); }
     owner = ''; boot = refreshing = null; me = team = null; channels = []; users = new Map(); memberships = new Map();
-    selected = reply = ''; posts = new Map(); pending = null; sending = historyBusy = viewBusy = false;
+    selected = draftChannel = reply = peerError = ''; posts = new Map(); pending = null; sending = historyBusy = viewBusy = false;
+    pendingLink = null;
+    setMsg(el('error'), ''); el('title').textContent = '';
+    publishUnread();
     el('posts').replaceChildren(); el('channels').replaceChildren(); el('people-list').replaceChildren(); el('body').value = ''; el('filter').value = ''; el('search').value = '';
     el('people').close(); el('create-dialog').close(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
     el('reply').classList.add('hidden'); el('self').textContent = ''; el('send').querySelector('[type=submit]').disabled = false;
@@ -172,8 +178,8 @@ const mmChat = (() => {
       ]);
       await getUsers(list.filter(channel => channel.type === 'D').flatMap(channel => channel.name.split('__')));
       check(); channels = list; memberships = new Map(members.map(member => [member.channel_id, member]));
-      if (selected && !channels.some(channel => channel.id === selected)) { selected = ''; posts.clear(); el('posts').replaceChildren(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden'); }
-      renderChannels(); setMsg(el('error'), '');
+      if (selected && !channels.some(channel => channel.id === selected)) clearSelection();
+      renderChannels(); if (!peerError) setMsg(el('error'), '');
     })().finally(() => { if (generation === version) refreshing = null; });
     refreshing = task; return task;
   }
@@ -182,7 +188,16 @@ const mmChat = (() => {
     const other = channel.name.split('__').find(id => id !== me?.id) || me?.id;
     return other === me?.id ? 'Избранное (сообщения себе)' : label(users.get(other));
   }
+  function unreadCount(channel) {
+    return Math.max(0, (channel.total_msg_count || 0) - (memberships.get(channel.id)?.msg_count || 0));
+  }
+  function publishUnread() {
+    // The PWA badge covers all channels, even when the sidebar is filtered.
+    const unread = channels.reduce((sum, channel) => sum + unreadCount(channel), 0);
+    document.dispatchEvent(new CustomEvent('tayga:workspace-chat', {detail: {unread}}));
+  }
   function renderChannels() {
+    publishUnread();
     const query = el('filter').value.trim().toLocaleLowerCase(), container = el('channels');
     container.replaceChildren();
     for (const [type, title] of [['channels','Каналы'],['direct','Личные сообщения']]) {
@@ -190,7 +205,7 @@ const mmChat = (() => {
       const heading = document.createElement('h3'); heading.className = 'meta mm-chat-group'; heading.textContent = title; container.append(heading);
       list.sort((a,b) => type === 'direct' ? b.last_post_at - a.last_post_at || channelName(a).localeCompare(channelName(b)) : channelName(a).localeCompare(channelName(b)));
       for (const channel of list) {
-        const member = memberships.get(channel.id), unread = Math.max(0, channel.total_msg_count - (member?.msg_count || 0));
+        const unread = unreadCount(channel);
         const button = document.createElement('button'); button.type = 'button'; button.className = 'msg-item mm-chat-channel'; button.classList.toggle('is-active', channel.id === selected);
         if (channel.id === selected) button.setAttribute('aria-current','true');
         const name = document.createElement('span'); name.textContent = (channel.type === 'D' ? '' : channel.type === 'P' ? '🔒 ' : '# ') + channelName(channel); if(channel.type==='D')button.append(avatar(users.get(channel.name.split('__').find(id=>id!==me?.id)||me?.id)));button.append(name);
@@ -206,11 +221,22 @@ const mmChat = (() => {
     if (!await ensure()) return;
     try { await syncChannels(); if (selected) await loadHistory(true); } catch (error) { report(error); }
   }
-  async function open(id) {
-    if (!await ensure()) return;
-    clearMedia(); clearAttachments();
-    selected = id; historyRevision++; posts = new Map(); page = 0; complete = historyBusy = false; reply = ''; pending = null;
-    el('reply').classList.add('hidden'); el('body').value = ''; el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
+  function clearSelection() {
+    historyRevision++;
+    selected = ''; posts.clear(); historyBusy = false;
+    clearMedia(); el('posts').replaceChildren(); el('title').textContent = '';
+    el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
+    peerError = ''; setMsg(el('error'), '');
+  }
+  async function open(id, revision = ++historyRevision) {
+    if (!await ensure() || revision !== historyRevision) return;
+    if (draftChannel !== id) {
+      clearAttachments(); reply = ''; pending = null; draftChannel = id;
+      el('reply').classList.add('hidden'); el('body').value = '';
+    }
+    peerError = ''; setMsg(el('error'), ''); clearMedia();
+    selected = id; posts = new Map(); page = 0; complete = historyBusy = false;
+    el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
     el('posts').replaceChildren(); setMsg(el('send-error'),''); renderChannels(); setMobilePane('read');
     await loadHistory();
   }
@@ -436,9 +462,83 @@ const mmChat = (() => {
     peopleMode = mode; peopleChannel = selected; el('search').hidden = false; el('people-list').replaceChildren(); el('search').value = ''; setMsg(el('people-error'),'');
     el('people-title').textContent = mode === 'member' ? 'Добавить участника' : 'Новый диалог'; el('people').showModal(); el('search').focus(); await searchPeople();
   }
-  async function openPeer(email) {
-    if (!await ensure()) return;
-    try { const user = await request('/users/email/' + encodeURIComponent(email)); users.set(user.id,user); const channel = await request('/channels/direct',{method:'POST',body:JSON.stringify([me.id,user.id])}); await syncChannels(); await open(channel.id); } catch (error) { report(error); }
+  function chatAddress(value) {
+    if (!value || value.length > 254) return false;
+    const [local, domain, extra] = value.split('@');
+    return extra === undefined && local.length <= 64 && /^[a-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+\/=?^_`{|}~-]+)*$/i.test(local) &&
+      !!domain && domain.includes('.') && domain.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+  }
+  function openLink() {
+    if (!state.tokens?.access_token || (!state.login && !state.me?.email)) return;
+    if (location.hash.startsWith('#chat?')) {
+      pendingLink = new URLSearchParams(location.hash.slice('#chat?'.length));
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    if (!pendingLink || !state.me?.email) return;
+    const params = pendingLink;
+    pendingLink = null;
+    const peer = params.get('peer'), account = params.get('account');
+    // GAL links bind both mailboxes to stable IDs. The Outlook add-in only
+    // has email addresses. Never downgrade a partial GAL link to email-only.
+    const peerID = params.get('peer_id'), accountID = params.get('account_id');
+    const gal = peerID !== null || accountID !== null;
+    const required = gal ? ['peer','account','peer_id','account_id'] : ['peer','account'];
+    const valid = [...params.keys()].length === required.length && required.every(key => params.has(key)) &&
+      chatAddress(peer) && chatAddress(account) && peer.split('@')[1].toLowerCase() === account.split('@')[1].toLowerCase() &&
+      (!gal || [peerID, accountID].every(id => /^[a-z2-7]{26}$/.test(id)));
+    showApp('chat');
+    void openPeer(valid ? peer : '', account, {peerID, accountID});
+  }
+  window.addEventListener('hashchange', () => {
+    pendingLink = null;
+    openLink();
+  });
+
+  async function openPeer(email, account, {peerID, accountID} = {}) {
+    // Hide the old conversation immediately. A newer link, manual selection or
+    // sign-out also cancels this lookup, including retries after token refresh.
+    clearSelection(); renderChannels();
+    const revision = historyRevision;
+    const check = () => { if (revision !== historyRevision) throw Error('Диалог изменился'); };
+    const mismatch = lang === 'en' ? 'Sign in to Tayga with the same account as Outlook.' : 'Войдите в Тайгу под той же учётной записью, что и в Outlook.';
+    const stale = lang === 'en' ? 'This link is outdated. Refresh the contact in Outlook.' : 'Ссылка устарела. Обновите карточку контакта в Outlook.';
+    try {
+      if (!email) throw Error(lang === 'en' ? 'Invalid chat link.' : 'Некорректная ссылка на диалог.');
+      if (account && account.toLowerCase() !== state.me?.email?.toLowerCase()) throw Error(mismatch);
+      if (!await ensure()) return;
+      check();
+      if (account && account.toLowerCase() !== me.email?.toLowerCase()) throw Error(mismatch);
+      if (accountID && accountID !== me.id) throw Error(stale);
+      const user = await request('/users/email/' + encodeURIComponent(email), {_guard:check});
+      check();
+      if (peerID && peerID !== user?.id) throw Error(stale);
+      if (!user?.id || user.is_remote || user.delete_at || (account && (user.is_bot || user.id === me.id)) ||
+          (user.email && user.email.toLowerCase() !== email.toLowerCase())) {
+        throw Error(lang === 'en' ? 'Contact unavailable.' : 'Контакт недоступен.');
+      }
+      users.set(user.id, user);
+      const ids = [me.id, user.id], name = [...ids].sort().join('__');
+      const matches = channel => channel?.type === 'D' && channel.name === name && !channel.delete_at && channel.id;
+      let channel = channels.find(matches);
+      if (!channel) {
+        channel = await request('/channels/direct', {method:'POST', body:JSON.stringify(ids), _guard:check});
+        check();
+        // A refresh started before creation may still have the old list.
+        if (refreshing) await refreshing;
+        check();
+        await syncChannels();
+        check();
+      }
+      if (!matches(channel) || !channels.some(item => item.id === channel.id && matches(item))) {
+        throw Error(lang === 'en' ? 'Conversation unavailable.' : 'Диалог недоступен.');
+      }
+      el('filter').value = '';
+      await open(channel.id, revision);
+    } catch (error) {
+      if (revision !== historyRevision) return;
+      peerError = error.status === 404 ? (lang === 'en' ? 'Contact unavailable.' : 'Контакт недоступен.') : errorText(error);
+      setMsg(el('error'), peerError, 'err');
+    }
   }
   async function members() {
     if (!selected) return;
@@ -616,5 +716,5 @@ const mmChat = (() => {
   });
   window.addEventListener('focus',() => { if (current() && me) { void syncChannels().then(() => selected ? loadHistory(true) : null).catch(report); } });
   document.addEventListener('visibilitychange',() => { if (!document.hidden && current() && me) { void syncChannels().then(() => selected ? loadHistory(true) : null).catch(report); } });
-  return {start,stop,refresh,openPeer,discussMail};
+  return {start,stop,refresh,openPeer,openLink,discussMail};
 })();

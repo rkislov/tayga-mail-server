@@ -11,7 +11,7 @@ cmd/tayga
   ├─ auth (local Argon2id; LDAP hybrid; OIDC; TOTP + WebAuthn MFA; opaque tokens)
   ├─ mailstore (Maildir++)
   ├─ smtp / imap / pop3 / managesieve
-  ├─ xmpp (C2S + web Chat REST/SSE; OMEMO later — docs/xmpp.md, TMS-XMPP-001)
+  ├─ chat + mattermost (channels, messages, attachments, REST API v4 and WebSocket)
   ├─ sieve (foxcpp/go-sieve on delivery)
   ├─ dav (CalDAV + CardDAV via emersion/go-webdav)
   ├─ flowsync (original FlowSync engine — ActiveSync/EWS wire; Apache-2.0)
@@ -99,14 +99,10 @@ Privileged ports (<1024) require root or `CAP_NET_BIND_SERVICE`. TLS: catalog un
 | POP3 | `110` | STLS |
 | POP3S | `995` | implicit TLS |
 | ManageSieve | `4190` | STARTTLS |
-| XMPP C2S | `5222` | STARTTLS (`xmpp.enabled`) |
-| XMPP C2S TLS | `5223` | implicit TLS |
-| XMPP component | `5347` | XEP-0114 bots/bridges |
-| XMPP S2S | `5269` | planned (federation) |
 | HTTP | `80` | redirect → HTTPS when enabled |
 | HTTPS | `443` | implicit TLS (HTTP/2 ALPN) |
 
-XMPP + OMEMO: [docs/xmpp.md](./xmpp.md), TZ [docs/tms-xmpp-001.md](./tms-xmpp-001.md). Server routes opaque `<encrypted/>` only; private keys stay on clients.
+Mattermost clients use the HTTPS listener for `/api/v4/` and the WebSocket endpoint `/api/v4/websocket`. The optional [Mattermost Web App](./mattermost-compatibility.md) uses `/mattermost/` and `/mattermost/api/v4/websocket`.
 
 ## Build
 
@@ -134,7 +130,9 @@ Enable: `mfa.webauthn.enabled: true` (RP ID from `http.public_url`).
 
 ## Web UI
 
-Embedded at `/` (`internal/frontend/dist`): app shell with **mail**, **calendar**, **contacts**, **files**, **chat** (Outlook-style panes; ≤900px master-detail), user settings (profile / security / appearance / Sieve+vacation / language ru|en), and admin (monitor / **mail log** / tenants / УЦ / **XMPP** / server / CoS). Roles: `global_admin`, `domain_admin`, `user`. Unauthenticated users are sent to the login card. Themes via `localStorage` (`tayga.theme`); street-art theme promotes Chat/Messenger. Thunderbird companion: `extensions/thunderbird-tayga/`. Chat API: `/api/v1/chat/*`; admin XMPP/bots: `/api/v1/admin/bots`, settings section `xmpp`. Details: [xmpp.md](./xmpp.md).
+The embedded app at `/` (`internal/frontend/dist`) provides **mail**, **calendar**, **contacts**, **files** and **chat**. It uses Outlook-style panes and a master-detail view at widths of up to 900 px. Users can manage their profile, security, appearance, Sieve rules, vacation replies and language (Russian or English). Themes use `localStorage` (`tayga.theme`). The Thunderbird companion is in `extensions/thunderbird-tayga/`.
+
+Unauthenticated users see the login screen. The application uses the `global_admin`, `domain_admin` and `user` roles. Administration covers monitoring, the **mail log**, tenants, certificates, **Mattermost**, server settings and classes of service. See [Mattermost compatibility](./mattermost-compatibility.md) and [bot administration](./mattermost-bots.md).
 
 ### User apps API
 
@@ -184,8 +182,10 @@ Embedded at `/` (`internal/frontend/dist`): app shell with **mail**, **calendar*
 | `POST /api/v1/admin/certs/self-signed\|upload\|acme` | issue / import / Let’s Encrypt |
 | `POST /api/v1/admin/certs/{id}/activate\|renew` | activate / renew ACME |
 | `GET/PUT/POST /api/v1/admin/tls` | legacy status / install / generate (activates catalog entry) |
-| `GET/POST /api/v1/admin/bots` | XMPP status + HTTP bots; create bot (token once) |
-| `DELETE /api/v1/admin/bots/{id}` | delete HTTP bot |
+| `GET/PUT /api/v1/admin/mattermost` | read or update server, tenant or domain policies |
+| `GET/POST /api/v4/bots` | list or create bots in the selected domain |
+| `POST /api/v4/bots/{user_id}/token` | rotate a bot token |
+| `POST /api/v4/bots/{user_id}/enable` or `…/disable` | enable or disable a bot |
 | `GET /api/v1/admin/status` | monitoring snapshot (tenant + server counters) |
 | `GET /api/v1/admin/mail-log?q=` | searchable mail transaction log (`domain_admin` → own domains; `global_admin` → all) |
 | `GET /api/v1/admin/outbound` | list outbound retry queue |

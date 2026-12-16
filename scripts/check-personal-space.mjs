@@ -19,7 +19,7 @@ try{
  await page.evaluate(()=>{showApp('appearance');applyLang('en')});assert.equal(await page.locator('#app-nav .nav-btn[data-app=calendar]').innerText(),'Calendar');await page.evaluate(()=>applyLang('ru'));
  await page.locator('[data-density=compact]').click();assert.equal(await page.evaluate(()=>document.documentElement.dataset.density),'compact');await page.locator('[data-density=comfortable]').click();await page.locator('[data-accent=amber]').click();assert.equal(await page.evaluate(()=>localStorage.getItem('tayga.accent')),'amber');await page.reload();await page.waitForFunction(()=>state.me?.id);assert.equal(await page.evaluate(()=>document.documentElement.style.getPropertyValue('--work-primary')),'#b9873b');await page.evaluate(()=>showApp('appearance'));await page.locator('[data-accent=pine]').click();
  const favicon=await page.request.get(base+'/assets/favicon.svg?v=1.0.0');assert.equal(favicon.status(),200);assert.match(await favicon.text(),/id="tayga-tree"/);assert.match(await page.locator('.workspace-logo use').getAttribute('href'),/tayga-tree\.svg/);
- const apps=await page.evaluate(()=>APPS.filter(app=>!['security','xmpp'].includes(app)&&document.getElementById('app-'+app)));
+ const apps=await page.evaluate(()=>APPS.filter(app=>app !== 'security'&&document.getElementById('app-'+app)));
  const overflows=[];
  for(const width of [1920,1440,1200,1024,768,390]){
   await page.setViewportSize({width,height:960});

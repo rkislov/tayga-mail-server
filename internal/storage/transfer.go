@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"net/url"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/tayga/tms/internal/maintenance"
+	"github.com/tayga/tms/internal/storage/migrations"
 )
 
 type TransferTable struct {
@@ -217,6 +219,26 @@ func planTransfer(ctx context.Context, source *sql.Tx, target *sql.Tx) ([]transf
 	rows.Close()
 	if err != nil {
 		return nil, nil, err
+	}
+	// The offline importer must account for every table, including archives
+	// from before the chat replacement. Provision their fixed schema only for
+	// such sources, inside the same transaction as verification and rollback.
+	if _, present := tables["xmpp_roster"]; present {
+		var archived bool
+		if err := target.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='xmpp_roster')`).Scan(&archived); err != nil {
+			return nil, nil, err
+		}
+		if !archived {
+			files, err := fs.Glob(migrations.FS, "legacy/*.postgres.sql")
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, file := range files {
+				if err := runMigration(ctx, target, DialectPostgres, file); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
 	}
 	columns := map[string][]transferColumn{}
 	rows, err = target.QueryContext(ctx, `SELECT table_name,column_name,udt_name FROM information_schema.columns WHERE table_schema=current_schema() ORDER BY table_name,ordinal_position`)

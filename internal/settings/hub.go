@@ -177,11 +177,6 @@ func (h *Hub) PutSection(ctx context.Context, section string, body []byte) error
 		return fmt.Errorf("invalid json: %w", err)
 	}
 	preserveSecrets(cur, next)
-	for _, component := range next.XMPP.Components {
-		if component.Secret == redacted {
-			return fmt.Errorf("xmpp component %q: provide the secret again when changing its identity", component.Name)
-		}
-	}
 	preserveBootstrap(h.bootstrap, next)
 
 	if err := next.Validate(); err != nil {

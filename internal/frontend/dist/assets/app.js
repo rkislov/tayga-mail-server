@@ -166,7 +166,6 @@ const I18N = {
     branding_save_error: "Не удалось сохранить брендинг. Попробуйте ещё раз.",
 
     edit: "Редактировать",
-"presence_label":"Мой статус","presence_online":"В сети","presence_away":"Отошёл","presence_dnd":"Не беспокоить","presence_offline":"Не в сети","presence_unknown":"Статус недоступен","presence_request":"Запрашивает ваш статус","presence_accept":"Разрешить","presence_reject":"Отклонить","presence_request_action":"Запросить статус",
 
 "task_owner":"Автор","task_assignee":"Исполнитель","task_unassigned":"Не назначен","task_assignment_pending":"Ожидает принятия","task_assignment_accepted":"Принята исполнителем","task_assignment_declined":"Отклонена исполнителем","task_accept":"Принять","task_decline":"Отклонить","task_assign":"Назначить","task_revoke":"Отозвать назначение","task_revoke_confirm":"Отозвать назначение? Исполнитель потеряет доступ к задаче.","task_assignment_hint":"Выберите сотрудника вашей организации. Он получит запрос на принятие задачи.","task_assignee_search":"Поиск по имени или email","task_assignee_choose":"Без нового назначения","task_progress_only":"Вы можете менять состояние и прогресс. Описание, срок и назначение изменяет автор.","task_pending_hint":"Примите задачу, чтобы обновлять её состояние и прогресс.","task_notifications":"Уведомления о задачах","task_unread":"непрочитано","task_history":"История изменений","task_prev":"Назад","task_next":"Далее","task_action_create":"Задача создана","task_action_assign":"Назначена задача","task_action_accept":"Исполнитель принял задачу","task_action_decline":"Исполнитель отклонил задачу","task_action_revoke":"Назначение отозвано","task_action_delete":"Задача удалена","task_action_update":"Задача изменена","task_action_complete":"Задача завершена","task_action_reopen":"Задача открыта повторно","task_history_empty":"Изменений пока нет","task_notifications_empty":"Уведомлений пока нет","task_unavailable":"Задача удалена или доступ к ней отозван.","task_change_title":"название","task_change_body":"описание","task_change_due":"срок","task_change_progress":"прогресс","task_change_properties":"параметры синхронизации","task_change_assignment":"назначение","task_change_task":"создание",
 "task_recurring_hint":"Повторяющаяся задача. Серия и отдельные повторения редактируются в Thunderbird.","task_series_delete_confirm":"Удалить всю серию задач, включая все повторения?","nav_tasks":"Задачи","task_complete":"Завершить задачу","tasks_empty":"Нет задач. Отметьте письмо флажком или создайте задачу.","task_delete_confirm":"Удалить задачу? Флажок связанного письма будет снят.","tasks_new":"Новая задача","tasks_completed":"Показывать завершённые","task_title":"Название","task_body":"Описание","task_due":"Срок","task_status":"Состояние","task_percent":"Выполнено, %","task_status_NotStarted":"Не начата","task_status_InProgress":"В работе","task_status_Completed":"Завершена","task_status_WaitingOnOthers":"Ожидает других","task_status_Deferred":"Отложена",
@@ -303,15 +302,6 @@ const I18N = {
     note_folder_name: "Название папки",
     note_empty_list: "Нет заметок",
     note_revoke: "Отозвать",
-    chat_title: "Чат",
-    chat_self_notes: "Заметки для себя", chat_new: "Диалог", chat_group_new: "Групповой чат",
-    chat_select: "Выберите диалог",
-    chat_placeholder: "Сообщение…",
-    chat_peer_jid: "Email / JID",
-    chat_start: "Открыть",
-    chat_empty: "Нет сообщений",
-    chat_history_older: "Загрузить предыдущие сообщения",
-    chat_history_loading: "Загрузка истории…",
     nav_settings: "Настройки",
     nav_profile: "Профиль",
     nav_security: "Безопасность",
@@ -424,7 +414,6 @@ const I18N = {
     users_reset_pw: "Сброс пароля",
     nav_tls: "УЦ",
     nav_vks: "Видеоконференции", nav_mattermost: "Mattermost",
- nav_xmpp: "XMPP",
     nav_server: "Сервер",
     nav_cos: "Классы обслуживания",
     server_lede: "Выберите раздел настроек. Все параметры сгруппированы по назначению и открываются в отдельных окнах с пояснениями. После сохранения требуется перезапуск.",
@@ -526,33 +515,6 @@ const I18N = {
     scan_icap: "ICAP",
     scan_icap_url: "ICAP URL",
     scan_icap_hint: "icap://host:1344/service или icaps://… (TLS). REQMOD, Allow: 204.",
-    xmpp_title: "XMPP / чат",
-    xmpp_connections: "Подключения клиентов",
-    xmpp_configure: "Настроить XMPP",
-    xmpp_components_hint: "Подключение внешних сервисов по XEP-0114.",
-    xmpp_manage_components: "Управление компонентами",
-    xmpp_bots_hint: "Бот действует от выбранной учётной записи и может получать сообщения через webhook.",
-    xmpp_bot_token_once: "Сохраните токен: он показывается только один раз.",
-    xmpp_copy_token: "Копировать токен",
-    xmpp_token_copied: "Токен скопирован",
-    xmpp_copy_manual: "Выделите и скопируйте токен вручную.",
-
-    xmpp_lede: "C2S для внешних клиентов, компоненты (XEP-0114) и HTTP-боты. Веб-чат работает и при выключенном C2S.",
-    xmpp_status: "Состояние",
-    xmpp_enabled: "C2S включён",
-    xmpp_disabled: "C2S выключен",
-    xmpp_webchat: "Веб-чат",
-    xmpp_components: "Компоненты",
-    xmpp_bots: "HTTP-боты",
-    xmpp_bot_name: "Имя бота",
-    xmpp_bot_user: "Пользователь (mailbox)",
-    xmpp_bot_webhook: "Webhook URL (опц.)",
-    xmpp_bot_create: "Создать бота",
-    xmpp_bot_token: "Токен (сохраните — показывается один раз)",
-    xmpp_no_bots: "Ботов пока нет",
-    xmpp_no_components: "Компоненты пока не настроены",
-    xmpp_save_cfg: "Сохранить C2S",
-    xmpp_restart_hint: "Смена слушателей XMPP требует перезапуска tayga-mail.",
     notify_enable: "Уведомления браузера",
     notify_mail: "Новое письмо",
     notify_cal: "Событие скоро",
@@ -724,7 +686,7 @@ contacts_search: "Поиск контактов…",
     profile_title: "Профиль",
     mm_sessions_title: "Сессии Mattermost",
     security_title: "Безопасность",
-    passkey_web_only: "Passkey используется только для входа в веб-интерфейс. Добавление ключа не меняет вход по паролю в FlowSync (ActiveSync/EWS), почтовых, календарных и XMPP-клиентах. Для TOTP действует отдельная политика администратора.",
+    passkey_web_only: "Passkey используется только для входа в веб-интерфейс. Добавление ключа не меняет вход по паролю в FlowSync (ActiveSync/EWS), почтовых и календарных клиентах. Для TOTP действует отдельная политика администратора.",
     passkey_registered: "Passkey добавлен для входа в веб-интерфейс.",
     passkey_add: "Добавить ключ доступа",
     passkey_verify: "Подтвердить ключом доступа",
@@ -919,7 +881,6 @@ contacts_search: "Поиск контактов…",
     branding_save_error: "Could not save branding. Please try again.",
 
     edit: "Edit",
-"presence_label":"My status","presence_online":"Online","presence_away":"Away","presence_dnd":"Do not disturb","presence_offline":"Offline","presence_unknown":"Status unavailable","presence_request":"Requests your presence","presence_accept":"Allow","presence_reject":"Decline","presence_request_action":"Request presence",
 
 "task_owner":"Author","task_assignee":"Assignee","task_unassigned":"Unassigned","task_assignment_pending":"Awaiting acceptance","task_assignment_accepted":"Accepted","task_assignment_declined":"Declined","task_accept":"Accept","task_decline":"Decline","task_assign":"Assign","task_revoke":"Revoke assignment","task_revoke_confirm":"Revoke this assignment? The assignee will lose access to the task.","task_assignment_hint":"Choose a colleague in your organization. They will receive an invitation to accept the task.","task_assignee_search":"Search by name or email","task_assignee_choose":"No new assignment","task_progress_only":"You can update status and progress. The author manages details, dates and assignment.","task_pending_hint":"Accept this task to update its status and progress.","task_notifications":"Task notifications","task_unread":"unread","task_history":"Change history","task_prev":"Previous","task_next":"Next","task_action_create":"Task created","task_action_assign":"Task assigned","task_action_accept":"Assignee accepted the task","task_action_decline":"Assignee declined the task","task_action_revoke":"Assignment revoked","task_action_delete":"Task deleted","task_action_update":"Task updated","task_action_complete":"Task completed","task_action_reopen":"Task reopened","task_history_empty":"No changes yet","task_notifications_empty":"No notifications yet","task_unavailable":"Task deleted or access revoked.","task_change_title":"title","task_change_body":"description","task_change_due":"due date","task_change_progress":"progress","task_change_properties":"sync properties","task_change_assignment":"assignment","task_change_task":"creation",
 "task_recurring_hint":"Recurring task. Edit the series and individual occurrences in Thunderbird.","task_series_delete_confirm":"Delete the entire task series, including every occurrence?","nav_tasks":"Tasks","task_complete":"Complete task","tasks_empty":"No tasks. Flag a message or create a task.","task_delete_confirm":"Delete task? The linked message will be unflagged.","tasks_new":"New task","tasks_completed":"Show completed","task_title":"Title","task_body":"Description","task_due":"Due date","task_status":"Status","task_percent":"Complete, %","task_status_NotStarted":"Not started","task_status_InProgress":"In progress","task_status_Completed":"Completed","task_status_WaitingOnOthers":"Waiting on others","task_status_Deferred":"Deferred",
@@ -1056,15 +1017,6 @@ contacts_search: "Поиск контактов…",
     note_folder_name: "Folder name",
     note_empty_list: "No notes",
     note_revoke: "Revoke",
-    chat_title: "Chat",
-    chat_self_notes: "Notes to self", chat_new: "Conversation", chat_group_new: "Group chat",
-    chat_select: "Select a conversation",
-    chat_placeholder: "Message…",
-    chat_peer_jid: "Email / JID",
-    chat_start: "Open",
-    chat_empty: "No messages",
-    chat_history_older: "Load earlier messages",
-    chat_history_loading: "Loading history…",
     nav_settings: "Settings",
     nav_profile: "Profile",
     nav_security: "Security",
@@ -1177,7 +1129,6 @@ contacts_search: "Поиск контактов…",
     users_reset_pw: "Reset pw",
     nav_tls: "CA",
     nav_vks: "Video meetings", nav_mattermost: "Mattermost",
- nav_xmpp: "XMPP",
     nav_server: "Server",
     nav_cos: "CoS",
     server_lede: "Pick a settings section. Common options use simple forms; a restart is usually required after save.",
@@ -1279,33 +1230,6 @@ contacts_search: "Поиск контактов…",
     scan_icap: "ICAP",
     scan_icap_url: "ICAP URL",
     scan_icap_hint: "icap://host:1344/service or icaps://… (TLS). REQMOD, Allow: 204.",
-    xmpp_title: "XMPP / chat",
-    xmpp_connections: "Client connections",
-    xmpp_configure: "Configure XMPP",
-    xmpp_components_hint: "Connect external services using XEP-0114.",
-    xmpp_manage_components: "Manage components",
-    xmpp_bots_hint: "The bot acts as the selected account and can receive messages via a webhook.",
-    xmpp_bot_token_once: "Save this token: it is shown only once.",
-    xmpp_copy_token: "Copy token",
-    xmpp_token_copied: "Token copied",
-    xmpp_copy_manual: "Select and copy the token manually.",
-
-    xmpp_lede: "C2S for external clients, XEP-0114 components, and HTTP bots. Web Chat works even when C2S is off.",
-    xmpp_status: "Status",
-    xmpp_enabled: "C2S enabled",
-    xmpp_disabled: "C2S disabled",
-    xmpp_webchat: "Web chat",
-    xmpp_components: "Components",
-    xmpp_bots: "HTTP bots",
-    xmpp_bot_name: "Bot name",
-    xmpp_bot_user: "User (mailbox)",
-    xmpp_bot_webhook: "Webhook URL (opt.)",
-    xmpp_bot_create: "Create bot",
-    xmpp_bot_token: "Token (save it — shown once)",
-    xmpp_no_bots: "No bots yet",
-    xmpp_no_components: "No components configured yet",
-    xmpp_save_cfg: "Save C2S",
-    xmpp_restart_hint: "Changing XMPP listeners requires a tayga-mail restart.",
     notify_enable: "Browser notifications",
     notify_mail: "New mail",
     notify_cal: "Upcoming event",
@@ -1478,7 +1402,7 @@ contacts_search: "Search contacts…",
     profile_title: "Profile",
     mm_sessions_title: "Mattermost sessions",
     security_title: "Security",
-    passkey_web_only: "Passkeys protect web sign-in only. Adding a key does not change password sign-in in FlowSync (ActiveSync/EWS), mail, calendar or XMPP clients. TOTP follows a separate administrator policy.",
+    passkey_web_only: "Passkeys protect web sign-in only. Adding a key does not change password sign-in in FlowSync (ActiveSync/EWS), mail or calendar clients. TOTP follows a separate administrator policy.",
     passkey_registered: "Passkey registered for web sign-in.",
     passkey_add: "Add passkey",
     passkey_verify: "Verify with a passkey",
@@ -1548,6 +1472,7 @@ const pwaSessionPath = "/api/v1/auth/pwa/session";
 const pwaAuthHeaders = {"X-Tayga-Workspace": "pwa"};
 const state = {
   tokens: null,
+  login: null,
   email: "",
   challenge: "",
   methods: [],
@@ -1956,7 +1881,7 @@ $("color-mode-select")?.addEventListener("change",event=>applyColorMode(event.ta
 const APPS = [
   "mail", "calendar", "contacts", "notes", "tasks", "files", "chat",
   "profile", "security", "appearance", "filters", "language", "migration",
-  "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "xmpp", "mattermost", "vks", "telephony", "sfu", "server", "cos",
+  "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
 if (mobileWorkspace) APPS.push("workspace", "travel");
 
@@ -1988,7 +1913,6 @@ const notesState = {
   shareTarget: null, saveTimer: null, drawing: false, dirty:false, revision:0, attachments:[], etags:{},
 };
 const filesState = { sharedRights:"write",listTarget:"",ownerID:"",sharedRoot:"", path: "", selected: null, entries: [] };
-const chatState = { historyRevision: 0, history: null, peer: "", roster: [], messages: [], es: null, me: "", sending: false, presence: "online", presenceSaving: false };
 
 function show(id) {
   const account = id === "view-account";
@@ -2026,7 +1950,6 @@ const APP_I18N = {
   maillog: "nav_maillog",
   tenants: "nav_tenants",
   tls: "nav_tls",
-  xmpp: "nav_xmpp",
  mattermost:"nav_mattermost", vks:"nav_vks",
   telephony: "nav_telephony", sfu: "nav_sfu",
   server: "nav_server",
@@ -2081,7 +2004,7 @@ function showApp(name) {
  if (app === "tasks") refreshTasks();
   if (app === "files") refreshFiles();
   if (app === "chat") refreshChat();
-  if (state.tokens?.access_token && !chatState.es) startChatLive();
+  else if (state.tokens?.access_token) mmChat.start();
   if (app === "filters") { refreshSieve(); refreshVacation(); }
   if(app === "outbound") refreshOutbound();
   if (app === "monitor") { refreshMonitor(); startMonitorLive(); }
@@ -2143,7 +2066,6 @@ function clearSession() {
   $("admin-device-content")?.replaceChildren();
   window.dispatchEvent(new Event("tms-products-session-ended"));
   resetMattermostBots();
-  if (typeof omemoCancelOperations === 'function') omemoCancelOperations();
   mmProfileSessions.reset();
   resetBranding();
   resetTasks();
@@ -2152,13 +2074,12 @@ function clearSession() {
   mailState.messageID = "";
   showMailReader(null);
   disableWebPush().catch(() => {});
-  stopChatLive();
-  chatState.peer='';chatState.roster=[];chatState.messages=[];
-  $('chat-messages')?.replaceChildren();
+  if (typeof mmChat !== "undefined") mmChat.stop();
   window.TaygaPhone?.disconnect();
   $("sip-supervisor-open")?.classList.add("hidden");
   $("sip-supervisor-dialog")?.close();
   state.tokens = null;
+  state.login = null;
   state.me = null;
   monitorRequest++;
   $("monitor-reliability")?.remove();
@@ -2342,8 +2263,12 @@ function fmtBytes(n) {
 }
 
 async function loadMe() {
+  const login = state.login;
   try {
-    const me = await api("/api/v1/me");
+    const me = await api("/api/v1/me", {_guard: () => {
+      if (state.login !== login) throw Error("Учётная запись изменилась");
+    }});
+    if (state.login !== login) return;
     state.me = me;
     window.TaygaBackups?.sync();
     if (!me.is_global_admin) $("monitor-reliability")?.remove();
@@ -2373,7 +2298,7 @@ async function loadMe() {
     $("nav-migration")?.classList.toggle("hidden", !state.me?.is_admin);
     updateNavUser(me.email, !!me.is_admin);
   } catch (err) {
-    if (err.status === 401) return;
+    if (state.login !== login || err.status === 401) return;
     $("acct-meta").textContent = err.message;
   }
 }
@@ -3048,7 +2973,6 @@ async function refreshTenantDomains() {
             </select>
           </label>
           <label class="field-check" title="${escapeHtml(mailImageText('Общий адресный справочник пользователей этого домена','Global address list for users in this domain'))}"><input type="checkbox" data-domain-gal="${escapeHtml(d.id)}" ${d.gal_enabled?'checked':''}> GAL</label>
-          <label class="field-check" title="${escapeHtml(mailImageText('Коллеги этого домена в XMPP и веб-чате. В XMPP обновится при переподключении.','Domain colleagues in XMPP and web chat. Reconnect XMPP to refresh.'))}"><input type="checkbox" data-domain-xmpp-gal="${escapeHtml(d.id)}" ${d.xmpp_gal_enabled?'checked':''}> ${escapeHtml(mailImageText('Общий список контактов XMPP','XMPP shared contacts'))}</label>
           <button type="button" class="btn-secondary" data-domain-branding="${escapeHtml(d.id)}">${escapeHtml(t("branding_title"))}</button>
           <button type="button" class="btn-secondary" data-domain-aliases="${escapeHtml(d.id)}">${escapeHtml(mailImageText('Алиасы','Aliases'))}</button>
           <button type="button" class="btn-spray" data-open-domain="${escapeHtml(d.id)}" data-name="${escapeHtml(d.name)}">${escapeHtml(t("domains_open"))}</button>
@@ -3077,7 +3001,6 @@ async function refreshTenantDomains() {
         }
       });
     });
-    list.querySelectorAll('[data-domain-xmpp-gal]').forEach(input=>input.addEventListener('change',async()=>{const value=input.checked;input.disabled=true;try{await api('/api/v1/admin/domains/'+encodeURIComponent(input.dataset.domainXmppGal),{method:'PATCH',body:JSON.stringify({xmpp_gal_enabled:value})});}catch(error){input.checked=!value;setMsg($('admin-domains-msg'),error.message,'err')}finally{input.disabled=false}}));
     list.querySelectorAll('[data-domain-gal]').forEach(input=>input.addEventListener('change',async()=>{const value=input.checked;input.disabled=true;try{await api('/api/v1/admin/domains/'+encodeURIComponent(input.dataset.domainGal),{method:'PATCH',body:JSON.stringify({gal_enabled:value})});composeContactsCache=null;}catch(error){input.checked=!value;setMsg($('admin-domains-msg'),error.message,'err')}finally{input.disabled=false}}));
     list.querySelectorAll("[data-dom-mig]").forEach((sel) => {
       sel.addEventListener("change", async () => {
@@ -3544,128 +3467,6 @@ $("btn-ca-acme")?.addEventListener("click", async () => {
     $("ca-dialog-acme").close();
     refreshTLS();
   } catch (err) { setMsg($("ca-msg-acme"), err.message, "err"); } finally {submit.disabled=false;}
-});
-
-const xmppState = { status: null, bots: [], users: [] };
-
-function renderXMPPStatus(st) {
-  const el = $("xmpp-status");
-  if (!el) return;
-  if (!st) {
-    el.textContent = "—";
-    return;
-  }
-  el.innerHTML = `<p><strong>${escapeHtml(st.enabled?t("xmpp_enabled"):t("xmpp_disabled"))}</strong></p><dl class="xmpp-status-grid"><dt>C2S</dt><dd>${escapeHtml(st.listen||"—")}</dd><dt>TLS</dt><dd>${escapeHtml(st.listen_tls||"—")}</dd><dt>${t("xmpp_components")}</dt><dd>${escapeHtml(st.component_listen||"—")}</dd><dt>${t("xmpp_webchat")}</dt><dd>${st.web_chat?"OK":"—"}</dd><dt>JID</dt><dd>${escapeHtml(st.hostname||"—")}</dd><dt>XEP-0357</dt><dd>${escapeHtml((st.push_services||[]).join(", ")||mailImageText("Push-шлюз не настроен","Push gateway not configured"))}</dd><dt>${mailImageText("Регистрации / в очереди","Registrations / queued")}</dt><dd>${Number(st.push_registrations)||0} / ${Number(st.push_queued)||0}</dd></dl>`;
-}
-
-function renderXMPPComponents(list) {
-  const ul = $("xmpp-component-list");
-  if (!ul) return;
-  if (!list || !list.length) {
-    ul.innerHTML = `<li class="meta">${t("xmpp_no_components")}</li>`;
-    return;
-  }
-  ul.innerHTML = list.map((d) => `<li><code>${escapeHtml(d)}</code></li>`).join("");
-}
-
-function renderXMPPBots(bots) {
-  const ul = $("xmpp-bot-list");
-  if (!ul) return;
-  if (!bots || !bots.length) {
-    ul.innerHTML = `<li class="meta">${t("xmpp_no_bots")}</li>`;
-    return;
-  }
-  ul.innerHTML = bots.map((b) => `
-    <li class="ca-cert-item">
-      <div>
-        <strong>${escapeHtml(b.name || b.id)}</strong>
-        <div class="meta">${escapeHtml(b.email || b.user_id || "")} · ${escapeHtml(b.token_prefix || "")}…</div>
-        ${b.webhook_url ? `<div class="meta">${escapeHtml(b.webhook_url)}</div>` : ""}
-      </div>
-      <div class="actions">
-        <button type="button" class="btn-secondary btn-sm" data-xmpp-bot-del="${escapeHtml(b.id)}">${t("ca_delete")}</button>
-      </div>
-    </li>`).join("");
-  ul.querySelectorAll("[data-xmpp-bot-del]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!await askConfirm(t("ca_delete") + "?", { danger: true })) return;
-      try {
-        await api("/api/v1/admin/bots/" + encodeURIComponent(btn.dataset.xmppBotDel), { method: "DELETE" });
-        refreshXMPP();
-      } catch (err) { setMsg($("xmpp-msg"), err.message, "err"); }
-    });
-  });
-}
-
-async function fillXMPPUsers() {
-  const sel = $("xmpp-bot-user");
-  if (!sel) return;
-  try {
-    const data = await api("/api/v1/admin/users");
-    const users = data.users || data || [];
-    xmppState.users = Array.isArray(users) ? users : [];
-    const cur = sel.value;
-    sel.innerHTML = "";
-    xmppState.users.forEach((u) => {
-      const opt = document.createElement("option");
-      opt.value = u.id;
-      opt.textContent = u.email || u.id;
-      sel.appendChild(opt);
-    });
-    if (cur) sel.value = cur;
-  } catch (_) {
-    sel.innerHTML = "";
-  }
-}
-
-async function refreshXMPP() {
-  setMsg($("xmpp-msg"), "");
-  try {
-    const data = await api("/api/v1/admin/bots");
-    xmppState.status = data.status || null;
-    xmppState.bots = data.bots || [];
-    renderXMPPStatus(data.status);
-    renderXMPPComponents(data.components || (data.status && data.status.components) || []);
-    renderXMPPBots(xmppState.bots);
-    await fillXMPPUsers();
-
-  } catch (err) {
-    if ($("xmpp-status")) $("xmpp-status").textContent = err.message;
-    setMsg($("xmpp-msg"), err.message, "err");
-  }
-}
-
-$("btn-xmpp-refresh")?.addEventListener("click", () => refreshXMPP());
-document.querySelectorAll("[data-xmpp-config]").forEach(btn=>btn.addEventListener("click",async()=>{
- try {settingsState.all=await api("/api/v1/admin/settings");await openAdminConfig("xmpp");}
- catch(err){setMsg($("xmpp-msg"),err.message,"err");}
-}));
-const xmppBotDialog=$("xmpp-bot-dialog");
-let xmppBotBusy=false;
-$("btn-xmpp-bot-open")?.addEventListener("click",async()=>{await fillXMPPUsers();xmppBotDialog.showModal();$("xmpp-bot-name").focus();});
-$("xmpp-bot-close")?.addEventListener("click",()=>{if(!xmppBotBusy)xmppBotDialog.close();});
-xmppBotDialog?.addEventListener("cancel",event=>{if(xmppBotBusy)event.preventDefault();});
-xmppBotDialog?.addEventListener("close",()=>{
- $("xmpp-bot-form").classList.remove("hidden");$("xmpp-bot-result").classList.add("hidden");
- $("xmpp-bot-token").textContent="";$("xmpp-bot-token").dataset.token="";
- $("xmpp-bot-name").value="";$("xmpp-bot-webhook").value="";setMsg($("xmpp-bot-dialog-msg"),"");
-});
-$("xmpp-bot-copy")?.addEventListener("click",async()=>{
- try {await navigator.clipboard.writeText($("xmpp-bot-token").dataset.token);setMsg($("xmpp-bot-dialog-msg"),t("xmpp_token_copied"),"ok");}
- catch {setMsg($("xmpp-bot-dialog-msg"),t("xmpp_copy_manual"),"err");}
-});
-$("xmpp-bot-form")?.addEventListener("submit",async event=>{
- event.preventDefault();if(xmppBotBusy || !event.target.reportValidity())return;
- xmppBotBusy=true;$("btn-xmpp-bot-create").disabled=true;$("xmpp-bot-close").disabled=true;
- setMsg($("xmpp-bot-dialog-msg"),"…");
- try {
-   const info=await api("/api/v1/admin/bots",{method:"POST",body:JSON.stringify({name:$("xmpp-bot-name").value.trim(),user_id:$("xmpp-bot-user").value,webhook_url:$("xmpp-bot-webhook").value.trim()})});
-   await refreshXMPP();
-   $("xmpp-bot-form").classList.add("hidden");$("xmpp-bot-result").classList.remove("hidden");
-   $("xmpp-bot-token").textContent=info.token||"";$("xmpp-bot-token").dataset.token=info.token||"";
-   setMsg($("xmpp-bot-dialog-msg"),"OK","ok");$("xmpp-bot-copy").focus();
- }catch(err){setMsg($("xmpp-bot-dialog-msg"),err.message,"err");}
- finally{xmppBotBusy=false;$("btn-xmpp-bot-create").disabled=false;$("xmpp-bot-close").disabled=false;}
 });
 
 let migrationPersonal = false;
@@ -4294,11 +4095,15 @@ $("btn-sieve-save").addEventListener("click", async () => {
 
 function enterAccount(tokens, email) {
   if (typeof mmChat !== "undefined") mmChat.stop();
-  if (typeof omemoCancelOperations === 'function') omemoCancelOperations();
   mmProfileSessions.reset();
   if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
+  // Token refresh can replace the token object within the same login.
+  const login = state.login = Symbol();
+  state.me = null;
   state.tokens = tokens;
   state.email = email || state.email;
+  // Consume the URL now, but defer the lookup until we know the signed-in user.
+  if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
     localStorage.removeItem("tayga.pwa.locked");
     localStorage.setItem("tayga.pwa.email", state.email);
@@ -4310,7 +4115,11 @@ function enterAccount(tokens, email) {
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
-    if (state.tokens !== tokens || !state.me) return;
+    if (state.login !== login || !state.me) return;
+    if (location.hash === '#organization') {
+      void openOrganizationLink();
+      return;
+    }
     const url = new URL(location.href);
     const params = url.searchParams;
     // A push can launch a new tab before the account's role is known.
@@ -4320,7 +4129,10 @@ function enterAccount(tokens, email) {
       openNotifyHref('admin');
       return;
     }
-    if (params.get('app') !== 'vks') return;
+    if (params.get('app') !== 'vks') {
+      mmChat.openLink();
+      return;
+    }
     const room = params.get('room');
     if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
     else showApp('vks');
@@ -6794,167 +6606,8 @@ async function downloadFile(name) {
   }catch(err){setMsg($("files-msg"),err.message,"err");}
 }
 
-function chatBare(jid) {
-  return String(jid || "").split("/")[0].toLowerCase();
-}
-
-function stopChatLive() {
-  if (typeof mmChat !== "undefined") mmChat.stop();
-  chatState.historyRevision++;
-  chatState.history = null;
-  if (chatState.es) {
-    try { chatState.es.close(); } catch {}
-    chatState.es = null;
-  }
-}
-
-function startChatLive() { mmChat.start(); }
-
-function appendChatBubble(m) {
-  const box = $("chat-messages");
-  if (!box) return;
-  if(!m.body&&!m.attachment&&!m.encrypted)return;
-  const messageKey=m.id?JSON.stringify([chatBare(m.from),String(m.id)]):'';
-  const existing=messageKey?Array.from(box.children).find(el=>el.dataset.messageKey===messageKey):null;
-  if(existing&&!m.decrypted)return;
-  box.querySelector('.chat-empty-hint')?.remove();
-  const me = chatBare(chatState.me || state.email);
-  const mine = chatBare(m.from) === me;
-  const div = existing||document.createElement("div");
-  if(messageKey)div.dataset.messageKey=messageKey;
-  div.className = "chat-bubble" + (mine ? " is-mine" : "");
-  div.innerHTML = `<p>${escapeHtml(m.body || "")}</p><time>${escapeHtml(m.at ? new Date(m.at).toLocaleString() : "")}</time>`;
-  if(chatState.roster.find(r=>r.jid===chatState.peer)?.group){const author=document.createElement("strong");author.textContent=String(m.sender_name||'').trim()||(mine?String(state.me?.display_name||'').trim():'')||String(chatState.roster.find(r=>chatBare(r.jid)===chatBare(m.from))?.name||'').trim()||chatBare(m.from);author.title=chatBare(m.from);div.prepend(author)}
-  const attachment=m.attachment||chatAttachment(m.body);
-  if(m.encrypted){div.querySelector('p').textContent='🔒 OMEMO…';omemoRender(m,div)}
-  if(attachment){if(m.body===attachment.url)div.querySelector("p").textContent=attachment.name;const button=document.createElement('button');button.type='button';button.className='btn-secondary btn-sm';button.textContent=mailImageText('Открыть файл: ','Open file: ')+attachment.name;button.onclick=()=>{try{const u=new URL(attachment.url,location.href);if(u.protocol!=='https:'||u.username||u.password)return;if(u.origin===location.origin)openDocumentPreview(attachment);else window.open(u.href,'_blank','noopener,noreferrer')}catch{}};div.append(button);addChatInlinePreview(div,attachment,button)}
-  if(m.decrypted){div.dataset.encryption="omemo";div.title="OMEMO";omemoAttachmentBubble(m,div)}
-  if(!existing)box.appendChild(div);
-  return div;
-}
-
-function chatAttachment(body) {
- const lines=String(body||'').split('\n');if(lines.length===1){try{const u=new URL(lines[0]);if(u.protocol==='https:'&&!u.username&&!u.password)return {name:decodeURIComponent(u.pathname.split('/').pop())||'file',url:u.href}}catch{} }if(lines.length!==2)return null;
- try {const url=new URL(lines[1]);if(url.origin!==location.origin||!/^\/s\/[A-Za-z0-9_-]+$/.test(url.pathname)||url.search||url.hash)return null;return {name:lines[0],url:url.href}}catch{return null}
-}
-
-function scrollChatBottom() {
-  const box = $("chat-messages");
-  if (box) box.scrollTop = box.scrollHeight;
-}
-
-function chatPresenceValue(value) {
-  return ['online','away','dnd','offline'].includes(value) ? value : 'unknown';
-}
-
-function chatPresenceDot(value) {
-  const presence = chatPresenceValue(value);
-  return `<span class="presence-dot" data-presence="${presence}" role="img" aria-label="${escapeHtml(t('presence_'+presence))}" title="${escapeHtml(t('presence_'+presence))}"></span>`;
-}
-
-function setChatPresenceMenu(open, returnFocus = false) {
-  const menu = $('chat-presence-menu'), button = $('chat-presence-toggle');
-  if (!menu || !button) return;
-  menu.hidden = !open;
-  button.setAttribute('aria-expanded', String(open));
-  if (open) menu.querySelector('[aria-checked="true"]')?.focus();
-  else if (returnFocus) button.focus();
-}
-
-function renderChatSelfPresence() {
-  const button = $('chat-presence-toggle'), menu = $('chat-presence-menu');
-  if (!button || !menu) return;
-  const presence = chatPresenceValue(chatState.presence);
-  const focusedChoice = menu.contains(document.activeElement) ? document.activeElement.dataset.presenceChoice : null;
-  $('chat-self-name').textContent = state.me?.display_name || chatState.me || state.email;
-  $('chat-self-email').textContent = chatState.me || state.email;
-  button.querySelector('.presence-dot').dataset.presence = presence;
-  button.title = button.ariaLabel = t('presence_label') + ': ' + t('presence_'+presence);
-  button.disabled = chatState.presenceSaving;
-  menu.setAttribute('aria-label', t('presence_label'));
-  menu.innerHTML = ['online','away','dnd','offline'].map(value => `<button type="button" role="menuitemradio" aria-checked="${value===presence}" data-presence-choice="${value}">${chatPresenceDot(value)}<span>${escapeHtml(t('presence_'+value))}</span><span class="presence-check" aria-hidden="true">${value===presence?'✓':''}</span></button>`).join('');
-  if (focusedChoice && !menu.hidden) menu.querySelector(`[data-presence-choice="${focusedChoice}"]`)?.focus();
-}
-
-function renderChatPeerPresence() {
- const button=$('chat-request-presence');if(!button)return;
- let label=$('chat-peer-presence');if(!label){label=document.createElement('span');label.id='chat-peer-presence';label.className='meta';label.setAttribute('role','status');button.after(label)}
- const peer=chatState.roster.find(r=>chatBare(r.jid)===chatBare(chatState.peer));
- const allowed=peer&&(peer.subscription==='to'||peer.subscription==='both'||(peer.presence&&peer.presence!=='unknown'));
- button.hidden=!!allowed||!chatState.peer||!!peer?.group||!!peer?.self;
- label.hidden=!!peer?.self||(!allowed&&!peer?.group);label.textContent=peer?.group?mailImageText('Групповой чат','Group chat'):(allowed?t('presence_'+(peer.presence||'offline')):'');
-}
-
-function renderChatRoster() {
- renderChatSelfPresence();
- renderChatPeerPresence();
- renderOMEMOButton();
-  renderChatGroupButton();
-  const list = $("chat-roster");
-  if (!list) return;
-  const peer = chatBare(chatState.peer);
-  list.innerHTML = chatState.roster.filter(r=>r.self||r.group||chatBare(r.jid)!==chatBare(chatState.me||state.email)).map((r) => {
-    const jid = chatBare(r.jid);
-    const label = r.self ? t("chat_self_notes") : r.name || jid;
- const presence=r.group?mailImageText("Группа","Group"):t("presence_"+(r.presence||"unknown"));
-    return `<li>
-      <button type="button" class="msg-item${jid === peer ? " is-active" : ""}" data-jid="${escapeHtml(jid)}">
-        <span class="chat-roster-name"><span class="msg-subject">${escapeHtml(label)}</span>${r.group||r.self?'':chatPresenceDot(r.presence)}</span>
-        <span class="msg-date">${escapeHtml(r.group?presence:jid)}</span>
-      </button>${r.subscription_request?`<section class="chat-presence-request" aria-label="${escapeHtml(t('presence_request'))}"><strong>${escapeHtml(label)}</strong><span class="meta">${escapeHtml(jid)}</span><p>${escapeHtml(t('presence_request'))}</p><div class="chat-presence-request-actions"><button type="button" class="btn-secondary btn-sm" data-sub-action="accept" data-peer="${escapeHtml(jid)}">${escapeHtml(t('presence_accept'))}</button><button type="button" class="btn-secondary btn-sm" data-sub-action="reject" data-peer="${escapeHtml(jid)}">${escapeHtml(t('presence_reject'))}</button></div></section>`:''}
-    </li>`;
-  }).join("") || `<li class="meta msg-empty">${escapeHtml(t("chat_select"))}</li>`;
-  list.querySelectorAll("[data-jid]").forEach((btn) => {
-    btn.addEventListener("click", () => openChatPeer(btn.dataset.jid));
-  });
- list.querySelectorAll('[data-sub-action]').forEach(b=>b.onclick=()=>chatSubscription(b.dataset.peer,b.dataset.subAction));
-
-}
-
-function clearRemovedRoom(previousRoster) {
-  if (!previousRoster.some(r=>r.group&&chatBare(r.jid)===chatState.peer) || chatState.roster.some(r=>chatBare(r.jid)===chatState.peer)) return;
-  chatState.historyRevision++;chatState.history=null;chatState.peer='';chatState.messages=[];
-  $('chat-messages')?.replaceChildren();$('chat-thread')?.classList.add('hidden');$('chat-empty')?.classList.remove('hidden');
-}
-
 async function refreshChat() { return mmChat.refresh(); }
-
-function chatHistoryButton(history) {
-  const button=history.button;
-  button.hidden=history.complete;
-  button.disabled=history.loading;
-  button.textContent=t(history.loading?'chat_history_loading':'chat_history_older');
-}
-
-async function loadChatHistory(history) {
-  if (history.loading || history.complete || chatState.history!==history) return;
-  const box=$('chat-messages'),initial=!history.loaded;
-  const current=()=>{history.guard();if(chatState.history!==history||chatState.historyRevision!==history.revision||chatState.peer!==history.peer)throw new Error('stale chat history')};
-  history.loading=true;chatHistoryButton(history);
-  try {
-    const path=history.group?'/api/v1/chat/rooms/history?room='+encodeURIComponent(history.peer)+'&limit=80&before='+encodeURIComponent(history.before):'/api/v1/chat/history?with='+encodeURIComponent(history.peer)+'&limit=80';
-    const data=await api(path,{_guard:current});current();
-    const messages=data.messages||[],anchor=box.querySelector('.chat-bubble'),height=box.scrollHeight,top=box.scrollTop;
-    // Keep live SSE messages received while the page was loading. Existing IDs
-    // are skipped by appendChatBubble; older entries go before the live tail.
-    for(const message of messages){const bubble=appendChatBubble(message);if(bubble&&anchor)box.insertBefore(bubble,anchor)}
-    chatState.messages=[...messages,...chatState.messages];
-    history.loaded=true;history.before=data.first||history.before;
-    history.complete=!history.group||!!data.complete||messages.length===0;
-    history.loading=false;chatHistoryButton(history);
-    if(!box.querySelector('.chat-bubble')&&!box.querySelector('.chat-empty-hint')){const hint=document.createElement('p');hint.className='meta chat-empty-hint';hint.textContent=t('chat_empty');box.append(hint)}
-    if(initial)scrollChatBottom();else box.scrollTop=top+box.scrollHeight-height;
-    setMsg($('chat-msg'),'');
-  } catch(err) {
-    try{current()}catch{return}
-    setMsg($('chat-msg'),err.message,'err');
-  } finally {
-    if(chatState.history===history){history.loading=false;chatHistoryButton(history)}
-  }
-}
-
-async function openChatPeer(jid, keepPane) { return mmChat.openPeer(jid); }
-
+async function openChatPeer(email) { return mmChat.openPeer(email); }
 
 function filesGoUp() {
   if (!filesState.path||filesState.listTarget||(filesState.ownerID&&filesState.path===filesState.sharedRoot)) return;
@@ -8074,22 +7727,6 @@ function directoryMatches(tenant,domain,query) {
  return (String(tenant||'')+' '+String(domain||'')).toLocaleLowerCase().includes(String(query||'').trim().toLocaleLowerCase());
 }
 
-{const attach=$('chat-attach');if(attach){const mode=document.createElement('select');mode.id='chat-file-mode';mode.setAttribute('aria-label','Способ отправки файла');mode.style.cssText='width:130px;flex:0 0 130px;min-height:40px;font-size:12px';mode.innerHTML='<option value="attachment">Вложение</option><option value="link">Ссылка</option>';attach.before(mode)}}
-
-function addChatInlinePreview(container,attachment,button) {
- let url;try{url=new URL(attachment.url,location.href)}catch{return}
- if(url.origin!==location.origin||!/^\/(?:s|chat-download)\//.test(url.pathname))return;
- const type=documentPreviewType(attachment.name);if(!type)return;
- const preview=document.createElement('button');preview.type='button';preview.className='chat-attachment-preview';preview.setAttribute('aria-label',mailImageText('Открыть: ','Open: ')+attachment.name);preview.textContent=mailImageText('Загрузка предпросмотра…','Loading preview…');preview.onclick=()=>button.click();container.insertBefore(preview,button);
- const load=async()=>{try{
-  const response=await fetch(url.href,{credentials:'omit',referrerPolicy:'no-referrer'});if(!response.ok)throw Error('unavailable');
-  const blob=await boundedPreviewBlob(response,16*1024*1024);if(!preview.isConnected)return;
-  if(type.startsWith('image/')){const objectURL=URL.createObjectURL(new Blob([blob],{type}));const image=document.createElement('img');image.alt=attachment.name;image.onload=()=>URL.revokeObjectURL(objectURL);image.onerror=()=>{URL.revokeObjectURL(objectURL);preview.remove()};image.src=objectURL;preview.replaceChildren(image)}
-  else if(type==='application/pdf'){const pdfjs=await import('/assets/pdfjs/pdf.mjs');pdfjs.GlobalWorkerOptions.workerSrc='/assets/pdfjs/pdf.worker.mjs';const loading=pdfjs.getDocument({data:new Uint8Array(await blob.arrayBuffer()),isEvalSupported:false}),pdf=await loading.promise;try{const page=await pdf.getPage(1);const original=page.getViewport({scale:1});const viewport=page.getViewport({scale:Math.min(1,280/original.width,320/original.height)});const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;if(preview.isConnected)preview.replaceChildren(canvas)}finally{await loading.destroy()}}
- }catch{preview.remove()}};
- const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();load()}},{rootMargin:'100px'});observer.observe(preview);
-}
-
 $("ca-sip-form")?.addEventListener("submit", async event => {
   event.preventDefault();
   const button = $("btn-ca-sip");
@@ -8533,7 +8170,7 @@ function renderAdminCatalog() {
   const schema = settingsState.all.schema;
   let count = 0;
   const known = CONFIG_GROUPS.flatMap(group => group.sections);
-  const extra = Object.keys(schema).filter(key => !["xmpp", "sip", "meetings"].includes(key) && !known.includes(key));
+  const extra = Object.keys(schema).filter(key => !["sip", "meetings"].includes(key) && !known.includes(key));
   const groups = [...CONFIG_GROUPS, ...(extra.length ? [{title:["Другие настройки", "Other settings"],icon:"server",sections:extra}] : [])];
   host.innerHTML = groups.map(group => {
     const sections = group.sections.filter(section => schema[section] && `${section} ${configLabel(section)} ${configDescription(section)} ${JSON.stringify(schema[section])}`.toLowerCase().includes(query));
@@ -9081,11 +8718,12 @@ window.addEventListener('tms-session-ended',()=>{mmFed.epoch++;mmAdmin.epoch++;m
     element.innerHTML = markdown.render(content, {});
   };
 })();
-/* Shared TMS/Mattermost chat. No XMPP requests or tokens in WebSocket URLs. */
+/* Shared TMS/Mattermost chat. WebSocket authentication stays out of URLs. */
 const mmChat = (() => {
   let generation = 0, owner = '', boot = null, socket = null, reconnect = null, heartbeat = null, poll = null;
   let me = null, team = null, channels = [], users = new Map(), memberships = new Map();
   let selected = '', posts = new Map(), page = 0, complete = false, historyBusy = false, historyRevision = 0;
+  let draftChannel = '', peerError = '', pendingLink = null;
   let sending = false, reply = '', pending = null, peopleMode = 'direct', peopleChannel = '', searchRevision = 0, searchTimer = null;
   let refreshing = null, viewBusy = false;
   let attachments = [], mediaEpoch = 0, mediaBytes = 0, mediaURLs = [], mediaController = new AbortController(), avatarCache = new Map();
@@ -9095,7 +8733,9 @@ const mmChat = (() => {
   const current = () => owner && owner === state.email && !!state.tokens?.access_token;
   const guard = () => { const version = generation; return () => { if (!current() || generation !== version) throw Error('Учётная запись изменилась'); }; };
   async function request(path, options = {}) {
-    const check = guard(); check();
+    const accountGuard = guard();
+    const check = () => { accountGuard(); options._guard?.(); };
+    check();
     const result = await api('/api/v4' + path, {...options, _guard: check}); check(); return result;
   }
   const errorText = error => error.data?.message || error.message;
@@ -9208,7 +8848,10 @@ const mmChat = (() => {
     reconnect = heartbeat = poll = null;
     const old = socket; socket = null; if (old) { old.onclose = null; old.close(); }
     owner = ''; boot = refreshing = null; me = team = null; channels = []; users = new Map(); memberships = new Map();
-    selected = reply = ''; posts = new Map(); pending = null; sending = historyBusy = viewBusy = false;
+    selected = draftChannel = reply = peerError = ''; posts = new Map(); pending = null; sending = historyBusy = viewBusy = false;
+    pendingLink = null;
+    setMsg(el('error'), ''); el('title').textContent = '';
+    publishUnread();
     el('posts').replaceChildren(); el('channels').replaceChildren(); el('people-list').replaceChildren(); el('body').value = ''; el('filter').value = ''; el('search').value = '';
     el('people').close(); el('create-dialog').close(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
     el('reply').classList.add('hidden'); el('self').textContent = ''; el('send').querySelector('[type=submit]').disabled = false;
@@ -9255,8 +8898,8 @@ const mmChat = (() => {
       ]);
       await getUsers(list.filter(channel => channel.type === 'D').flatMap(channel => channel.name.split('__')));
       check(); channels = list; memberships = new Map(members.map(member => [member.channel_id, member]));
-      if (selected && !channels.some(channel => channel.id === selected)) { selected = ''; posts.clear(); el('posts').replaceChildren(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden'); }
-      renderChannels(); setMsg(el('error'), '');
+      if (selected && !channels.some(channel => channel.id === selected)) clearSelection();
+      renderChannels(); if (!peerError) setMsg(el('error'), '');
     })().finally(() => { if (generation === version) refreshing = null; });
     refreshing = task; return task;
   }
@@ -9265,7 +8908,16 @@ const mmChat = (() => {
     const other = channel.name.split('__').find(id => id !== me?.id) || me?.id;
     return other === me?.id ? 'Избранное (сообщения себе)' : label(users.get(other));
   }
+  function unreadCount(channel) {
+    return Math.max(0, (channel.total_msg_count || 0) - (memberships.get(channel.id)?.msg_count || 0));
+  }
+  function publishUnread() {
+    // The PWA badge covers all channels, even when the sidebar is filtered.
+    const unread = channels.reduce((sum, channel) => sum + unreadCount(channel), 0);
+    document.dispatchEvent(new CustomEvent('tayga:workspace-chat', {detail: {unread}}));
+  }
   function renderChannels() {
+    publishUnread();
     const query = el('filter').value.trim().toLocaleLowerCase(), container = el('channels');
     container.replaceChildren();
     for (const [type, title] of [['channels','Каналы'],['direct','Личные сообщения']]) {
@@ -9273,7 +8925,7 @@ const mmChat = (() => {
       const heading = document.createElement('h3'); heading.className = 'meta mm-chat-group'; heading.textContent = title; container.append(heading);
       list.sort((a,b) => type === 'direct' ? b.last_post_at - a.last_post_at || channelName(a).localeCompare(channelName(b)) : channelName(a).localeCompare(channelName(b)));
       for (const channel of list) {
-        const member = memberships.get(channel.id), unread = Math.max(0, channel.total_msg_count - (member?.msg_count || 0));
+        const unread = unreadCount(channel);
         const button = document.createElement('button'); button.type = 'button'; button.className = 'msg-item mm-chat-channel'; button.classList.toggle('is-active', channel.id === selected);
         if (channel.id === selected) button.setAttribute('aria-current','true');
         const name = document.createElement('span'); name.textContent = (channel.type === 'D' ? '' : channel.type === 'P' ? '🔒 ' : '# ') + channelName(channel); if(channel.type==='D')button.append(avatar(users.get(channel.name.split('__').find(id=>id!==me?.id)||me?.id)));button.append(name);
@@ -9289,11 +8941,22 @@ const mmChat = (() => {
     if (!await ensure()) return;
     try { await syncChannels(); if (selected) await loadHistory(true); } catch (error) { report(error); }
   }
-  async function open(id) {
-    if (!await ensure()) return;
-    clearMedia(); clearAttachments();
-    selected = id; historyRevision++; posts = new Map(); page = 0; complete = historyBusy = false; reply = ''; pending = null;
-    el('reply').classList.add('hidden'); el('body').value = ''; el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
+  function clearSelection() {
+    historyRevision++;
+    selected = ''; posts.clear(); historyBusy = false;
+    clearMedia(); el('posts').replaceChildren(); el('title').textContent = '';
+    el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
+    peerError = ''; setMsg(el('error'), '');
+  }
+  async function open(id, revision = ++historyRevision) {
+    if (!await ensure() || revision !== historyRevision) return;
+    if (draftChannel !== id) {
+      clearAttachments(); reply = ''; pending = null; draftChannel = id;
+      el('reply').classList.add('hidden'); el('body').value = '';
+    }
+    peerError = ''; setMsg(el('error'), ''); clearMedia();
+    selected = id; posts = new Map(); page = 0; complete = historyBusy = false;
+    el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
     el('posts').replaceChildren(); setMsg(el('send-error'),''); renderChannels(); setMobilePane('read');
     await loadHistory();
   }
@@ -9519,9 +9182,83 @@ const mmChat = (() => {
     peopleMode = mode; peopleChannel = selected; el('search').hidden = false; el('people-list').replaceChildren(); el('search').value = ''; setMsg(el('people-error'),'');
     el('people-title').textContent = mode === 'member' ? 'Добавить участника' : 'Новый диалог'; el('people').showModal(); el('search').focus(); await searchPeople();
   }
-  async function openPeer(email) {
-    if (!await ensure()) return;
-    try { const user = await request('/users/email/' + encodeURIComponent(email)); users.set(user.id,user); const channel = await request('/channels/direct',{method:'POST',body:JSON.stringify([me.id,user.id])}); await syncChannels(); await open(channel.id); } catch (error) { report(error); }
+  function chatAddress(value) {
+    if (!value || value.length > 254) return false;
+    const [local, domain, extra] = value.split('@');
+    return extra === undefined && local.length <= 64 && /^[a-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+\/=?^_`{|}~-]+)*$/i.test(local) &&
+      !!domain && domain.includes('.') && domain.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+  }
+  function openLink() {
+    if (!state.tokens?.access_token || (!state.login && !state.me?.email)) return;
+    if (location.hash.startsWith('#chat?')) {
+      pendingLink = new URLSearchParams(location.hash.slice('#chat?'.length));
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    if (!pendingLink || !state.me?.email) return;
+    const params = pendingLink;
+    pendingLink = null;
+    const peer = params.get('peer'), account = params.get('account');
+    // GAL links bind both mailboxes to stable IDs. The Outlook add-in only
+    // has email addresses. Never downgrade a partial GAL link to email-only.
+    const peerID = params.get('peer_id'), accountID = params.get('account_id');
+    const gal = peerID !== null || accountID !== null;
+    const required = gal ? ['peer','account','peer_id','account_id'] : ['peer','account'];
+    const valid = [...params.keys()].length === required.length && required.every(key => params.has(key)) &&
+      chatAddress(peer) && chatAddress(account) && peer.split('@')[1].toLowerCase() === account.split('@')[1].toLowerCase() &&
+      (!gal || [peerID, accountID].every(id => /^[a-z2-7]{26}$/.test(id)));
+    showApp('chat');
+    void openPeer(valid ? peer : '', account, {peerID, accountID});
+  }
+  window.addEventListener('hashchange', () => {
+    pendingLink = null;
+    openLink();
+  });
+
+  async function openPeer(email, account, {peerID, accountID} = {}) {
+    // Hide the old conversation immediately. A newer link, manual selection or
+    // sign-out also cancels this lookup, including retries after token refresh.
+    clearSelection(); renderChannels();
+    const revision = historyRevision;
+    const check = () => { if (revision !== historyRevision) throw Error('Диалог изменился'); };
+    const mismatch = lang === 'en' ? 'Sign in to Tayga with the same account as Outlook.' : 'Войдите в Тайгу под той же учётной записью, что и в Outlook.';
+    const stale = lang === 'en' ? 'This link is outdated. Refresh the contact in Outlook.' : 'Ссылка устарела. Обновите карточку контакта в Outlook.';
+    try {
+      if (!email) throw Error(lang === 'en' ? 'Invalid chat link.' : 'Некорректная ссылка на диалог.');
+      if (account && account.toLowerCase() !== state.me?.email?.toLowerCase()) throw Error(mismatch);
+      if (!await ensure()) return;
+      check();
+      if (account && account.toLowerCase() !== me.email?.toLowerCase()) throw Error(mismatch);
+      if (accountID && accountID !== me.id) throw Error(stale);
+      const user = await request('/users/email/' + encodeURIComponent(email), {_guard:check});
+      check();
+      if (peerID && peerID !== user?.id) throw Error(stale);
+      if (!user?.id || user.is_remote || user.delete_at || (account && (user.is_bot || user.id === me.id)) ||
+          (user.email && user.email.toLowerCase() !== email.toLowerCase())) {
+        throw Error(lang === 'en' ? 'Contact unavailable.' : 'Контакт недоступен.');
+      }
+      users.set(user.id, user);
+      const ids = [me.id, user.id], name = [...ids].sort().join('__');
+      const matches = channel => channel?.type === 'D' && channel.name === name && !channel.delete_at && channel.id;
+      let channel = channels.find(matches);
+      if (!channel) {
+        channel = await request('/channels/direct', {method:'POST', body:JSON.stringify(ids), _guard:check});
+        check();
+        // A refresh started before creation may still have the old list.
+        if (refreshing) await refreshing;
+        check();
+        await syncChannels();
+        check();
+      }
+      if (!matches(channel) || !channels.some(item => item.id === channel.id && matches(item))) {
+        throw Error(lang === 'en' ? 'Conversation unavailable.' : 'Диалог недоступен.');
+      }
+      el('filter').value = '';
+      await open(channel.id, revision);
+    } catch (error) {
+      if (revision !== historyRevision) return;
+      peerError = error.status === 404 ? (lang === 'en' ? 'Contact unavailable.' : 'Контакт недоступен.') : errorText(error);
+      setMsg(el('error'), peerError, 'err');
+    }
   }
   async function members() {
     if (!selected) return;
@@ -9699,16 +9436,73 @@ const mmChat = (() => {
   });
   window.addEventListener('focus',() => { if (current() && me) { void syncChannels().then(() => selected ? loadHistory(true) : null).catch(report); } });
   document.addEventListener('visibilitychange',() => { if (!document.hidden && current() && me) { void syncChannels().then(() => selected ? loadHistory(true) : null).catch(report); } });
-  return {start,stop,refresh,openPeer,discussMail};
+  return {start,stop,refresh,openPeer,openLink,discussMail};
 })();
 const mmProfileSessions = (() => {
   const list = $('mm-sessions-list');
   const status = $('mm-sessions-status');
   const reload = $('mm-sessions-refresh');
   let generation = 0;
+  const addinCard = $('outlook-chat-card');
+  const addinAction = $('outlook-chat-action');
+  const addinStatus = $('outlook-chat-status');
+  const addinPath = '/api/v1/me/outlook-chat';
+
+  function hideAddin() {
+    if (!addinCard) return;
+    addinCard.hidden = true;
+    addinAction.onclick = null;
+    setMsg(addinStatus, '');
+  }
+
+  async function loadAddin(revision, guard) {
+    if (!addinCard) return;
+    try {
+      const current = await api(addinPath, {_guard: guard});
+      guard();
+      if (!current.available && !current.installed && !current.conflict) return;
+      const installed = current.installed;
+      $('outlook-chat-title').textContent = mailImageText('Чат в Тайге для Outlook', 'Tayga Chat for Outlook');
+      $('outlook-chat-description').textContent = mailImageText(
+        'При чтении письма выберите коллегу, чтобы открыть личный диалог в Mattermost. Outlook запрашивает доступ к открытому письму. Надстройка использует только имена и адреса участников.',
+        'Open a direct message in Mattermost while reading email. Outlook asks for permission to read the current item. The add-in uses only participant names and email addresses.');
+      addinAction.hidden = !!current.conflict;
+      if (current.conflict) {
+        setMsg(addinStatus, mailImageText('Другая надстройка использует этот идентификатор. Проверьте надстройки в Outlook.', 'Another add-in uses this ID. Review your add-ins in Outlook.'), 'err');
+        addinCard.hidden = false;
+        return;
+      }
+      addinAction.textContent = installed ? mailImageText('Удалить надстройку', 'Remove add-in') : mailImageText('Добавить в Outlook', 'Add to Outlook');
+      addinAction.disabled = false;
+      setMsg(addinStatus, !installed ? '' : !current.available ? mailImageText('Чат недоступен для этого профиля.', 'Chat is unavailable for this profile.') :
+        current.stale ? mailImageText('Адрес сервера изменился. Удалите надстройку и добавьте её заново.', 'The server address has changed. Remove and reinstall the add-in.') :
+        current.enabled ? mailImageText('Надстройка добавлена в ящик. Откройте письмо и выберите «Чат в Тайге».', 'Added to this mailbox. Open a message and choose Tayga Chat.') :
+        mailImageText('Отключено в Outlook. Для повторной установки удалите надстройку.', 'Disabled in Outlook. Remove to reinstall.'));
+      addinAction.onclick = async () => {
+        if (generation !== revision || addinAction.disabled) return;
+        const prompt = installed ? mailImageText('Удалить «Чат в Тайге» из этого ящика Outlook?', 'Remove Tayga Chat from this Outlook mailbox?') :
+          mailImageText('Установить «Чат в Тайге» для этого ящика и разрешить чтение открытого письма в Outlook?', 'Install Tayga Chat for this mailbox and allow reading the open Outlook item?');
+        if (!window.confirm(prompt)) return;
+        addinAction.disabled = true;
+        try {
+          await api(addinPath, {method: installed ? 'DELETE' : 'POST', _guard: guard});
+          guard();
+          await refresh();
+        } catch (error) {
+          if (revision !== generation) return;
+          setMsg(addinStatus, mailImageText('Не удалось изменить надстройку. Обновите профиль и повторите попытку.', 'Could not change the add-in. Refresh the profile and try again.'), 'err');
+          addinAction.disabled = false;
+        }
+      };
+      addinCard.hidden = false;
+    } catch (error) {
+      if (revision === generation) hideAddin();
+    }
+  }
 
   function reset() {
     generation++;
+    hideAddin();
     list?.replaceChildren();
     if (status) setMsg(status, '');
     if (reload) reload.disabled = false;
@@ -9728,6 +9522,8 @@ const mmProfileSessions = (() => {
         throw new Error('Session changed');
       }
     };
+    hideAddin();
+    void loadAddin(revision, guard);
     reload.disabled = true;
     list.replaceChildren();
     setMsg(status, mailImageText('Загрузка…', 'Loading…'));
@@ -17321,343 +17117,6 @@ async function editMailSource(source={}) {
   test.onclick=()=>submit(true);form.onsubmit=e=>{e.preventDefault();submit(false);};form.append(header,fields,hint,status,actions);dialog.append(form);document.body.append(dialog);dialog.addEventListener('close',()=>{password.value='';dialog.remove();},{once:true});dialog.showModal();
   try{const data=await api('/api/v1/mail/mailboxes');for(const box of data.mailboxes||[]){if(box.name==='INBOX'||box.shared)continue;const option=document.createElement('option');option.value=box.name;option.textContent=box.name;target.append(option);}if(source.target_folder){if([...target.options].some(o=>o.value===source.target_folder)){target.value=source.target_folder}else{destination.value='new';newTarget.value=source.target_folder;}}update();}catch(error){status.textContent=error.message;}
 }
-// SPDX-License-Identifier: GPL-3.0-only
-// OMEMO legacy (XEP-0384 0.3): ratchet operations are supplied by libomemo.js.
-const omemoNS='eu.siacs.conversations.axolotl';
-let omemoLibrary,omemoDB;
-function omemoCancelOperations(){state.omemoSessionGeneration=(state.omemoSessionGeneration||0)+1;for(const dialog of document.querySelectorAll('.omemo-dialog'))dialog.close()}
-function omemoGuard(){
- const account=omemoAccount(),generation=state.omemoSessionGeneration||0;
- return ()=>{if(!account||account!==omemoAccount()||generation!==(state.omemoSessionGeneration||0))throw Error('Учётная запись изменилась. Повторите действие. / Account changed. Try again.')};
-}
-const omemoB64=b=>{let s='';for(const v of new Uint8Array(b))s+=String.fromCharCode(v);return btoa(s)};
-const omemoBytes=s=>Uint8Array.from(atob(s.trim()),c=>c.charCodeAt(0)).buffer;
-const omemoHex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
-const omemoFingerprint=b=>{const bytes=new Uint8Array(b);return omemoHex(bytes.length===33&&bytes[0]===5?bytes.slice(1):bytes).match(/.{1,8}/g).join(' ')};
-const omemoXML=s=>{const d=new DOMParser().parseFromString(s,'application/xml');if(d.querySelector('parsererror'))throw Error('Invalid OMEMO XML');return d};
-const omemoElement=(d,n)=>d.getElementsByTagNameNS(omemoNS,n)[0];
-const omemoElements=(d,n)=>Array.from(d.getElementsByTagNameNS(omemoNS,n));
-function omemoAccount(){return chatBare(state.email);}
-function omemoIsRoom(peer){return /^[^@]+@web-groups\./.test(chatBare(peer))||typeof chatState!=='undefined'&&!!chatState.roster.find(r=>r.jid===peer)?.group}
-function omemoMessageRoom(message){return message.room||(omemoIsRoom(message.to)?chatBare(message.to):'')}
-function omemoCacheKey(message){const room=omemoMessageRoom(message);return room?JSON.stringify([room,chatBare(message.from),String(message.id)]):chatBare(message.from)+'|'+message.id}
-async function omemoAudience(peer,guard=omemoGuard()){
- if(omemoIsRoom(peer)){const audience=await api('/api/v1/chat/rooms/omemo?room='+encodeURIComponent(peer),{_guard:guard});guard();return audience}
- return {members:[...new Set([peer,omemoAccount()])].map(jid=>({jid,name:''}))};
-}
-
-async function omemoDatabase(){
- if(!omemoDB)omemoDB=new Promise((resolve,reject)=>{const r=indexedDB.open('tayga-omemo-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('accounts');r.result.createObjectStore('messages')};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});return omemoDB;
-}
-async function omemoRead(store,key){const db=await omemoDatabase();return new Promise((resolve,reject)=>{const tx=db.transaction(store),r=tx.objectStore(store).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
-async function omemoWrite(account,data,message){const db=await omemoDatabase();return new Promise((resolve,reject)=>{const tx=db.transaction(['accounts','messages'],'readwrite');tx.objectStore('accounts').put(data,account);if(message)tx.objectStore('messages').put(message.body,[account,message.key]);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('OMEMO storage failed'))})}
-async function omemoLocked(fn){
- if(!isSecureContext||!navigator.locks)throw Error('OMEMO требует HTTPS и поддержку Web Locks / OMEMO requires HTTPS and Web Locks');
- const account=omemoAccount(),guard=omemoGuard();guard();
- return navigator.locks.request('tayga-omemo:'+account,async()=>{guard();const lib=await (omemoLibrary||=import('/assets/libomemo.js'));guard();const data=await omemoRead('accounts',account)||{store:{},enabled:{},trust:{}};guard();const store=new lib.InMemoryStore();store.store=data.store;
- store.isTrustedIdentity=(address,key)=>!data.excludedDevices?.[address]&&data.trust[address]===omemoB64(key);
- const result=await fn({account,lib,data,store,guard,save:async m=>{guard();await omemoWrite(account,data,m);guard()},request:async(path,opts)=>{guard();const result=await api(path,{...opts,_guard:guard});guard();return result}});guard();return result});
-}
-async function omemoPEP(owner,node,guard=omemoGuard()){guard();const r=await api('/api/v1/chat/omemo?owner='+encodeURIComponent(owner)+'&node='+encodeURIComponent(node),{_guard:guard});guard();return r.items?.find(i=>i.id==='current')?.xml||r.items?.[0]?.xml||''}
-async function omemoPublish(ctx,node,xml){await ctx.request('/api/v1/chat/omemo',{method:'PUT',body:JSON.stringify({node,xml})})}
-async function omemoDevices(jid,guard=omemoGuard()){const raw=await omemoPEP(jid,omemoNS+'.devicelist',guard);if(!raw)return [];const ids=omemoElements(omemoXML(raw),'device').map(e=>Number(e.getAttribute('id')));if(ids.length>100||ids.some(i=>!Number.isInteger(i)||i<1||i>2147483647))throw Error('Invalid device list');return [...new Set(ids)]}
-function omemoRandomBelow(upperBound){
- const random=new Uint32Array(1);
- const bucketSize=Math.floor(0x100000000/upperBound);
- let index;
- do {
-   crypto.getRandomValues(random);
-   index=Math.floor(random[0]/bucketSize);
- } while(index>=upperBound);
- return index;
-}
-async function omemoBundle(jid,id,guard=omemoGuard()){const raw=await omemoPEP(jid,omemoNS+'.bundles:'+id,guard);if(!raw)throw Error('Нет ключей устройства / Missing device bundle: '+id);const doc=omemoXML(raw);const key=omemoElement(doc,'identityKey'),signed=omemoElement(doc,'signedPreKeyPublic'),sig=omemoElement(doc,'signedPreKeySignature'),prekeys=omemoElements(doc,'preKeyPublic');if(!key||!signed||!sig||!prekeys.length)throw Error('Incomplete OMEMO bundle');const pre=prekeys[omemoRandomBelow(prekeys.length)];return {registrationId:id,identityKey:omemoBytes(key.textContent),signedPreKey:{keyId:Number(signed.getAttribute('signedPreKeyId')),publicKey:omemoBytes(signed.textContent),signature:omemoBytes(sig.textContent)},preKey:{keyId:Number(pre.getAttribute('preKeyId')),publicKey:omemoBytes(pre.textContent)}}}
-async function omemoInitialize(ctx){
- const {lib,data,store,save}=ctx;
- if(!data.id){
- data.id=omemoRandomBelow(2147483646)+1;
- store.put('identityKey',await lib.KeyHelper.generateIdentityKeyPair());store.put('registrationId',data.id);data.prekeys=[];data.nextPrekey=1;const signed=await lib.KeyHelper.generateSignedPreKey(store.getIdentityKeyPair(),1,omemoNS);store.storeSignedPreKey(1,signed.keyPair);data.signature=signed.signature;await save()}
- data.prekeys=data.prekeys.filter(id=>!!store.get('25519KeypreKey'+id));
- while(data.prekeys.length<100){const pre=await lib.KeyHelper.generatePreKey(data.nextPrekey++);store.storePreKey(pre.keyId,pre.keyPair);data.prekeys.push(pre.keyId)}
- await save(); // Persist private keys before advertising public material.
- const signed=store.loadSignedPreKey(1).keyPair;
- await omemoPublish(ctx,omemoNS+'.bundles:'+data.id,`<bundle xmlns="${omemoNS}"><signedPreKeyPublic signedPreKeyId="1">${omemoB64(signed.pubKey)}</signedPreKeyPublic><signedPreKeySignature>${omemoB64(data.signature)}</signedPreKeySignature><identityKey>${omemoB64(store.getIdentityKeyPair().pubKey)}</identityKey><prekeys>${data.prekeys.map(id=>`<preKeyPublic preKeyId="${id}">${omemoB64(store.get('25519KeypreKey'+id).pubKey)}</preKeyPublic>`).join('')}</prekeys></bundle>`);
- const devices=await omemoDevices(ctx.account,ctx.guard);ctx.guard();if(!devices.includes(data.id)){if(devices.length>=100)throw Error('Too many own devices');devices.push(data.id);await omemoPublish(ctx,omemoNS+'.devicelist',`<list xmlns="${omemoNS}">${devices.map(id=>`<device id="${id}"/>`).join('')}</list>`)}
-}
-async function omemoEnabled(peer){const guard=omemoGuard(),data=await omemoRead('accounts',omemoAccount());guard();return !!data?.enabled?.[peer]}
-function omemoExcludeDevice(ctx,jid,id){
- if(jid===ctx.account&&id===ctx.data.id)throw Error(omemoText('Этот браузер нельзя исключить.','This browser cannot be excluded.'));
- const address=new ctx.lib.OMEMOAddress(jid,id).toString();
- ctx.data.excludedDevices||={};ctx.data.excludedDevices[address]={jid,id};
- delete ctx.data.trust[address];ctx.store.removeSession(address);
-}
-async function omemoSend(peer,body){
- return omemoLocked(async ctx=>{
- const {lib,store,data,save,account}=ctx;if(new TextEncoder().encode(body).length>120000)throw Error('OMEMO: сообщение слишком большое');if(!data.enabled[peer])throw Error('OMEMO is not enabled');await omemoInitialize(ctx);
- const audience=await omemoAudience(peer,ctx.guard),targets=[];
- for(const {jid} of audience.members){
-  const ids=await omemoDevices(jid,ctx.guard);
-  const available=ids.filter(id=>!(jid===account&&id===data.id)&&!data.excludedDevices?.[new lib.OMEMOAddress(jid,id).toString()]);
-  if((jid!==account||!audience.room&&peer===account)&&!available.length)throw Error(omemoText('Нет доступных устройств OMEMO у участника: ','No available OMEMO devices for: ')+jid);
-  targets.push(...available.map(id=>[jid,id]));
- }
- const activeTargets=targets;
- if(!activeTargets.length)throw Error(omemoText('Нет устройств для получения сообщения.','No recipient devices available.'));
- if(activeTargets.length>200)throw Error(omemoText('Максимум 200 устройств на сообщение. Исключите неиспользуемые устройства в настройках.','Maximum 200 devices per message. Exclude unused devices in settings.'));
- // Legacy OMEMO routes wrapped keys by a numeric RID. Monal selects the first
- // matching key; don't send a message that would silently exclude a collision.
- const rids=new Set();for(const [,id] of activeTargets){if(rids.has(id))throw Error(omemoText('Совпадают ID устройств участников: ','Participants have conflicting device IDs: ')+id);rids.add(id)}
- const prepared=[];for(const [jid,id] of activeTargets){const bundle=await omemoBundle(jid,id,ctx.guard),address=new lib.OMEMOAddress(jid,id);if(!await store.isTrustedIdentity(address.toString(),bundle.identityKey))throw Error('Подтвердите ключ устройства в OMEMO / Verify device key: '+jid+' #'+id);prepared.push({bundle,address})}
- const key=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));const aes=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']);const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,new TextEncoder().encode(body)));const material=new Uint8Array(32);material.set(key);material.set(encrypted.slice(-16),16);
- let keys='';for(const {bundle,address} of prepared){const cipher=new lib.SessionCipher(store,address,omemoNS);if(!await cipher.hasOpenSession())await new lib.SessionBuilder(store,address,omemoNS).processPreKey(bundle);const wrapped=await cipher.encrypt(material.buffer);const bytes=typeof wrapped.body==='string'?Uint8Array.from(wrapped.body,c=>c.charCodeAt(0)):wrapped.body;keys+=`<key rid="${address.getDeviceId()}"${wrapped.type===3?' prekey="true"':''}>${omemoB64(bytes)}</key>`}
- const xml=`<encrypted xmlns="${omemoNS}"><header sid="${data.id}">${keys}<iv>${omemoB64(iv)}</iv></header><payload>${omemoB64(encrypted.slice(0,-16))}</payload></encrypted>`;
- await save();const ev=await ctx.request(audience.room?'/api/v1/chat/rooms/omemo':'/api/v1/chat/omemo',{method:'POST',body:JSON.stringify(audience.room?{room:peer,revision:audience.revision,xml}:{to:peer,xml})});await save({key:omemoCacheKey(ev),body});return {...ev,body,encrypted:false,decrypted:true};
- });
-}
-async function omemoDecrypt(message){
- return omemoLocked(async ctx=>{
- const {lib,store,data,account,save}=ctx;if(!data.id)throw Error('Включите OMEMO на этом устройстве / Enable OMEMO on this device');const from=chatBare(message.from),cacheKey=omemoCacheKey(message);
- const cached=await omemoRead('messages',[account,cacheKey]);if(cached!==undefined)return cached;
- const doc=omemoXML(message.omemo||'');if(doc.documentElement.namespaceURI!==omemoNS)throw Error('This OMEMO version is not supported');
- const header=omemoElement(doc,'header'),sid=Number(header?.getAttribute('sid'));if(!Number.isInteger(sid)||sid<1)throw Error('Invalid sender device');const keys=omemoElements(doc,'key').filter(k=>Number(k.getAttribute('rid'))===data.id);if(!keys.length)throw Error('Сообщение не адресовано этому устройству / Not encrypted for this device');
- const address=new lib.OMEMOAddress(from,sid);
- if(data.excludedDevices?.[address.toString()])throw Error(omemoText('Устройство отправителя исключено в этом браузере.','The sender device is excluded in this browser.'));
- const bundle=await omemoBundle(from,sid,ctx.guard);if(!await store.isTrustedIdentity(address.toString(),bundle.identityKey))throw Error('Подтвердите ключ отправителя в OMEMO / Verify sender key: #'+sid);
- // RID collisions in received legacy traffic: each trial has its own store.
- // Failed authentication must not consume a prekey or advance the saved ratchet.
- let lastError,successful,body='';
- for(const key of keys){
-  try{
-   const trial=new lib.InMemoryStore();trial.store=structuredClone(store.store);trial.isTrustedIdentity=store.isTrustedIdentity;
-   const cipher=new lib.SessionCipher(trial,address,omemoNS),raw=omemoBytes(key.textContent);
-   const result=await (['true','1'].includes(key.getAttribute('prekey'))?cipher.decryptPreKeyWhisperMessage(raw):cipher.decryptWhisperMessage(raw));
-   const material=new Uint8Array(result.plaintext),payload=omemoElement(doc,'payload');body='';
-   if(payload){
-    if(material.length!==32&&material.length!==16)throw Error('Invalid payload key');
-    const encrypted=new Uint8Array(omemoBytes(payload.textContent)),combined=new Uint8Array(encrypted.length+(material.length===32?16:0));combined.set(encrypted);if(material.length===32)combined.set(material.slice(16),encrypted.length);
-    const aes=await crypto.subtle.importKey('raw',material.slice(0,16),'AES-GCM',false,['decrypt']);
-    const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:omemoBytes(omemoElement(doc,'iv').textContent)},aes,combined);
-    body=new TextDecoder('utf-8',{fatal:true}).decode(plaintext);
-   }
-   successful=trial;break;
-  }catch(error){lastError=error}
- }
- if(!successful)throw lastError||Error('Cannot decrypt OMEMO key');
- store.store=successful.store;data.store=successful.store;
- await save({key:cacheKey,body});await omemoInitialize(ctx);return body;
- });
-}
-async function omemoRender(message,element){
- const guard=omemoGuard();
- try{const body=await omemoDecrypt(message);guard();if(!element.isConnected||element.dataset.encryption==='omemo')return;const currentPeer=chatState.peer;const actualPeer=omemoMessageRoom(message)||(chatBare(message.from)===omemoAccount()?chatBare(message.to):chatBare(message.from));if(currentPeer!==actualPeer)return;const box=element.parentElement,atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<80;const anchor=document.createComment('omemo');element.replaceWith(anchor);const bubble=appendChatBubble({...message,body,encrypted:false,decrypted:true});if(bubble)anchor.replaceWith(bubble);else anchor.remove();if(atBottom)scrollChatBottom()}
- catch(error){if(element.isConnected&&element.dataset.encryption!=='omemo')element.querySelector('p').textContent='🔒 '+error.message}
-}
-const omemoText=(ru,en)=>typeof lang!=='undefined'&&lang==='en'?en:ru;
-function omemoNode(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node}
-function omemoDeviceStatus(device,snapshot){
- if(snapshot.retired?.has(device.id)&&device.jid===omemoAccount())return 'retired';
- if(device.current)return 'current';
- if(snapshot.excluded?.[device.address])return 'excluded';
- if(device.error)return 'unavailable';
- const trusted=snapshot.trust[device.address];
- return trusted===device.fingerprint?'trusted':trusted?'changed':'unverified';
-}
-async function omemoSettings(){
- const peer=chatState.peer,account=omemoAccount(),sessionGuard=omemoGuard();
- if(!peer||document.querySelector('.omemo-dialog'))return;
- const dialog=omemoNode('dialog','document-preview omemo-dialog');
- dialog.setAttribute('aria-labelledby','omemo-dialog-title');
- const header=omemoNode('header'),title=omemoNode('strong','',omemoText('Шифрование чата','Chat encryption'));
- title.id='omemo-dialog-title';
- const close=omemoNode('button','btn-secondary', '×');close.type='button';close.setAttribute('aria-label',omemoText('Закрыть','Close'));close.onclick=()=>dialog.close();
- header.append(title,close);
- const body=omemoNode('div','omemo-body'),notice=omemoNode('p','omemo-notice');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
- const content=omemoNode('div','omemo-content');
- const footer=omemoNode('footer','omemo-footer'),refresh=omemoNode('button','btn-secondary',omemoText('Обновить устройства','Refresh devices'));
- refresh.type='button';
- const hint=omemoNode('p','meta',omemoText('Доверие, исключения и названия действуют в этом браузере. Отзыв собственного ключа на сервере действует для всей учётной записи. Очистка его данных удалит ключи и доступ к старым сообщениям.','Trust, exclusions and labels apply in this browser. Retiring your own key on the server applies to the whole account. Clearing its data removes keys and access to old messages.'));
- footer.append(refresh,hint);body.append(notice,content);dialog.append(header,body,footer);document.body.append(dialog);
- let snapshot,audience={members:[]},devices=[],loading=false,busy=false,revision=0,changed=false;
- const active=()=>{try{sessionGuard();return dialog.isConnected}catch{return false}};
- const guard=c=>{if(c.account!==account||!active())throw Error(omemoText('Учётная запись изменилась. Откройте настройки заново.','Account changed. Reopen these settings.'))};
- dialog.onclose=()=>{revision++;const sameSession=active();dialog.remove();if(sameSession&&chatState.peer===peer){$('chat-omemo')?.focus();if(changed&&typeof openChatPeer==='function')void openChatPeer(peer,true)}};
- dialog.showModal();
- function disableActions(value){for(const b of dialog.querySelectorAll('button'))if(b!==close)b.disabled=value}
- async function change(action){
-  if(busy||loading||!active())return;
-  const focusedRow=document.activeElement?.closest('.omemo-device');const focusOwner=focusedRow?.dataset.deviceOwner,focusID=focusedRow?.dataset.deviceId;
-  busy=true;disableActions(true);notice.textContent='';
-  try{
-   await omemoLocked(async c=>{guard(c);await action(c);guard(c);await c.save();snapshot.enabled=!!c.data.enabled[peer];snapshot.trust={...c.data.trust};snapshot.names={...c.data.deviceNames};snapshot.excluded={...c.data.excludedDevices}});
-   if(active()){changed=true;render();const row=Array.from(content.querySelectorAll('.omemo-device')).find(r=>r.dataset.deviceOwner===focusOwner&&r.dataset.deviceId===focusID);(row?.querySelector('summary')||content.querySelector('[data-omemo-action=toggle]'))?.focus();await renderOMEMOButton()}
-  }catch(error){if(active())notice.textContent=error.message}
-  finally{busy=false;if(active())disableActions(false)}
- }
- function keyDetails(device,row){
-  const details=omemoNode('details','omemo-device-details'),status=omemoDeviceStatus(device,snapshot);
-  const summary=omemoNode('summary','',status==='unverified'||status==='changed'?omemoText('Проверить устройство','Verify device'):omemoText('Подробнее','Details'));
-  details.append(summary);
-  const panel=omemoNode('div','omemo-key-details');
-  panel.append(omemoNode('p','meta',device.jid+' · ID '+device.id));
-  if(!device.error&&status!=='retired'){
-   panel.append(omemoNode('p','',device.current?omemoText('Это отпечаток данного браузера. Сравните его с ключом веб-устройства в Monal или Conversations.','This is this browser’s fingerprint. Compare it with the web device key in Monal or Conversations.'):omemoText('Сверьте этот отпечаток с отпечатком на самом устройстве или по другому доверенному каналу.','Compare this fingerprint with the one on the device, or through another trusted channel.')));
-   const code=omemoNode('code','omemo-fingerprint',device.displayFingerprint);code.tabIndex=0;
-   const copy=omemoNode('button','btn-secondary btn-sm',omemoText('Скопировать отпечаток','Copy fingerprint'));copy.type='button';
-   copy.onclick=async()=>{try{await navigator.clipboard.writeText(device.displayFingerprint);if(active())notice.textContent=omemoText('Отпечаток скопирован.','Fingerprint copied.')}catch{const selection=getSelection(),range=document.createRange();range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range);notice.textContent=omemoText('Отпечаток выделен — скопируйте его вручную.','Fingerprint selected — copy it manually.')}};
-   panel.append(code,copy);
-   if(!device.current){
-    const verify=omemoNode('button',status==='trusted'?'btn-secondary':'btn-spray',status==='trusted'?omemoText('Отозвать доверие','Revoke trust'):status==='excluded'?omemoText('Отпечатки совпадают — включить','Fingerprints match — enable'):omemoText('Отпечатки совпадают — доверять','Fingerprints match — trust'));
-    verify.type='button';verify.dataset.omemoAction=status==='trusted'?'revoke':'verify';
-    verify.onclick=()=>change(async c=>{
-     if(status==='trusted'){if(c.data.trust[device.address]===device.fingerprint)delete c.data.trust[device.address];return}
-     if(!!c.data.excludedDevices?.[device.address] !== (status==='excluded'))throw Error(omemoText('Настройка устройства изменилась. Обновите список.','The device setting changed. Refresh the list.'));
-     if(!(await omemoDevices(device.jid,c.guard)).includes(device.id))throw Error(omemoText('Устройство больше не объявлено. Переподключите его и обновите список.','The device is no longer advertised. Reconnect it and refresh the list.'));
-     const latest=await omemoBundle(device.jid,device.id,c.guard);guard(c);
-     if(omemoB64(latest.identityKey)!==device.fingerprint)throw Error(omemoText('Ключ изменился во время проверки. Обновите устройства и сравните новый отпечаток.','The key changed during verification. Refresh devices and compare the new fingerprint.'));
-     delete c.data.excludedDevices?.[device.address];c.data.trust[device.address]=device.fingerprint;c.store.removeSession(device.address);c.store.saveIdentity(device.address,latest.identityKey);
-    });
-    panel.append(verify);
-   }
-  }
-  if(!device.current&&!['excluded','retired'].includes(status)){
-   panel.append(omemoNode('p','meta',omemoText('Старое устройство можно исключить: новые сообщения из этого браузера будут доступны только оставшимся проверенным устройствам. Новые сообщения от исключённого устройства также потребуют повторной проверки. Вход в аккаунт на нём сохранится.','You can exclude an old device: new messages from this browser will be available only to the remaining verified devices. New messages from the excluded device will also require verification again. It can still sign in.')));
-   const exclude=omemoNode('button','btn-secondary',omemoText('Не отправлять на устройство','Do not send to this device'));exclude.type='button';exclude.dataset.omemoAction='exclude';exclude.onclick=()=>change(c=>omemoExcludeDevice(c,device.jid,device.id));panel.append(exclude);
-  }
-  if(device.jid===account&&!device.current&&status!=='retired'){
-   const retirement=omemoNode('details','omemo-device-retirement');
-   retirement.append(omemoNode('summary','',omemoText('Потерянное устройство: отозвать ключ','Lost device: retire key')));
-   retirement.append(omemoNode('p','meta',omemoText('Сервер удалит этот ключ из списка и запретит его повторную публикацию. Отменить отзыв нельзя. Другим клиентам нужно обновить список устройств. Пароль входа и уже полученные сообщения останутся на устройстве; с действующим паролем оно сможет создать новый ключ. При потере устройства также смените пароль аккаунта и попросите администратора завершить его действующие сеансы.','The server will remove this key and reject its republication. Retirement cannot be undone. Other clients need to refresh their device lists. The device keeps its sign-in password and received messages; a valid password lets it create a new key. If it is lost, also change your account password and ask your administrator to end its active sessions.')));
-   const retire=omemoNode('button','btn-secondary',omemoText('Отозвать этот ключ на сервере','Retire this key on the server'));retire.type='button';retire.dataset.omemoAction='retire';
-   retire.onclick=()=>change(async c=>{
-    if(device.id===c.data.id)throw Error(omemoText('Нельзя отозвать ключ текущего браузера здесь.','You cannot retire this browser’s key here.'));
-    await c.request('/api/v1/chat/omemo/devices',{method:'POST',body:JSON.stringify({id:device.id,identity_key:device.fingerprint||''})});guard(c);
-    omemoExcludeDevice(c,account,device.id);snapshot.retired.add(device.id);
-   });
-   retirement.append(retire);panel.append(retirement);
-  }
-  const label=omemoNode('label','omemo-device-label',omemoText('Название для вас','Your device label'));
-  const input=omemoNode('input','field-input');input.type='text';input.maxLength=60;input.value=snapshot.names[device.address]||'';input.placeholder=device.current?omemoText('Этот браузер','This browser'):omemoText('Например, iPhone или рабочий ноутбук','For example, iPhone or work laptop');
-  label.append(input);
-  const save=omemoNode('button','btn-secondary btn-sm',omemoText('Сохранить название','Save label'));save.type='button';save.onclick=()=>change(c=>{c.data.deviceNames||={};const value=input.value.trim();if(value)c.data.deviceNames[device.address]=value;else delete c.data.deviceNames[device.address]});
-  panel.append(label,save);details.append(panel);row.append(details);
- }
- function render(){
-  content.replaceChildren();
-  const overview=omemoNode('section','omemo-overview'),top=omemoNode('div','omemo-overview-heading');
-  top.append(omemoNode('strong','',snapshot.enabled?omemoText('Шифрование включено','Encryption is on'):omemoText('Шифрование выключено','Encryption is off')));
-  const toggle=omemoNode('button','btn-secondary',snapshot.enabled?omemoText('Выключить','Turn off'):omemoText('Включить','Turn on'));toggle.type='button';toggle.dataset.omemoAction='toggle';toggle.setAttribute('aria-label',snapshot.enabled?omemoText('Выключить шифрование чата','Turn off chat encryption'):omemoText('Включить шифрование чата','Turn on chat encryption'));toggle.onclick=()=>change(c=>{if(snapshot.retired.has(c.data.id))throw Error(omemoText('Ключ этого браузера отозван.','This browser’s key is retired.'));c.data.enabled[peer]=!snapshot.enabled});top.append(toggle);overview.append(top);
-  overview.append(omemoNode('p','meta',chatState.roster.find(r=>r.jid===peer)?.name||peer));
-  const excluded=devices.filter(d=>omemoDeviceStatus(d,snapshot)==='excluded'),others=devices.filter(d=>!d.current&&!['excluded','retired'].includes(omemoDeviceStatus(d,snapshot))),pending=others.filter(d=>omemoDeviceStatus(d,snapshot)!=='trusted'),missing=others.some(d=>d.error),hasPeer=audience.room?audience.members.every(m=>m.jid===account||others.some(d=>d.jid===m.jid))&&others.length>0:others.some(d=>d.jid===peer);
-  let text=!hasPeer?(audience.room?omemoText('У каждого участника должно быть хотя бы одно доступное проверенное устройство.','Each participant needs at least one available verified device.'):omemoText('Нет доступных устройств получателя. Включите и проверьте хотя бы одно устройство.','No recipient devices available. Enable and verify at least one device.')):missing?omemoText('Некоторые ключи недоступны. Переподключите соответствующее устройство и обновите список.','Some keys are unavailable. Reconnect that device and refresh the list.'):pending.length?omemoText('Нужно проверить устройств: ','Devices to verify: ')+pending.length:excluded.length?omemoText('Оставшиеся устройства проверены.','The remaining devices are verified.'):snapshot.enabled?omemoText('Все устройства проверены. Можно отправлять зашифрованные сообщения.','All devices are verified. You can send encrypted messages.'):omemoText('Все устройства проверены. Включите шифрование для этого чата.','All devices are verified. Turn on encryption for this chat.');
-  if(excluded.length)text+=' '+omemoText('Исключено в этом браузере: ','Excluded in this browser: ')+excluded.length+'.';
-  if(snapshot.enabled&&pending.length)text+=' '+omemoText('До проверки отправка будет приостановлена.','Sending is paused until verification.');
-  if(snapshot.retired.has(snapshot.id))text=omemoText('Ключ этого браузера отозван на сервере. Отправка с ним недоступна. Для нового ключа используйте другой профиль браузера и заново проверьте отпечатки. Сохранённая здесь история остаётся доступна.','This browser’s key has been retired on the server. Sending with it is disabled. Use a different browser profile for a new key and verify fingerprints again. History already saved here remains available.');
-  overview.append(omemoNode('p','',text));
-  if(audience.room)overview.append(omemoNode('p','meta',omemoText('Настройка шифрует ваши сообщения из этого браузера. Остальные участники включают шифрование на своих устройствах.','This setting encrypts your messages from this browser. Other participants enable encryption on their own devices.')));
-  content.append(overview);
-  for(const {jid,name} of audience.members){
-   const group=omemoNode('section','omemo-device-group');group.append(omemoNode('h3','',jid===account?omemoText('Мои устройства','My devices'):audience.room?(name||jid):omemoText('Устройства собеседника','Contact’s devices')));
-   if(audience.room&&jid!==account&&name)group.append(omemoNode('p','meta',jid));
-   const list=omemoNode('ul','omemo-device-list');
-   for(const device of devices.filter(d=>d.jid===jid)){
-    const status=omemoDeviceStatus(device,snapshot),row=omemoNode('li','omemo-device');row.dataset.deviceId=String(device.id);row.dataset.deviceOwner=jid;row.dataset.keyStatus=status;
-    const heading=omemoNode('div','omemo-device-heading'),info=omemoNode('div');
-    info.append(omemoNode('strong','',snapshot.names[device.address]||(device.current?omemoText('Этот браузер','This browser'):omemoText('Устройство ','Device ')+device.id)));
-    const labels={retired:omemoText('Отозван на сервере','Retired on server'),current:omemoText('Ваш ключ','Your key'),trusted:omemoText('Проверено','Verified'),excluded:omemoText('Исключено здесь','Excluded here'),unverified:omemoText('Нужно проверить','Needs verification'),changed:omemoText('Ключ изменился','Key changed'),unavailable:omemoText('Ключ недоступен','Key unavailable')};
-    const badge=omemoNode('span','omemo-device-status',labels[status]);badge.dataset.status=status;heading.append(info,badge);row.append(heading);
-    if(status==='changed')row.append(omemoNode('p','omemo-device-warning',omemoText('Прежнее подтверждение больше не действует. Сверьте новый отпечаток.','The previous verification no longer applies. Compare the new fingerprint.')));
-    if(status==='excluded')row.append(omemoNode('p','meta',omemoText('Новые сообщения из этого браузера не отправляются на это устройство. Для возврата сравните его текущий отпечаток.','New messages from this browser are not sent to this device. To enable it again, compare its current fingerprint.')));
-    if(status==='retired')row.append(omemoNode('p','meta',omemoText('Повторная публикация этого ID запрещена. Отзыв ключа не завершает вход в аккаунт.','Republication of this ID is blocked. Retiring a key does not sign the device out.')));
-    if(device.error&&status!=='retired')row.append(omemoNode('p','meta',device.advertised?omemoText('Устройство не опубликовало доступный набор ключей.','This device has no accessible key bundle.'):omemoText('Устройство больше не объявлено. Для возврата переподключите его и обновите список.','The device is no longer advertised. To enable it again, reconnect it and refresh the list.')));
-    keyDetails(device,row);list.append(row);
-   }
-   if(!list.childElementCount)group.append(omemoNode('p','meta',omemoText('Устройства пока не найдены.','No devices found yet.')));
-   else group.append(list);
-   content.append(group);
-  }
- }
- async function load(){
-  if(loading||busy||!active())return;
-  loading=true;disableActions(true);const current=++revision;notice.textContent=omemoText('Получаем список устройств…','Loading devices…');
-  try{
-   const retirement=await api('/api/v1/chat/omemo/devices',{_guard:sessionGuard});sessionGuard();
-   const retired=new Set((retirement.retired||[]).map(d=>d.id));
-   snapshot=await omemoLocked(async c=>{guard(c);if(c.data.id&&!retired.has(c.data.id))await omemoInitialize(c);guard(c);return {id:c.data.id,retired,enabled:!!c.data.enabled[peer],trust:{...c.data.trust},excluded:{...c.data.excludedDevices},names:{...c.data.deviceNames},lib:c.lib,identityKey:c.data.id?c.store.getIdentityKeyPair().pubKey:null}});
-   if(!snapshot.id){
-    content.replaceChildren();notice.textContent='';
-    const intro=omemoNode('section','omemo-overview');intro.append(omemoNode('h3','',omemoText('Подключить этот браузер','Connect this browser')));
-    intro.append(omemoNode('p','',omemoText('Здесь пока нет ключа OMEMO. Создайте новый ключ, затем сравните его отпечаток на своих устройствах и проверьте ключи собеседника. Доверие не переносится автоматически.','This browser has no OMEMO key yet. Create a key, compare its fingerprint on your other devices, and verify your contact’s keys. Trust is not transferred automatically.')));
-    intro.append(omemoNode('p','meta',omemoText('Если данные прежнего браузера потеряны, новый ключ не откроет старые зашифрованные сообщения. Их можно читать на устройствах, где сохранились ключи и история. После подключения отзовите ключ потерянного устройства в разделе «Мои устройства».','If the previous browser’s data was lost, the new key cannot open old encrypted messages. Read them on devices that retain their keys and history. After connecting, retire the lost device’s key under My devices.')));
-    const connect=omemoNode('button','btn-spray',omemoText('Создать ключ для этого браузера','Create a key for this browser'));connect.type='button';connect.dataset.omemoAction='connect';
-    connect.onclick=async()=>{
-     if(loading||busy||!active())return;busy=true;disableActions(true);let success=false;
-     try{await omemoLocked(async c=>{guard(c);await omemoInitialize(c)});success=true;changed=true}catch(error){if(active())notice.textContent=error.message}
-     finally{busy=false;if(active())disableActions(false)}
-     if(success)await load();
-    };
-    intro.append(connect);content.append(intro);return;
-   }
-   audience=await omemoAudience(peer,sessionGuard);
-   const next=[];
-   for(const {jid} of audience.members){
-    const ids=await omemoDevices(jid,sessionGuard);if(jid===account&&!ids.includes(snapshot.id))ids.unshift(snapshot.id);
-    const advertised=new Set(ids);
-    if(jid===account)for(const id of snapshot.retired)if(!ids.includes(id))ids.push(id);
-    // Keep exclusions visible even while a device is absent from its PEP list.
-    for(const device of Object.values(snapshot.excluded))if(device.jid===jid&&!ids.includes(device.id))ids.push(device.id);
-    for(let i=0;i<ids.length;i+=4){
-     next.push(...await Promise.all(ids.slice(i,i+4).map(async id=>{
-      const device={jid,id,address:new snapshot.lib.OMEMOAddress(jid,id).toString(),current:jid===account&&id===snapshot.id,advertised:advertised.has(id)};
-      try{if(jid===account&&snapshot.retired.has(id))throw Error('Retired');if(!device.advertised)throw Error('Device not advertised');const key=device.current?snapshot.identityKey:(await omemoBundle(jid,id,sessionGuard)).identityKey;device.fingerprint=omemoB64(key);device.displayFingerprint=omemoFingerprint(key)}catch(error){device.error=error.message}
-      return device;
-     })));
-    }
-   }
-   if(!active()||current!==revision)return;
-   devices=next;notice.textContent='';render();
-  }catch(error){if(active()&&current===revision)notice.textContent=error.message}
-  finally{loading=false;if(active())disableActions(false)}
- }
- refresh.onclick=load;
- await load();
-}
-async function renderOMEMOButton(){
- let b=$('chat-omemo');if(!b){b=omemoNode('button','btn-secondary btn-sm');b.id='chat-omemo';b.type='button';b.onclick=omemoSettings;$('chat-peer')?.after(b)}
- const peer=chatState.peer,account=omemoAccount();b.hidden=!peer;
- b.setAttribute('aria-haspopup','dialog');
- try{const enabled=await omemoEnabled(peer);if(peer===chatState.peer&&account===omemoAccount()){b.textContent=enabled?omemoText('Шифрование: вкл.','Encryption: on'):omemoText('Шифрование: выкл.','Encryption: off');b.title=omemoText('Устройства и ключи OMEMO','OMEMO devices and keys');b.removeAttribute('aria-pressed')}}catch{b.textContent=omemoText('Шифрование','Encryption')}
-}
-
-// XEP-0454: the URL fragment containing IV and key stays inside OMEMO.
-const omemoFileLimit=64*1024*1024;
-async function omemoEncryptFile(file){
- if(file.size>omemoFileLimit)throw Error('OMEMO: максимум 64 МиБ для шифрования в браузере');
- const key=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12));
- const aes=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']);
- return {key,iv,blob:new Blob([await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,await file.arrayBuffer())],{type:'application/octet-stream'})};
-}
-function omemoFileURI(url,file){const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)throw Error('OMEMO file requires HTTPS');return 'aesgcm:'+u.href.slice(6).split('#')[0]+'#'+omemoHex(file.iv)+omemoHex(file.key)}
-function omemoFileDescriptor(body){
- const lines=String(body||'').split('\n');if(lines.length>2||(lines.length===2&&!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(lines[1])))throw Error('Invalid encrypted attachment');const line=lines[0];if(!line.startsWith('aesgcm://'))return null;
- if(/[\s\\\x00-\x1f\x7f]/.test(line))throw Error('Invalid encrypted file URL');
- const u=new URL('https:'+line.slice(7));if(u.username||u.password||!/^#(?:[a-f0-9]{88}|[a-f0-9]{96})$/i.test(u.hash))throw Error('Invalid encrypted file URL');
- // Emit only the XEP-0454 12-byte IV; also read the historical 16-byte
- // Conversations format. The final 32 bytes always contain the AES key.
- const bytes=Uint8Array.from(u.hash.slice(1).match(/../g),x=>parseInt(x,16)),iv=bytes.slice(0,-32),key=bytes.slice(-32);u.hash='';
- return {url:u.href,iv,key,name:decodeURIComponent(u.pathname.split('/').pop())||'file'};
-}
-async function omemoDecryptFile(descriptor,blob){
- if(blob.size>omemoFileLimit+16)throw Error('OMEMO: файл превышает 64 МиБ');
- const aes=await crypto.subtle.importKey('raw',descriptor.key,'AES-GCM',false,['decrypt']);
- return new Blob([await crypto.subtle.decrypt({name:'AES-GCM',iv:descriptor.iv},aes,await blob.arrayBuffer())]);
-}
-function omemoAttachmentBubble(message,element){
- if(!String(message.body||'').startsWith('aesgcm://'))return;
- const guard=omemoGuard(),text=element.querySelector('p');text.textContent='🔒 Зашифрованный файл';
- let file;try{file=omemoFileDescriptor(message.body)}catch(e){text.textContent=e.message;return}
- text.textContent='🔒 '+file.name;const button=document.createElement('button');button.type='button';button.className='btn-secondary btn-sm';button.textContent='Открыть зашифрованный файл';element.append(button);
- button.onclick=async()=>{button.disabled=true;try{guard();const response=await fetch(file.url,{credentials:'omit',referrerPolicy:'no-referrer'});guard();if(!response.ok)throw Error('Файл недоступен');const encrypted=await boundedPreviewBlob(response,omemoFileLimit+16),blob=await omemoDecryptFile(file,encrypted);guard();await openDocumentPreview({name:file.name,blob,size:blob.size})}catch(e){text.textContent='Не удалось расшифровать файл: '+e.message}finally{button.disabled=false}};
-}
 // Domain organization chart backed by distribution groups.
 function directoryLabel(ru, en) { return mailImageText(ru, en); }
 function directoryButton(text, action, primary=false) {
@@ -17693,9 +17152,36 @@ function directoryDescendants(groups, id) {
   return ids;
 }
 
+// Both restored and interactive sessions reach this once the profile is known.
+// Keep the exact fragment until then. No domain or action comes from the URL.
+async function openOrganizationLink() {
+  const login=state.login;
+  if(location.hash!=='#organization'||!login||!state.tokens?.access_token||!state.me?.email)return;
+  const url=new URL(location.href);
+  url.hash='';
+  history.replaceState(history.state,'',url);
+  if(document.querySelector('dialog.org-dialog[open]'))return;
+  const guard=()=>{if(state.login!==login)throw Error('Account changed');};
+  try{
+    // Match the visibility of the Organization button in Contacts.
+    const {books}=await api('/api/v1/contacts/books',{_guard:guard});
+    if(state.login!==login||location.hash||!books?.some(book=>book.id==='gal'))return;
+    if(!document.querySelector('dialog.org-dialog[open]'))await openOrganization();
+  }catch{
+    // A private or unavailable directory must never fall back to the admin view.
+  }
+}
+window.addEventListener('hashchange',openOrganizationLink);
+
 async function openOrganization(domainID='') {
   const admin=!!domainID;
   const dialog=directoryDialog(directoryLabel('Оргструктура','Organization'));
+  const login=state.login;
+  if(!admin){
+    const close=()=>dialog.close();
+    window.addEventListener('tms-products-session-ended',close,{once:true});
+    dialog.addEventListener('close',()=>window.removeEventListener('tms-products-session-ended',close),{once:true});
+  }
   const toolbar=document.createElement('div');toolbar.className='org-toolbar';
   const search=document.createElement('input');search.type='search';search.className='field-input';
   search.placeholder=directoryLabel('Подразделение, имя или email…','Department, name or email…');search.setAttribute('aria-label',search.placeholder);
@@ -17741,6 +17227,25 @@ async function openOrganization(domainID='') {
   }
   sourceControls();
   function compose(email){dialog.close();openCompose({to:email});}
+  const account=state.me?.email;
+  function canChat(user){
+    if(admin||!login||state.login!==login||!state.tokens?.access_token||!account||state.me?.email!==account)return false;
+    if(state.me.features?.mattermost===false||state.me.enabled===false||typeof mmChat==='undefined'||typeof mmChat?.openPeer!=='function')return false;
+    if(!user.enabled||user.id===state.me.id||user.chat_available!==true||!user.email)return false;
+    const peer=user.email.toLowerCase(),self=account.toLowerCase();
+    return peer!==self&&/^[^@\s]+@[^@\s]+$/.test(peer)&&peer.split('@')[1]===self.split('@')[1];
+  }
+  function chatButton(user){
+    const button=directoryButton(directoryLabel('В чат','Open chat'),event=>{
+      event.stopPropagation();
+      if(!button.isConnected||!dialog.open||!canChat(user))return;
+      dialog.close();
+      showApp('chat');
+      void mmChat.openPeer(user.email,account);
+    });
+    button.setAttribute('aria-label',button.textContent+' · '+(user.name||user.email));
+    return button;
+  }
   function select(id){selected=id;page=0;render();}
   function render(){
     if(!data||!dialog.isConnected)return;
@@ -17829,14 +17334,28 @@ async function openOrganization(domainID='') {
       button.className='org-sort';
       if(sortColumn===column){th.setAttribute('aria-sort',sortDirection===1?'ascending':'descending');button.append(document.createTextNode(sortDirection===1?' ↑':' ↓'));}
       th.append(button);row.append(th);
-    });head.append(row);table.append(head);
+    });
+    const pageUsers=visible.slice(page*25,(page+1)*25),withChat=pageUsers.some(canChat);
+    if(withChat){
+      const th=document.createElement('th');th.scope='col';th.dataset.sortMounted='true';
+      th.textContent=directoryLabel('Чат','Chat');row.append(th);
+    }
+    head.append(row);table.append(head);
     const body=document.createElement('tbody');
-    for(const user of visible.slice(page*25,(page+1)*25)){
+    for(const user of pageUsers){
       const tr=document.createElement('tr');tr.className='org-person-row';tr.tabIndex=0;tr.setAttribute('aria-label',directoryLabel('Написать: ','Write to: ')+(user.name||user.email));
       const name=document.createElement('td'),email=document.createElement('td'),departments=document.createElement('td');
       name.textContent=user.name||user.email;if(!user.enabled)name.append(document.createTextNode(directoryLabel(' · отключён',' · disabled')));
       email.textContent=user.email;departments.textContent=departmentsOf(user)||'—';
-      tr.append(name,email,departments);tr.onclick=()=>compose(user.email);tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();compose(user.email);}};body.append(tr);
+      tr.append(name,email,departments);
+      if(withChat){
+        const chat=document.createElement('td');
+        if(canChat(user))chat.append(chatButton(user));
+        tr.append(chat);
+      }
+      tr.onclick=()=>compose(user.email);
+      tr.onkeydown=e=>{if(e.target===tr&&(e.key==='Enter'||e.key===' ')){e.preventDefault();compose(user.email);}};
+      body.append(tr);
     }
     table.append(body);wrap.append(table);detail.append(wrap);
     if(!visible.length){const empty=document.createElement('p');empty.className='meta';empty.textContent=directoryLabel('Сотрудники не найдены','No employees found');detail.append(empty);}
@@ -17849,7 +17368,9 @@ async function openOrganization(domainID='') {
   async function load(){
     status.textContent=directoryLabel('Загрузка…','Loading…');refresh.disabled=true;
     try{
-      const result=await api(url);if(!dialog.isConnected)return;
+      const result=await api(url);
+      if(!dialog.isConnected)return;
+      if(!admin&&state.login!==login){dialog.close();return;}
       if(!data)result.groups.filter(g=>!g.parent_id).forEach(g=>expanded.add(g.id));
       data=result;
       data.users.sort((a,b)=>(a.name||a.email).localeCompare(b.name||b.email,lang,{numeric:true,sensitivity:'base'}));
@@ -19498,8 +19019,6 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const cos=$('app-cos'),cosList=$('card-cos'),sheet=$('editor-sheet-backdrop'),oldCoSEdit=openCoSEditor,oldCoSRefresh=refreshCoS;
  cos.classList.add('workspace-cos-view');openCoSEditor=function(sc){const inline=matchMedia('(min-width:901px)').matches;(inline?cos:document.body).append(sheet);sheet.classList.toggle('workspace-sheet-inline',inline);oldCoSEdit(sc);if(inline){$('view-account').inert=false;$('editor-sheet').setAttribute('aria-modal','false')}};
  refreshCoS=async function(){await oldCoSRefresh();if(matchMedia('(min-width:901px)').matches&&cosState.items?.length&&!cos.classList.contains('hidden')&&sheet.classList.contains('hidden'))openCoSEditor(cosState.items[0])};
- // Domain cards retain their actions; legacy XMPP-only controls are not exposed.
- new MutationObserver(()=>{$('admin-domain-list').querySelectorAll('[data-domain-xmpp-gal]').forEach(input=>input.closest('label').hidden=true)}).observe($('admin-domain-list'),{childList:true});
  // Mattermost policy, notifications and integrations are separate tabs over real controls.
  const mm=$('app-mattermost'),mmCard=mm.querySelector('.card'),mmForm=$('mm-policy-form'),mmPush=mmForm.querySelector('fieldset'),mmPolicy=mmForm.querySelector('.config-fields'),mmEmail=mmForm.querySelector(':scope>details'),mmPlugins=mmCard.querySelector(':scope>section');
  const mmTabs=document.createElement('div');mmTabs.className='workspace-mm-tabs';const mmPanels=[mmPolicy,mmPush,mmEmail,mmPlugins];let currentMMTab=0;
@@ -19508,7 +19027,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  mmForm.before(mmTabs);mmCard.classList.add('workspace-mm-settings');selectMM(0);
  const scopeDescription=mmCard.querySelector(':scope>.meta');if(scopeDescription){const details=document.createElement('details');details.className='workspace-mm-help';details.innerHTML='<summary>'+words('Наследование настроек','Settings inheritance')+'</summary>';scopeDescription.before(details);details.append(scopeDescription)}
  // Domains use the same table and detail pattern as users and certificates.
- const oldDomains=refreshTenantDomains;refreshTenantDomains=async function(){await oldDomains();const host=$('admin-domain-list'),items=[...host.children].filter(el=>el.tagName==='LI'&&el.querySelector('[data-open-domain]'));if(!items.length)return;const records=items.map(li=>({name:li.querySelector('strong')?.textContent||'',users:li.querySelector('.meta')?.textContent||'',actions:li.querySelector('.actions')}));const wrap=document.createElement('div');wrap.className='workspace-record-layout';const table=document.createElement('table');table.innerHTML='<thead><tr><th>'+words('Домен','Domain')+'</th><th>'+words('Пользователи','Users')+'</th><th>'+words('Миграция','Migration')+'</th></tr></thead><tbody>'+records.map((r,i)=>'<tr data-domain-record="'+i+'"><td>'+esc(r.name)+'</td><td>'+esc(r.users)+'</td><td>'+esc(r.actions?.querySelector('[data-dom-mig]')?.selectedOptions[0]?.textContent||'—')+'</td></tr>').join('')+'</tbody>';const aside=document.createElement('aside');aside.className='workspace-record-aside';wrap.append(table,aside);host.replaceChildren(wrap);function select(i){const record=records[i];aside.replaceChildren(detail(record.name,[[words('Организация','Organization'),tenantNav.tenantName],[words('Пользователи','Users'),record.users]]));record.actions?.querySelector('[data-domain-xmpp-gal]')?.closest('label').remove();if(record.actions)aside.append(record.actions);table.querySelectorAll('[data-domain-record]').forEach(row=>row.classList.toggle('is-active',Number(row.dataset.domainRecord)===i))}table.querySelectorAll('[data-domain-record]').forEach(row=>selectable(row,()=>select(Number(row.dataset.domainRecord))));select(0)};
+ const oldDomains=refreshTenantDomains;refreshTenantDomains=async function(){await oldDomains();const host=$('admin-domain-list'),items=[...host.children].filter(el=>el.tagName==='LI'&&el.querySelector('[data-open-domain]'));if(!items.length)return;const records=items.map(li=>({name:li.querySelector('strong')?.textContent||'',users:li.querySelector('.meta')?.textContent||'',actions:li.querySelector('.actions')}));const wrap=document.createElement('div');wrap.className='workspace-record-layout';const table=document.createElement('table');table.innerHTML='<thead><tr><th>'+words('Домен','Domain')+'</th><th>'+words('Пользователи','Users')+'</th><th>'+words('Миграция','Migration')+'</th></tr></thead><tbody>'+records.map((r,i)=>'<tr data-domain-record="'+i+'"><td>'+esc(r.name)+'</td><td>'+esc(r.users)+'</td><td>'+esc(r.actions?.querySelector('[data-dom-mig]')?.selectedOptions[0]?.textContent||'—')+'</td></tr>').join('')+'</tbody>';const aside=document.createElement('aside');aside.className='workspace-record-aside';wrap.append(table,aside);host.replaceChildren(wrap);function select(i){const record=records[i];aside.replaceChildren(detail(record.name,[[words('Организация','Organization'),tenantNav.tenantName],[words('Пользователи','Users'),record.users]]));if(record.actions)aside.append(record.actions);table.querySelectorAll('[data-domain-record]').forEach(row=>row.classList.toggle('is-active',Number(row.dataset.domainRecord)===i))}table.querySelectorAll('[data-domain-record]').forEach(row=>selectable(row,()=>select(Number(row.dataset.domainRecord))));select(0)};
 })();
 (() => {
   const anchor = document.querySelector("#app-monitor .btn-secondary");

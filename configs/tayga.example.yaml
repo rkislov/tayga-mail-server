@@ -57,18 +57,6 @@ seed:
 #   office_url: "https://office.example.com" # Separate Collabora / ONLYOFFICE / R7 server.
 #   office_provider: "collabora" # collabora (default), onlyoffice, r7
 #   office_jwt_secret: "" # ONLYOFFICE/R7: same browser/inbox/outbox secret, >=32 bytes.
-# xmpp:
-#   push_services: [] # Allowlisted push gateway domains; verified TLS EXTERNAL + bidi. See docs/xmpp-push.md.
-#   enabled: false
-#   websocket: false # Opt-in RFC 7395 at wss://mail.example.com/xmpp-websocket (HTTPS only).
-#   listen: ":5222"
-#   listen_tls: ":5223"
-#   require_tls: true
-#   component_listen: ":5347"
-#   components:
-#     - name: support-bot
-#       subdomain: bots
-#       secret: change-me-component-secret
 log:
   level: info
   format: json

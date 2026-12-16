@@ -50,7 +50,7 @@ function renderAdminCatalog() {
   const schema = settingsState.all.schema;
   let count = 0;
   const known = CONFIG_GROUPS.flatMap(group => group.sections);
-  const extra = Object.keys(schema).filter(key => !["xmpp", "sip", "meetings"].includes(key) && !known.includes(key));
+  const extra = Object.keys(schema).filter(key => !["sip", "meetings"].includes(key) && !known.includes(key));
   const groups = [...CONFIG_GROUPS, ...(extra.length ? [{title:["Другие настройки", "Other settings"],icon:"server",sections:extra}] : [])];
   host.innerHTML = groups.map(group => {
     const sections = group.sections.filter(section => schema[section] && `${section} ${configLabel(section)} ${configDescription(section)} ${JSON.stringify(schema[section])}`.toLowerCase().includes(query));

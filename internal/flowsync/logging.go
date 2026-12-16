@@ -29,9 +29,14 @@ type requestTrace struct {
 	EWSItemDateFilter                                  string
 	EWSPeopleInvalidPage                               string
 	AppRequestFields                                   []string
+	AppDiscoveryFlags                                  map[string]bool
 	AppAPIVersion, AppSchemaVersion, AppDiscoveryError string
 	AppManifestRequested                               *bool // nil until GetAppManifests arguments have been validated
 	AppManifestCount                                   int
+	AppChatOffered                                     bool
+	EWSChatLinks                                       int
+	EWSPersonalContacts, EWSContactWrites              int
+	EWSRejectedContactFields                           []string
 	User, Command, Result, Folders                     string
 	MAPIEndpoint                                       string
 	MAPIPropertyReads                                  []*mapiPropertyRead
@@ -175,9 +180,24 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if t.AppManifestRequested != nil {
 				fields = append(fields, "app_manifest_requested", *t.AppManifestRequested)
-				if t.Result == "" && status == http.StatusOK {
-					fields = append(fields, "app_manifest_count", t.AppManifestCount)
+				if len(t.AppDiscoveryFlags) != 0 {
+					fields = append(fields, "app_discovery_flags", t.AppDiscoveryFlags)
 				}
+				if t.Result == "" && status == http.StatusOK {
+					fields = append(fields, "app_manifest_count", t.AppManifestCount, "app_chat_offered", t.AppChatOffered)
+				}
+			}
+			if t.EWSPersonalContacts > 0 {
+				fields = append(fields, "ews_personal_contacts", t.EWSPersonalContacts)
+			}
+			if t.EWSContactWrites > 0 {
+				fields = append(fields, "ews_contact_writes", t.EWSContactWrites)
+			}
+			if len(t.EWSRejectedContactFields) > 0 {
+				fields = append(fields, "ews_rejected_contact_fields", t.EWSRejectedContactFields)
+			}
+			if t.EWSChatLinks > 0 {
+				fields = append(fields, "ews_chat_links", t.EWSChatLinks)
 			}
 			if t.RecoveredMIMEItems > 0 {
 				fields = append(fields, "recovered_mime_items", t.RecoveredMIMEItems)

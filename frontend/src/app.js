@@ -5,6 +5,7 @@ const pwaSessionPath = "/api/v1/auth/pwa/session";
 const pwaAuthHeaders = {"X-Tayga-Workspace": "pwa"};
 const state = {
   tokens: null,
+  login: null,
   email: "",
   challenge: "",
   methods: [],
@@ -413,7 +414,7 @@ $("color-mode-select")?.addEventListener("change",event=>applyColorMode(event.ta
 const APPS = [
   "mail", "calendar", "contacts", "notes", "tasks", "files", "chat",
   "profile", "security", "appearance", "filters", "language", "migration",
-  "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "xmpp", "mattermost", "vks", "telephony", "sfu", "server", "cos",
+  "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
 if (mobileWorkspace) APPS.push("workspace", "travel");
 
@@ -445,7 +446,6 @@ const notesState = {
   shareTarget: null, saveTimer: null, drawing: false, dirty:false, revision:0, attachments:[], etags:{},
 };
 const filesState = { sharedRights:"write",listTarget:"",ownerID:"",sharedRoot:"", path: "", selected: null, entries: [] };
-const chatState = { historyRevision: 0, history: null, peer: "", roster: [], messages: [], es: null, me: "", sending: false, presence: "online", presenceSaving: false };
 
 function show(id) {
   const account = id === "view-account";
@@ -483,7 +483,6 @@ const APP_I18N = {
   maillog: "nav_maillog",
   tenants: "nav_tenants",
   tls: "nav_tls",
-  xmpp: "nav_xmpp",
  mattermost:"nav_mattermost", vks:"nav_vks",
   telephony: "nav_telephony", sfu: "nav_sfu",
   server: "nav_server",
@@ -538,7 +537,7 @@ function showApp(name) {
  if (app === "tasks") refreshTasks();
   if (app === "files") refreshFiles();
   if (app === "chat") refreshChat();
-  if (state.tokens?.access_token && !chatState.es) startChatLive();
+  else if (state.tokens?.access_token) mmChat.start();
   if (app === "filters") { refreshSieve(); refreshVacation(); }
   if(app === "outbound") refreshOutbound();
   if (app === "monitor") { refreshMonitor(); startMonitorLive(); }
@@ -600,7 +599,6 @@ function clearSession() {
   $("admin-device-content")?.replaceChildren();
   window.dispatchEvent(new Event("tms-products-session-ended"));
   resetMattermostBots();
-  if (typeof omemoCancelOperations === 'function') omemoCancelOperations();
   mmProfileSessions.reset();
   resetBranding();
   resetTasks();
@@ -609,13 +607,12 @@ function clearSession() {
   mailState.messageID = "";
   showMailReader(null);
   disableWebPush().catch(() => {});
-  stopChatLive();
-  chatState.peer='';chatState.roster=[];chatState.messages=[];
-  $('chat-messages')?.replaceChildren();
+  if (typeof mmChat !== "undefined") mmChat.stop();
   window.TaygaPhone?.disconnect();
   $("sip-supervisor-open")?.classList.add("hidden");
   $("sip-supervisor-dialog")?.close();
   state.tokens = null;
+  state.login = null;
   state.me = null;
   monitorRequest++;
   $("monitor-reliability")?.remove();
@@ -799,8 +796,12 @@ function fmtBytes(n) {
 }
 
 async function loadMe() {
+  const login = state.login;
   try {
-    const me = await api("/api/v1/me");
+    const me = await api("/api/v1/me", {_guard: () => {
+      if (state.login !== login) throw Error("Учётная запись изменилась");
+    }});
+    if (state.login !== login) return;
     state.me = me;
     window.TaygaBackups?.sync();
     if (!me.is_global_admin) $("monitor-reliability")?.remove();
@@ -830,7 +831,7 @@ async function loadMe() {
     $("nav-migration")?.classList.toggle("hidden", !state.me?.is_admin);
     updateNavUser(me.email, !!me.is_admin);
   } catch (err) {
-    if (err.status === 401) return;
+    if (state.login !== login || err.status === 401) return;
     $("acct-meta").textContent = err.message;
   }
 }
@@ -1505,7 +1506,6 @@ async function refreshTenantDomains() {
             </select>
           </label>
           <label class="field-check" title="${escapeHtml(mailImageText('Общий адресный справочник пользователей этого домена','Global address list for users in this domain'))}"><input type="checkbox" data-domain-gal="${escapeHtml(d.id)}" ${d.gal_enabled?'checked':''}> GAL</label>
-          <label class="field-check" title="${escapeHtml(mailImageText('Коллеги этого домена в XMPP и веб-чате. В XMPP обновится при переподключении.','Domain colleagues in XMPP and web chat. Reconnect XMPP to refresh.'))}"><input type="checkbox" data-domain-xmpp-gal="${escapeHtml(d.id)}" ${d.xmpp_gal_enabled?'checked':''}> ${escapeHtml(mailImageText('Общий список контактов XMPP','XMPP shared contacts'))}</label>
           <button type="button" class="btn-secondary" data-domain-branding="${escapeHtml(d.id)}">${escapeHtml(t("branding_title"))}</button>
           <button type="button" class="btn-secondary" data-domain-aliases="${escapeHtml(d.id)}">${escapeHtml(mailImageText('Алиасы','Aliases'))}</button>
           <button type="button" class="btn-spray" data-open-domain="${escapeHtml(d.id)}" data-name="${escapeHtml(d.name)}">${escapeHtml(t("domains_open"))}</button>
@@ -1534,7 +1534,6 @@ async function refreshTenantDomains() {
         }
       });
     });
-    list.querySelectorAll('[data-domain-xmpp-gal]').forEach(input=>input.addEventListener('change',async()=>{const value=input.checked;input.disabled=true;try{await api('/api/v1/admin/domains/'+encodeURIComponent(input.dataset.domainXmppGal),{method:'PATCH',body:JSON.stringify({xmpp_gal_enabled:value})});}catch(error){input.checked=!value;setMsg($('admin-domains-msg'),error.message,'err')}finally{input.disabled=false}}));
     list.querySelectorAll('[data-domain-gal]').forEach(input=>input.addEventListener('change',async()=>{const value=input.checked;input.disabled=true;try{await api('/api/v1/admin/domains/'+encodeURIComponent(input.dataset.domainGal),{method:'PATCH',body:JSON.stringify({gal_enabled:value})});composeContactsCache=null;}catch(error){input.checked=!value;setMsg($('admin-domains-msg'),error.message,'err')}finally{input.disabled=false}}));
     list.querySelectorAll("[data-dom-mig]").forEach((sel) => {
       sel.addEventListener("change", async () => {
@@ -2001,128 +2000,6 @@ $("btn-ca-acme")?.addEventListener("click", async () => {
     $("ca-dialog-acme").close();
     refreshTLS();
   } catch (err) { setMsg($("ca-msg-acme"), err.message, "err"); } finally {submit.disabled=false;}
-});
-
-const xmppState = { status: null, bots: [], users: [] };
-
-function renderXMPPStatus(st) {
-  const el = $("xmpp-status");
-  if (!el) return;
-  if (!st) {
-    el.textContent = "—";
-    return;
-  }
-  el.innerHTML = `<p><strong>${escapeHtml(st.enabled?t("xmpp_enabled"):t("xmpp_disabled"))}</strong></p><dl class="xmpp-status-grid"><dt>C2S</dt><dd>${escapeHtml(st.listen||"—")}</dd><dt>TLS</dt><dd>${escapeHtml(st.listen_tls||"—")}</dd><dt>${t("xmpp_components")}</dt><dd>${escapeHtml(st.component_listen||"—")}</dd><dt>${t("xmpp_webchat")}</dt><dd>${st.web_chat?"OK":"—"}</dd><dt>JID</dt><dd>${escapeHtml(st.hostname||"—")}</dd><dt>XEP-0357</dt><dd>${escapeHtml((st.push_services||[]).join(", ")||mailImageText("Push-шлюз не настроен","Push gateway not configured"))}</dd><dt>${mailImageText("Регистрации / в очереди","Registrations / queued")}</dt><dd>${Number(st.push_registrations)||0} / ${Number(st.push_queued)||0}</dd></dl>`;
-}
-
-function renderXMPPComponents(list) {
-  const ul = $("xmpp-component-list");
-  if (!ul) return;
-  if (!list || !list.length) {
-    ul.innerHTML = `<li class="meta">${t("xmpp_no_components")}</li>`;
-    return;
-  }
-  ul.innerHTML = list.map((d) => `<li><code>${escapeHtml(d)}</code></li>`).join("");
-}
-
-function renderXMPPBots(bots) {
-  const ul = $("xmpp-bot-list");
-  if (!ul) return;
-  if (!bots || !bots.length) {
-    ul.innerHTML = `<li class="meta">${t("xmpp_no_bots")}</li>`;
-    return;
-  }
-  ul.innerHTML = bots.map((b) => `
-    <li class="ca-cert-item">
-      <div>
-        <strong>${escapeHtml(b.name || b.id)}</strong>
-        <div class="meta">${escapeHtml(b.email || b.user_id || "")} · ${escapeHtml(b.token_prefix || "")}…</div>
-        ${b.webhook_url ? `<div class="meta">${escapeHtml(b.webhook_url)}</div>` : ""}
-      </div>
-      <div class="actions">
-        <button type="button" class="btn-secondary btn-sm" data-xmpp-bot-del="${escapeHtml(b.id)}">${t("ca_delete")}</button>
-      </div>
-    </li>`).join("");
-  ul.querySelectorAll("[data-xmpp-bot-del]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!await askConfirm(t("ca_delete") + "?", { danger: true })) return;
-      try {
-        await api("/api/v1/admin/bots/" + encodeURIComponent(btn.dataset.xmppBotDel), { method: "DELETE" });
-        refreshXMPP();
-      } catch (err) { setMsg($("xmpp-msg"), err.message, "err"); }
-    });
-  });
-}
-
-async function fillXMPPUsers() {
-  const sel = $("xmpp-bot-user");
-  if (!sel) return;
-  try {
-    const data = await api("/api/v1/admin/users");
-    const users = data.users || data || [];
-    xmppState.users = Array.isArray(users) ? users : [];
-    const cur = sel.value;
-    sel.innerHTML = "";
-    xmppState.users.forEach((u) => {
-      const opt = document.createElement("option");
-      opt.value = u.id;
-      opt.textContent = u.email || u.id;
-      sel.appendChild(opt);
-    });
-    if (cur) sel.value = cur;
-  } catch (_) {
-    sel.innerHTML = "";
-  }
-}
-
-async function refreshXMPP() {
-  setMsg($("xmpp-msg"), "");
-  try {
-    const data = await api("/api/v1/admin/bots");
-    xmppState.status = data.status || null;
-    xmppState.bots = data.bots || [];
-    renderXMPPStatus(data.status);
-    renderXMPPComponents(data.components || (data.status && data.status.components) || []);
-    renderXMPPBots(xmppState.bots);
-    await fillXMPPUsers();
-
-  } catch (err) {
-    if ($("xmpp-status")) $("xmpp-status").textContent = err.message;
-    setMsg($("xmpp-msg"), err.message, "err");
-  }
-}
-
-$("btn-xmpp-refresh")?.addEventListener("click", () => refreshXMPP());
-document.querySelectorAll("[data-xmpp-config]").forEach(btn=>btn.addEventListener("click",async()=>{
- try {settingsState.all=await api("/api/v1/admin/settings");await openAdminConfig("xmpp");}
- catch(err){setMsg($("xmpp-msg"),err.message,"err");}
-}));
-const xmppBotDialog=$("xmpp-bot-dialog");
-let xmppBotBusy=false;
-$("btn-xmpp-bot-open")?.addEventListener("click",async()=>{await fillXMPPUsers();xmppBotDialog.showModal();$("xmpp-bot-name").focus();});
-$("xmpp-bot-close")?.addEventListener("click",()=>{if(!xmppBotBusy)xmppBotDialog.close();});
-xmppBotDialog?.addEventListener("cancel",event=>{if(xmppBotBusy)event.preventDefault();});
-xmppBotDialog?.addEventListener("close",()=>{
- $("xmpp-bot-form").classList.remove("hidden");$("xmpp-bot-result").classList.add("hidden");
- $("xmpp-bot-token").textContent="";$("xmpp-bot-token").dataset.token="";
- $("xmpp-bot-name").value="";$("xmpp-bot-webhook").value="";setMsg($("xmpp-bot-dialog-msg"),"");
-});
-$("xmpp-bot-copy")?.addEventListener("click",async()=>{
- try {await navigator.clipboard.writeText($("xmpp-bot-token").dataset.token);setMsg($("xmpp-bot-dialog-msg"),t("xmpp_token_copied"),"ok");}
- catch {setMsg($("xmpp-bot-dialog-msg"),t("xmpp_copy_manual"),"err");}
-});
-$("xmpp-bot-form")?.addEventListener("submit",async event=>{
- event.preventDefault();if(xmppBotBusy || !event.target.reportValidity())return;
- xmppBotBusy=true;$("btn-xmpp-bot-create").disabled=true;$("xmpp-bot-close").disabled=true;
- setMsg($("xmpp-bot-dialog-msg"),"…");
- try {
-   const info=await api("/api/v1/admin/bots",{method:"POST",body:JSON.stringify({name:$("xmpp-bot-name").value.trim(),user_id:$("xmpp-bot-user").value,webhook_url:$("xmpp-bot-webhook").value.trim()})});
-   await refreshXMPP();
-   $("xmpp-bot-form").classList.add("hidden");$("xmpp-bot-result").classList.remove("hidden");
-   $("xmpp-bot-token").textContent=info.token||"";$("xmpp-bot-token").dataset.token=info.token||"";
-   setMsg($("xmpp-bot-dialog-msg"),"OK","ok");$("xmpp-bot-copy").focus();
- }catch(err){setMsg($("xmpp-bot-dialog-msg"),err.message,"err");}
- finally{xmppBotBusy=false;$("btn-xmpp-bot-create").disabled=false;$("xmpp-bot-close").disabled=false;}
 });
 
 let migrationPersonal = false;
@@ -2751,11 +2628,15 @@ $("btn-sieve-save").addEventListener("click", async () => {
 
 function enterAccount(tokens, email) {
   if (typeof mmChat !== "undefined") mmChat.stop();
-  if (typeof omemoCancelOperations === 'function') omemoCancelOperations();
   mmProfileSessions.reset();
   if (email && state.email && email !== state.email) { notifyState.cursor = null; notifyState.seen.clear(); }
+  // Token refresh can replace the token object within the same login.
+  const login = state.login = Symbol();
+  state.me = null;
   state.tokens = tokens;
   state.email = email || state.email;
+  // Consume the URL now, but defer the lookup until we know the signed-in user.
+  if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
     localStorage.removeItem("tayga.pwa.locked");
     localStorage.setItem("tayga.pwa.email", state.email);
@@ -2767,7 +2648,11 @@ function enterAccount(tokens, email) {
   $("acct-email").textContent = state.email;
   show("view-account");
   loadMe().then(() => {
-    if (state.tokens !== tokens || !state.me) return;
+    if (state.login !== login || !state.me) return;
+    if (location.hash === '#organization') {
+      void openOrganizationLink();
+      return;
+    }
     const url = new URL(location.href);
     const params = url.searchParams;
     // A push can launch a new tab before the account's role is known.
@@ -2777,7 +2662,10 @@ function enterAccount(tokens, email) {
       openNotifyHref('admin');
       return;
     }
-    if (params.get('app') !== 'vks') return;
+    if (params.get('app') !== 'vks') {
+      mmChat.openLink();
+      return;
+    }
     const room = params.get('room');
     if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
     else showApp('vks');
@@ -5251,167 +5139,8 @@ async function downloadFile(name) {
   }catch(err){setMsg($("files-msg"),err.message,"err");}
 }
 
-function chatBare(jid) {
-  return String(jid || "").split("/")[0].toLowerCase();
-}
-
-function stopChatLive() {
-  if (typeof mmChat !== "undefined") mmChat.stop();
-  chatState.historyRevision++;
-  chatState.history = null;
-  if (chatState.es) {
-    try { chatState.es.close(); } catch {}
-    chatState.es = null;
-  }
-}
-
-function startChatLive() { mmChat.start(); }
-
-function appendChatBubble(m) {
-  const box = $("chat-messages");
-  if (!box) return;
-  if(!m.body&&!m.attachment&&!m.encrypted)return;
-  const messageKey=m.id?JSON.stringify([chatBare(m.from),String(m.id)]):'';
-  const existing=messageKey?Array.from(box.children).find(el=>el.dataset.messageKey===messageKey):null;
-  if(existing&&!m.decrypted)return;
-  box.querySelector('.chat-empty-hint')?.remove();
-  const me = chatBare(chatState.me || state.email);
-  const mine = chatBare(m.from) === me;
-  const div = existing||document.createElement("div");
-  if(messageKey)div.dataset.messageKey=messageKey;
-  div.className = "chat-bubble" + (mine ? " is-mine" : "");
-  div.innerHTML = `<p>${escapeHtml(m.body || "")}</p><time>${escapeHtml(m.at ? new Date(m.at).toLocaleString() : "")}</time>`;
-  if(chatState.roster.find(r=>r.jid===chatState.peer)?.group){const author=document.createElement("strong");author.textContent=String(m.sender_name||'').trim()||(mine?String(state.me?.display_name||'').trim():'')||String(chatState.roster.find(r=>chatBare(r.jid)===chatBare(m.from))?.name||'').trim()||chatBare(m.from);author.title=chatBare(m.from);div.prepend(author)}
-  const attachment=m.attachment||chatAttachment(m.body);
-  if(m.encrypted){div.querySelector('p').textContent='🔒 OMEMO…';omemoRender(m,div)}
-  if(attachment){if(m.body===attachment.url)div.querySelector("p").textContent=attachment.name;const button=document.createElement('button');button.type='button';button.className='btn-secondary btn-sm';button.textContent=mailImageText('Открыть файл: ','Open file: ')+attachment.name;button.onclick=()=>{try{const u=new URL(attachment.url,location.href);if(u.protocol!=='https:'||u.username||u.password)return;if(u.origin===location.origin)openDocumentPreview(attachment);else window.open(u.href,'_blank','noopener,noreferrer')}catch{}};div.append(button);addChatInlinePreview(div,attachment,button)}
-  if(m.decrypted){div.dataset.encryption="omemo";div.title="OMEMO";omemoAttachmentBubble(m,div)}
-  if(!existing)box.appendChild(div);
-  return div;
-}
-
-function chatAttachment(body) {
- const lines=String(body||'').split('\n');if(lines.length===1){try{const u=new URL(lines[0]);if(u.protocol==='https:'&&!u.username&&!u.password)return {name:decodeURIComponent(u.pathname.split('/').pop())||'file',url:u.href}}catch{} }if(lines.length!==2)return null;
- try {const url=new URL(lines[1]);if(url.origin!==location.origin||!/^\/s\/[A-Za-z0-9_-]+$/.test(url.pathname)||url.search||url.hash)return null;return {name:lines[0],url:url.href}}catch{return null}
-}
-
-function scrollChatBottom() {
-  const box = $("chat-messages");
-  if (box) box.scrollTop = box.scrollHeight;
-}
-
-function chatPresenceValue(value) {
-  return ['online','away','dnd','offline'].includes(value) ? value : 'unknown';
-}
-
-function chatPresenceDot(value) {
-  const presence = chatPresenceValue(value);
-  return `<span class="presence-dot" data-presence="${presence}" role="img" aria-label="${escapeHtml(t('presence_'+presence))}" title="${escapeHtml(t('presence_'+presence))}"></span>`;
-}
-
-function setChatPresenceMenu(open, returnFocus = false) {
-  const menu = $('chat-presence-menu'), button = $('chat-presence-toggle');
-  if (!menu || !button) return;
-  menu.hidden = !open;
-  button.setAttribute('aria-expanded', String(open));
-  if (open) menu.querySelector('[aria-checked="true"]')?.focus();
-  else if (returnFocus) button.focus();
-}
-
-function renderChatSelfPresence() {
-  const button = $('chat-presence-toggle'), menu = $('chat-presence-menu');
-  if (!button || !menu) return;
-  const presence = chatPresenceValue(chatState.presence);
-  const focusedChoice = menu.contains(document.activeElement) ? document.activeElement.dataset.presenceChoice : null;
-  $('chat-self-name').textContent = state.me?.display_name || chatState.me || state.email;
-  $('chat-self-email').textContent = chatState.me || state.email;
-  button.querySelector('.presence-dot').dataset.presence = presence;
-  button.title = button.ariaLabel = t('presence_label') + ': ' + t('presence_'+presence);
-  button.disabled = chatState.presenceSaving;
-  menu.setAttribute('aria-label', t('presence_label'));
-  menu.innerHTML = ['online','away','dnd','offline'].map(value => `<button type="button" role="menuitemradio" aria-checked="${value===presence}" data-presence-choice="${value}">${chatPresenceDot(value)}<span>${escapeHtml(t('presence_'+value))}</span><span class="presence-check" aria-hidden="true">${value===presence?'✓':''}</span></button>`).join('');
-  if (focusedChoice && !menu.hidden) menu.querySelector(`[data-presence-choice="${focusedChoice}"]`)?.focus();
-}
-
-function renderChatPeerPresence() {
- const button=$('chat-request-presence');if(!button)return;
- let label=$('chat-peer-presence');if(!label){label=document.createElement('span');label.id='chat-peer-presence';label.className='meta';label.setAttribute('role','status');button.after(label)}
- const peer=chatState.roster.find(r=>chatBare(r.jid)===chatBare(chatState.peer));
- const allowed=peer&&(peer.subscription==='to'||peer.subscription==='both'||(peer.presence&&peer.presence!=='unknown'));
- button.hidden=!!allowed||!chatState.peer||!!peer?.group||!!peer?.self;
- label.hidden=!!peer?.self||(!allowed&&!peer?.group);label.textContent=peer?.group?mailImageText('Групповой чат','Group chat'):(allowed?t('presence_'+(peer.presence||'offline')):'');
-}
-
-function renderChatRoster() {
- renderChatSelfPresence();
- renderChatPeerPresence();
- renderOMEMOButton();
-  renderChatGroupButton();
-  const list = $("chat-roster");
-  if (!list) return;
-  const peer = chatBare(chatState.peer);
-  list.innerHTML = chatState.roster.filter(r=>r.self||r.group||chatBare(r.jid)!==chatBare(chatState.me||state.email)).map((r) => {
-    const jid = chatBare(r.jid);
-    const label = r.self ? t("chat_self_notes") : r.name || jid;
- const presence=r.group?mailImageText("Группа","Group"):t("presence_"+(r.presence||"unknown"));
-    return `<li>
-      <button type="button" class="msg-item${jid === peer ? " is-active" : ""}" data-jid="${escapeHtml(jid)}">
-        <span class="chat-roster-name"><span class="msg-subject">${escapeHtml(label)}</span>${r.group||r.self?'':chatPresenceDot(r.presence)}</span>
-        <span class="msg-date">${escapeHtml(r.group?presence:jid)}</span>
-      </button>${r.subscription_request?`<section class="chat-presence-request" aria-label="${escapeHtml(t('presence_request'))}"><strong>${escapeHtml(label)}</strong><span class="meta">${escapeHtml(jid)}</span><p>${escapeHtml(t('presence_request'))}</p><div class="chat-presence-request-actions"><button type="button" class="btn-secondary btn-sm" data-sub-action="accept" data-peer="${escapeHtml(jid)}">${escapeHtml(t('presence_accept'))}</button><button type="button" class="btn-secondary btn-sm" data-sub-action="reject" data-peer="${escapeHtml(jid)}">${escapeHtml(t('presence_reject'))}</button></div></section>`:''}
-    </li>`;
-  }).join("") || `<li class="meta msg-empty">${escapeHtml(t("chat_select"))}</li>`;
-  list.querySelectorAll("[data-jid]").forEach((btn) => {
-    btn.addEventListener("click", () => openChatPeer(btn.dataset.jid));
-  });
- list.querySelectorAll('[data-sub-action]').forEach(b=>b.onclick=()=>chatSubscription(b.dataset.peer,b.dataset.subAction));
-
-}
-
-function clearRemovedRoom(previousRoster) {
-  if (!previousRoster.some(r=>r.group&&chatBare(r.jid)===chatState.peer) || chatState.roster.some(r=>chatBare(r.jid)===chatState.peer)) return;
-  chatState.historyRevision++;chatState.history=null;chatState.peer='';chatState.messages=[];
-  $('chat-messages')?.replaceChildren();$('chat-thread')?.classList.add('hidden');$('chat-empty')?.classList.remove('hidden');
-}
-
 async function refreshChat() { return mmChat.refresh(); }
-
-function chatHistoryButton(history) {
-  const button=history.button;
-  button.hidden=history.complete;
-  button.disabled=history.loading;
-  button.textContent=t(history.loading?'chat_history_loading':'chat_history_older');
-}
-
-async function loadChatHistory(history) {
-  if (history.loading || history.complete || chatState.history!==history) return;
-  const box=$('chat-messages'),initial=!history.loaded;
-  const current=()=>{history.guard();if(chatState.history!==history||chatState.historyRevision!==history.revision||chatState.peer!==history.peer)throw new Error('stale chat history')};
-  history.loading=true;chatHistoryButton(history);
-  try {
-    const path=history.group?'/api/v1/chat/rooms/history?room='+encodeURIComponent(history.peer)+'&limit=80&before='+encodeURIComponent(history.before):'/api/v1/chat/history?with='+encodeURIComponent(history.peer)+'&limit=80';
-    const data=await api(path,{_guard:current});current();
-    const messages=data.messages||[],anchor=box.querySelector('.chat-bubble'),height=box.scrollHeight,top=box.scrollTop;
-    // Keep live SSE messages received while the page was loading. Existing IDs
-    // are skipped by appendChatBubble; older entries go before the live tail.
-    for(const message of messages){const bubble=appendChatBubble(message);if(bubble&&anchor)box.insertBefore(bubble,anchor)}
-    chatState.messages=[...messages,...chatState.messages];
-    history.loaded=true;history.before=data.first||history.before;
-    history.complete=!history.group||!!data.complete||messages.length===0;
-    history.loading=false;chatHistoryButton(history);
-    if(!box.querySelector('.chat-bubble')&&!box.querySelector('.chat-empty-hint')){const hint=document.createElement('p');hint.className='meta chat-empty-hint';hint.textContent=t('chat_empty');box.append(hint)}
-    if(initial)scrollChatBottom();else box.scrollTop=top+box.scrollHeight-height;
-    setMsg($('chat-msg'),'');
-  } catch(err) {
-    try{current()}catch{return}
-    setMsg($('chat-msg'),err.message,'err');
-  } finally {
-    if(chatState.history===history){history.loading=false;chatHistoryButton(history)}
-  }
-}
-
-async function openChatPeer(jid, keepPane) { return mmChat.openPeer(jid); }
-
+async function openChatPeer(email) { return mmChat.openPeer(email); }
 
 function filesGoUp() {
   if (!filesState.path||filesState.listTarget||(filesState.ownerID&&filesState.path===filesState.sharedRoot)) return;
@@ -6529,22 +6258,6 @@ $('task-dialog')?.addEventListener('close',()=>{clearTimeout(taskSearchTimer);++
 
 function directoryMatches(tenant,domain,query) {
  return (String(tenant||'')+' '+String(domain||'')).toLocaleLowerCase().includes(String(query||'').trim().toLocaleLowerCase());
-}
-
-{const attach=$('chat-attach');if(attach){const mode=document.createElement('select');mode.id='chat-file-mode';mode.setAttribute('aria-label','Способ отправки файла');mode.style.cssText='width:130px;flex:0 0 130px;min-height:40px;font-size:12px';mode.innerHTML='<option value="attachment">Вложение</option><option value="link">Ссылка</option>';attach.before(mode)}}
-
-function addChatInlinePreview(container,attachment,button) {
- let url;try{url=new URL(attachment.url,location.href)}catch{return}
- if(url.origin!==location.origin||!/^\/(?:s|chat-download)\//.test(url.pathname))return;
- const type=documentPreviewType(attachment.name);if(!type)return;
- const preview=document.createElement('button');preview.type='button';preview.className='chat-attachment-preview';preview.setAttribute('aria-label',mailImageText('Открыть: ','Open: ')+attachment.name);preview.textContent=mailImageText('Загрузка предпросмотра…','Loading preview…');preview.onclick=()=>button.click();container.insertBefore(preview,button);
- const load=async()=>{try{
-  const response=await fetch(url.href,{credentials:'omit',referrerPolicy:'no-referrer'});if(!response.ok)throw Error('unavailable');
-  const blob=await boundedPreviewBlob(response,16*1024*1024);if(!preview.isConnected)return;
-  if(type.startsWith('image/')){const objectURL=URL.createObjectURL(new Blob([blob],{type}));const image=document.createElement('img');image.alt=attachment.name;image.onload=()=>URL.revokeObjectURL(objectURL);image.onerror=()=>{URL.revokeObjectURL(objectURL);preview.remove()};image.src=objectURL;preview.replaceChildren(image)}
-  else if(type==='application/pdf'){const pdfjs=await import('/assets/pdfjs/pdf.mjs');pdfjs.GlobalWorkerOptions.workerSrc='/assets/pdfjs/pdf.worker.mjs';const loading=pdfjs.getDocument({data:new Uint8Array(await blob.arrayBuffer()),isEvalSupported:false}),pdf=await loading.promise;try{const page=await pdf.getPage(1);const original=page.getViewport({scale:1});const viewport=page.getViewport({scale:Math.min(1,280/original.width,320/original.height)});const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;if(preview.isConnected)preview.replaceChildren(canvas)}finally{await loading.destroy()}}
- }catch{preview.remove()}};
- const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();load()}},{rootMargin:'100px'});observer.observe(preview);
 }
 
 $("ca-sip-form")?.addEventListener("submit", async event => {

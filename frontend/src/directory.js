@@ -33,9 +33,36 @@ function directoryDescendants(groups, id) {
   return ids;
 }
 
+// Both restored and interactive sessions reach this once the profile is known.
+// Keep the exact fragment until then. No domain or action comes from the URL.
+async function openOrganizationLink() {
+  const login=state.login;
+  if(location.hash!=='#organization'||!login||!state.tokens?.access_token||!state.me?.email)return;
+  const url=new URL(location.href);
+  url.hash='';
+  history.replaceState(history.state,'',url);
+  if(document.querySelector('dialog.org-dialog[open]'))return;
+  const guard=()=>{if(state.login!==login)throw Error('Account changed');};
+  try{
+    // Match the visibility of the Organization button in Contacts.
+    const {books}=await api('/api/v1/contacts/books',{_guard:guard});
+    if(state.login!==login||location.hash||!books?.some(book=>book.id==='gal'))return;
+    if(!document.querySelector('dialog.org-dialog[open]'))await openOrganization();
+  }catch{
+    // A private or unavailable directory must never fall back to the admin view.
+  }
+}
+window.addEventListener('hashchange',openOrganizationLink);
+
 async function openOrganization(domainID='') {
   const admin=!!domainID;
   const dialog=directoryDialog(directoryLabel('Оргструктура','Organization'));
+  const login=state.login;
+  if(!admin){
+    const close=()=>dialog.close();
+    window.addEventListener('tms-products-session-ended',close,{once:true});
+    dialog.addEventListener('close',()=>window.removeEventListener('tms-products-session-ended',close),{once:true});
+  }
   const toolbar=document.createElement('div');toolbar.className='org-toolbar';
   const search=document.createElement('input');search.type='search';search.className='field-input';
   search.placeholder=directoryLabel('Подразделение, имя или email…','Department, name or email…');search.setAttribute('aria-label',search.placeholder);
@@ -81,6 +108,25 @@ async function openOrganization(domainID='') {
   }
   sourceControls();
   function compose(email){dialog.close();openCompose({to:email});}
+  const account=state.me?.email;
+  function canChat(user){
+    if(admin||!login||state.login!==login||!state.tokens?.access_token||!account||state.me?.email!==account)return false;
+    if(state.me.features?.mattermost===false||state.me.enabled===false||typeof mmChat==='undefined'||typeof mmChat?.openPeer!=='function')return false;
+    if(!user.enabled||user.id===state.me.id||user.chat_available!==true||!user.email)return false;
+    const peer=user.email.toLowerCase(),self=account.toLowerCase();
+    return peer!==self&&/^[^@\s]+@[^@\s]+$/.test(peer)&&peer.split('@')[1]===self.split('@')[1];
+  }
+  function chatButton(user){
+    const button=directoryButton(directoryLabel('В чат','Open chat'),event=>{
+      event.stopPropagation();
+      if(!button.isConnected||!dialog.open||!canChat(user))return;
+      dialog.close();
+      showApp('chat');
+      void mmChat.openPeer(user.email,account);
+    });
+    button.setAttribute('aria-label',button.textContent+' · '+(user.name||user.email));
+    return button;
+  }
   function select(id){selected=id;page=0;render();}
   function render(){
     if(!data||!dialog.isConnected)return;
@@ -169,14 +215,28 @@ async function openOrganization(domainID='') {
       button.className='org-sort';
       if(sortColumn===column){th.setAttribute('aria-sort',sortDirection===1?'ascending':'descending');button.append(document.createTextNode(sortDirection===1?' ↑':' ↓'));}
       th.append(button);row.append(th);
-    });head.append(row);table.append(head);
+    });
+    const pageUsers=visible.slice(page*25,(page+1)*25),withChat=pageUsers.some(canChat);
+    if(withChat){
+      const th=document.createElement('th');th.scope='col';th.dataset.sortMounted='true';
+      th.textContent=directoryLabel('Чат','Chat');row.append(th);
+    }
+    head.append(row);table.append(head);
     const body=document.createElement('tbody');
-    for(const user of visible.slice(page*25,(page+1)*25)){
+    for(const user of pageUsers){
       const tr=document.createElement('tr');tr.className='org-person-row';tr.tabIndex=0;tr.setAttribute('aria-label',directoryLabel('Написать: ','Write to: ')+(user.name||user.email));
       const name=document.createElement('td'),email=document.createElement('td'),departments=document.createElement('td');
       name.textContent=user.name||user.email;if(!user.enabled)name.append(document.createTextNode(directoryLabel(' · отключён',' · disabled')));
       email.textContent=user.email;departments.textContent=departmentsOf(user)||'—';
-      tr.append(name,email,departments);tr.onclick=()=>compose(user.email);tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();compose(user.email);}};body.append(tr);
+      tr.append(name,email,departments);
+      if(withChat){
+        const chat=document.createElement('td');
+        if(canChat(user))chat.append(chatButton(user));
+        tr.append(chat);
+      }
+      tr.onclick=()=>compose(user.email);
+      tr.onkeydown=e=>{if(e.target===tr&&(e.key==='Enter'||e.key===' ')){e.preventDefault();compose(user.email);}};
+      body.append(tr);
     }
     table.append(body);wrap.append(table);detail.append(wrap);
     if(!visible.length){const empty=document.createElement('p');empty.className='meta';empty.textContent=directoryLabel('Сотрудники не найдены','No employees found');detail.append(empty);}
@@ -189,7 +249,9 @@ async function openOrganization(domainID='') {
   async function load(){
     status.textContent=directoryLabel('Загрузка…','Loading…');refresh.disabled=true;
     try{
-      const result=await api(url);if(!dialog.isConnected)return;
+      const result=await api(url);
+      if(!dialog.isConnected)return;
+      if(!admin&&state.login!==login){dialog.close();return;}
       if(!data)result.groups.filter(g=>!g.parent_id).forEach(g=>expanded.add(g.id));
       data=result;
       data.users.sort((a,b)=>(a.name||a.email).localeCompare(b.name||b.email,lang,{numeric:true,sensitivity:'base'}));

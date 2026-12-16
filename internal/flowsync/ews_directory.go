@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,7 +30,9 @@ func ewsDirectResponse(op, code, message, payload string) string {
 type directoryEntry struct {
 	name, email, kind, itemID string
 	displayType               int
-	userID                    string
+	userID, department        string
+	galID                     string
+	paths                     []string
 }
 
 func (e directoryEntry) mailbox() string {
@@ -39,6 +42,84 @@ func (e directoryEntry) mailbox() string {
 	}
 	return s
 }
+
+func (e directoryEntry) departmentXML() string {
+	if e.department == "" {
+		return ""
+	}
+	return "<t:Department>" + xmlEscape(e.department) + "</t:Department>"
+}
+
+// ewsDirectoryEntries returns nil entries when the viewer has no GAL. An
+// enabled directory can be empty, and is shared by directory search and
+// persona lookups. Keep personal address books outside this projection.
+func (h *ewsHandler) ewsDirectoryEntries(ctx context.Context, u *storage.User, includeChat bool) ([]directoryEntry, []*storage.CalendarResource, map[string]string, error) {
+	enabled, err := h.galEnabled(ctx, u)
+	if err != nil || !enabled || !u.Enabled {
+		return nil, nil, nil, err
+	}
+	users, err := h.store.ListUsersByDomain(ctx, u.DomainID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// A streaming subscription may retain an older authenticated viewer.
+	// Recheck the account in this same directory snapshot.
+	if !slices.ContainsFunc(users, func(peer *storage.User) bool {
+		return mapiVisibleDirectoryUser(u, peer) && peer.ID == u.ID && strings.EqualFold(peer.Email, u.Email)
+	}) {
+		return nil, nil, nil, nil
+	}
+	rooms, err := h.store.ListCalendarResourcesByDomain(ctx, u.DomainID, true)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	groups, err := h.store.ListDirectoryGroups(ctx, u.DomainID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var chatLinks map[string]string
+	if includeChat {
+		chatLinks = h.contactChatLinks(ctx, u, users)
+	}
+	paths := ewsOrgDepartmentPaths(u, users, groups)
+	entries := make([]directoryEntry, 0, len(users)+len(groups))
+	enabledResources := map[string]string{}
+	for _, user := range users {
+		if user.AuthSource == "resource" && user.Enabled && user.DomainID == u.DomainID && user.TenantID == u.TenantID {
+			enabledResources[user.ID] = user.Email
+		}
+		if mapiVisibleDirectoryUser(u, user) {
+			entries = append(entries, directoryEntry{
+				name: user.DisplayLabel(), email: user.Email, kind: "Mailbox", userID: user.ID, galID: user.ID,
+				paths: paths[user.ID], department: strings.Join(paths[user.ID], ", "),
+			})
+		}
+	}
+	visibleRooms := rooms[:0]
+	for _, room := range rooms {
+		if !room.Enabled || room.DomainID != u.DomainID || room.TenantID != u.TenantID ||
+			room.Email == "" || enabledResources[room.UserID] != room.Email {
+			continue
+		}
+		visibleRooms = append(visibleRooms, room)
+		displayType := 0
+		if room.Kind == "room" {
+			displayType = 7
+		} // PidTagDisplayTypeEx: DT_ROOM.
+		if room.Kind == "equipment" {
+			displayType = 8
+		} // DT_EQUIPMENT.
+		entries = append(entries, directoryEntry{name: room.DisplayName, email: room.Email, kind: "Mailbox", displayType: displayType, galID: room.UserID})
+	}
+	for _, group := range groups {
+		if group.DomainID == u.DomainID {
+			id := "group:" + group.ID
+			entries = append(entries, directoryEntry{name: group.Name, email: group.Email, kind: "PublicDL", displayType: 1, galID: id, paths: paths[id]})
+		}
+	}
+	return entries, visibleRooms, chatLinks, nil
+}
+
 func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body string) (string, error) {
 	root, err := parseProtocolXML([]byte(body))
 	if err != nil {
@@ -48,60 +129,18 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 	if req == nil {
 		return ewsFault("ErrorInvalidRequest", "Missing operation"), nil
 	}
-	enabled, _, err := h.store.GetSetting(ctx, "domain.gal."+u.DomainID)
+	full := op == "ResolveNames" && extractAttr(body, "ResolveNames", "ReturnFullContactData") == "true"
+	entries, rooms, chatLinks, err := h.ewsDirectoryEntries(ctx, u, full)
 	if err != nil {
 		return "", err
 	}
-	var entries []directoryEntry
-	var rooms []*storage.CalendarResource
+	enabled := entries != nil
 	domain, err := h.store.GetDomainByID(ctx, u.DomainID)
 	if err != nil {
 		return "", err
 	}
 	// A stable synthetic list identifies this domain's rooms. It is not a mailbox.
 	roomList := "tayga-rooms-" + domain.ID + "@" + domain.Name
-	if enabled == "true" {
-		users, e := h.store.ListUsersByDomain(ctx, u.DomainID)
-		if e != nil {
-			return "", e
-		}
-		rooms, err = h.store.ListCalendarResourcesByDomain(ctx, u.DomainID, true)
-		if err != nil {
-			return "", err
-		}
-		enabledUsers := map[string]bool{}
-		for _, user := range users {
-			if user.Enabled && user.TenantID == u.TenantID {
-				enabledUsers[user.Email] = true
-			}
-			if user.Enabled && user.TenantID == u.TenantID && user.AuthSource != "resource" {
-				entries = append(entries, directoryEntry{name: user.DisplayName, email: user.Email, kind: "Mailbox", userID: user.ID})
-			}
-		}
-		visibleRooms := rooms[:0]
-		for _, room := range rooms {
-			if !enabledUsers[room.Email] {
-				continue
-			}
-			visibleRooms = append(visibleRooms, room)
-			displayType := 0
-			if room.Kind == "room" {
-				displayType = 7
-			} // PidTagDisplayTypeEx: DT_ROOM.
-			if room.Kind == "equipment" {
-				displayType = 8
-			} // DT_EQUIPMENT.
-			entries = append(entries, directoryEntry{name: room.DisplayName, email: room.Email, kind: "Mailbox", displayType: displayType})
-		}
-		rooms = visibleRooms
-		groups, e := h.store.ListDirectoryGroups(ctx, u.DomainID)
-		if e != nil {
-			return "", e
-		}
-		for _, group := range groups {
-			entries = append(entries, directoryEntry{name: group.Name, email: group.Email, kind: "PublicDL", displayType: 1})
-		}
-	}
 	var b strings.Builder
 	switch op {
 	case "FindPeople":
@@ -116,7 +155,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 		return ewsDirectResponse(op, "NoError", "", "<m:RoomLists>"+b.String()+"</m:RoomLists>"), nil
 	case "GetRooms", "ExpandDL":
 		requested := strings.TrimSpace(req.findValue("EmailAddress"))
-		if op == "ExpandDL" && enabled == "true" {
+		if op == "ExpandDL" && enabled {
 			// Only groups in the caller's visible directory may be expanded.
 			for _, entry := range entries {
 				if entry.kind != "PublicDL" || !strings.EqualFold(entry.email, requested) {
@@ -132,7 +171,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 				return ewsDLExpansion(b.String()), nil
 			}
 		}
-		if enabled != "true" || !strings.EqualFold(requested, roomList) {
+		if !enabled || !strings.EqualFold(requested, roomList) {
 			if op == "GetRooms" {
 				return ewsDirectResponse(op, "ErrorNameResolutionNoResults", "Room list not found", ""), nil
 			}
@@ -181,7 +220,7 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 				if e != nil {
 					return ewsOperationError(op, "ErrorAccessDenied", "Contact folder unavailable"), nil
 				}
-				if id == galFolderID(u) && enabled == "true" {
+				if id == galFolderID(u) && enabled {
 					includeGAL = true
 					continue
 				}
@@ -244,7 +283,6 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 	if !last {
 		matches = matches[:100]
 	}
-	full := extractAttr(body, "ResolveNames", "ReturnFullContactData") == "true"
 	includePhotos := full && extractAttr(body, "ResolveNames", "ContactDataShape") == "AllProperties"
 	for _, entry := range matches {
 		b.WriteString("<t:Resolution><t:Mailbox>" + entry.mailbox() + "</t:Mailbox>")
@@ -254,10 +292,13 @@ func (h *ewsHandler) directoryEWS(ctx context.Context, u *storage.User, op, body
 				source = "Store"
 			}
 			b.WriteString("<t:Contact>")
+			// ResolveNames has no ItemShape. Use the richest available body.
+			b.WriteString(chatContactBodyXML(chatLinks[entry.userID], false))
 			if entry.displayType != 0 {
 				fmt.Fprintf(&b, `<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x3905" PropertyType="Integer"/><t:Value>%d</t:Value></t:ExtendedProperty>`, entry.displayType)
 			}
-			b.WriteString("<t:FileAs>" + xmlEscape(entry.name) + "</t:FileAs><t:DisplayName>" + xmlEscape(entry.name) + "</t:DisplayName><t:EmailAddresses><t:Entry Key=\"EmailAddress1\">SMTP:" + xmlEscape(entry.email) + "</t:Entry></t:EmailAddresses><t:ContactSource>" + source + "</t:ContactSource>")
+			b.WriteString("<t:FileAs>" + xmlEscape(entry.name) + "</t:FileAs><t:DisplayName>" + xmlEscape(entry.name) + "</t:DisplayName><t:EmailAddresses><t:Entry Key=\"EmailAddress1\">SMTP:" + xmlEscape(entry.email) + "</t:Entry></t:EmailAddresses>" + chatHomePageXML(chatLinks[entry.userID]) + "<t:ContactSource>" + source + "</t:ContactSource>")
+			b.WriteString(entry.departmentXML())
 			if includePhotos && entry.userID != "" {
 				if raw := exchangeThumbnail(ctx, h.store, entry.userID); raw != nil {
 					b.WriteString("<t:Photo>" + base64.StdEncoding.EncodeToString(raw) + "</t:Photo>")

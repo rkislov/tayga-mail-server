@@ -140,7 +140,6 @@ node scripts/capture-screenshots.mjs
 - [Свойства календаря и публичная подписка](ui-calendar-properties-tayga-light.png)
 - [Свойства календаря на телефоне](ui-calendar-properties-tayga-light-mobile.png)
 - [Контекстное меню файлов и ZIP папки](ui-files-context-tayga-light.png)
-- [Настройки XMPP по разделам](ui-xmpp-tayga-light.png)
 
 ## Редактор заметок
 

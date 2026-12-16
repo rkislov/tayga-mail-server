@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/storage"
@@ -34,19 +33,17 @@ type PasswordHasher interface {
 
 // Layer composes local auth with optional LDAP/OIDC providers per domain.
 type Layer struct {
-	xmppMu    sync.Mutex
-	xmppLocks map[string]*xmppAccessLock
-	sessions  SessionRegistry
-	Store     storage.Driver
-	Hasher    PasswordHasher
-	LDAP      LDAPProvider
-	OIDC      OIDCProvider
-	Tokens    *TokenService
-	MFA       *MFAService
-	WebAuthn  *WebAuthnService
-	OIDCCl    *OIDCClient
-	mfaCfg    config.MFAConfig
-	dir       *Directory // optional; used for EnabledFor checks
+	sessions SessionRegistry
+	Store    storage.Driver
+	Hasher   PasswordHasher
+	LDAP     LDAPProvider
+	OIDC     OIDCProvider
+	Tokens   *TokenService
+	MFA      *MFAService
+	WebAuthn *WebAuthnService
+	OIDCCl   *OIDCClient
+	mfaCfg   config.MFAConfig
+	dir      *Directory // optional; used for EnabledFor checks
 }
 
 // LDAPProvider is a per-domain LDAP authenticator.
@@ -105,6 +102,15 @@ func NewLayer(store storage.Driver, ldapCfg config.LDAPConfig, mfaCfg config.MFA
 		l.LDAP = StubLDAP{}
 	}
 	return l
+}
+
+// SetLocalPassword hashes the new password before changing the local account.
+func (l *Layer) SetLocalPassword(ctx context.Context, userID, password string) error {
+	hash, err := l.Hasher.Hash(password)
+	if err != nil {
+		return err
+	}
+	return l.Store.UpdateUserPassword(ctx, userID, hash)
 }
 
 // Authenticate verifies username/password for non-web protocols, including FlowSync.

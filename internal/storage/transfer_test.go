@@ -302,3 +302,54 @@ func TestFullTransferFailureRollsBackEveryTableAndTrigger(t *testing.T) {
 		t.Fatal("trigger changes survived rollback")
 	}
 }
+
+// Fresh installations must not provision the retired chat server. A full
+// offline move of an older installation must still carry over opaque archives.
+func TestLegacyChatArchiveTransfer(t *testing.T) {
+	cfg := bookingPostgresConfig(t)
+	if cfg == nil {
+		t.Skip("set TAYGA_TEST_BOOKING_POSTGRES_DSN for isolated PostgreSQL schema")
+	}
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "archive.sqlite")
+	source, err := Open(ctx, config.StorageConfig{Driver: "sqlite", SQLite: config.SQLiteConfig{Path: file}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"016_xmpp.sqlite.sql", "036_web_chat_rooms.sqlite.sql"} {
+		if err = applyMigration(ctx, source.DB(), DialectSQLite, "legacy/"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = source.DB().ExecContext(ctx, `INSERT INTO xmpp_mam(id,owner_bare_jid,stanza_id,stanza) VALUES ('m','archive@example.test','s','opaque-archive')`); err != nil {
+		t.Fatal(err)
+	}
+	if err = source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := Open(ctx, *cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	target := dst.(*Store)
+	assertFresh := func() {
+		t.Helper()
+		var count int
+		if err := dst.DB().QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND (table_name LIKE 'xmpp_%' OR table_name LIKE 'web_chat_%')`).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("unexpected archive tables %d: %v", count, err)
+		}
+	}
+	assertFresh()
+	if _, err = CheckSQLitePostgresTransfer(ctx, file, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertFresh()
+	if _, err = TransferSQLiteToPostgres(ctx, file, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	if err = dst.DB().QueryRowContext(ctx, `SELECT stanza FROM xmpp_mam WHERE id='m'`).Scan(&body); err != nil || body != "opaque-archive" {
+		t.Fatalf("archive not preserved: %v", err)
+	}
+}

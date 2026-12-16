@@ -9,11 +9,17 @@ final class WorkspaceClient {
     private JSONObject tokens;
     private volatile boolean offline;
     private final OfflineWorkspace storage;
+    private final MattermostChat chat;
+    private static final String CHANNELS = "mattermost-channels";
 
     WorkspaceClient(Context context, EnrollmentVault.Enrollment enrollment) {
         this.enrollment = enrollment;
         session = new EnrollmentVault(context, "session", false);
         storage = new OfflineWorkspace(context, enrollment);
+        chat = new MattermostChat((method, path, body) -> {
+            if (offline) throw new OfflineUnavailable();
+            return authorized(token -> WorkspaceServer.chatAPI(enrollment, token, method, path, body));
+        });
     }
 
     JSONObject resume() throws Exception {
@@ -112,7 +118,7 @@ final class WorkspaceClient {
     private static boolean cacheable(String path) {
         String route = path.split("\\?", 2)[0];
         if (route.equals("/api/v1/me") || route.equals("/api/v1/directory")) return true;
-        for (String root : java.util.List.of("mail", "calendar", "contacts", "tasks", "notes", "files", "chat", "travel", "sieve")) {
+        for (String root : java.util.List.of("mail", "calendar", "contacts", "tasks", "notes", "files", "travel", "sieve")) {
             String prefix = "/api/v1/" + root;
             if (route.equals(prefix) || route.startsWith(prefix + "/")) return true;
         }
@@ -122,7 +128,7 @@ final class WorkspaceClient {
     private static boolean queueable(String method, String path, JSONObject body) {
         if (body == null) return false;
         if ("POST".equals(method)) {
-            return java.util.Set.of("/api/v1/mail/send", "/api/v1/chat/send", "/api/v1/tasks", "/api/v1/notes",
+            return java.util.Set.of("/api/v1/mail/send", "/api/v1/tasks", "/api/v1/notes",
                     "/api/v1/files/mkdir").contains(path) || path.matches("/api/v1/(calendar/calendars/[^/]+/events|contacts/books/[^/]+/cards|mail/messages/[^/]+/move)");
         }
         if (!"PATCH".equals(method)) return false;
@@ -148,6 +154,76 @@ final class WorkspaceClient {
         }
         cached.put(key, items);
     }
+
+    JSONObject chatChannels() throws Exception {
+        if (offline) {
+            var cached = storage.snapshot(CHANNELS);
+            if (cached == null) throw new OfflineUnavailable();
+            return cached;
+        }
+        try {
+            var directory = chat.channels();
+            storage.remember(CHANNELS, directory);
+            return directory;
+        } catch (WorkspaceServer.Rejected rejected) {
+            if (rejected.status == 403 || rejected.status == 404) storage.forget(CHANNELS);
+            throw rejected;
+        }
+    }
+
+    private static String historyKey(JSONObject channel) {
+        return "mattermost-posts/" + channel.optString("owner") + "/" + channel.optString("id");
+    }
+
+    private JSONObject fetchChat(JSONObject channel) throws Exception {
+        String key = historyKey(channel);
+        try {
+            JSONObject data = chat.history(channel);
+            storage.remember(key, data);
+            return data;
+        } catch (WorkspaceServer.Rejected rejected) {
+            if (rejected.status == 403 || rejected.status == 404) storage.forget(key);
+            throw rejected;
+        }
+    }
+
+    JSONObject chatMessages(JSONObject channel) throws Exception {
+        JSONObject data = offline ? storage.snapshot(historyKey(channel)) : fetchChat(channel);
+        if (data == null) throw new OfflineUnavailable();
+        if (!offline) {
+            try { chat.markViewed(channel); }
+            catch (java.io.IOException ignored) { /* Viewing does not affect the downloaded messages. */ }
+        }
+        return overlayChat(channel, data, storage.queue());
+    }
+
+    static JSONObject overlayChat(JSONObject channel, JSONObject data, java.util.List<JSONObject> changes) throws Exception {
+        var messages = new org.json.JSONArray();
+        for (JSONObject entry : changes) {
+            JSONObject payload = entry.optJSONObject("body");
+            if (MattermostChat.POSTS.equals(entry.optString("path")) && supportedChange(entry)
+                    && payload.optString("channel_id").equals(channel.optString("id"))
+                    && payload.optString("pending_post_id").startsWith(channel.optString("owner") + ":")) {
+                String status = "queued".equals(entry.optString("state")) ? "В очереди" : "Проверьте синхронизацию";
+                messages.put(new JSONObject().put("from", "Вы · " + status).put("message", payload.getString("message")));
+            }
+        }
+        var synced = data.getJSONArray("messages");
+        for (int i = 0; i < synced.length(); i++) messages.put(synced.getJSONObject(i));
+        return data.put("messages", messages);
+    }
+
+    JSONObject sendChat(JSONObject channel, String message) throws Exception {
+        var payload = MattermostChat.newPost(channel, message);
+        if (offline) return storage.addChange("POST", MattermostChat.POSTS, payload);
+        return chat.send(payload);
+    }
+
+    int createChannel(String title, org.json.JSONArray emails) throws Exception {
+        return chat.createChannel(title, emails);
+    }
+
+    void openDirect(String email) throws Exception { chat.direct(email); }
 
     int prepareOffline() throws Exception {
         if (offline) throw new OfflineUnavailable();
@@ -182,7 +258,7 @@ final class WorkspaceClient {
                 catch (WorkspaceServer.Rejected rejected) { if (rejected.status == 401) throw rejected; }
             }
         }
-        for (String path : java.util.List.of("/api/v1/contacts/books", "/api/v1/tasks", "/api/v1/notes", "/api/v1/files?path=", "/api/v1/chat/roster")) {
+        for (String path : java.util.List.of("/api/v1/contacts/books", "/api/v1/tasks", "/api/v1/notes", "/api/v1/files?path=")) {
             try {
                 JSONObject page = get(path);
                 if (path.endsWith("/books") && page.optJSONArray("books") != null) {
@@ -191,12 +267,31 @@ final class WorkspaceClient {
                 }
             } catch (WorkspaceServer.Rejected rejected) { if (rejected.status == 401) throw rejected; }
         }
+        try {
+            var channels = chatChannels().getJSONArray("channels");
+            // Preload a bounded number of conversations without marking posts as read.
+            for (int i = 0; i < Math.min(channels.length(), 5); i++) {
+                try { fetchChat(channels.getJSONObject(i)); }
+                catch (WorkspaceServer.Rejected rejected) { if (rejected.status == 401) throw rejected; }
+            }
+        } catch (WorkspaceServer.Rejected rejected) { if (rejected.status == 401) throw rejected; }
         return downloaded;
     }
 
     org.json.JSONArray pendingChanges() throws Exception { return new org.json.JSONArray(storage.queue()); }
 
     void discardChange(String id) throws Exception { storage.remove(id); }
+
+    static boolean supportedChange(JSONObject change) {
+        if ("file".equals(change.optString("kind"))) return "PUT".equals(change.optString("method"))
+                && change.optString("path").startsWith("/api/v1/files/content?path=");
+        if (!"api".equals(change.optString("kind"))) return false;
+        String method = change.optString("method"), path = change.optString("path");
+        var payload = change.optJSONObject("body");
+        return MattermostChat.POSTS.equals(path)
+                ? "POST".equals(method) && MattermostChat.validPost(payload)
+                : queueable(method, path, payload);
+    }
 
     void syncChanges() throws Exception {
         if (offline) return;
@@ -207,6 +302,11 @@ final class WorkspaceClient {
             String path = change.optString("path");
             String method = change.optString("method");
             if (!"queued".equals(change.optString("state"))) continue;
+            // Revalidate the persisted route after upgrades. Never retarget old recipient addresses.
+            if (!supportedChange(change)) {
+                storage.state(id, "unsupported");
+                continue;
+            }
             // Persist dispatch before requesting a non-idempotent server operation.
             storage.state(id, "sending");
             try {
@@ -214,6 +314,8 @@ final class WorkspaceClient {
                     var document = storage.file(path);
                     var saved = authorized(token -> WorkspaceServer.upload(enrollment, token, path, document));
                     storage.rememberFile(path, saved);
+                } else if (MattermostChat.POSTS.equals(path)) {
+                    chat.send(change.getJSONObject("body"));
                 } else authorized(token -> WorkspaceServer.api(enrollment, token, method, path, change.getJSONObject("body")));
                 storage.remove(id);
             } catch (WorkspaceServer.Rejected e) {

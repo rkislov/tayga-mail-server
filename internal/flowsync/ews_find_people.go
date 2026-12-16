@@ -43,10 +43,15 @@ func (h *ewsHandler) findPeople(ctx context.Context, user *storage.User, request
 			return failure("ErrorAccessDenied", "People folder unavailable")
 		}
 		switch {
-		case folder.Name.Local == "DistinguishedFolderId" && strings.EqualFold(id, "directory"),
-			folder.Name.Local == "FolderId" && id == galFolderID(user):
+		case folder.Name.Local == "DistinguishedFolderId" && strings.EqualFold(id, "directory"):
 			if query == "" {
 				return failure("ErrorInvalidRequest", "Directory search requires a query")
+			}
+		case folder.Name.Local == "FolderId" && id == galFolderID(user):
+			// The viewer's virtual ContactsFolder supports browsing as well as
+			// searching. Never fall back to personal contacts when GAL is off.
+			if directory == nil {
+				return failure("ErrorAccessDenied", "People folder unavailable")
 			}
 		case folder.Name.Local == "DistinguishedFolderId" && strings.EqualFold(id, "contacts"):
 			entries = nil
@@ -140,20 +145,27 @@ func (h *ewsHandler) findPeople(ctx context.Context, user *storage.User, request
 	var out strings.Builder
 	out.WriteString("<m:People>")
 	for _, entry := range matches[page.start:end] {
-		persona := base64.StdEncoding.EncodeToString([]byte("tayga-persona:" + digest(user.ID+"\x00"+strings.ToLower(entry.email))))
-		typeName := "Person"
-		if entry.kind == "PublicDL" {
-			typeName = "DistributionList"
-		}
-		address := entry.mailbox()
-		fmt.Fprintf(&out, `<t:Persona><t:PersonaId Id="%s"/><t:PersonaType>%s</t:PersonaType><t:DisplayName>%s</t:DisplayName><t:EmailAddress>%s</t:EmailAddress><t:EmailAddresses><t:EmailAddress>%s</t:EmailAddress></t:EmailAddresses></t:Persona>`,
-			persona, typeName, xmlEscape(entry.name), address, address)
+		out.WriteString("<t:Persona>" + ewsPersonaContents(user, entry) + "</t:Persona>")
 	}
 	fmt.Fprintf(&out, `</m:People><m:TotalNumberOfPeopleInView>%d</m:TotalNumberOfPeopleInView><m:FirstMatchingRowIndex>%d</m:FirstMatchingRowIndex><m:FirstLoadedRowIndex>%d</m:FirstLoadedRowIndex>`, len(matches), page.start, page.start)
 	if trace := traceRequestFromContext(ctx); trace != nil {
 		trace.ItemCount = end - page.start
 	}
 	return ewsDirectResponse(op, "NoError", "", out.String()), nil
+}
+
+func ewsPersonaID(user *storage.User, entry directoryEntry) string {
+	return base64.StdEncoding.EncodeToString([]byte("tayga-persona:" + digest(user.ID+"\x00"+strings.ToLower(entry.email))))
+}
+
+func ewsPersonaContents(user *storage.User, entry directoryEntry) string {
+	typeName := "Person"
+	if entry.kind == "PublicDL" {
+		typeName = "DistributionList"
+	}
+	address := entry.mailbox()
+	return fmt.Sprintf(`<t:PersonaId Id="%s"/><t:PersonaType>%s</t:PersonaType><t:DisplayName>%s</t:DisplayName>%s<t:EmailAddress>%s</t:EmailAddress><t:EmailAddresses><t:EmailAddress>%s</t:EmailAddress></t:EmailAddresses>`,
+		ewsPersonaID(user, entry), typeName, xmlEscape(entry.name), entry.departmentXML(), address, address)
 }
 
 func parseEWSPeoplePage(view *protocolNode, total int) (ewsIndexedItemPage, bool) {

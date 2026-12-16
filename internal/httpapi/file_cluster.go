@@ -20,9 +20,6 @@ func (s *Server) checkSharedStorage() error {
 
 // All file writers, editor sessions and DAV locks belong to one fenced service.
 func (s *Server) mountFileRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/chat-upload/", s.handleChatUploadPut)
-	mux.HandleFunc("/chat-download/", s.handleChatDownload)
-	mux.HandleFunc("/api/v1/chat/upload", s.handleChatUploadSlot)
 	mux.HandleFunc("/api/v1/files/space-recovery/", s.handleSpaceRecoveryGlobal)
 	mux.HandleFunc("/api/v1/files/spaces", s.handleFileSpaces)
 	mux.HandleFunc("/api/v1/files/spaces/", s.handleFileSpaces)
@@ -73,7 +70,7 @@ func (s *Server) FileServiceHandler(ctx context.Context) (http.Handler, error) {
 }
 
 func IsFileServicePath(path string) bool {
-	for _, root := range []string{"/api/v1/calendar/subscriptions", "/api/v1/files", "/dav/files", "/dav/shared", "/dav/spaces", "/wopi/files", "/office/document", "/office/compare", "/s", "/file-request-assets", "/chat-upload", "/chat-download", "/api/v1/chat/upload", "/calendar/public", "/calendar-download", "/api/v1/me/avatar"} {
+	for _, root := range []string{"/api/v1/calendar/subscriptions", "/api/v1/files", "/dav/files", "/dav/shared", "/dav/spaces", "/wopi/files", "/office/document", "/office/compare", "/s", "/file-request-assets", "/calendar/public", "/calendar-download", "/api/v1/me/avatar"} {
 		if path == root || strings.HasPrefix(path, root+"/") {
 			return true
 		}

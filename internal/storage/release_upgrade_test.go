@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -57,8 +58,14 @@ func exercise1311Upgrade(t *testing.T, cfg config.StorageConfig, dialect Dialect
 	if err != nil {
 		t.Fatal(err)
 	}
+	archived, err := fs.Glob(migrations.FS, "legacy/*."+cfg.Driver+".sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries = append(entries, archived...)
+	sort.Slice(entries, func(i, j int) bool { return filepath.Base(entries[i]) < filepath.Base(entries[j]) })
 	for _, name := range entries {
-		if name[:3] > "088" {
+		if filepath.Base(name)[:3] > "088" {
 			continue
 		}
 		if err = applyMigration(ctx, db, dialect, name); err != nil {
@@ -70,6 +77,12 @@ func exercise1311Upgrade(t *testing.T, cfg config.StorageConfig, dialect Dialect
 		t.Fatalf("baseline: %d %v", before, err)
 	}
 	if _, err = db.Exec(`INSERT INTO settings(key,value) VALUES('release.upgrade.fixture','retained')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO xmpp_pep_nodes(id,owner_bare_jid,node) VALUES ('n','owner@example.test','archived')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO xmpp_pep_items(id,node_id,item_id,payload) VALUES ('k','n','current','fixture-public-key')`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -84,6 +97,10 @@ func exercise1311Upgrade(t *testing.T, cfg config.StorageConfig, dialect Dialect
 	defer st.Close()
 	if got, ok, e := st.GetSetting(ctx, "release.upgrade.fixture"); e != nil || !ok || got != "retained" {
 		t.Fatalf("lost setting: %s %v", got, e)
+	}
+	var key string
+	if err = st.DB().QueryRow(`SELECT payload FROM xmpp_pep_items WHERE id='k'`).Scan(&key); err != nil || key != "fixture-public-key" {
+		t.Fatalf("lost archived key: %s %v", key, err)
 	}
 	var count int
 	if err = st.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil || count != len(entries) {

@@ -1,6 +1,7 @@
 package flowsync
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tayga/tms/internal/outlookchat"
 	"github.com/tayga/tms/internal/storage"
 )
 
@@ -129,7 +131,24 @@ func appOperationResponse(op, code, message, content string) string {
 	}
 	return fmt.Sprintf(`<m:%sResponse%s ResponseClass="%s">%s<m:ResponseCode>%s</m:ResponseCode>%s</m:%sResponse>`, op, ewsNamespaces, class, messageXML, code, content, op)
 }
-func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body string) (string, error) {
+func (h *ewsHandler) currentChatApp(ctx context.Context, u *storage.User, raw []byte) bool {
+	expected := outlookchat.MailboxManifest(ctx, h.store, u, h.publicURL, h.mattermostEnabled)
+	return len(expected) != 0 && bytes.Equal(raw, expected)
+}
+
+// Exchange 2013 SP1 (EWS 2.5) introduced Apps/App in place of Manifests
+// even when the caller doesn't provide API or schema hints in the body.
+func outlookAppsTarget(target string) bool {
+	major, minor, ok := strings.Cut(strings.TrimSpace(target), ".")
+	if !ok {
+		return false
+	}
+	ma, err := strconv.ParseUint(major, 10, 16)
+	mi, err2 := strconv.ParseUint(minor, 10, 16)
+	return err == nil && err2 == nil && (ma > 2 || ma == 2 && mi >= 5)
+}
+
+func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, body, target string) (string, error) {
 	fail := func(code, message string) (string, error) {
 		if op == "GetAppManifests" {
 			if t := traceRequestFromContext(ctx); t != nil {
@@ -167,8 +186,7 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 	}
 	// Deliberately no Mailbox/UserId/Delegate selector. Every storage key uses u.ID.
 	seen := map[string]bool{}
-	manifestRequested := true
-	modernFlags := false
+	flags := map[string]bool{}
 	for _, c := range root.Children {
 		if seen[c.Name.Local] || len(c.Children) > 0 {
 			return fail("ErrorInvalidRequest", "Duplicate or structured argument")
@@ -179,13 +197,12 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		case "GetAppManifests", "GetAppMarketplaceUrl":
 			allowed = c.Name.Local == "ApiVersionSupported" || c.Name.Local == "SchemaVersionSupported"
 			if op == "GetAppManifests" && outlookDiscoveryFlag(c.Name.Local) {
-				allowed, modernFlags = true, true
+				allowed = true
 				switch strings.TrimSpace(c.Text) {
 				case "true", "1":
+					flags[c.Name.Local] = true
 				case "false", "0":
-					if c.Name.Local == "IncludeManifestData" {
-						manifestRequested = false
-					}
+					flags[c.Name.Local] = false
 				default:
 					return fail("ErrorInvalidRequest", "Invalid discovery flag")
 				}
@@ -211,11 +228,19 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		if op == "GetAppMarketplaceUrl" {
 			return appOperationResponse(op, "NoError", "", `<m:AppMarketplaceUrl>https://appsource.microsoft.com/marketplace/apps?product=office%3Boutlook</m:AppMarketplaceUrl>`), nil
 		}
+		manifestRequested := !seen["IncludeManifestData"] || flags["IncludeManifestData"]
 		trace := traceRequestFromContext(ctx)
 		if trace != nil {
+			trace.AppDiscoveryFlags = flags
 			trace.AppManifestRequested = &manifestRequested
 		}
-		modern := modernFlags || root.child("ApiVersionSupported") != nil || root.child("SchemaVersionSupported") != nil
+		modern := len(flags) != 0 || seen["ApiVersionSupported"] || seen["SchemaVersionSupported"] || outlookAppsTarget(target)
+		switch nodeAttr(doc.child("Envelope").child("Header").child("RequestServerVersion"), "Version") {
+		case "Exchange2013_SP1", "Exchange2016":
+			modern = true
+		}
+		// EWS AppType requires a Manifest even when metadata was requested.
+		// We have no separate catalog (Apps/Metadata/CustomApps) or entitlements.
 		if !manifestRequested {
 			return appOperationResponse(op, "NoError", "", `<m:Apps/>`), nil
 		}
@@ -223,6 +248,7 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		if err != nil {
 			return "", err
 		}
+		includeMetadata := flags["IncludeGenericInfoData"] || flags["IncludeCustomAppsData"] || flags["IncludeAllInstalledAddIns"]
 		var content strings.Builder
 		if modern {
 			content.WriteString(`<m:Apps>`)
@@ -230,14 +256,33 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 			content.WriteString(`<m:Manifests>`)
 		}
 		for _, app := range apps {
-			// Only enabled manifests are eligible for activation. This store does
-			// not supply a separate entitlements or organization catalog.
+			// An inventory request must not reactivate a disabled installation.
 			if !app.Enabled {
 				continue
 			}
+			if app.ID == outlookchat.ID {
+				current := outlookchat.MailboxManifest(ctx, h.store, u, h.publicURL, h.mattermostEnabled)
+				if !outlookchat.MatchesInstallation(app.Manifest, current) {
+					continue
+				}
+				// Serve updates for opted-in users without writing during discovery.
+				app.Manifest = current
+				if trace != nil {
+					trace.AppChatOffered = true
+				}
+			}
 			encoded := base64.StdEncoding.EncodeToString(app.Manifest)
 			if modern {
-				content.WriteString(`<t:App><t:Manifest>` + encoded + `</t:Manifest></t:App>`)
+				content.WriteString(`<t:App>`)
+				if includeMetadata {
+					// EWS types.xsd: AppMetadata precedes Manifest. All local
+					// installs are optional, private, per-mailbox add-ins. No
+					// store, consent, licensing or issuer state can be inferred.
+					content.WriteString(`<t:Metadata><t:ProductId>` + xmlEscape(app.ID) + `</t:ProductId>`)
+					content.WriteString(`<t:EnabledStatus>` + strconv.FormatBool(app.Enabled) + `</t:EnabledStatus>`)
+					content.WriteString(`<t:ExtensionType>Private</t:ExtensionType><t:IsMandatory>false</t:IsMandatory></t:Metadata>`)
+				}
+				content.WriteString(`<t:Manifest>` + encoded + `</t:Manifest></t:App>`)
 			} else {
 				content.WriteString(`<m:Manifest>` + encoded + `</m:Manifest>`)
 			}
@@ -263,6 +308,9 @@ func (h *ewsHandler) outlookAppsEWS(ctx context.Context, u *storage.User, op, bo
 		id, err := validateOutlookManifest(raw)
 		if err != nil {
 			return fail("ErrorInvalidManifest", err.Error())
+		}
+		if id == outlookchat.ID && !h.currentChatApp(ctx, u, raw) {
+			return fail("ErrorAccessDenied", "Tayga Chat is unavailable or its manifest has changed")
 		}
 		err = h.store.InstallOutlookApp(ctx, u.ID, id, raw)
 		if errors.Is(err, storage.ErrOutlookAppExists) {

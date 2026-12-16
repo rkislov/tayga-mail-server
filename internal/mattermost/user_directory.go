@@ -99,23 +99,29 @@ func (s *API) directoryUsers(w http.ResponseWriter, r *http.Request, u *storage.
 	})
 	out, other, known := []any{}, []any{}, []string{}
 	term := strings.ToLower(strings.TrimSpace(req.Term))
+	email, byEmail := strings.CutPrefix(path, "/users/email/")
 	for _, target := range users {
+		// Match before loading the class and avatar so a single-address
+		// lookup never reads those records for the whole directory.
+		if byEmail && !strings.EqualFold(email, target.Email) {
+			continue
+		}
 		if !s.federatedUserVisible(r.Context(), u, target) || target.TenantID != u.TenantID || target.AuthSource == "resource" {
 			continue
 		}
+		if byEmail && !s.chat.DirectServiceAllowed(r.Context(), u, target) {
+			break
+		}
 		model := s.userModel(r.Context(), target, target.ID == u.ID)
+		if byEmail {
+			write(w, 200, model)
+			return true
+		}
 		matches := func(name string) bool {
 			return strings.EqualFold(name, target.LocalPart) || strings.EqualFold(name, model["username"].(string))
 		}
 		if strings.HasPrefix(path, "/users/username/") {
 			if matches(strings.TrimPrefix(path, "/users/username/")) {
-				write(w, 200, model)
-				return true
-			}
-			continue
-		}
-		if strings.HasPrefix(path, "/users/email/") {
-			if strings.EqualFold(strings.TrimPrefix(path, "/users/email/"), target.Email) {
 				write(w, 200, model)
 				return true
 			}
@@ -157,7 +163,7 @@ func (s *API) directoryUsers(w http.ResponseWriter, r *http.Request, u *storage.
 			known = append(known, chat.ID(target.ID))
 		}
 	}
-	if strings.HasPrefix(path, "/users/username/") || strings.HasPrefix(path, "/users/email/") {
+	if strings.HasPrefix(path, "/users/username/") || byEmail {
 		s.failure(w, storage.ErrNotFound)
 		return true
 	}

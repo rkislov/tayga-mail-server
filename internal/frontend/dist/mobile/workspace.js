@@ -14,7 +14,7 @@
   const notices = {
     mail: ["непрочитанные письма", "unread mail"],
     calendar: ["приглашения и предложения, ожидающие ответа", "invitations and proposals awaiting a reply"],
-    chat: ["новые сообщения за текущий сеанс", "new messages in this session"],
+    chat: ["непрочитанные сообщения", "unread messages"],
     tasks: ["непрочитанные уведомления", "unread notifications"],
     workspace: ["непрочитанные уведомления приложений", "unread app notifications"],
   };
@@ -28,8 +28,6 @@
   const core = ["mail", "calendar", "chat", "workspace"];
   const badgeViews = new Map();
   const counts = {};
-  const chatUnread = new Map();
-  const chatMessagesSeen = new Set();
   let active = "workspace";
   let badgeTimer;
   let nextRefresh;
@@ -156,26 +154,6 @@
         && !event.target.closest("input, label, [data-cal-visible]")) closeDrawer();
   });
 
-  function showChatMenu() {
-    const sections = [
-      {label: ["Личные чаты", "Direct messages"], group: false},
-      {label: ["Группы", "Groups"], group: true},
-    ];
-    for (const section of sections) {
-      drawerContent.append(element("h3", "", local(section.label)));
-      const peers = chatState.roster.filter(peer => !!peer.group === section.group);
-      for (const peer of peers) {
-        const label = peer.name || peer.jid;
-        const count = chatUnread.get(chatBare(peer.jid)) || 0;
-        drawerContent.append(button("workspace-peer", count ? `${label} · ${count}` : label, () => {
-          closeDrawer();
-          openChatPeer(peer.jid);
-        }));
-      }
-      if (!peers.length) drawerContent.append(element("p", "workspace-muted", local(["Пока пусто", "Nothing here yet"])));
-    }
-  }
-
   const sectionMenus = {
     mail: ["Папки почты", "Mail folders"], calendar: ["Календари", "Calendars"],
     contacts: ["Адресные книги", "Address books"], chat: ["Чаты", "Chats"],
@@ -190,8 +168,12 @@
     if (active === "chat") {
       const rail = $("mm-chat-channels");
       const choices = [...(rail?.querySelectorAll(".mm-chat-channel") || [])];
-      for (const choice of choices) drawerContent.append(button("workspace-peer", choice.textContent.trim(), () => { closeDrawer(); choice.click(); }));
-      if (!choices.length) showChatMenu();
+      for (const choice of choices) {
+        const name = choice.querySelector("span:not(.mm-chat-unread,.mm-avatar)")?.textContent || choice.textContent;
+        const unread = choice.querySelector(".mm-chat-unread")?.textContent;
+        drawerContent.append(button("workspace-peer", unread ? `${name} · ${unread}` : name, () => { closeDrawer(); choice.click(); }));
+      }
+      if (!choices.length) drawerContent.append(element("p", "workspace-muted", local(["Нет доступных чатов", "No chats available"])));
     }
     else {
       const panel = $(`app-${active}`).querySelector(":scope > .mail-folders");
@@ -357,8 +339,6 @@
     refreshing = false;
     clearTimeout(nextRefresh);
     clearInterval(badgeTimer);
-    chatUnread.clear();
-    chatMessagesSeen.clear();
     for (const key of Object.keys(counts)) setCount(key, 0);
     if (signedIn) {
       wasSignedIn = true;
@@ -369,34 +349,12 @@
       if (wasSignedIn) location.reload();
     }
   });
-  document.addEventListener("tayga:workspace-chat", event => {
-    const {detail} = event;
-    if (!state.tokens) return;
-    if (detail.read) chatUnread.delete(detail.peer);
-    else {
-      if (detail.id && chatMessagesSeen.has(detail.id)) {
-        event.preventDefault();
-        return;
-      }
-      if (detail.id) chatMessagesSeen.add(detail.id);
-      if (chatMessagesSeen.size > 2000) chatMessagesSeen.delete(chatMessagesSeen.values().next().value);
-      if (!document.hidden && active === "chat" && account.classList.contains("pane-mode-read")
-        && chatBare(chatState.peer) === detail.peer) {
-        event.preventDefault();
-        return;
-      }
-      chatUnread.set(detail.peer, (chatUnread.get(detail.peer) || 0) + 1);
-    }
-    setCount("chat", [...chatUnread.values()].reduce((sum, count) => sum + count, 0));
+  document.addEventListener("tayga:workspace-chat", ({detail}) => {
+    if (state.tokens) setCount("chat", detail.unread);
   });
   document.addEventListener("tayga:workspace-notices", queueBadges);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-      if (state.tokens && active === "chat" && account.classList.contains("pane-mode-read") && chatState.peer) {
-        document.dispatchEvent(new CustomEvent("tayga:workspace-chat", {detail:{peer:chatState.peer, read:true}}));
-      }
-      queueBadges();
-    }
+    if (!document.hidden) queueBadges();
   });
   window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 })();

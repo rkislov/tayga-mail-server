@@ -76,6 +76,17 @@ final class WorkspaceServer {
         return json(exchangeAPI(enrollment, token, method, path, body, "application/json", "", 4_194_304, "application/json").content());
     }
 
+    static JSONObject chatAPI(EnrollmentVault.Enrollment enrollment, String token, String method,
+            String path, Object payload) throws IOException, JSONException {
+        if (!path.startsWith("/api/v4/") || path.contains("..")) throw new IllegalArgumentException("Invalid Mattermost route");
+        byte[] body = payload == null ? null : payload.toString().getBytes(StandardCharsets.UTF_8);
+        var response = exchange(enrollment.origin() + path, method, "Bearer " + token,
+                "__Host-tayga-android=" + enrollment.credential(), body, "application/json", "", 4_194_304, "application/json");
+        String text = new String(response.content(), StandardCharsets.UTF_8).trim();
+        if (text.startsWith("[")) return new JSONObject().put("items", new org.json.JSONArray(text));
+        return text.isEmpty() ? new JSONObject() : new JSONObject(text);
+    }
+
     static Document download(EnrollmentVault.Enrollment enrollment, String token, String path) throws IOException {
         return exchangeAPI(enrollment, token, "GET", path, null, "", "", 12 * 1024 * 1024, "*/*");
     }

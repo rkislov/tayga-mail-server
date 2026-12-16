@@ -94,7 +94,7 @@ func (t *TokenService) ValidateAccessToken(ctx context.Context, token string) (*
 		}
 		return nil, err
 	}
-	if !tokenMatchesAndroidDevice(ctx, ot) {
+	if !TokenMatchesAndroidDevice(ctx, ot) {
 		return nil, ErrInvalidToken
 	}
 	if time.Now().UTC().After(ot.ExpiresAt) {
@@ -119,7 +119,7 @@ func (t *TokenService) Refresh(ctx context.Context, refreshToken string) (*Token
 		}
 		return nil, err
 	}
-	if !tokenMatchesAndroidDevice(ctx, ot) {
+	if !TokenMatchesAndroidDevice(ctx, ot) {
 		return nil, ErrInvalidToken
 	}
 	if time.Now().UTC().After(ot.RefreshExpiresAt) {

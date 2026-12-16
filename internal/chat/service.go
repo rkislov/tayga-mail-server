@@ -236,6 +236,17 @@ func (s *Service) create(ctx context.Context, u *storage.User, id, name, display
 	}
 	return c, tx.Commit()
 }
+
+// DirectServiceAllowed checks the recipient's class for a person-to-person
+// conversation. Bot and federation routes have separate eligibility rules.
+// Callers must also check directory visibility and tenant/domain scope.
+func (s *Service) DirectServiceAllowed(ctx context.Context, actor, recipient *storage.User) bool {
+	if actor.AuthSource == "bot" || actor.AuthSource == "federated" || recipient.AuthSource == "bot" || recipient.AuthSource == "federated" {
+		return true
+	}
+	return storage.ServiceAllowed(ctx, s.store, recipient, "mattermost")
+}
+
 func (s *Service) Direct(ctx context.Context, u *storage.User, otherID string) (Channel, error) {
 	other, err := s.User(ctx, u.TenantID, otherID)
 	if err != nil {
@@ -243,6 +254,10 @@ func (s *Service) Direct(ctx context.Context, u *storage.User, otherID string) (
 	}
 	if other.AuthSource == "federated" {
 		return Channel{}, ErrForbidden
+	}
+	// The recipient's service class may have changed since directory lookup.
+	if !s.DirectServiceAllowed(ctx, u, other) {
+		return Channel{}, storage.ErrNotFound
 	}
 	ids := []string{ID(u.ID), ID(other.ID)}
 	sort.Strings(ids)
