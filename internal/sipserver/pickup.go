@@ -289,6 +289,8 @@ func (s *Server) connectPickup(ctx context.Context, tx sip.ServerTransaction, in
 	traceRoute(tx, "call_pickup", record.CalleeExtension, record.Trunk)
 	tracePeerCallID(tx, picker.in.InviteRequest.CallID())
 	traceMedia(tx, relay)
+	revoked, untrack := s.trackCall(record)
+	defer untrack()
 	defer s.startConversation(record, nil)()
 	if voice != nil && voice.recording {
 		defer s.recordConversation(record, relay)()
@@ -297,6 +299,11 @@ func (s *Server) connectPickup(ctx context.Context, tx sip.ServerTransaction, in
 	timer := time.NewTimer(maxCallTime)
 	defer timer.Stop()
 	select {
+	case <-revoked:
+		s.endLeg(picker.in.Bye)
+		if in != nil {
+			s.endLeg(in.Bye)
+		}
 	case originEnded := <-bridge.ended:
 		if originEnded {
 			s.endLeg(picker.in.Bye)

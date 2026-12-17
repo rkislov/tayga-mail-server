@@ -583,6 +583,8 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 	}
 	timer := time.NewTimer(maxCallTime)
 	defer timer.Stop()
+	revoked, untrack := s.trackCall(record)
+	defer untrack()
 	finishConversation := s.startConversation(record, nil)
 	select {
 	case incoming := <-bridge.ended:
@@ -592,6 +594,10 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		} else {
 			s.endLeg(in.Bye)
 		}
+	case <-revoked:
+		finishConversation()
+		s.endLeg(out.Bye)
+		s.endLeg(in.Bye)
 	case <-timer.C:
 		finishConversation()
 		s.endLeg(out.Bye)

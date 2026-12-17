@@ -30,6 +30,10 @@ func IsClusterMeetingCatalog(r *http.Request) bool {
 		return r.Method == http.MethodGet || r.Method == http.MethodPost
 	case "/api/v1/admin/vks":
 		return r.Method == http.MethodGet || r.Method == http.MethodPut
+	case gatewayAdminPath:
+		return r.Method == "GET" || r.Method == "PUT"
+	case gatewaySyncPath:
+		return r.Method == "POST"
 	case "/api/v1/admin/vks/nodes":
 		return r.Method == http.MethodGet
 	}
@@ -50,6 +54,10 @@ func (s *Server) meetingCatalog(w http.ResponseWriter, r *http.Request) {
 		s.handleVKSSettings(w, r)
 	case "/api/v1/admin/vks/nodes":
 		s.handleSFUNodes(w, r)
+	case gatewayAdminPath:
+		s.handleGatewayAdmin(w, r)
+	case gatewaySyncPath:
+		s.handleGatewaySync(w, r)
 	default:
 		if !s.ClusterGuestPreview(w, r) {
 			http.NotFound(w, r)

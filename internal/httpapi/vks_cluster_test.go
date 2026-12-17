@@ -44,7 +44,7 @@ func TestClusterMeetingRoutesOnlyAuthorizedSFUActions(t *testing.T) {
 	member := "/participants/" + storage.NewID()
 	for _, tc := range []struct{ method, path string }{
 		{"GET", base}, {"POST", base + "/join"}, {"DELETE", base + member},
-		{"POST", base + member + "/offer"}, {"POST", base + member + "/state"},
+		{"POST", base + member + "/offer"}, {"POST", base + member + "/state"}, {"POST", base + member + "/dial"},
 	} {
 		r := clusterSFURequest(tc.method, tc.path, f.tokens[1])
 		r.Header.Set("X-Tayga-Cluster-Account", "meeting:spoofed:other")

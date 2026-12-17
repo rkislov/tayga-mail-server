@@ -183,6 +183,7 @@ func (s *Server) serveTimeService(req *sip.Request, tx sip.ServerTransaction, vo
 	}
 	defer session.relay.close()
 	defer session.finish()
+	defer s.trackDirectoryUsers(session.cancel, caller.UserID)()
 	session.play(session.ctx, date)
 	if session.ctx.Err() != nil {
 		return true

@@ -33,17 +33,18 @@ type PasswordHasher interface {
 
 // Layer composes local auth with optional LDAP/OIDC providers per domain.
 type Layer struct {
-	sessions SessionRegistry
-	Store    storage.Driver
-	Hasher   PasswordHasher
-	LDAP     LDAPProvider
-	OIDC     OIDCProvider
-	Tokens   *TokenService
-	MFA      *MFAService
-	WebAuthn *WebAuthnService
-	OIDCCl   *OIDCClient
-	mfaCfg   config.MFAConfig
-	dir      *Directory // optional; used for EnabledFor checks
+	sessions  SessionRegistry
+	Store     storage.Driver
+	Hasher    PasswordHasher
+	LDAP      LDAPProvider
+	OIDC      OIDCProvider
+	Tokens    *TokenService
+	MFA       *MFAService
+	WebAuthn  *WebAuthnService
+	OIDCCl    *OIDCClient
+	mfaCfg    config.MFAConfig
+	Corporate map[string]config.CorporateDomain
+	dir       *Directory // optional; used for EnabledFor checks
 }
 
 // LDAPProvider is a per-domain LDAP authenticator.
@@ -98,6 +99,7 @@ func NewLayer(store storage.Driver, ldapCfg config.LDAPConfig, mfaCfg config.MFA
 		dir := NewDirectory(store, ldapCfg)
 		l.LDAP = dir
 		l.dir = dir
+		tokens.dir = dir
 	} else {
 		l.LDAP = StubLDAP{}
 	}

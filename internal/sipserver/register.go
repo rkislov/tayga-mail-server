@@ -149,6 +149,10 @@ func (s *Server) authorize(req *sip.Request, tx sip.ServerTransaction) (*storage
 		s.challenge(req, tx, true)
 		return nil, nil
 	}
+	if user.AuthSource == "ldap" && (s.directory == nil || (s.directory.CheckDirectory(ctx, user) != nil && s.directory.VerifyDirectory(ctx, user) != nil)) {
+		respond(req, tx, 403, "Forbidden")
+		return nil, nil
+	}
 	return user, account
 }
 
@@ -209,9 +213,12 @@ func (s *Server) register(req *sip.Request, tx sip.ServerTransaction) {
 	}
 	if expiry == 0 {
 		if exists && (contact.Address.Wildcard || old.contact.String() == reg.contact.String()) {
+			s.forgetRegistration(old)
 			delete(s.registrations, account.CredentialID)
 		}
 	} else {
+		s.forgetRegistration(old)
+		s.trackRegistration(user, account.CredentialID, &reg)
 		s.registrations[account.CredentialID] = reg
 	}
 	s.mu.Unlock()

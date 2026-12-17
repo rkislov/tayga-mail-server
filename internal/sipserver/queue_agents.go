@@ -204,6 +204,7 @@ func (s *Server) queueCode(req *sip.Request, tx sip.ServerTransaction, agent *st
 	}
 	defer v.relay.close()
 	defer v.finish()
+	defer s.trackDirectoryUsers(v.cancel, agent.UserID)()
 	ctx, cancel := context.WithTimeout(v.ctx, 3*time.Second)
 	defer cancel()
 	if _, err := s.changeQueueParticipation(ctx, agent, extension, action); err != nil {

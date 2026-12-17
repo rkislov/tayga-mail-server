@@ -38,12 +38,16 @@ type LoginResult struct {
 
 // TokenService issues and validates opaque OAuth tokens for XOAUTH2/OAUTHBEARER.
 type TokenService struct {
+	dir   *Directory
 	Store storage.Driver
 	Cfg   config.MFAConfig
 }
 
 // IssueTokens creates a new access/refresh pair for userID.
 func (t *TokenService) IssueTokens(ctx context.Context, userID string) (*TokenPair, error) {
+	if err := t.checkID(ctx, userID); err != nil {
+		return nil, err
+	}
 	next, err := t.newTokenPair(userID)
 	if err != nil {
 		return nil, err
@@ -107,6 +111,9 @@ func (t *TokenService) ValidateAccessToken(ctx context.Context, token string) (*
 	if !u.Enabled {
 		return nil, ErrUserDisabled
 	}
+	if err = t.dir.check(ctx, u, false); err != nil {
+		return nil, err
+	}
 	return u, nil
 }
 
@@ -124,6 +131,9 @@ func (t *TokenService) Refresh(ctx context.Context, refreshToken string) (*Token
 	}
 	if time.Now().UTC().After(ot.RefreshExpiresAt) {
 		return nil, ErrTokenExpired
+	}
+	if err := t.checkID(ctx, ot.UserID); err != nil {
+		return nil, err
 	}
 	next, err := t.newTokenPair(ot.UserID)
 	if err != nil {

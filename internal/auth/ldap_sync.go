@@ -37,17 +37,12 @@ func (d *Directory) SyncDomain(ctx context.Context, domain string) (*SyncReport,
 		return rep, nil
 	}
 
-	conn, err := d.dial(dc)
+	conn, err := d.dial(ctx, dc)
 	if err != nil {
 		return rep, err
 	}
 	defer conn.Close()
 	conn.SetTimeout(dc.Timeout)
-	if dc.BindDN != "" {
-		if err := conn.Bind(dc.BindDN, dc.BindPassword); err != nil {
-			return rep, fmt.Errorf("ldap bind: %w", err)
-		}
-	}
 
 	memberAttr := dc.Sync.MemberAttr
 	if memberAttr == "" {

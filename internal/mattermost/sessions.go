@@ -67,7 +67,7 @@ func (s *API) authenticate(ctx context.Context, token string) (*storage.User, er
 	if e != nil {
 		return nil, e
 	}
-	if !u.Enabled || u.TenantID != session.TenantID || u.DomainID != session.DomainID {
+	if !u.Enabled || s.auth.CheckDirectory(ctx, u) != nil || u.TenantID != session.TenantID || u.DomainID != session.DomainID {
 		return nil, auth.ErrInvalidToken
 	}
 	now := time.Now().UnixMilli()

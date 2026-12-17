@@ -173,6 +173,8 @@ func (s *Server) meetingParticipant(w http.ResponseWriter, r *http.Request, acco
 	service := s.meetings
 	session := path[0]
 	switch {
+	case len(path) == 2 && path[1] == "dial" && r.Method == "POST":
+		s.gatewayDial(w, r, account, room, session)
 	case len(path) == 1 && r.Method == http.MethodDelete:
 		if err := service.Leave(account, room, session); err != nil {
 			writeMeetingError(w, err)

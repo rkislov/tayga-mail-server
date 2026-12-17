@@ -10,6 +10,7 @@ import (
 )
 
 type SessionInfo struct {
+	directory  bool
 	ID         string    `json:"id"`
 	UserID     string    `json:"user_id"`
 	Email      string    `json:"email"`
@@ -41,7 +42,7 @@ func (a *Layer) TrackSession(user *storage.User, protocol, address, agent, key s
 	now := time.Now().UTC()
 	entry, exists := a.sessions.items[id]
 	if !exists {
-		entry.SessionInfo = SessionInfo{ID: id, UserID: user.ID, Email: user.Email, Protocol: protocol, Address: address, Agent: agent, Started: now, Connection: connection}
+		entry.SessionInfo = SessionInfo{directory: user.AuthSource == "ldap", ID: id, UserID: user.ID, Email: user.Email, Protocol: protocol, Address: address, Agent: agent, Started: now, Connection: connection}
 	}
 	entry.Seen = now
 	entry.close = close
@@ -71,7 +72,7 @@ func (a *Layer) Sessions() []SessionInfo {
 	defer a.sessions.mu.Unlock()
 	out := []SessionInfo{}
 	for id, item := range a.sessions.items {
-		if !item.Connection && time.Since(item.Seen) > 15*time.Minute {
+		if !item.Connection && len(item.requests) == 0 && time.Since(item.Seen) > 15*time.Minute {
 			delete(a.sessions.items, id)
 			continue
 		}
@@ -128,7 +129,7 @@ func (a *Layer) TrackRequest(user *storage.User, protocol, address, agent, key s
 	entry, exists := a.sessions.items[id]
 	now := time.Now().UTC()
 	if !exists {
-		entry.SessionInfo = SessionInfo{ID: id, UserID: user.ID, Email: user.Email, Protocol: protocol, Address: address, Agent: agent, Started: now}
+		entry.SessionInfo = SessionInfo{directory: user.AuthSource == "ldap", ID: id, UserID: user.ID, Email: user.Email, Protocol: protocol, Address: address, Agent: agent, Started: now}
 	}
 	entry.Seen, entry.Address, entry.Agent = now, address, agent
 	if entry.requests == nil {

@@ -588,6 +588,7 @@ function isAuthPublicPath(path) {
     || path === "/api/v1/auth/mfa/verify"
     || path.startsWith("/api/v1/auth/webauthn/login/")
     || path.startsWith("/api/v1/auth/pwa/")
+    || path.startsWith("/api/v1/auth/corporate/")
     || path.startsWith("/api/v1/auth/oidc/");
 }
 
@@ -2915,6 +2916,67 @@ function completeWebLogin(data, fallbackEmail = "") {
 }
 
 const certificateLogin = $("btn-certificate-login");
+// Only discover SSO methods after an explicit user action. The password
+// and email local part never leave the form during discovery.
+if (certificateLogin && location.protocol === "https:") {
+  const box = document.createElement("div");
+  box.className = "actions";
+  const ru = document.documentElement.lang !== "en";
+  const action = (name, fn) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn-secondary";
+    b.textContent = name;
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      setMsg($("login-msg"), "");
+      try { await fn(); }
+      catch (_) { setMsg($("login-msg"), ru ? "Не удалось выполнить корпоративный вход. Проверьте домен и настройки входа." : "Corporate sign-in failed. Check your domain and sign-in settings.", "err"); }
+      finally { b.disabled = false; }
+    });
+    box.append(b);
+  };
+  const discover = () => {
+    box.replaceChildren();
+    action(ru ? "Корпоративный вход" : "Corporate sign-in", async () => {
+      const field = $("email");
+      if (!field.reportValidity()) return;
+      const domain = field.value.trim().split("@").pop().toLowerCase();
+      const path = "/api/v1/auth/corporate/" + encodeURIComponent(domain) + "/";
+      const methods = await api(path+"options");
+      if (!methods.kerberos && !methods.saml) throw new Error();
+      const request = async (method) => {
+        if (field.value.trim().split("@").pop().toLowerCase() !== domain) return discover();
+        $("password").value = "";
+        const data = await corporateRequest(path+method);
+        if (method === "start") location.assign(data.location);
+        else completeWebLogin(data);
+      };
+      box.replaceChildren();
+      if (methods.kerberos) action("Kerberos", () => request("kerberos"));
+      if (methods.saml) action("SAML 2.0", () => request("start"));
+    });
+  };
+  void awaitCorporateOptions();
+  async function awaitCorporateOptions() {
+    try {
+      const res = await fetch("/api/v1/auth/corporate/enabled",{cache:"no-store"});
+      if (!res.ok || !(await res.json()).enabled) return;
+      certificateLogin.parentElement.after(box);
+      discover();
+      $("email").addEventListener("input", discover);
+    } catch (_) { /* Keep password login available on older servers. */ }
+  }
+}
+
+async function corporateRequest(path) {
+  const headers = {"X-Tayga-SSO":"1"};
+  if (persistentPWA) headers["X-Tayga-Workspace"] = "pwa";
+  const res = await fetch(path,{method:"POST",headers,cache:"no-store",credentials:"same-origin",redirect:"error"});
+  if (!res.ok) throw new Error();
+  return res.json();
+}
+
 if (certificateLogin && location.protocol === "https:") {
   api("/api/v1/auth/certificate").then(data => { certificateLogin.hidden = !data.enabled; }).catch(() => {});
   certificateLogin.addEventListener("click", async () => {
@@ -5917,6 +5979,12 @@ updateNavUser(state.email || localStorage.getItem("tayga.email") || "", false);
 
 // Restore session — invalid/expired tokens send user back to login
 (async function restoreSession() {
+if (location.hash === "#corporate") {
+  history.replaceState(null, "", location.pathname);
+  try { completeWebLogin(await corporateRequest("/api/v1/auth/corporate/exchange")); }
+  catch (_) { show("view-login"); setMsg($("login-msg"), "Корпоративный вход не завершён. Повторите вход.", "err"); }
+  return;
+}
 if (mobileWorkspace) {
   if (persistentPWA && !localStorage.getItem("tayga.pwa.locked") && navigator.onLine) {
     $("auth-layout")?.classList.add("hidden");

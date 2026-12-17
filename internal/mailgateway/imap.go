@@ -97,7 +97,11 @@ func (g *Gateway) imap(ctx context.Context, conn net.Conn, secure bool) {
 		if !secure && g.PublicTLS != nil {
 			return "IMAP4rev1 STARTTLS LOGINDISABLED LITERAL+"
 		}
-		return "IMAP4rev1 AUTH=PLAIN AUTH=XOAUTH2 AUTH=OAUTHBEARER SASL-IR LITERAL+"
+		caps := "IMAP4rev1 AUTH=PLAIN AUTH=XOAUTH2 AUTH=OAUTHBEARER SASL-IR LITERAL+"
+		if secure && g.Auth.HasKerberos() {
+			caps += " AUTH=GSSAPI"
+		}
+		return caps
 	}
 	if write("* OK [CAPABILITY %s] Tayga cluster ready\r\n", capabilities()) != nil {
 		return
@@ -205,6 +209,12 @@ func (g *Gateway) imap(ctx context.Context, conn net.Conn, secure bool) {
 			}
 			var server sasl.Server
 			switch mechanism {
+			case "GSSAPI":
+				if !secure || !g.Auth.HasKerberos() {
+					_ = write("%s NO GSSAPI unavailable\r\n", tag)
+					continue
+				}
+				server = g.Auth.NewGSSAPI("imap", true, func(u *storage.User) error { user = u; return nil })
 			case "PLAIN":
 				server = sasl.NewPlainServer(func(identity, username, password string) error {
 					if identity != "" && identity != username {
@@ -290,6 +300,17 @@ func (g *Gateway) imap(ctx context.Context, conn net.Conn, secure bool) {
 		if err != nil {
 			_ = write("%s NO [UNAVAILABLE] Mailbox backend unavailable\r\n", tag)
 			continue
+		}
+		// A Kerberos AP-REQ can only be accepted once. Forward an opaque
+		// IMAP-only, one-use assertion across the authenticated cluster tunnel.
+		if mechanism == "GSSAPI" {
+			payload, err = g.Auth.IMAPHandoff(ctx, user)
+			if err != nil {
+				upstream.Close()
+				_ = write("%s NO [UNAVAILABLE] Backend authorization unavailable\r\n", tag)
+				continue
+			}
+			mechanism = auth.IMAPClusterMechanism
 		}
 		remote := bufio.NewReaderSize(upstream, 32<<10)
 		upstream.SetDeadline(time.Now().Add(20 * time.Second))

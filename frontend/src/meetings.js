@@ -280,6 +280,7 @@
     $('meeting-templates').replaceChildren();
     $('meeting-tiles').replaceChildren();
     clearRecorder(current);
+    current.closeDialer?.();
     archives.get(current.archive)?.close();
     $('meeting-host-lobby').hidden = true;
     $('meeting-host-lobby-list').replaceChildren();
@@ -1223,6 +1224,8 @@
     recordBadge.hidden = !active;
     const owner = !videoGuestPage && current.slot >= 0 && current.account && current.account === state.me?.id &&
       (report.can_record === true || (!current.webinar && report.can_manage_audio === true));
+    if (owner && !current.webinar && !current.closeDialer) current.closeDialer = window.TaygaGateways?.dialer(current);
+    if (!owner && current.closeDialer) { current.closeDialer(); current.closeDialer = null; }
     if (owner && !current.archive) {
       current.archive = archive(current.room.id, current.account);
       if (current.archive) $('meeting-tools').append(current.archive);

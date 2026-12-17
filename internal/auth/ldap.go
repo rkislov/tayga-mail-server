@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"strings"
@@ -52,7 +51,7 @@ func (d *Directory) domainConfig(domain string) (config.LDAPDomainConfig, bool) 
 func (d *Directory) Authenticate(ctx context.Context, domain, username, password string) (*storage.User, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
 	domain = strings.ToLower(strings.TrimSpace(domain))
-	if username == "" || password == "" {
+	if username == "" || password == "" || strings.Count(username, "@") != 1 {
 		return nil, ErrInvalidCredentials
 	}
 	if domain == "" {
@@ -61,21 +60,43 @@ func (d *Directory) Authenticate(ctx context.Context, domain, username, password
 		}
 	}
 
+	if !strings.HasSuffix(username, "@"+domain) {
+		return nil, ErrInvalidCredentials
+	}
 	dc, ok := d.domainConfig(domain)
 	if !ok || !dc.Enabled {
 		return nil, ErrUnsupportedSource
 	}
 
-	if userID, okAuth, hit := d.cache.get(username, password); hit {
-		if !okAuth {
+	if cached, hit := d.cache.get(username, password); hit {
+		if !cached.ok {
 			return nil, ErrInvalidCredentials
 		}
-		return d.Store.GetUserByID(ctx, userID)
+		u, err := d.Store.GetUserByID(ctx, cached.userID)
+		if err != nil {
+			return nil, err
+		}
+		if u.AuthSource != "ldap" || !u.Enabled || !strings.EqualFold(u.Email, username) {
+			return nil, ErrUserDisabled
+		}
+		state, err := d.Store.DirectoryState(ctx, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		// A grant restored on another node cannot revalidate an old password.
+		if state.Until > time.Now().UnixMilli() && cached.checked > state.Revoked {
+			return u, nil
+		}
 	}
 
+	checked := time.Now()
 	entry, err := d.searchAndBind(ctx, dc, username, password)
 	if err != nil {
-		d.cache.setFail(username, password)
+		if errors.Is(err, ErrInvalidCredentials) {
+			d.cache.setFail(username, password)
+		} else if errors.Is(err, ErrUserDisabled) {
+			return nil, ErrInvalidCredentials
+		}
 		return nil, err
 	}
 
@@ -96,7 +117,10 @@ func (d *Directory) Authenticate(ctx context.Context, domain, username, password
 		return nil, err
 	}
 
-	d.cache.setOK(username, password, u.ID)
+	if err = d.confirm(ctx, u.ID, checked, true); err != nil {
+		return nil, err
+	}
+	d.cache.setOK(username, password, u.ID, checked)
 	d.syncProfilePhoto(ctx, domain, u, entry)
 	return u, nil
 }
@@ -110,23 +134,6 @@ type ldapPerson struct {
 }
 
 func (d *Directory) searchAndBind(ctx context.Context, dc config.LDAPDomainConfig, username, password string) (*ldapPerson, error) {
-	conn, err := d.dial(dc)
-	if err != nil {
-		return nil, fmt.Errorf("ldap dial: %w", err)
-	}
-	defer conn.Close()
-
-	conn.SetTimeout(dc.Timeout)
-	if deadline, ok := ctx.Deadline(); ok {
-		conn.SetTimeout(time.Until(deadline))
-	}
-
-	if dc.BindDN != "" {
-		if err := conn.Bind(dc.BindDN, dc.BindPassword); err != nil {
-			return nil, ErrInvalidCredentials
-		}
-	}
-
 	attrs := append([]string{"dn", dc.AttrEmail, dc.AttrName}, ldapPhotoAttributes[:]...)
 	if strings.EqualFold(dc.Groups.Mode, "memberof") {
 		attr := dc.Groups.AttrMemberOf
@@ -136,17 +143,21 @@ func (d *Directory) searchAndBind(ctx context.Context, dc config.LDAPDomainConfi
 		attrs = append(attrs, attr)
 	}
 
-	filter := ExpandFilter(dc.Filter, username)
+	filter := accessFilter(dc, username)
 	req := ldap.NewSearchRequest(
 		dc.BaseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, int(dc.Timeout.Seconds()), false,
 		filter,
-		attrs,
+		append(attrs, statusAttributes...),
 		nil,
 	)
-	res, err := conn.Search(req)
-	if err != nil || len(res.Entries) == 0 {
-		return nil, ErrInvalidCredentials
+	conn, res, err := d.search(ctx, dc, req)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if len(res.Entries) != 1 || !directoryEntryActive(res.Entries[0]) {
+		return nil, ErrUserDisabled
 	}
 	entry := res.Entries[0]
 
@@ -155,9 +166,9 @@ func (d *Directory) searchAndBind(ctx context.Context, dc config.LDAPDomainConfi
 		return nil, ErrInvalidCredentials
 	}
 
-	email := strings.ToLower(entry.GetAttributeValue(dc.AttrEmail))
-	if email == "" {
-		email = username
+	email := strings.ToLower(entry.GetEqualFoldAttributeValue(dc.AttrEmail))
+	if email == "" || !strings.EqualFold(email, username) {
+		return nil, ErrInvalidCredentials
 	}
 	name := entry.GetAttributeValue(dc.AttrName)
 	person := &ldapPerson{DN: entry.DN, Email: email, DisplayName: name, Photos: ldapProfilePhotos(entry)}
@@ -176,16 +187,11 @@ func (d *Directory) searchAndBind(ctx context.Context, dc config.LDAPDomainConfi
 	return person, nil
 }
 
-func (d *Directory) dial(dc config.LDAPDomainConfig) (*ldap.Conn, error) {
+func dialEndpoint(dc config.LDAPDomainConfig) (*ldap.Conn, error) {
 	u, err := url.Parse(dc.URL)
 	if err != nil {
 		return nil, err
 	}
-	addr := u.Host
-	if addr == "" {
-		addr = dc.URL
-	}
-
 	timeout := dc.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -194,7 +200,7 @@ func (d *Directory) dial(dc config.LDAPDomainConfig) (*ldap.Conn, error) {
 	var conn *ldap.Conn
 	switch strings.ToLower(u.Scheme) {
 	case "ldaps":
-		conn, err = ldap.DialURL(dc.URL, append(options, ldap.DialWithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}))...)
+		conn, err = ldap.DialURL(dc.URL, append(options, ldap.DialWithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: u.Hostname()}))...)
 	default:
 		conn, err = ldap.DialURL(dc.URL, options...)
 	}
@@ -208,7 +214,7 @@ func (d *Directory) dial(dc config.LDAPDomainConfig) (*ldap.Conn, error) {
 			return nil, err
 		}
 	}
-	_ = addr
+
 	return conn, nil
 }
 
@@ -219,16 +225,16 @@ func (d *Directory) ensureUser(ctx context.Context, domain, username string, per
 	}
 	email = strings.ToLower(email)
 
+	if !strings.HasSuffix(email, "@"+domain) {
+		return nil, ErrInvalidCredentials
+	}
 	if existing, err := d.Store.GetUserByEmail(ctx, email); err == nil {
+		if existing.AuthSource != "ldap" {
+			return nil, ErrInvalidCredentials
+		}
 		if person.DisplayName != "" && person.DisplayName != existing.DisplayName {
 			_ = d.Store.UpdateUserProfile(ctx, existing.ID, person.DisplayName)
 			existing.DisplayName = person.DisplayName
-		}
-		if existing.AuthSource != "ldap" {
-			// Do not hijack local accounts via LDAP email match.
-			if existing.AuthSource == "" || existing.AuthSource == "local" {
-				return nil, ErrInvalidCredentials
-			}
 		}
 		if !existing.Enabled {
 			return nil, ErrUserDisabled

@@ -397,6 +397,8 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 	defer func() { stopRuntime(); stopHistory(); <-historyDone }()
 
 	authn := auth.NewLayer(store, cfg.LDAP, cfg.MFA, cfg.OIDC)
+	authn.Corporate = cfg.Corporate
+	authn.StartDirectoryWatch(ctx)
 	if dir, ok := authn.LDAP.(*auth.Directory); ok {
 		dir.StartGroupSyncLoop(ctx, log)
 		dir.StartOrganizationSyncLoop(ctx, log)
@@ -624,7 +626,11 @@ func runServer(ctx context.Context, cfg *config.Config, configure func(*config.C
 		if keyErr != nil {
 			return fmt.Errorf("sip secrets: %w", keyErr)
 		}
-		sipSrv, err = sipserver.StartWithCertificates(ctx, cfg.SIP, cfg.Server.Hostname, store, log, tlsMgr, sipKey)
+		var directory *auth.Layer
+		if len(cfg.LDAP.Domains) > 0 {
+			directory = authn
+		}
+		sipSrv, err = sipserver.StartWithDirectory(ctx, cfg.SIP, cfg.Server.Hostname, store, log, tlsMgr, directory, sipKey)
 		if err != nil {
 			return fmt.Errorf("sip: %w", err)
 		}

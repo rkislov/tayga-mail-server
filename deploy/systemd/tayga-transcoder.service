@@ -1,0 +1,31 @@
+[Unit]
+Description=Tayga H.323 and SIP video transcoder
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=tayga-transcoder
+Group=tayga-transcoder
+ExecStart=/usr/bin/tayga-gateway -transcoder /etc/tayga-transcoder/worker.json
+# Keep RTP, voice and call control responsive on a shared host.
+Nice=5
+# Optional for a shared 10-CPU host. Check the available CPU list first.
+# CPUAffinity=0-5
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitNOFILE=8192
+TasksMax=4096
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

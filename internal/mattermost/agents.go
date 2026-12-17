@@ -615,6 +615,7 @@ func (s *API) agentTurn(w http.ResponseWriter, r *http.Request, u *storage.User,
 	complete := func(w http.ResponseWriter, r *http.Request) {
 		modelMessages := s.agentMessagesWithFiles(r.Context(), u, messages)
 		files := &agentFiles{}
+		stage := "completion"
 		answer, actions, providerErr := s.agentToolCompletion(r, u, c, *definition, conv, *provider, modelMessages, files)
 		// Clear the persisted claim even when the request disconnects. No user text is
 		// committed on failure, so retries cannot leave duplicate unmatched messages.
@@ -643,17 +644,21 @@ func (s *API) agentTurn(w http.ResponseWriter, r *http.Request, u *storage.User,
 			// A revoked login cannot commit a model response after logout.
 			_, authErr := s.agentRunActor(ctx, r)
 			if authErr != nil {
+				stage = "authorization"
 				providerErr = errors.New("session revoked")
 			}
 			latest := emptyAgentConfig()
 			if e := s.agentLoad(ctx, agentConfigKey(u), &latest); e != nil || latest.Version != c.Version {
+				stage = "configuration"
 				providerErr = errors.New("configuration changed")
 			}
 			policy, e := s.policy.Resolve(ctx, userScope(u))
 			if e != nil || !policy.Enabled {
+				stage = "policy"
 				providerErr = errors.New("scope disabled")
 			}
 			if providerErr == nil {
+				stage = "bot"
 				bot, botErr := s.agentBot(ctx, u, conv.AgentID)
 				var botPost chat.Post
 				if botErr == nil && len(files.outputs) > 0 {
@@ -661,6 +666,7 @@ func (s *API) agentTurn(w http.ResponseWriter, r *http.Request, u *storage.User,
 					for _, file := range files.outputs {
 						items = append(items, storage.AgentArtifact{ID: file.ID, UserID: u.ID, Scope: userScope(u).Key(), Name: file.Name, MIME: file.mime, Data: file.data, ExpiresAt: file.ExpiresAt})
 					}
+					stage = "artifacts"
 					botErr = s.store.SaveAgentArtifacts(ctx, items)
 				}
 				if botErr == nil {
@@ -675,6 +681,7 @@ func (s *API) agentTurn(w http.ResponseWriter, r *http.Request, u *storage.User,
 					if r.Context().Value(agentScheduledKey{}) != nil {
 						pendingAnswer = pendingID + "-reply"
 					}
+					stage = "chat"
 					botPost, botErr = s.chat.SendRich(ctx, bot, conv.ChannelID, conv.RootID, answer, pendingAnswer, props, "")
 				}
 				if botErr != nil {
@@ -693,7 +700,9 @@ func (s *API) agentTurn(w http.ResponseWriter, r *http.Request, u *storage.User,
 				return
 			}
 			if providerErr != nil {
-				s.agentAudit(u, "turn_failed", id)
+				reason, status := agentFailureCategory(providerErr)
+				s.log.Info("agents audit", "event", "turn_failed", "tenant_id", u.TenantID, "domain_id", u.DomainID, "user_id", u.ID, "object_id", id,
+					"scheduled", scheduled, "stage", stage, "reason", reason, "provider_http", status)
 				var rejection agentProviderError
 				message := "Модель не ответила. Проверьте подключение и настройки провайдера"
 				if errors.As(providerErr, &rejection) {
@@ -878,6 +887,31 @@ func agentConversationTitle(firstQuestion string) string {
 type agentProviderError struct {
 	status int
 	code   string
+}
+
+// Log only fixed categories and numeric status. Never include a provider's
+// message, URL, user prompt, model output or arbitrary error code.
+func agentFailureCategory(err error) (string, int) {
+	var rejection agentProviderError
+	var network *url.Error
+	switch {
+	case errors.As(err, &rejection):
+		switch rejection.code {
+		case "insufficient_quota", "credit_balance_exhausted":
+			return "quota", rejection.status
+		case "unsupported_country_region_territory":
+			return "region", rejection.status
+		}
+		return "provider_http", rejection.status
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout", 0
+	case errors.Is(err, context.Canceled):
+		return "cancelled", 0
+	case errors.As(err, &network):
+		return "transport", 0
+	default:
+		return "other", 0
+	}
 }
 
 func readAgentProviderError(res *http.Response) agentProviderError {

@@ -571,12 +571,27 @@ type session struct {
 }
 
 func (s *session) AuthMechanisms() []string {
-	return []string{sasl.Plain, sasl.Login, sasl.OAuthBearer, auth.XOAuth2}
+	m := []string{sasl.Plain, sasl.Login, sasl.OAuthBearer, auth.XOAuth2}
+	if _, ok := s.connection.(*tls.Conn); ok && s.backend.authn.HasKerberos() {
+		m = append(m, "GSSAPI")
+	}
+	return m
 }
 
 func (s *session) Auth(mech string) (sasl.Server, error) {
 	authFailed := &gosmtp.SMTPError{Code: 535, EnhancedCode: gosmtp.EnhancedCode{5, 7, 8}, Message: "Authentication failed"}
 	switch strings.ToUpper(mech) {
+	case "GSSAPI":
+		_, secure := s.connection.(*tls.Conn)
+		if !secure || !s.backend.authn.HasKerberos() {
+			return nil, authFailed
+		}
+		return s.backend.authn.NewGSSAPI("smtp", secure, func(u *storage.User) error {
+			s.user = u
+			s.emitAuth(true, u.Email, nil)
+			s.sessionID = s.backend.authn.TrackSession(u, "SMTP", s.remote, "GSSAPI", s.remote, true, s.connection.Close)
+			return nil
+		}), nil
 	case sasl.Plain:
 		return sasl.NewPlainServer(func(identity, username, password string) error {
 			u, err := s.backend.authn.Authenticate(s.backend.context(), username, password)

@@ -32,6 +32,13 @@ func AuthMiddleware(authn *auth.Layer, next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		if u.AuthSource == "ldap" {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			finish := authn.TrackRequest(u, "DAV", r.RemoteAddr, r.UserAgent(), u.ID+"\x00"+r.RemoteAddr, cancel)
+			defer finish()
+			r = r.WithContext(ctx)
+		}
 		_ = authn.Store.EnsureDAVDefaults(r.Context(), u.ID)
 		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), u)))
 	})

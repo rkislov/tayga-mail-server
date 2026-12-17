@@ -112,17 +112,23 @@ func (s *Server) tlsConfig() *tls.Config {
 }
 
 type session struct {
-	s      *Server
-	rw     *bufio.ReadWriter
-	conn   net.Conn
-	user   *storage.User
-	tlsCfg *tls.Config
+	sessionID string
+	s         *Server
+	rw        *bufio.ReadWriter
+	conn      net.Conn
+	user      *storage.User
+	tlsCfg    *tls.Config
 }
 
 func (s *Server) handle(c net.Conn, tlsCfg *tls.Config) {
 	defer c.Close()
 	rw := bufio.NewReadWriter(bufio.NewReader(c), bufio.NewWriter(c))
 	sess := &session{s: s, rw: rw, conn: c, tlsCfg: tlsCfg}
+	defer func() {
+		if sess.sessionID != "" {
+			s.authn.ForgetSession(sess.sessionID)
+		}
+	}()
 	_ = sess.greeting()
 	for {
 		// STARTTLS replaces sess.rw; continuing to read the original plaintext
@@ -275,6 +281,8 @@ func (sess *session) cmdAuthenticate(arg string) error {
 		return sess.no("\"Authentication failed\"")
 	}
 	sess.user = u
+	c := sess.conn
+	sess.sessionID = sess.s.authn.TrackSession(u, "ManageSieve", c.RemoteAddr().String(), "", storage.NewID(), true, c.Close)
 	return sess.ok("\"Authenticated\"")
 }
 

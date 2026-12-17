@@ -224,6 +224,7 @@ func (s *Server) startWebPhone(account *storage.SIPExtension, acceptTransfer boo
 }
 
 func (p *webPhone) run() {
+	defer p.s.trackDirectoryUsers(p.cancel, p.userID)()
 	listener := &sipListener{PacketConn: p.conn, ready: p.ready}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = p.server.ServeUDP(listener) }()

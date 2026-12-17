@@ -176,6 +176,30 @@ func (b *Backend) Updates() <-chan backend.Update {
 }
 
 func (s *Server) enableOAuth(srv *imapserv.Server, be *Backend) {
+	if be.authn.HasKerberos() {
+		finish := func(conn imapserv.Conn) func(*storage.User) error {
+			return func(u *storage.User) error {
+				user, err := be.userFromStorage(u)
+				if err != nil {
+					return err
+				}
+				address := conn.Info().RemoteAddr.String()
+				user.(*User).sessionID = be.authn.TrackSession(u, "IMAP", address, "GSSAPI", address, true, conn.Close)
+				conn.Context().State = imap.AuthenticatedState
+				conn.Context().User = user
+				return nil
+			}
+		}
+		if s.cfg != nil && s.cfg.Cluster.RuntimeMailWorker {
+			srv.EnableAuth(auth.IMAPClusterMechanism, func(conn imapserv.Conn) sasl.Server {
+				return be.authn.IMAPHandoffServer(be.context(), finish(conn))
+			})
+		} else {
+			srv.EnableAuth("GSSAPI", func(conn imapserv.Conn) sasl.Server {
+				return be.authn.NewGSSAPI("imap", conn.Info().TLS != nil, finish(conn))
+			})
+		}
+	}
 	srv.EnableAuth(sasl.OAuthBearer, func(conn imapserv.Conn) sasl.Server {
 		return sasl.NewOAuthBearerServer(func(opts sasl.OAuthBearerOptions) *sasl.OAuthBearerError {
 			u, err := be.authn.AuthenticateToken(be.context(), opts.Username, opts.Token)

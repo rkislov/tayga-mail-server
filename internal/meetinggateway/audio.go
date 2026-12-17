@@ -3,8 +3,10 @@ package meetinggateway
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"math/rand/v2"
+	"os"
 	"sync"
 	"time"
 
@@ -19,19 +21,51 @@ const (
 	frameTime    = 20 * time.Millisecond
 )
 
-type voiceFrame [frameSamples]int16
-type voiceLane struct{ pcm chan voiceFrame }
+type voiceFrame [960]int16
+type voiceLane struct {
+	pcm chan voiceFrame
+	// Only the mixer updates the initial jitter reserve. Never re-prime
+	// on underrun: an isolated late packet must not add another pause.
+	prime int
+}
+
+// Single producer. Keep recent speech after a burst without blocking
+// the RTP reader or waiting for the mixer to catch up.
+func (l *voiceLane) push(frame voiceFrame) {
+	select {
+	case l.pcm <- frame:
+		return
+	default:
+	}
+	select {
+	case <-l.pcm:
+	default:
+	}
+	select {
+	case l.pcm <- frame:
+	default:
+	}
+}
+
 type voiceMixer struct {
 	mu     sync.Mutex
 	inputs map[*voiceLane]bool
 }
 
 func (m *meeting) readVoice(track *webrtc.TrackRemote) {
-	decoder, err := opus.NewDecoderWithOutput(8000, 1)
+	rate := 8000
+	if m.trunk.audio.speech != nil {
+		rate = 48000
+	}
+	decoder, err := opus.NewDecoderWithOutput(rate, 1)
 	if err != nil {
 		return
 	}
-	lane := &voiceLane{pcm: make(chan voiceFrame, 6)}
+	prime := 0
+	if m.server != nil && m.server.hdPorts != nil && m.trunk.video != nil {
+		prime = 3
+	}
+	lane := &voiceLane{pcm: make(chan voiceFrame, 6+prime), prime: prime}
 	mixer := &m.mixer
 	mixer.mu.Lock()
 	if mixer.inputs == nil {
@@ -40,11 +74,14 @@ func (m *meeting) readVoice(track *webrtc.TrackRemote) {
 	mixer.inputs[lane] = true
 	mixer.mu.Unlock()
 	defer func() { mixer.mu.Lock(); delete(mixer.inputs, lane); mixer.mu.Unlock() }()
-	var out [960]int16
+	var out [5760]int16
 	var frame voiceFrame
 	var used int
 	var raw [2048]byte
 	var p rtp.Packet
+	var n int
+	var decodeErr error
+	decode := m.codec(func() { n, decodeErr = decoder.DecodeToInt16(p.Payload, out[:]) })
 	for {
 		size, _, e := track.Read(raw[:])
 		if e != nil {
@@ -53,18 +90,15 @@ func (m *meeting) readVoice(track *webrtc.TrackRemote) {
 		if !m.active.Load() || p.Unmarshal(raw[:size]) != nil || len(p.Payload) == 0 {
 			continue
 		}
-		n, e := decoder.DecodeToInt16(p.Payload, out[:])
-		if e != nil || n < 1 {
+		decode()
+		if decodeErr != nil || n < 1 {
 			continue
 		}
 		for _, sample := range out[:n] {
 			frame[used] = sample
 			used++
-			if used == frameSamples {
-				select {
-				case lane.pcm <- frame:
-				default:
-				}
+			if used == rate/50 {
+				lane.push(frame)
 				used = 0
 			}
 		}
@@ -73,19 +107,39 @@ func (m *meeting) readVoice(track *webrtc.TrackRemote) {
 
 // Small meetings expose one track per remote participant. A windowed room
 // delivers its own mix-minus. The local microphone is never looped back.
-func (m *voiceMixer) mix(pt uint8, payload []byte) {
-	var sum [frameSamples]int32
+func (m *voiceMixer) sum(sum []int32) {
 	m.mu.Lock()
 	for lane := range m.inputs {
+		if lane.prime > 0 {
+			if len(lane.pcm) == 0 {
+				continue
+			}
+			if len(lane.pcm) < 5 {
+				lane.prime--
+				continue
+			}
+			lane.prime = 0
+		}
 		select {
 		case frame := <-lane.pcm:
-			for i, x := range frame {
+			for i, x := range frame[:len(sum)] {
 				sum[i] += int32(x)
 			}
 		default:
 		}
 	}
 	m.mu.Unlock()
+}
+func (m *voiceMixer) mixPCM(data []byte) {
+	var sum [960]int32
+	m.sum(sum[:])
+	for i, v := range sum {
+		binary.LittleEndian.PutUint16(data[2*i:], uint16(max(-32768, min(32767, v))))
+	}
+}
+func (m *voiceMixer) mix(pt uint8, payload []byte) {
+	var sum [frameSamples]int32
+	m.sum(sum[:])
 	for i, v := range sum {
 		x := int16(max(-32768, min(32767, v)))
 		if pt == 8 {
@@ -97,9 +151,13 @@ func (m *voiceMixer) mix(pt uint8, payload []byte) {
 }
 
 func (m *meeting) playVoice(ctx context.Context) error {
+	if m.trunk.audio.speech != nil {
+		return m.playSpeech(ctx)
+	}
 	audio := m.trunk.audio
 	p := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: audio.payload, SequenceNumber: uint16(rand.Uint32()), Timestamp: rand.Uint32(), SSRC: rand.Uint32(), Marker: true}, Payload: make([]byte, frameSamples)}
 	var raw [172]byte
+	var watch voiceWatch
 	var previous time.Time
 	tick := time.NewTicker(frameTime)
 	defer tick.Stop()
@@ -109,6 +167,9 @@ func (m *meeting) playVoice(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case now = <-tick.C:
+		}
+		if m.server != nil {
+			watch.observe(&m.server.priority, now, time.Now(), frameTime)
 		}
 		// A busy scheduler can coalesce ticks. Cover up to two missed
 		// packets, then advance the RTP clock without an unbounded burst.
@@ -153,7 +214,32 @@ func digitalSilence(pt uint8, data []byte) bool {
 	return true
 }
 
+// A muted terminal may stop sending audio RTP entirely. Keep the same
+// inactivity limit, measured from the last incoming audio or camera frame.
+// Outgoing audio (including our own silence) never extends the call.
+func (m *meeting) readTrunkAudio(ctx context.Context, b []byte, idle time.Duration) (int, error) {
+	conn := m.trunk.audio.conn
+	deadline := time.Now().Add(idle)
+	for {
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			return 0, err
+		}
+		n, err := conn.Read(b)
+		if !errors.Is(err, os.ErrDeadlineExceeded) || ctx.Err() != nil || !m.active.Load() {
+			return n, err
+		}
+		next := time.Unix(0, m.lastVideo.Load()).Add(idle)
+		if !next.After(time.Now()) {
+			return n, err
+		}
+		deadline = next
+	}
+}
+
 func (m *meeting) publishVoice(ctx context.Context) error {
+	if m.trunk.audio.speech != nil {
+		return m.publishSpeech(ctx)
+	}
 	// Neither G.711 law carries audio above 4 kHz. Keep WebRTC's 48 kHz
 	// clock but avoid analyzing and encoding the high bands introduced by
 	// interpolation, even when hundreds of lines carry speech at once.
@@ -166,6 +252,9 @@ func (m *meeting) publishVoice(ctx context.Context) error {
 	var wire [2048]byte
 	var pcm [frameSamples * 6]float32
 	var compressed [1275]byte
+	var size int
+	var encodeErr error
+	encode := m.codec(func() { size, encodeErr = enc.EncodeFloat32(pcm[:], compressed[:]) })
 	var aggregate [2550]byte
 	var first, filled, quiet int
 	var expectedTimestamp uint32
@@ -176,8 +265,7 @@ func (m *meeting) publishVoice(ctx context.Context) error {
 	var packet rtp.Packet
 	out := rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(rand.Uint32()), Timestamp: rand.Uint32(), Marker: true}}
 	for ctx.Err() == nil {
-		_ = audio.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-		n, e := audio.conn.Read(wire[:])
+		n, e := m.readTrunkAudio(ctx, wire[:], 90*time.Second)
 		if e != nil {
 			return e
 		}
@@ -228,9 +316,9 @@ func (m *meeting) publishVoice(ctx context.Context) error {
 			if filled != len(pcm) {
 				continue
 			}
-			size, e := enc.EncodeFloat32(pcm[:], compressed[:])
-			if e != nil {
-				return e
+			encode()
+			if encodeErr != nil {
+				return encodeErr
 			}
 			filled = 0
 			if first == 0 {

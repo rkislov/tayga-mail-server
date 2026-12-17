@@ -93,14 +93,21 @@ func (s *Store) CreateOAuthToken(ctx context.Context, t *OAuthToken) (*OAuthToke
 	}
 	q := `INSERT INTO oauth_tokens (id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at, android_device_id) `
 	args := []any{t.ID, t.UserID, t.AccessToken, t.RefreshToken, t.ExpiresAt, t.RefreshExpiresAt, now, t.AndroidDeviceID}
+	q += `SELECT ?, ?, ?, ?, ?, ?, ?, ? FROM users u `
 	if t.AndroidDeviceID.Valid {
-		q += `SELECT ?, ?, ?, ?, ?, ?, ?, ? FROM android_devices WHERE id=? AND user_id=? AND status='active'`
-		args = append(args, t.AndroidDeviceID.String, t.UserID)
-		if s.dialect == DialectPostgres {
-			q += ` FOR SHARE`
-		}
-	} else {
-		q += `VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+		q += ` JOIN android_devices d ON d.id=? AND d.user_id=u.id AND d.status='active' `
+		args = append(args, t.AndroidDeviceID.String)
+	}
+	q += ` WHERE u.id=? AND u.enabled=? AND (u.auth_source<>'ldap' OR EXISTS (
+ SELECT 1 FROM directory_access a WHERE a.user_id=u.id AND a.valid_until_ms>? `
+	args = append(args, t.UserID, true, now.UnixMilli())
+	// Serialize issuance with revocation, including requests already in flight.
+	if s.dialect == DialectPostgres {
+		q += " FOR SHARE"
+	}
+	q += "))"
+	if s.dialect == DialectPostgres {
+		q += " FOR SHARE"
 	}
 	result, err := s.db.ExecContext(ctx, s.rebind(q), args...)
 	err = requireAuthRow(result, err)

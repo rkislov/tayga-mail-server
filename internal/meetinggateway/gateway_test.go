@@ -186,7 +186,7 @@ func makeVideoFixture(t *testing.T, capacity int, external bool, ffmpeg string) 
 	t.Helper()
 	return makeVideoRooms(t, capacity, external, ffmpeg, 1)[0]
 }
-func makeVideoRooms(t *testing.T, capacity int, external bool, ffmpeg string, count int) []fixture {
+func makeVideoRooms(t *testing.T, capacity int, external bool, ffmpeg string, count int, managed ...func(*httptest.Server, *Config)) []fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -219,28 +219,38 @@ func makeVideoRooms(t *testing.T, capacity int, external bool, ffmpeg string, co
 	var rooms []fixture
 	var routes []Route
 	for i := 0; i < count; i++ {
-		room, err := (vks.Meetings{Store: st, Policy: vks.Effective{Enabled: true, Provider: vks.ProviderSFU}}).Create(ctx, owner, "Gateway", []string{guest.ID})
+		a, b := "GATEWAY_TEST_A", "GATEWAY_TEST_B"
+		host, other := owner, guest
+		if count > 2 && i > 0 {
+			a += fmt.Sprint(i)
+			b += fmt.Sprint(i)
+			host, other = user(fmt.Sprint("owner", i), a), user(fmt.Sprint("guest", i), b)
+		}
+		room, err := (vks.Meetings{Store: st, Policy: vks.Effective{Enabled: true, Provider: vks.ProviderSFU}}).Create(ctx, host, "Gateway", []string{other.ID})
 		check(t, err)
 		prefix := fmt.Sprint(700 + i)
-		rooms = append(rooms, fixture{id: uuid.MustParse(strings.TrimPrefix(room.Room, "tms-")).String(), source: prefix + "2"})
+		rooms = append(rooms, fixture{owner: meetings.Account{TenantID: tenant.ID, UserID: host.ID}, guest: meetings.Account{TenantID: tenant.ID, UserID: other.ID}, id: uuid.MustParse(strings.TrimPrefix(room.Room, "tms-")).String(), source: prefix + "2"})
 		routes = append(routes,
-			Route{Number: prefix + "1", Room: room.Room, TokenEnv: "GATEWAY_TEST_A", Video: true},
-			Route{Number: prefix + "2", Room: room.Room, TokenEnv: "GATEWAY_TEST_B", Video: true},
+			Route{Number: prefix + "1", Room: room.Room, TokenEnv: a, Video: true},
+			Route{Number: prefix + "2", Room: room.Room, TokenEnv: b, Video: true},
 			Route{Number: prefix + "3", Room: room.Room, TokenEnv: "GATEWAY_TEST_C"})
 	}
 	const key = "test-only-private-media-token-for-gateway"
 	t.Setenv("SIP_TEST_MEDIA_TOKEN", key)
-	node, err := mediaserver.Start(ctx, mediaserver.Options{Listen: "127.0.0.1:0", Token: key, Capacity: 25})
+	node, err := mediaserver.Start(ctx, mediaserver.Options{Listen: "127.0.0.1:0", Token: key, Capacity: max(25, capacity*count)})
 	check(t, err)
 	t.Cleanup(node.Close)
 	ep := httptest.NewTLSServer(node)
 	t.Cleanup(ep.Close)
 	ca := filepath.Join(dir, "ca.pem")
 	check(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ep.Certificate().Raw}), 0600))
-	cfg.Meetings = config.MeetingsConfig{MediaTokenEnv: "SIP_TEST_MEDIA_TOKEN", MediaCAFile: ca, Nodes: []config.MeetingNodeConfig{{URL: ep.URL, Capacity: 25}}, RoomCapacity: capacity}
+	cfg.Meetings = config.MeetingsConfig{MediaTokenEnv: "SIP_TEST_MEDIA_TOKEN", MediaCAFile: ca, Nodes: []config.MeetingNodeConfig{{URL: ep.URL, Capacity: max(25, capacity*count)}}, RoomCapacity: capacity}
 	svc, err := meetings.Start(ctx, cfg.Meetings)
 	check(t, err)
 	t.Cleanup(svc.Close)
+	if len(managed) > 0 {
+		cfg.HTTP.Admins = []string{"owner@example.test"}
+	}
 	api := httpapi.New(cfg, slog.Default(), st, layer, nil, nil, nil)
 	api.SetMeetings(svc)
 	web := httptest.NewTLSServer(api.Handler())
@@ -256,7 +266,11 @@ func makeVideoRooms(t *testing.T, capacity int, external bool, ffmpeg string, co
 		gw, peer = loopback(t), loopback(t)
 		trusted = peer.LocalAddr().String()
 	}
-	server, err := New(Config{FFmpeg: ffmpeg, Listen: gw.LocalAddr().String(), TrustedPeer: trusted, Origin: web.URL, CAFile: ca, Routes: routes})
+	gc := Config{FFmpeg: ffmpeg, Listen: gw.LocalAddr().String(), TrustedPeer: trusted, Origin: web.URL, CAFile: ca, Routes: routes}
+	for _, setup := range managed {
+		setup(web, &gc)
+	}
+	server, err := New(gc)
 	check(t, err)
 	done := make(chan error, 1)
 	go func() { done <- server.serve(ctx, gw) }()
@@ -266,10 +280,9 @@ func makeVideoRooms(t *testing.T, capacity int, external bool, ffmpeg string, co
 			t.Errorf("serve: %v", err)
 		}
 	})
-	account := func(u *storage.User) meetings.Account { return meetings.Account{TenantID: tenant.ID, UserID: u.ID} }
 	for i := range rooms {
 		f := &rooms[i]
-		f.server, f.svc, f.owner, f.guest, f.gw, f.peer = server, svc, account(owner), account(guest), gw, peer
+		f.server, f.svc, f.gw, f.peer = server, svc, gw, peer
 	}
 	return rooms
 }

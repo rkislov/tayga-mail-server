@@ -346,7 +346,7 @@ func (d *Directory) LoadOrganization(ctx context.Context, domainID string, apply
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	dc, _ := d.domainConfig(domain.Name)
-	conn, err := d.dial(dc)
+	conn, err := d.dial(ctx, dc)
 	if err != nil {
 		return nil, fmt.Errorf("LDAP connection failed")
 	}
@@ -354,11 +354,7 @@ func (d *Directory) LoadOrganization(ctx context.Context, domainID string, apply
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	conn.SetTimeout(10 * time.Second)
-	if dc.BindDN != "" {
-		if err = conn.Bind(dc.BindDN, dc.BindPassword); err != nil {
-			return nil, fmt.Errorf("LDAP service account bind failed")
-		}
-	}
+
 	users, err := d.Store.ListUsersByDomain(ctx, domainID)
 	if err != nil {
 		return nil, err

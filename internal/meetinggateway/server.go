@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emiago/sipgo"
@@ -20,19 +21,39 @@ import (
 )
 
 type Server struct {
-	ffmpeg       string
-	transcodes   chan struct{}
-	spare        map[string][]Route
-	setups       chan struct{}
-	listen, peer netip.AddrPort
-	origin       string
-	http         *http.Client
-	routes       map[string]Route
-	mu           sync.Mutex
-	busy         map[string]bool
-	sessions     map[string]*dialog
-	active       sync.WaitGroup
+	trunkRepair         repairStats
+	dsp                 audioDSP
+	priority            mediaPriority
+	relayPressure       relayPressure
+	repair              repairStats
+	forceVideoTranscode bool
+	forwardedAVC        atomic.Uint64
+	forwardedHEVC       atomic.Uint64
+	receivedHEVC        atomic.Uint64
+	translatedCameras   atomic.Uint64
+	receivedAVC         atomic.Uint64
+	convertedCameras    atomic.Uint64
+	pool                *videoPool
+	speech              *speechEngine
+	control             *controller
+	lobby               chan struct{}
+	pinErrors           []time.Time
+	ffmpeg              string
+	transcodes          chan struct{}
+	hdPorts             chan struct{}
+	spare               map[string][]Route
+	setups              chan struct{}
+	listen, peer        netip.AddrPort
+	origin              string
+	http                *http.Client
+	routes              map[string]Route
+	mu                  sync.Mutex
+	busy                map[string]bool
+	sessions            map[string]*dialog
+	active              sync.WaitGroup
 }
+
+func (s *Server) canTranscode() bool { return s.ffmpeg != "" || s.pool != nil }
 
 type dialog struct {
 	ack  chan struct{}
@@ -56,11 +77,27 @@ func New(cfg Config) (*Server, error) {
 		transport.MaxIdleConnsPerHost = 16
 	}
 	s := &Server{listen: netip.MustParseAddrPort(cfg.Listen), peer: netip.MustParseAddrPort(cfg.TrustedPeer), origin: cfg.Origin, http: client, routes: map[string]Route{}, busy: map[string]bool{}, sessions: map[string]*dialog{}}
+	s.forceVideoTranscode = cfg.ForceVideoTranscode
+	s.speech, err = openSpeechEngine(cfg.AudioHelper)
+	if err != nil {
+		return nil, err
+	}
 	s.spare = make(map[string][]Route, len(cfg.Routes))
+	if cfg.Control != nil {
+		s.control = &controller{Control: *cfg.Control, calls: map[string]*runningCall{}}
+		s.lobby = make(chan struct{}, 8)
+	}
 	// Cap parallel ICE/DTLS handshakes and TLS admission requests, without
 	// serializing established calls or touching another route's credentials.
 	s.setups = make(chan struct{}, 24)
-	if cfg.FFmpeg != "" {
+	if cfg.HDPorts > 0 {
+		s.hdPorts = make(chan struct{}, cfg.HDPorts)
+	}
+	s.pool, err = newVideoPool(cfg.TranscodePool)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.FFmpeg != "" || s.pool != nil {
 		limit := cfg.MaxTranscodes
 		if limit == 0 {
 			limit = 2
@@ -111,6 +148,10 @@ func (s *Server) Serve(parent context.Context) error {
 func (s *Server) serve(parent context.Context, l net.PacketConn) error {
 	defer l.Close()
 	ctx, cancel := context.WithCancel(parent)
+	if s.transcodes != nil || s.hdPorts != nil {
+		s.dsp.start(ctx)
+		defer s.dsp.wg.Wait()
+	}
 	defer cancel()
 	// The UDP parser otherwise logs complete malformed SIP datagrams.
 	ua, err := sipgo.NewUA(sipgo.WithUserAgent("Tayga Gateway"), sipgo.WithUserAgentHostname(s.listen.Addr().String()),
@@ -137,6 +178,10 @@ func (s *Server) serve(parent context.Context, l net.PacketConn) error {
 	})
 	end := context.AfterFunc(ctx, func() { l.Close() })
 	defer end()
+	if s.control != nil {
+		s.active.Add(1)
+		go s.runControl(ctx, client)
+	}
 	err = srv.ServeUDP(privateTrunk{l, s.peer})
 	s.mu.Lock()
 	cancel()
@@ -175,8 +220,18 @@ func (s *Server) onBye(req *sip.Request, tx sip.ServerTransaction) {
 
 func (s *Server) invite(parent context.Context, client *sipgo.Client, req *sip.Request, tx sip.ServerTransaction) {
 	reject := func(code int, msg string) { _ = tx.Respond(sip.NewResponseFromRequest(req, code, msg, nil)) }
-	route, ok := s.routes[req.Recipient.User]
-	if !ok {
+	number := req.Recipient.User
+	route, ok := s.line(number)
+	entry := false
+	if s.control != nil {
+		p := s.control.current()
+		entry = p.Enabled && p.Entry != "" && p.Entry == number
+		rule, found := p.Find(number)
+		if !entry && (!p.Enabled || !found || !rule.Enabled || rule.Protected || rule.Room != route.Room) {
+			ok = false
+		}
+	}
+	if !ok && !entry {
 		reject(404, "Unknown extension")
 		return
 	}
@@ -197,30 +252,29 @@ func (s *Server) invite(parent context.Context, client *sipgo.Client, req *sip.R
 		s.mu.Unlock()
 		return
 	}
-	if s.busy[route.Number] {
-		s.mu.Unlock()
-		reject(486, "Busy Here")
-		return
-	}
-	pool := s.spare[route.Number]
-	route = pool[len(pool)-1]
-	s.spare[route.Number] = pool[:len(pool)-1]
-	s.busy[route.Number] = len(pool) == 1
 	s.active.Add(1)
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.spare[route.Number] = append(s.spare[route.Number], route)
-		delete(s.busy, route.Number)
-		s.mu.Unlock()
-		s.active.Done()
-	}()
+	defer s.active.Done()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	if !tx.OnCancel(func(*sip.Request) { cancel() }) {
 		return
 	}
+	if entry {
+		s.inboundPIN(ctx, cancel, client, req, tx)
+		return
+	}
+	route, release, free := s.reserve(route)
+	if !free {
+		reject(486, "Busy Here")
+		return
+	}
+	defer release()
 	media, err := s.negotiateSDP(req.Body(), route.Video)
+	if errors.Is(err, errVideoBusy) {
+		reject(486, "Busy Here")
+		return
+	}
 	if err != nil {
 		reject(488, "Not Acceptable Here")
 		return
@@ -268,7 +322,7 @@ func (s *Server) invite(parent context.Context, client *sipgo.Client, req *sip.R
 	if !s.confirm(ctx, tx, res, d) {
 		return
 	}
-	log.Printf("extension %s connected, G.711 PT %d, video=%t", route.Number, media.audio.payload, media.video != nil)
+	log.Printf("extension %s connected, %s PT %d, video=%t", route.Number, media.audio.codec, media.audio.payload, media.video != nil)
 	if err = m.bridge(ctx); err != nil && ctx.Err() == nil {
 		log.Printf("extension %s ended: %v", route.Number, err)
 		s.hangup(ctx, client, req, res)

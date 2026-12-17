@@ -804,6 +804,16 @@ func (r *meetingRoom) member(account Account, id string) *member {
 	return nil
 }
 
+// CanDial requires a live, negotiated organizer session. A link or a guest
+// invitation alone cannot initiate trunk calls.
+func (s *Service) CanDial(account Account, room, session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.room(account, room)
+	p := r.member(account, session)
+	return p != nil && p.ready && !p.reconnect && r.organizer(p)
+}
+
 func (r *meetingRoom) organizer(p *member) bool {
 	return p != nil && p.user == r.owner && p.guestInvite == "" && p.slot >= 0
 }

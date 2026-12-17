@@ -235,6 +235,7 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"134_ews_folder_recovery.sqlite.sql",
 			"135_flowsync_incidents.sqlite.sql",
 			"136_reliability_alerts.sqlite.sql",
+			"137_directory_access.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -359,6 +360,7 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"134_ews_folder_recovery.postgres.sql",
 			"135_flowsync_incidents.postgres.sql",
 			"136_reliability_alerts.postgres.sql",
+			"137_directory_access.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

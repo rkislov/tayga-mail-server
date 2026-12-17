@@ -82,6 +82,7 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 	}
 	defer v.relay.close()
 	defer v.finish()
+	defer s.trackDirectoryUsers(v.cancel, caller.UserID)()
 
 	var profile *voiceNotifications
 	if voice != nil {

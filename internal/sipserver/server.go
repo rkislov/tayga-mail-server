@@ -15,6 +15,7 @@ import (
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
+	"github.com/tayga/tms/internal/auth"
 	"github.com/tayga/tms/internal/config"
 	"github.com/tayga/tms/internal/storage"
 )
@@ -28,6 +29,7 @@ const (
 )
 
 type registration struct {
+	sessionID string
 	contact   sip.Uri
 	source    string
 	transport string
@@ -50,6 +52,7 @@ func (l *sipListener) ReadFrom(buf []byte) (int, net.Addr, error) {
 }
 
 type Server struct {
+	directory     *auth.Layer
 	log           *slog.Logger
 	store         storage.Driver
 	ctx           context.Context
@@ -103,6 +106,12 @@ func Start(ctx context.Context, cfg config.SIPConfig, hostname string, store sto
 
 // StartWithCertificates lets the SIP TLS listener use certificates issued from the admin panel.
 func StartWithCertificates(ctx context.Context, cfg config.SIPConfig, hostname string, store storage.Driver, log *slog.Logger, certificates SIPCertificates, secretsKey ...[]byte) (*Server, error) {
+	return StartWithDirectory(ctx, cfg, hostname, store, log, certificates, nil, secretsKey...)
+}
+
+// StartWithDirectory also enforces LDAP eligibility for extensions with
+// independent SIP credentials. The directory is shared with the web server.
+func StartWithDirectory(ctx context.Context, cfg config.SIPConfig, hostname string, store storage.Driver, log *slog.Logger, certificates SIPCertificates, directory *auth.Layer, secretsKey ...[]byte) (*Server, error) {
 	admission, err := newAdmission(cfg.Security)
 	if err != nil {
 		return nil, err
@@ -125,8 +134,8 @@ func StartWithCertificates(ctx context.Context, cfg config.SIPConfig, hostname s
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		admission: admission,
-		log:       log, store: store, ctx: ctx, cancel: cancel, conn: conn, addr: addr, host: hostname, ua: ua,
+		admission: admission, directory: directory,
+		log: log, store: store, ctx: ctx, cancel: cancel, conn: conn, addr: addr, host: hostname, ua: ua,
 		registrations: make(map[string]registration), nonces: make(map[string]time.Time),
 		legs: make(map[string]callLeg), ringingPickups: make(map[string][]*ringingPickup), busy: make(map[string]int), transfers: make(map[string]transferTicket), done: make(chan struct{}),
 		webPhones: make(map[string]*webPhone), webSources: make(map[string]*webPhone),
@@ -298,6 +307,7 @@ func (s *Server) expire() {
 			s.mu.Lock()
 			for id, reg := range s.registrations {
 				if !now.Before(reg.expires) {
+					s.forgetRegistration(reg)
 					delete(s.registrations, id)
 				}
 			}

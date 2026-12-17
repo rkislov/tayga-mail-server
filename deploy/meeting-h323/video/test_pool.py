@@ -24,7 +24,10 @@ PROFILES = (PROFILE, os.getenv("TAYGA_TEST_H323_SECOND", PROFILE))
 
 
 def check_config():
-    for value in ('{}', '{"127.0.0.1":{},"127.0.0.1":{"numbers":["7001"]}}',
+    for value in ('{"127.0.0.1":{"numbers":["7001"],"dial":["8;202"]}}',
+                  '{"127.0.0.1":{"numbers":["7001"],"dial":["8201","8201"]}}',
+                  '{"127.0.0.1":{"numbers":["7001"],"audio":"unknown"}}',
+                  '{}', '{"127.0.0.1":{},"127.0.0.1":{"numbers":["7001"]}}',
                   '{"0.0.0.0":{"numbers":["7001"]}}', '{"127.0.0.1":{"numbers":["7001"],"limit":3}}',
                   '{"127.0.0.1":{"numbers":["7001"],"profile":"unknown"}}',
                   '{"127.0.0.1":{"numbers":["7001","7001"]}}', '{"127.0.0.1":{"numbers":["x"]}}'):
@@ -75,18 +78,20 @@ def check_numbers():
         raise AssertionError("extension denial timed out")
 
 
-def verify_tones(audio, index):
+def tone_blocks(audio):
     raw = subprocess.check_output([FFMPEG, "-v", "error", "-f", "mulaw", "-ar", "8000", "-i",
                                    "pipe:0", "-f", "s16le", "pipe:1"], input=audio, timeout=5)
     tones = (700, 1100)
     weights = [[complex(math.cos(i*math.tau*f/8000), math.sin(i*math.tau*f/8000))
                 for i in range(160)] for f in tones]
-    hits = [0, 0]
     for pos in range(0, len(raw)-319, 320):
         wave = struct.unpack_from("<160h", raw, pos)
-        for i, factors in enumerate(weights):
-            if abs(sum(x*y for x, y in zip(factors, wave)))/80 > 2000:
-                hits[i] += 1
+        yield tuple(abs(sum(x*y for x, y in zip(factors, wave)))/80 > 2000 for factors in weights)
+
+
+def verify_tones(audio, index):
+    blocks = list(tone_blocks(audio))
+    hits = [sum(b[i] for b in blocks) for i in range(2)]
     print(f"room {index} verified tones 700Hz={hits[0]} 1100Hz={hits[1]}")
     check(hits[index] >= 100 and not hits[1-index], "missing or crossed audio")
 
@@ -98,6 +103,7 @@ class Caller:
         self.ip = TERMINALS[self.slot]
         self.profile = PROFILES[self.slot]
         self.routes = {}
+        self.audio_pt = 0
         self.token = self.ended = False
         self.frames = [0, 0, 0]
         self.streams = [bytearray(), bytearray(), bytearray()]
@@ -125,7 +131,7 @@ class Caller:
         check(src == (LOCAL, BASE+8*self.slot+2*i), "wrong RTP source")
         check(12 < len(packet) <= 8192 and packet[0] == 128, "invalid header")
         pt = packet[1] & 127
-        check(pt == (0, 96, 97)[i], "wrong payload type")
+        check(pt == (self.audio_pt, 96, 97)[i], "wrong payload type")
         check(len(self.streams[i]) < 4*1024*1024, "capture too long")
         self.streams[i].extend(annex_b(packet[12:], self.profile) if i else packet[12:])
         if not i or packet[1] & 128:

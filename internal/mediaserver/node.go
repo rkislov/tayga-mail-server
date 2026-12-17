@@ -46,6 +46,7 @@ type Node struct {
 	peers, capacity int
 	token           string
 	api             *webrtc.API
+	cameraAPI       *webrtc.API
 	http            *http.Client
 	closeUDP        func() error
 	ctx             context.Context
@@ -77,6 +78,7 @@ type conference struct {
 
 type peer struct {
 	captionsClosed atomic.Bool
+	cameraFormats  rtc.CameraSet
 	id             string
 	slot           int
 	windows        int // zero keeps the original per-source audio/video/screen bundles
@@ -91,11 +93,12 @@ type peer struct {
 }
 
 type routeTable struct {
-	peers      []*peer
-	stages     []*peer
-	mixTargets []*peer
-	links      []*cascadeStream
-	bridges    []*bridgeOutlet
+	missingCamera rtc.CameraSet
+	peers         []*peer
+	stages        []*peer
+	mixTargets    []*peer
+	links         []*cascadeStream
+	bridges       []*bridgeOutlet
 }
 
 func Start(ctx context.Context, options Options) (*Node, error) {
@@ -134,6 +137,11 @@ func Start(ctx context.Context, options Options) (*Node, error) {
 		_ = closeUDP()
 		return nil, err
 	}
+	cameraAPI, err := newMediaAPI(settings, true)
+	if err != nil {
+		_ = closeUDP()
+		return nil, err
+	}
 	store, err := openRecordStore(options)
 	if err != nil {
 		_ = closeUDP()
@@ -149,7 +157,7 @@ func Start(ctx context.Context, options Options) (*Node, error) {
 	n := &Node{live: live, captions: captions,
 		recorder: store,
 		rooms:    make(map[string]*conference), generations: make(map[string]generationMark), capacity: options.Capacity, token: options.Token,
-		api: api, http: client, closeUDP: closeUDP, ctx: ctx, cancel: cancel, done: make(chan struct{}),
+		api: api, cameraAPI: cameraAPI, http: client, closeUDP: closeUDP, ctx: ctx, cancel: cancel, done: make(chan struct{}),
 	}
 	if replica != nil {
 		n.replica = replica
@@ -534,6 +542,12 @@ func (r *conference) updateRoutes() {
 	}
 	for _, p := range r.peers {
 		if p.pc != nil {
+			if !p.cameraFormats.AVC {
+				table.missingCamera.AVC = true
+			}
+			if !p.cameraFormats.HEVC {
+				table.missingCamera.HEVC = true
+			}
 			if r.stageSize <= meetingmedia.StageSize {
 				table.peers = append(table.peers, p)
 			} else if p.windows > 0 {

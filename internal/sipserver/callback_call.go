@@ -181,6 +181,8 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	}
 	answered := time.Now()
 	record.Status, record.AnsweredAt = 200, answered.Unix()
+	revoked, untrack := s.trackCall(&record)
+	defer untrack()
 	finish := s.startConversation(&record, queue)
 	if voice.recording {
 		defer s.recordConversation(&record, relay)()
@@ -189,6 +191,7 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	defer timer.Stop()
 	select {
 	case <-s.ctx.Done():
+	case <-revoked:
 	case <-operator.Context().Done():
 	case <-customer.Context().Done():
 	case <-timer.C:

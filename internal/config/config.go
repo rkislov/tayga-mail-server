@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	ldap "github.com/go-ldap/ldap/v3"
 	"gopkg.in/yaml.v3"
 )
 
@@ -58,6 +59,7 @@ type Config struct {
 	IMAP                  IMAPConfig                  `yaml:"imap"`
 	POP3                  POP3Config                  `yaml:"pop3"`
 	ManageSieve           ManageSieveConfig           `yaml:"managesieve"`
+	Corporate             map[string]CorporateDomain  `yaml:"corporate"`
 	LDAP                  LDAPConfig                  `yaml:"ldap"`
 	OIDC                  OIDCConfig                  `yaml:"oidc"`
 	MFA                   MFAConfig                   `yaml:"mfa"`
@@ -398,7 +400,18 @@ type LDAPConfig struct {
 	Domains  map[string]LDAPDomainConfig `yaml:"domains"`
 }
 
+type CorporateDomain struct {
+	SAMLMetadata string `yaml:"saml_metadata"`
+	SAMLIdentity string `yaml:"saml_identity"`
+	Realm        string `yaml:"realm"`
+	Keytab       string `yaml:"keytab"`
+	Host         string `yaml:"host"`
+}
+
 type LDAPDomainConfig struct {
+	BackupURLs   []string `yaml:"backup_urls"`
+	AccessFilter string   `yaml:"access_filter"`
+
 	Enabled            bool             `yaml:"enabled"`
 	URL                string           `yaml:"url"` // ldap:// or ldaps://
 	StartTLS           bool             `yaml:"start_tls"`
@@ -705,6 +718,20 @@ func Default() *Config {
 	}
 }
 
+var corporateDNSLabel = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+
+func corporateDNSName(name string) bool {
+	if len(name) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if !corporateDNSLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate checks required fields.
 func (c *Config) Validate() error {
 	if err := c.Reliability.validate(); err != nil {
@@ -903,6 +930,23 @@ func (c *Config) Validate() error {
 		if d.URL == "" || d.BaseDN == "" || d.Filter == "" {
 			return fmt.Errorf("ldap.domains.%s: url, base_dn, and filter are required when enabled", name)
 		}
+		if _, err := ldap.CompileFilter(d.Filter); err != nil {
+			return fmt.Errorf("ldap.domains.%s: invalid filter", name)
+		}
+		if d.AccessFilter != "" {
+			if _, err := ldap.CompileFilter(d.AccessFilter); err != nil {
+				return fmt.Errorf("ldap.domains.%s: invalid access_filter", name)
+			}
+		}
+		if len(d.BackupURLs) > 4 {
+			return fmt.Errorf("ldap.domains.%s: at most four backup URLs", name)
+		}
+		for _, raw := range append([]string{d.URL}, d.BackupURLs...) {
+			ep, err := url.Parse(raw)
+			if err != nil || ep.User != nil || ep.Hostname() == "" || (ep.Scheme != "ldap" && ep.Scheme != "ldaps") || ep.RawQuery != "" || ep.Fragment != "" || (ep.Path != "" && ep.Path != "/") || (strings.HasPrefix(strings.ToLower(d.URL), "ldaps:") && ep.Scheme != "ldaps" && !d.StartTLS) {
+				return fmt.Errorf("ldap.domains.%s: invalid endpoint or TLS downgrade", name)
+			}
+		}
 		if d.AttrEmail == "" {
 			d.AttrEmail = "mail"
 		}
@@ -954,6 +998,30 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("ldap.domains.%s.sync.interval must be >= 0", name)
 		}
 		c.LDAP.Domains[name] = d
+	}
+	principals := make(map[string]bool)
+	for domain, provider := range c.Corporate {
+		dc := c.LDAP.Domains[domain]
+		if !corporateDNSName(domain) || strings.ToLower(domain) != domain || !dc.Enabled || (!dc.StartTLS && !strings.HasPrefix(dc.URL, "ldaps://")) || dc.AccessFilter == "" || (provider.SAMLMetadata == "" && provider.Realm == "") {
+			return fmt.Errorf("corporate.%s requires an enabled TLS directory, access_filter and SSO provider", domain)
+		}
+		base, err := url.Parse(c.HTTP.PublicURL)
+		if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || (base.Path != "" && base.Path != "/") {
+			return fmt.Errorf("corporate.%s requires an HTTPS public_url origin", domain)
+		}
+		if provider.Realm != "" || provider.Host != "" || provider.Keytab != "" {
+			if !corporateDNSName(provider.Host) || !corporateDNSName(provider.Realm) || !filepath.IsAbs(provider.Keytab) {
+				return fmt.Errorf("corporate.%s: invalid Kerberos realm, host or keytab", domain)
+			}
+			key := strings.ToLower(provider.Host) + "@" + provider.Realm
+			if principals[key] {
+				return fmt.Errorf("corporate.%s: duplicate Kerberos service principal", domain)
+			}
+			principals[key] = true
+		}
+		if provider.SAMLMetadata != "" && !filepath.IsAbs(provider.SAMLMetadata) {
+			return fmt.Errorf("corporate.%s: saml_metadata must be an absolute path", domain)
+		}
 	}
 	if c.OIDC.Domains == nil {
 		c.OIDC.Domains = map[string]OIDCDomainConfig{}

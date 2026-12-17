@@ -171,7 +171,7 @@ func validClusterSFUAction(method string, parts []string) bool {
 			if len(parts) == 3 {
 				return method == http.MethodDelete
 			}
-			return method == http.MethodPost && (parts[3] == "offer" || parts[3] == "state")
+			return method == http.MethodPost && (parts[3] == "offer" || parts[3] == "state" || parts[3] == "dial")
 		}
 	}
 	return false

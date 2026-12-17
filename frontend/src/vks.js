@@ -44,6 +44,7 @@ async function refreshVKSAdmin() {
  const request = ++vksAdminRequest;
  const account = state.me;
  $('sfu-node-overview').hidden = !account?.is_global_admin;
+ window.TaygaGateways?.refresh();
  if (account?.is_global_admin) refreshSFUNodes();
  $('vks-scope').disabled = true;
  $('vks-policy-form').inert = true;

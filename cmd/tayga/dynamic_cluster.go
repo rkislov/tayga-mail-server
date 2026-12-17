@@ -169,6 +169,8 @@ func runDynamicCluster(parent context.Context, bootstrap *config.Config) error {
 		}
 	}
 	layer := auth.NewLayer(store, cfg.LDAP, cfg.MFA, cfg.OIDC)
+	layer.Corporate = cfg.Corporate
+	layer.StartDirectoryWatch(ctx)
 	if cfg.Cluster.Role == "frontend" {
 		return runClusterFrontend(ctx, parent, cancel, cfg, directory, layer, clientTLS)
 	}

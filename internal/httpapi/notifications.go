@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -48,7 +49,15 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/notifications"), "/")
 	if path == "stream" {
-		s.handleNotificationStream(w, r, au)
+		u, err := s.store.GetUserByID(r.Context(), au.ID)
+		if err != nil || s.authn.CheckDirectory(r.Context(), u) != nil {
+			writeAuthError(w, auth.ErrInvalidToken)
+			return
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer s.authn.TrackRequest(u, "Notifications", requestIP(r), r.UserAgent(), u.ID, cancel)()
+		s.handleNotificationStream(w, r.WithContext(ctx), au)
 		return
 	}
 	if path != "" || r.Method != http.MethodGet {

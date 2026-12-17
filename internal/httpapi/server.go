@@ -153,6 +153,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/.well-known/vks/keys/", s.handleVKS)
 	mux.HandleFunc("/api/v1/admin/vks", s.handleVKSSettings)
 	mux.HandleFunc("/api/v1/admin/vks/nodes", s.handleSFUNodes)
+	mux.HandleFunc(gatewayAdminPath, s.handleGatewayAdmin)
+	mux.HandleFunc(gatewaySyncPath, s.handleGatewaySync)
 	if s.cfgLive().Mattermost.Enabled {
 		s.mattermostHandler()
 		mux.Handle("/api/v4/", s.mattermostAPI)

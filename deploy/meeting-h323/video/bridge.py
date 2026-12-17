@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Bridge inbound H.323 calls to the local Tayga SIP trunk."""
+"""Bridge H.323 terminals and the local Tayga SIP trunk."""
 import argparse
 import contextlib
+import ctypes
 import ipaddress
 import os
 import re
@@ -20,6 +21,27 @@ SIP = (LOCAL, 5068)
 TRUNK = (LOCAL, 5070)
 PT = (0, 96, 97)
 BASE = 24000
+# Local SIP payload type, encoding, fixed parameters and packet duration.
+# H.245 payload numbers are negotiated separately on the terminal leg.
+AUDIO = {
+    "pcmu": (0, "PCMU/8000", "", 20),
+    "pcma": (8, "PCMA/8000", "", 20),
+    "g722": (9, "G722/8000", "", 20),
+    "g723": (4, "G723/8000", "bitrate=6300;annexa=no", 30),
+    "g729a": (18, "G729/8000", "annexb=no", 20),
+    "g7221": (111, "G7221/16000", "bitrate=32000", 20),
+    "g7221c": (114, "G7221/32000", "bitrate=48000", 20),
+}
+
+
+def audio_lines(port, audio):
+    pt, name, fmt, duration = AUDIO[audio]
+    lines = [f"m=audio {port} RTP/AVP {pt}", f"a=rtpmap:{pt} {name}"]
+    if fmt:
+        lines.append(f"a=fmtp:{pt} {fmt}")
+    return lines + [f"a=ptime:{duration}", "a=sendrecv"]
+
+
 PROFILES = {
     "baseline": ("H264/90000", "packetization-mode=1;profile-level-id=42e01f"),
     "high": ("H264/90000", "packetization-mode=1;profile-level-id=64001f"),
@@ -45,17 +67,111 @@ def address(value):
     return str(ip)
 
 
+def load_relay():
+    # Keep the Python implementation usable on an older installation.
+    path = "/usr/local/lib/tayga-rtp.so"
+    if not os.path.isfile(path):
+        return None
+    relay = ctypes.CDLL(path).tayga_forward_rtp
+    relay.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                      ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    relay.restype = ctypes.c_int
+    return relay
+
+
+RELAY = load_relay()
+
+
+def load_voice():
+    if RELAY is None:
+        return None
+    relay = getattr(ctypes.CDLL("/usr/local/lib/tayga-rtp.so"), "tayga_voice_loop", None)
+    if relay is not None:
+        relay.argtypes = [ctypes.c_int]*3 + [ctypes.c_char_p] + [ctypes.c_int]*4 + [
+            ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+        relay.restype = ctypes.c_int
+    return relay
+
+
+VOICE = load_voice()
+
+
+class VoiceRelay:
+    """One reader per audio socket. Always join before replacing a route."""
+    def __init__(self, sel, terminal, gateway, peer):
+        self.sel = sel
+        self.sockets = (terminal, gateway)
+        self.peer = peer.encode("ascii")
+        self.route = None
+        self.thread = None
+        self.failed = False
+
+    def stop(self):
+        if self.thread is None:
+            return
+        os.close(self.write)
+        self.thread.join()
+        os.close(self.read)
+        self.thread = self.route = None
+        for sock, name in zip(self.sockets, ("terminal", "gateway")):
+            self.sel.register(sock, selectors.EVENT_READ, (name, 0))
+
+    def update(self, connected, ports, routes, pt):
+        if VOICE is None or self.failed:
+            return
+        if self.thread and not self.thread.is_alive():
+            self.stop()
+            self.failed = True
+            return
+        route = None
+        if connected and ports and (0, "TX") in routes and (0, "RX") in routes:
+            route = (*routes[0, "RX"], *routes[0, "TX"], LOCAL.encode("ascii"), ports[0], pt)
+        if route == self.route:
+            return
+        self.stop()
+        if route is None:
+            return
+        self.read, self.write = os.pipe()
+        for sock in self.sockets:
+            self.sel.unregister(sock)
+        args = (self.read, *(s.fileno() for s in self.sockets), self.peer, *route)
+        self.thread = threading.Thread(target=VOICE, args=args, name="h323-voice")
+        try:
+            self.thread.start()
+        except RuntimeError:
+            os.close(self.read)
+            os.close(self.write)
+            self.thread = None
+            self.failed = True
+            for sock, name in zip(self.sockets, ("terminal", "gateway")):
+                self.sel.register(sock, selectors.EVENT_READ, (name, 0))
+            return
+        self.route = route
+
+
+def pump(rx, tx, expected, target, src_pt, dst_pt):
+    if RELAY is None:
+        packet, addr = rx.recvfrom(65535)
+        if addr == expected:
+            forward(tx, target, packet, src_pt, dst_pt)
+        return
+    rc = RELAY(rx.fileno(), tx.fileno(), expected[0].encode("ascii"), expected[1],
+               target[0].encode("ascii"), target[1], src_pt, dst_pt)
+    if rc < 0:
+        raise OSError(-rc, os.strerror(-rc))
+
+
 def udp(ip, port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024*1024)
     sock.bind((ip, port))
     return sock
 
 
-def offer(ports, profile=PROFILE):
+def offer(ports, profile=PROFILE, audio="pcmu"):
     codec, fmtp = PROFILES[profile]
     lines = ["v=0", f"o=- {secrets.randbits(52)} 1 IN IP4 {LOCAL}", "s=Tayga",
-             "c=IN IP4 " + LOCAL, "t=0 0", f"m=audio {ports[0]} RTP/AVP 0",
-             "a=rtpmap:0 PCMU/8000", "a=ptime:20", "a=sendrecv"]
+             "c=IN IP4 " + LOCAL, "t=0 0", *audio_lines(ports[0], audio)]
     for i, pt in enumerate(PT[1:], 1):
         lines += [f"m=video {ports[i]} RTP/AVP {pt}", f"a=rtpmap:{pt} {codec}",
                   f"a=fmtp:{pt} {fmtp}"]
@@ -65,7 +181,7 @@ def offer(ports, profile=PROFILE):
     return "\r\n".join(lines + [""])
 
 
-def answer(body, profile=PROFILE):
+def answer(body, profile=PROFILE, audio="pcmu"):
     video, fmtp = PROFILES[profile]
     parts = body.split("\r\nm=")
     if len(parts) != 5 or "c=IN IP4 127.0.0.1" not in parts[0].splitlines():
@@ -73,14 +189,16 @@ def answer(body, profile=PROFILE):
     ports = []
     for i, desc in enumerate(parts[1:4]):
         line, *attrs = desc.splitlines()
-        pt = PT[i]
+        pt = PT[i] if i else AUDIO[audio][0]
         media = "video" if i else "audio"
-        codec = video if i else "PCMU/8000"
+        codec = video if i else AUDIO[audio][1]
         m = re.fullmatch(rf"{media} ([0-9]{{1,5}}) RTP/AVP {pt}", line)
         if not m or [a for a in attrs if a.startswith("a=rtpmap:")] != [f"a=rtpmap:{pt} {codec}"]:
             raise ValueError("unsupported codec")
         if any(a.startswith("c=") and a != "c=IN IP4 127.0.0.1" for a in attrs):
             raise ValueError("unexpected address")
+        if not i and AUDIO[audio][2] and f"a=fmtp:{pt} {AUDIO[audio][2]}" not in attrs:
+            raise ValueError("wrong audio parameters")
         if i and [a for a in attrs if a.startswith("a=fmtp:")] != [f"a=fmtp:{pt} {fmtp}"]:
             raise ValueError("wrong video profile or packetization")
         if ("a=content:slides" in attrs) != (i == 2):
@@ -111,7 +229,8 @@ def branch():
 
 
 class Dialog:
-    def __init__(self, sock, number, profile=PROFILE):
+    def __init__(self, sock, number, profile=PROFILE, audio="pcmu"):
+        self.audio = audio
         self.profile = profile
         self.socket = sock
         self.id = secrets.token_hex(16) + "@127.0.0.1"
@@ -173,7 +292,7 @@ class Dialog:
         self.target = h["to"]
         self.connected = True
         try:
-            return answer(body, self.profile)
+            return answer(body, self.profile, self.audio)
         except ValueError:
             # The SIP leg may legitimately reject video if its encoder pool
             # is full. End this dialog, keep the line available for retry.
@@ -203,7 +322,7 @@ def stop(p):
         p.stdout.close()
 
 
-def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFILE, stopping=None):
+def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFILE, stopping=None, dial=None, audio="pcmu"):
     base = BASE + 8*slot
     with contextlib.ExitStack() as stack:
         sel = stack.enter_context(selectors.DefaultSelector())
@@ -219,24 +338,29 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
             sel.register(trunk, selectors.EVENT_READ, "sip")
         h323 = [register(bind, base + 2*i, ("terminal", i)) for i in range(3)]
         sip = [register(LOCAL, 25000 + 8*slot + 2*i, ("gateway", i)) for i in range(3)]
-        args = ["tayga-h323-video", bind, peer, str(base), "listen"]
+        args = ["tayga-h323-video", bind, peer, str(base), dial.number if dial else "listen"]
         fds = ()
         if signal is not None:
             fds = (signal.fileno(),)
             args.append(str(signal.fileno()))
-        worker = subprocess.Popen(args, pass_fds=fds, env=dict(os.environ, TAYGA_H323_PROFILE=profile),
+        worker = subprocess.Popen(args, pass_fds=fds, env=dict(os.environ, TAYGA_H323_PROFILE=profile, TAYGA_H323_AUDIO=audio),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
         if signal is not None:
             signal.close()
         stack.callback(stop, worker)
         sel.register(worker.stdout, selectors.EVENT_READ, "control")
-        dialog = None
+        voice = VoiceRelay(sel, h323[0], sip[0], peer)
+        stack.callback(voice.stop)
+        dialog = dial
+        pts = dial.pts if dial else (AUDIO[audio][0], *PT[1:])
         routes = {}
         ports = []
         floor = None
         sharing = requested = False
         connected = False
         deadline = float("inf") if signal is None else time.monotonic() + 10
+        if dial:
+            deadline = time.monotonic() + 28
         retry_at = float("inf")
         while time.monotonic() < deadline and not (stopping and stopping.is_set()):
             if floor and time.monotonic() > floor.deadline:
@@ -244,11 +368,19 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                 floor.sock.close()
                 floor = None
                 report("BFCP_TIMEOUT")
+            if dial and time.monotonic() >= dial.retry_at:
+                dial.send()
+                dial.retry_at = time.monotonic() + 1
             if time.monotonic() >= retry_at:
                 trunk.sendto(invite, SIP)
                 delay = min(delay * 2, 4)
                 retry_at = time.monotonic() + delay
-            for key, _ in sel.select(.25):
+            voice.update(connected, ports, routes, pts[0])
+            ready = sel.select(.25)
+            if len(ready) > 1:
+                # Service signaling and both voice sockets before video bursts.
+                ready.sort(key=lambda event: isinstance(event[0].data, tuple) and event[0].data[1] > 0)
+            for key, _ in ready:
                 if key.data == "floor":
                     try:
                         for sharing in floor.receive():
@@ -274,14 +406,16 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                             worker.stdin.write(b"DENY\n")
                             deadline = time.monotonic() + 2
                             continue
-                        dialog = Dialog(trunk, args[0], profile)
+                        dialog = Dialog(trunk, args[0], profile, audio)
                         stack.callback(dialog.close)
-                        invite = dialog.request("INVITE", offer([s.getsockname()[1] for s in sip], profile), new=False)
+                        invite = dialog.request("INVITE", offer([s.getsockname()[1] for s in sip], profile, audio), new=False)
                         delay = .5
                         retry_at = time.monotonic() + delay
                         deadline = time.monotonic() + 35
                     elif msg == "UP":
                         connected = True
+                        if dial:
+                            deadline = time.monotonic() + 8
                     elif msg == "END":
                         return
                     elif msg == "MEDIA":
@@ -290,6 +424,8 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                         report("CHANNEL", index, direction, "PT", payload, "session", session)
                     elif msg == "CLOSED":
                         index, direction = args
+                        if int(index) == 0:
+                            voice.stop()
                         routes.pop((int(index), direction), None)
                         report("CLOSED", index, direction)
                     elif msg in ("TOKEN_REQUESTED", "NO_H239"):
@@ -310,6 +446,9 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                         deadline = time.monotonic() + 2
                     else:
                         ports, control = response
+                        if dial:
+                            deadline = time.monotonic() + 7200
+                            continue
                         try:
                             floor = Floor(stack, sel, *control)
                         except OSError:
@@ -318,16 +457,21 @@ def call(bind, peer, numbers, *, trunk=None, slot=0, signal=None, profile=PROFIL
                         deadline = time.monotonic() + 7200
                 else:
                     source, i = key.data
-                    packet, addr = key.fileobj.recvfrom(65535)
                     if not connected or not ports or (i == 2 and not sharing):
+                        key.fileobj.recvfrom(65535)
                         continue
-                    if source == "gateway" and addr == (LOCAL, ports[i]) and (i, "TX") in routes:
+                    if source == "gateway" and (i, "TX") in routes:
                         port, pt = routes[i, "TX"]
-                        forward(h323[i], (peer, port), packet, PT[i], pt)
+                        pump(key.fileobj, h323[i], (LOCAL, ports[i]), (peer, port), pts[i], pt)
                     elif source == "terminal" and i < 2 and (i, "RX") in routes:
                         port, pt = routes[i, "RX"]
-                        if addr == (peer, port):
-                            forward(sip[i], (LOCAL, ports[i]), packet, pt, PT[i])
+                        pump(key.fileobj, sip[i], (peer, port), (LOCAL, ports[i]), pt, pts[i])
+                    else:
+                        key.fileobj.recvfrom(65535)
+                if dial and connected and not dial.answered and all(
+                        (i, d) in routes for i in (0, 1) for d in ("RX", "TX")):
+                    dial.accept(sip)
+                    deadline = time.monotonic() + 8
                 if connected and ports and (1, "TX") in routes and sharing and not requested:
                     worker.stdin.write(b"SHARE\n")
                     requested = True

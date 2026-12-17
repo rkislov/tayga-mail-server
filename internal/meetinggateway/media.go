@@ -4,7 +4,7 @@ package meetinggateway
 import (
 	"context"
 	"fmt"
-	"math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,11 +13,22 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
+	"github.com/tayga/tms/internal/rtc"
 )
 
-// Strip all trunk extensions. The SFU accepts only local VP8 publications.
+func (m *meeting) writeCamera(p *rtp.Packet) error {
+	err := m.camera.WriteRTP(p)
+	if err == nil && p.Marker {
+		m.lastVideo.Store(time.Now().UnixNano())
+	}
+	return err
+}
+
+// Strip trunk extensions. H.26x streams enter the bounded camera assembler.
 func (m *meeting) publishCamera(ctx context.Context) error {
 	video := m.trunk.video
+	var source uint32
+	order := videoReorder{borrowed: true}
 	var wire [2048]byte
 	for ctx.Err() == nil {
 		n, e := video.conn.Read(wire[:])
@@ -29,7 +40,16 @@ func (m *meeting) publishCamera(ctx context.Context) error {
 			continue
 		}
 		if video.incoming != nil {
-			video.incoming.push(&p)
+			if source != p.SSRC {
+				source = p.SSRC
+				order = videoReorder{borrowed: true}
+			}
+			order.push(&p, &m.server.trunkRepair, func(packet *rtp.Packet) {
+				if video.incoming.push(packet) {
+					// A complete camera frame counts as activity even on mute.
+					m.lastVideo.Store(time.Now().UnixNano())
+				}
+			}, nil)
 			continue
 		}
 		var codec codecs.VP8Packet
@@ -37,7 +57,7 @@ func (m *meeting) publishCamera(ctx context.Context) error {
 			continue
 		}
 		p.Header = rtp.Header{Version: 2, SequenceNumber: p.SequenceNumber, Timestamp: p.Timestamp, Marker: p.Marker}
-		if err := m.camera.WriteRTP(&p); err != nil {
+		if err := m.writeCamera(&p); err != nil {
 			return err
 		}
 	}
@@ -45,6 +65,12 @@ func (m *meeting) publishCamera(ctx context.Context) error {
 }
 
 type cameraOutput struct {
+	direct, awaitIDR   bool
+	nativeCodec        string
+	encoder            *videoEncoder
+	changed            chan struct{}
+	outputSeq          uint16
+	first              uint32
 	slot               atomic.Int32
 	mu                 sync.Mutex
 	source             *webrtc.TrackRemote
@@ -60,6 +86,7 @@ func (c *cameraOutput) selectSlot(slot int) {
 	c.mu.Lock()
 	c.slot.Store(int32(slot))
 	c.source = nil
+	c.setEncoder(nil)
 	c.mu.Unlock()
 }
 
@@ -89,6 +116,8 @@ func (m *meeting) readCamera(track *webrtc.TrackRemote, camera *cameraOutput, st
 		return
 	}
 	var requested time.Time
+	var assembler *videoEncoder
+	var order videoReorder
 
 	for {
 		p, _, e := track.ReadRTP()
@@ -103,7 +132,38 @@ func (m *meeting) readCamera(track *webrtc.TrackRemote, camera *cameraOutput, st
 			camera.mu.Unlock()
 			continue
 		}
-		if camera.source != track {
+		mime := track.Codec().MimeType
+		if !strings.EqualFold(mime, webrtc.MimeTypeVP8) {
+			codec := ""
+			if p.PayloadType == rtc.CameraPT && strings.EqualFold(mime, webrtc.MimeTypeH264) {
+				codec = avcCodec
+			}
+			if p.PayloadType == rtc.HEVCPT && strings.EqualFold(mime, webrtc.MimeTypeH265) {
+				codec = hevcCodec
+			}
+			if camera == &m.video && codec != "" && m.dual.Writer(p.PayloadType) != nil {
+				if assembler == nil || assembler.input != codec {
+					assembler = newVideoEncoder("", codec, "", "", nil)
+					order = videoReorder{}
+				}
+				if camera.source != track || !camera.direct {
+					order = videoReorder{}
+				}
+				var missing uint16
+				var count uint16
+				order.push(p, &m.server.repair, func(packet *rtp.Packet) { m.readNative(track, assembler, packet) }, func(start, n uint16) { missing, count = start, n })
+				if count > 0 {
+					camera.mu.Unlock()
+					_ = m.pc.WriteRTCP([]rtcp.Packet{&rtcp.TransportLayerNack{
+						MediaSSRC: uint32(track.SSRC()), Nacks: []rtcp.NackPair{{PacketID: missing, LostPackets: rtcp.PacketBitmap((1 << (count - 1)) - 1)}},
+					}})
+					continue
+				}
+			}
+			camera.mu.Unlock()
+			continue
+		}
+		if camera.source != track || camera.direct {
 			var codec codecs.VP8Packet
 			raw, e := codec.Unmarshal(p.Payload)
 			if e != nil || !isVP8Key(raw) || codec.S == 0 || codec.PID != 0 {
@@ -116,15 +176,8 @@ func (m *meeting) readCamera(track *webrtc.TrackRemote, camera *cameraOutput, st
 			}
 			// A new remote speaker has an unrelated RTP clock. Keep one
 			// continuous timeline for the lifetime of the transcoder.
-			if !camera.started {
-				camera.started = true
-				camera.ssrc = rand.Uint32()
-				camera.sequence = uint16(rand.Uint32())
-				camera.last = rand.Uint32()
-			}
-			camera.source = track
-			camera.offset = camera.last + 3000 - p.Timestamp
-			camera.inputSeq = p.SequenceNumber - 1
+			camera.switchTo(track, p, false, stream.outgoing != nil && stream.outgoing.hd)
+			camera.useEncoder(stream, vp8Codec)
 		}
 		// Preserve gaps in the sequence. Otherwise a lost fragment would
 		// look like a complete access unit to the depacketizer.
@@ -137,7 +190,9 @@ func (m *meeting) readCamera(track *webrtc.TrackRemote, camera *cameraOutput, st
 		camera.sequence += delta
 		camera.last = p.Timestamp + camera.offset
 		p.Header = rtp.Header{Version: 2, SSRC: camera.ssrc, SequenceNumber: camera.sequence, Timestamp: camera.last, Marker: p.Marker, PayloadType: stream.payload}
-		if stream.outgoing != nil {
+		if camera.encoder != nil {
+			camera.encoder.push(p)
+		} else if stream.outgoing != nil {
 			stream.outgoing.push(p)
 		} else {
 			_ = m.sendVideo(stream, p)

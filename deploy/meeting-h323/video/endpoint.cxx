@@ -16,6 +16,7 @@ static std::mutex outLock, callLock;
 static PString localIP, remoteIP, callToken;
 static unsigned rtpBase;
 static bool terminal;
+static unsigned audioPT = 0;
 // H.241 generic parameter 41 uses a bit string (not SPS profile_idc).
 static int profileMask;
 static void event(const std::string &msg) {
@@ -93,13 +94,92 @@ static void parameter(OpalMediaFormat &fmt, const char *name, int id, int value,
     fmt.AddOption(option);
 }
 
+// No audio codec plug-ins are loaded here. H.245 negotiates one exact
+// profile pinned by the administrator. The Go gateway owns the PCM bridge.
+class ExternalAudio : public H323AudioCapability {
+    PCLASSINFO(ExternalAudio,H323AudioCapability);
+    unsigned tag;
+    PString name;
+public:
+    ExternalAudio(unsigned subtype, const char *label, unsigned frames)
+        : H323AudioCapability(frames,frames), tag(subtype), name(label) {}
+    PObject *Clone() const override { return new ExternalAudio(*this); }
+    unsigned GetSubType() const override { return tag; }
+    PString GetFormatName() const override { return name; }
+    H323Codec *CreateCodec(H323Codec::Direction) const override { return NULL; }
+    PBoolean OnSendingPDU(H245_AudioCapability &pdu,unsigned frames) const override {
+        if (tag != H245_AudioCapability::e_g7231)
+            return H323AudioCapability::OnSendingPDU(pdu,frames);
+        pdu.SetTag(tag);
+        H245_AudioCapability_g7231 &g = pdu;
+        g.m_maxAl_sduAudioFrames = frames;
+        g.m_silenceSuppression = false;
+        return true;
+    }
+    PBoolean OnReceivedPDU(const H245_AudioCapability &pdu,unsigned &frames) override {
+        if (tag != H245_AudioCapability::e_g7231)
+            return H323AudioCapability::OnReceivedPDU(pdu,frames);
+        if (pdu.GetTag() != tag) return false;
+        const H245_AudioCapability_g7231 &g = pdu;
+        frames = g.m_maxAl_sduAudioFrames;
+        return frames > 0;
+    }
+};
+
+class Siren : public H323GenericAudioCapability {
+    PCLASSINFO(Siren,H323GenericAudioCapability);
+    bool extended;
+public:
+    Siren(bool annex) : H323GenericAudioCapability(1,1,
+        annex ? OpalPluginCodec_Identifer_G7221ext : OpalPluginCodec_Identifer_G7221,
+        annex ? 480 : 320), extended(annex) {}
+    PObject *Clone() const override { return new Siren(*this); }
+    PString GetFormatName() const override { return extended ? "Tayga-G7221C" : "Tayga-G7221"; }
+    H323Codec *CreateCodec(H323Codec::Direction) const override { return NULL; }
+    PBoolean OnReceivedPDU(const H245_AudioCapability &pdu,unsigned &frames,CommandType type) override {
+        if (!H323GenericAudioCapability::OnReceivedPDU(pdu,frames,type)) return false;
+        const H245_GenericCapability &g = pdu;
+        if (!g.HasOptionalField(H245_GenericCapability::e_maxBitRate) ||
+            g.m_maxBitRate != (extended ? 480u : 320u)) return false;
+        return !extended || (GetMediaFormat().GetOptionInteger("Generic Parameter 2") & 16);
+    }
+};
+
+static H323AudioCapability *audioCapability() {
+    using PT = RTP_DataFrame::PayloadTypes;
+    switch (audioPT) {
+    case 0: return new H323_G711Capability(H323_G711Capability::muLaw);
+    case 8: return new H323_G711Capability(H323_G711Capability::ALaw);
+    case 18: return new ExternalAudio(H245_AudioCapability::e_g729AnnexA,OPAL_G729A,2);
+    case 4: return new ExternalAudio(H245_AudioCapability::e_g7231,OPAL_G7231_6k3,1);
+    case 9: {
+        auto cap = new ExternalAudio(H245_AudioCapability::e_g722_64k,"Tayga-G722",20);
+        cap->GetWritableMediaFormat() = OpalMediaFormat("Tayga-G722",1,(PT)9,true,64000,8,8,8);
+        return cap;
+    }
+    default: {
+        bool annex = audioPT == 114;
+        auto cap = new Siren(annex);
+        auto &fmt = cap->GetWritableMediaFormat();
+        fmt = OpalMediaFormat(annex ? "Tayga-G7221C" : "Tayga-G7221",1,(PT)audioPT,true,
+                              annex ? 48000 : 32000,annex ? 120 : 80,annex ? 640 : 320,annex ? 32 : 16);
+        // This build of H323Plus clamps maxBitRate to the format option even for audio.
+        fmt.AddOption(new OpalMediaOptionUnsigned(OpalVideoFormat::MaxBitRateOption, true,
+                      OpalMediaOption::MinMerge, annex ? 48000 : 32000));
+        parameter(fmt,"Generic Parameter 1",1,1,false);
+        if (annex) parameter(fmt,"Generic Parameter 2",2,16,true);
+        return cap;
+    }
+    }
+}
+
 class Media : public H323_ExternalRTPChannel {
     PCLASSINFO(Media, H323_ExternalRTPChannel);
     int slot;
 public:
     Media(H323Connection &conn, const H323Capability &cap, Directions dir, unsigned id, int n)
         : H323_ExternalRTPChannel(conn, cap, dir, id, PIPSocket::Address(localIP), rtpBase+2*n), slot(n) {
-        rtpPayloadType = (RTP_DataFrame::PayloadTypes)(n == 0 ? 0 : 95+n);
+        rtpPayloadType = (RTP_DataFrame::PayloadTypes)(n == 0 ? audioPT : 95+n);
     }
     PBoolean OnReceivedPDU(const H245_H2250LogicalChannelParameters &p, unsigned &error) override {
         if (p.HasOptionalField(H245_H2250LogicalChannelParameters::e_dynamicRTPPayloadType)
@@ -168,12 +248,12 @@ public:
     Endpoint(const OpalVideoFormat &fmt, bool hevc) {
         DisableFastStart(true);
         DisableH245Tunneling(false);
-        SetLocalUserName(terminal ? "Tayga-Test" : "Tayga");
+        SetLocalUserName("Tayga");
         autoStartTransmitVideo = autoStartReceiveVideo = true;
         autoStartTransmitExtVideo = false;
         autoStartReceiveExtVideo = terminal;
         SetInitialBandwidth(60000);
-        SetCapability(0,0,new H323_G711Capability(H323_G711Capability::muLaw));
+        SetCapability(0,0,audioCapability());
         H323GenericVideoCapability *video;
         if (hevc) video = new HEVC;
         else video = new AVC;
@@ -256,6 +336,15 @@ public:
         remoteIP = args[1];
         rtpBase = args[2].AsUnsigned();
         terminal = args[3] != "listen";
+        const char *audio = getenv("TAYGA_H323_AUDIO");
+        std::string codec = audio ? audio : "pcmu";
+        if (codec == "pcma") audioPT = 8;
+        else if (codec == "g722") audioPT = 9;
+        else if (codec == "g723") audioPT = 4;
+        else if (codec == "g729a") audioPT = 18;
+        else if (codec == "g7221") audioPT = 111;
+        else if (codec == "g7221c") audioPT = 114;
+        else if (codec != "pcmu") { SetTerminationValue(64); return; }
         const char *value = getenv("TAYGA_H323_PROFILE");
         std::string profile = value ? value : "baseline";
         bool hevc = profile == "hevc";

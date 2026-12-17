@@ -273,6 +273,7 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 	}
 	defer v.relay.close()
 	defer v.finish()
+	defer s.trackDirectoryUsers(v.cancel, record.CallerID)()
 	record.AnsweredAt = time.Now().Unix()
 	v.language = voice.defaultLanguage
 	if found {
@@ -690,6 +691,7 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	v.s.mu.Unlock()
 	defer func() { v.s.mu.Lock(); delete(v.s.legs, out.ID); v.s.mu.Unlock() }()
 	answeredAt := time.Now()
+	defer v.s.trackDirectoryUsers(v.cancel, record.CalleeID)()
 	finishConversation := v.s.startConversation(record, queue)
 	if voice.recording {
 		defer v.s.recordConversation(record, v.relay)()
@@ -768,6 +770,7 @@ func (s *Server) voicemail(req *sip.Request, tx sip.ServerTransaction, record *s
 		defer v.relay.close()
 	}
 	defer v.finish()
+	defer s.trackDirectoryUsers(v.cancel, record.CallerID)()
 	record.Status, record.AnsweredAt = 200, time.Now().Unix()
 	voice := s.routing.active.Load().voice[record.TenantID]
 	v.captureVoicemail(record, voice)

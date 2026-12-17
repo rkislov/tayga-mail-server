@@ -17,7 +17,7 @@ func (d *Directory) resolveGroups(ctx context.Context, dc config.LDAPDomainConfi
 	if mode == "" || mode == "off" || mode == "none" {
 		return nil, nil
 	}
-	conn, err := d.dial(dc)
+	conn, err := d.dial(ctx, dc)
 	if err != nil {
 		return nil, err
 	}
@@ -25,11 +25,6 @@ func (d *Directory) resolveGroups(ctx context.Context, dc config.LDAPDomainConfi
 	conn.SetTimeout(dc.Timeout)
 	if deadline, ok := ctx.Deadline(); ok {
 		conn.SetTimeout(time.Until(deadline))
-	}
-	if dc.BindDN != "" {
-		if err := conn.Bind(dc.BindDN, dc.BindPassword); err != nil {
-			return nil, fmt.Errorf("ldap group bind: %w", err)
-		}
 	}
 
 	var direct []string

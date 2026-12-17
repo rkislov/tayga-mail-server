@@ -21,16 +21,24 @@ import (
 
 // MaxLines limits the complete trunk, including calls still being admitted.
 const MaxLines = 460
+
+// MaxHDPorts counts video calls, including any associated presentation.
+const MaxHDPorts = 50
 const maxConfigBytes = 256 << 10
 
 type Config struct {
-	FFmpeg        string  `json:"video_ffmpeg,omitempty"`
-	MaxTranscodes int     `json:"max_transcodes,omitempty"`
-	Listen        string  `json:"listen"`
-	TrustedPeer   string  `json:"trusted_peer"`
-	Origin        string  `json:"origin"`
-	CAFile        string  `json:"ca_file,omitempty"`
-	Routes        []Route `json:"routes"`
+	ForceVideoTranscode bool           `json:"force_video_transcode,omitempty"`
+	TranscodePool       *TranscodePool `json:"transcode_pool,omitempty"`
+	AudioHelper         string         `json:"audio_helper,omitempty"`
+	Control             *Control       `json:"control,omitempty"`
+	FFmpeg              string         `json:"video_ffmpeg,omitempty"`
+	HDPorts             int            `json:"hd_ports,omitempty"`
+	MaxTranscodes       int            `json:"max_transcodes,omitempty"`
+	Listen              string         `json:"listen"`
+	TrustedPeer         string         `json:"trusted_peer"`
+	Origin              string         `json:"origin"`
+	CAFile              string         `json:"ca_file,omitempty"`
+	Routes              []Route        `json:"routes"`
 }
 
 // Line is an invited Tayga user on a multi-line extension. No credential
@@ -80,6 +88,9 @@ func endpoint(value string) (netip.AddrPort, bool) {
 }
 
 func (cfg Config) validate() error {
+	if err := cfg.Control.validate(); err != nil {
+		return err
+	}
 	if _, ok := endpoint(cfg.Listen); !ok {
 		return errors.New("listen requires an explicit private or loopback IPv4 address and UDP port")
 	}
@@ -89,8 +100,14 @@ func (cfg Config) validate() error {
 	if !meetingmedia.ValidOrigin(cfg.Origin) {
 		return errors.New("origin must be an HTTPS origin without a path")
 	}
-	if cfg.FFmpeg == "" && cfg.MaxTranscodes != 0 || cfg.MaxTranscodes < 0 || cfg.MaxTranscodes > 16 {
-		return errors.New("max_transcodes needs video_ffmpeg and must be 0..16 (0 uses the default)")
+	if cfg.HDPorts < 0 || cfg.HDPorts > MaxHDPorts {
+		return errors.New("hd_ports must be 0..50")
+	}
+	if err := cfg.TranscodePool.validate(cfg.FFmpeg); err != nil {
+		return err
+	}
+	if cfg.FFmpeg == "" && cfg.TranscodePool == nil && cfg.MaxTranscodes != 0 || cfg.MaxTranscodes < 0 || cfg.MaxTranscodes > MaxHDPorts {
+		return errors.New("max_transcodes needs video_ffmpeg or transcode_pool and must be 0..50 (0 uses the default)")
 	}
 	if cfg.FFmpeg != "" {
 		info, err := os.Stat(cfg.FFmpeg)

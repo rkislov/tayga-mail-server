@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,9 +17,11 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/tayga/tms/internal/meetingmedia"
+	"github.com/tayga/tms/internal/rtc"
 )
 
 type admission struct {
@@ -33,6 +36,9 @@ type admission struct {
 }
 
 type meeting struct {
+	lastVideo           atomic.Int64 // last complete inbound camera picture
+	dual                *rtc.CameraTrack
+	requireVP8          atomic.Bool
 	server              *Server
 	route               Route
 	trunk               *trunkMedia
@@ -122,6 +128,19 @@ func (m *meeting) leave() {
 	_ = m.request(ctx, http.MethodDelete, m.path, nil, nil)
 }
 
+func (m *meeting) cameraFormats() rtc.CameraSet {
+	v := m.trunk.video
+	if m.server.forceVideoTranscode || v == nil || m.trunk.hd == nil || len(v.parameterSets) > 0 {
+		return rtc.CameraSet{}
+	}
+	avc, hevc := v.baselineAVC, v.codec == hevcCodec
+	if (avc || hevc) && (m.server.pool == nil || m.server.pool.directH26x) {
+		// Different H.26x formats can be translated on the receiving leg.
+		return rtc.CameraSet{AVC: true, HEVC: true}
+	}
+	return rtc.CameraSet{AVC: avc, HEVC: hevc}
+}
+
 func (m *meeting) connect(ctx context.Context) error {
 	a := m.admission
 	opus := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1"}
@@ -132,6 +151,14 @@ func (m *meeting) connect(ctx context.Context) error {
 	}
 	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: vp8, PayloadType: 96}, webrtc.RTPCodecTypeVideo); err != nil {
 		return err
+	}
+	formats := m.cameraFormats()
+	dual := formats.AVC || formats.HEVC
+	if dual {
+		m.video.changed = make(chan struct{}, 1)
+		if err := formats.Register(&engine, vp8.RTCPFeedback); err != nil {
+			return err
+		}
 	}
 	var se webrtc.SettingEngine
 	origin, _ := url.Parse(m.server.origin)
@@ -178,15 +205,31 @@ func (m *meeting) connect(ctx context.Context) error {
 		} else {
 			m.screen = track
 		}
-		sender, e := pc.AddTransceiverFromTrack(track, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
+		var send webrtc.TrackLocal = track
+		if dual && i == 1 {
+			m.dual, e = formats.Track(track)
+			if e != nil {
+				return e
+			}
+			send = m.dual
+		}
+		sender, e := pc.AddTransceiverFromTrack(send, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
 		if e != nil {
 			return e
 		}
 		rtpSender := sender.Sender()
 		go func() {
 			for {
-				if _, _, err := rtpSender.ReadRTCP(); err != nil {
+				packets, _, err := rtpSender.ReadRTCP()
+				if err != nil {
 					return
+				}
+				if dual && i == 1 {
+					for _, p := range packets {
+						if cmd, ok := p.(*rtcp.ApplicationDefined); ok && cmd.Name == rtc.RequestVP8 {
+							m.requireVP8.Store(true)
+						}
+					}
 				}
 			}
 		}()
@@ -220,7 +263,11 @@ func (m *meeting) connect(ctx context.Context) error {
 	case <-time.After(5 * time.Second):
 	}
 	var answer struct{ SDP string }
-	if err = m.request(ctx, http.MethodPost, m.path+"/offer", map[string]any{"sdp": pc.LocalDescription().SDP, "video_windows": windows}, &answer); err != nil {
+	wire := pc.LocalDescription().SDP
+	if dual {
+		wire = strings.Replace(wire, "\r\nm=", "\r\n"+formats.Attributes()+"m=", 1)
+	}
+	if err = m.request(ctx, http.MethodPost, m.path+"/offer", map[string]any{"sdp": wire, "video_windows": windows}, &answer); err != nil {
 		return err
 	}
 	if err = pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
@@ -342,7 +389,13 @@ func (m *meeting) bridge(parent context.Context) error {
 	}
 	m.active.Store(true)
 	defer m.active.Store(false)
-	done := make(chan error, 6)
+	// Video failure must not tear down the voice dialog.
+	videoDone := func(err error) {
+		if err != nil && ctx.Err() == nil {
+			log.Printf("video stopped, keeping audio active: %v", err)
+		}
+	}
+	done := make(chan error, 2)
 	go func() { done <- m.publishVoice(ctx) }()
 	go func() { done <- m.playVoice(ctx) }()
 	if m.trunk.floor != nil {
@@ -352,13 +405,19 @@ func (m *meeting) bridge(parent context.Context) error {
 	defer func() { cancel(); encoders.Wait() }()
 	if v := m.trunk.video; v != nil && v.receive {
 		if v.incoming != nil {
-			encoders.Go(func() { done <- v.incoming.run(ctx, m.camera.WriteRTP) })
+			encoders.Go(func() { videoDone(m.runCamera(ctx, v.incoming)) })
 		}
-		go func() { done <- m.publishCamera(ctx) }()
+		go func() { videoDone(m.publishCamera(ctx)) }()
 	}
 	for _, stream := range []*rtpStream{m.trunk.video, m.trunk.slides} {
 		if stream != nil && stream.outgoing != nil {
-			encoders.Go(func() { done <- stream.outgoing.run(ctx, func(p *rtp.Packet) error { return m.sendVideo(stream, p) }) })
+			encoders.Go(func() {
+				if stream == m.trunk.video && m.dual != nil {
+					videoDone(m.runCameraOutput(ctx, stream))
+				} else {
+					videoDone(stream.outgoing.run(ctx, func(p *rtp.Packet) error { return m.sendVideo(stream, p) }))
+				}
+			})
 		}
 	}
 	interval := time.Second

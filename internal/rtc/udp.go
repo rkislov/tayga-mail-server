@@ -18,6 +18,9 @@ func ListenUDP(listen, publicIP string) (webrtc.SettingEngine, func() error, err
 	if err != nil {
 		return settings, nil, err
 	}
+	// All publishers share this socket. Simultaneous HD keyframes can
+	// exceed the OS default buffer before the mux can drain the burst.
+	_ = conn.SetReadBuffer(8 << 20)
 	mux := webrtc.NewICEUDPMux(nil, conn)
 	settings.SetICEUDPMux(mux)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})

@@ -23,7 +23,9 @@ const (
 )
 
 type rtpStream struct {
-	conn               *net.UDPConn
+	baselineAVC        bool
+	speech             *speechFormat
+	conn               net.Conn
 	payload            uint8
 	codec              string
 	receive, send      bool // directions as seen by the gateway
@@ -36,7 +38,7 @@ type trunkMedia struct {
 	audio, video, slides *rtpStream
 	floor                *floorServer
 	answer               []byte
-	reserved             chan struct{}
+	reserved, hd         chan struct{}
 }
 
 func (m *trunkMedia) close() {
@@ -48,11 +50,17 @@ func (m *trunkMedia) close() {
 	if m.floor != nil {
 		_ = m.floor.listener.Close()
 	}
+	if m.hd != nil {
+		<-m.hd
+		m.hd = nil
+	}
 	if m.reserved != nil {
 		<-m.reserved
 		m.reserved = nil
 	}
 }
+
+var errVideoBusy = errors.New("no available HD port")
 
 var errOffer = errors.New("incompatible SIP offer")
 
@@ -65,6 +73,9 @@ func (s *Server) trustedAddress(offer *sdp.SessionDescription, m *sdp.MediaDescr
 }
 
 func (s *Server) negotiateSDP(data []byte, video bool) (*trunkMedia, error) {
+	return s.negotiate(data, video, s.speech)
+}
+func (s *Server) negotiate(data []byte, video bool, speech *speechEngine) (*trunkMedia, error) {
 	var offer sdp.SessionDescription
 	if len(data) > 16384 || offer.Unmarshal(data) != nil || len(offer.MediaDescriptions) > 4 {
 		return nil, errOffer
@@ -106,7 +117,7 @@ func (s *Server) negotiateSDP(data []byte, video bool) (*trunkMedia, error) {
 		if md.Port.Value == 0 || kind == "video" && (!video || slides && media.slides != nil || !slides && media.video != nil) || kind == "audio" && media.audio != nil {
 			continue
 		}
-		stream, fmtp := selectCodec(m, video && s.ffmpeg != "")
+		stream, fmtp := selectCodec(m, video && s.canTranscode(), speech)
 		if stream == nil {
 			continue
 		}
@@ -134,7 +145,10 @@ func (s *Server) negotiateSDP(data []byte, video bool) (*trunkMedia, error) {
 				case s.transcodes <- struct{}{}:
 					media.reserved = s.transcodes
 				default:
-					stream, fmtp = selectCodec(m, false)
+					stream, fmtp = selectCodec(m, false, nil)
+					if stream == nil && s.hdPorts != nil {
+						return nil, errVideoBusy
+					}
 					if stream == nil {
 						continue
 					}
@@ -151,20 +165,43 @@ func (s *Server) negotiateSDP(data []byte, video bool) (*trunkMedia, error) {
 		if err != nil {
 			return nil, err
 		}
+		if kind == "video" {
+			_ = conn.SetReadBuffer(1 << 20)
+		}
 		stream.conn = conn
 		var line strings.Builder
 		pt := stream.payload
 		fmt.Fprintf(&line, "m=%s %d RTP/AVP %d\r\n", kind, conn.LocalAddr().(*net.UDPAddr).Port, pt)
 		if kind == "audio" {
 			media.audio = stream
-			fmt.Fprintf(&line, "a=rtpmap:%d %s\r\na=ptime:20\r\na=sendrecv\r\n", pt, stream.codec)
+			ptime := 20
+			if stream.speech != nil {
+				ptime = max(ptime, stream.speech.ms)
+			}
+			fmt.Fprintf(&line, "a=rtpmap:%d %s\r\n", pt, stream.codec)
+			if fmtp != "" {
+				fmt.Fprintf(&line, "a=fmtp:%d %s\r\n", pt, fmtp)
+			}
+			fmt.Fprintf(&line, "a=ptime:%d\r\na=sendrecv\r\n", ptime)
 		} else {
 			if slides {
 				media.slides = stream
 			} else {
 				media.video = stream
 			}
-			fmt.Fprintf(&line, "b=AS:350\r\na=rtpmap:%d %s\r\n", pt, stream.codec)
+			rate := 350
+			if s.hdPorts != nil {
+				rate = 2048
+				if media.hd == nil {
+					select {
+					case s.hdPorts <- struct{}{}:
+						media.hd = s.hdPorts
+					default:
+						return nil, errVideoBusy
+					}
+				}
+			}
+			fmt.Fprintf(&line, "b=AS:%d\r\na=rtpmap:%d %s\r\n", rate, pt, stream.codec)
 			if fmtp != "" {
 				fmt.Fprintf(&line, "a=fmtp:%d %s\r\n", pt, fmtp)
 			}
@@ -181,9 +218,15 @@ func (s *Server) negotiateSDP(data []byte, video bool) (*trunkMedia, error) {
 			if stream.codec != vp8Codec {
 				if stream.send {
 					stream.outgoing = newVideoEncoder(s.ffmpeg, vp8Codec, stream.codec, stream.profile, nil)
+					stream.outgoing.hd = media.hd != nil
+					stream.outgoing.pool = s.pool
+					stream.outgoing.priority = &s.priority
 				}
 				if stream.receive {
 					stream.incoming = newVideoEncoder(s.ffmpeg, stream.codec, vp8Codec, "", stream.parameterSets)
+					stream.incoming.hd = media.hd != nil
+					stream.incoming.pool = s.pool
+					stream.incoming.priority = &s.priority
 				}
 			}
 			switch {
@@ -219,7 +262,7 @@ func (s *Server) negotiateSDP(data []byte, video bool) (*trunkMedia, error) {
 	return media, nil
 }
 
-func selectCodec(m *sdp.MediaDescription, convert bool) (*rtpStream, string) {
+func selectCodec(m *sdp.MediaDescription, convert bool, speech *speechEngine) (*rtpStream, string) {
 	if !slices.Equal(m.MediaName.Protos, []string{"RTP", "AVP"}) {
 		return nil, ""
 	}
@@ -235,8 +278,16 @@ func selectCodec(m *sdp.MediaDescription, convert bool) (*rtpStream, string) {
 				stream.codec = "PCMU/8000"
 			case 8:
 				stream.codec = "PCMA/8000"
+			case 4:
+				stream.codec = "G723/8000"
+			case 9:
+				stream.codec = "G722/8000"
+			case 18:
+				stream.codec = "G729/8000"
 			default:
-				continue
+				if pt < 96 || speech == nil {
+					continue
+				}
 			}
 		} else if pt < 96 {
 			continue
@@ -267,7 +318,7 @@ func selectCodec(m *sdp.MediaDescription, convert bool) (*rtpStream, string) {
 				continue
 			}
 			name := strings.ToUpper(f[1])
-			if pt < 96 {
+			if m.MediaName.Media == "audio" {
 				name = strings.TrimSuffix(name, "/1")
 			}
 			if stream.codec != "" && name != stream.codec {
@@ -278,7 +329,13 @@ func selectCodec(m *sdp.MediaDescription, convert bool) (*rtpStream, string) {
 		if bad || stream.codec == "" {
 			continue
 		}
-		if pt < 96 || stream.codec == vp8Codec {
+		if m.MediaName.Media == "audio" {
+			if chosen, fmtp := speech.selectAudio(stream, params); chosen != nil {
+				return chosen, fmtp
+			}
+			continue
+		}
+		if stream.codec == vp8Codec {
 			return stream, ""
 		}
 		if !convert {
@@ -300,6 +357,7 @@ func selectCodec(m *sdp.MediaDescription, convert bool) (*rtpStream, string) {
 			switch parsed[0] {
 			case 0x42:
 				stream.profile = "baseline"
+				stream.baselineAVC = parsed[1]&0x40 != 0
 			case 0x64:
 				stream.profile = "high"
 			default:

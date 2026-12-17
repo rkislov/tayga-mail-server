@@ -29,6 +29,8 @@ func TestConfig(t *testing.T) {
 		strings.Replace(raw, room, "../join", 1),
 		strings.Replace(raw, "TEST_GATEWAY_ACCESS", "MISSING-ACCESS", 1),
 		strings.Replace(raw, "token_env", "token", 1),
+		strings.Replace(raw, "{", "{\"hd_ports\":51,", 1),
+		strings.Replace(raw, "{", "{\"hd_ports\":-1,", 1),
 		raw + "{}",
 	} {
 		check(t, os.WriteFile(path, []byte(bad), 0600))

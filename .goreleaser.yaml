@@ -129,6 +129,8 @@ archives:
       - docs/meetings.md
       - deploy/meeting-h323/**/*
       - deploy/meeting-h323/*
+      - deploy/meeting-audio/*
+      - deploy/systemd/tayga-transcoder.service
 
 nfpms:
   - id: linux
@@ -228,7 +230,9 @@ nfpms:
         dst: /usr/share/doc/tayga-mail/backup-full.md
       - src: docs/flowsync-debug.md
         dst: /usr/share/doc/tayga-mail/flowsync-debug.md
-      - src: docs/release-1.3.33.md
+      - src: docs/corporate-auth.md
+        dst: /usr/share/doc/tayga-mail/corporate-auth.md
+      - src: docs/release-1.3.34.md
         dst: /usr/share/doc/tayga-mail/release-notes.md
       - src: docs/flowsync-compatibility.md
         dst: /usr/share/doc/tayga-mail/flowsync-compatibility.md

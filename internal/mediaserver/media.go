@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tayga/tms/internal/meetingmedia"
+	"github.com/tayga/tms/internal/rtc"
 
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
@@ -35,7 +36,16 @@ var vp8 = webrtc.RTPCodecCapability{
 }
 
 func mediaAPI(settings webrtc.SettingEngine) (*webrtc.API, error) {
+	return newMediaAPI(settings, false)
+}
+
+func newMediaAPI(settings webrtc.SettingEngine, dual bool) (*webrtc.API, error) {
 	var engine webrtc.MediaEngine
+	if dual {
+		if err := (rtc.CameraSet{AVC: true, HEVC: true}).Register(&engine, vp8.RTCPFeedback); err != nil {
+			return nil, err
+		}
+	}
 	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: opus, PayloadType: 111}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
 	}
@@ -46,6 +56,7 @@ func mediaAPI(settings webrtc.SettingEngine) (*webrtc.API, error) {
 }
 
 type outboundTrack struct {
+	camera             *rtc.CameraTrack
 	local              *webrtc.TrackLocalStaticRTP
 	mu                 sync.Mutex
 	binding            *subscription
@@ -68,7 +79,16 @@ type feedbackChannel struct {
 }
 
 func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offer string, g commandGeneration) (string, error) {
-	pc, err := n.api.NewPeerConnection(webrtc.Configuration{BundlePolicy: webrtc.BundlePolicyMaxBundle})
+	api := n.api
+	var formats rtc.CameraSet
+	if n.cameraAPI != nil && peer.slot >= 0 {
+		formats = rtc.CameraOffer(offer)
+	}
+	dual := formats.AVC || formats.HEVC
+	if dual {
+		api = n.cameraAPI
+	}
+	pc, err := api.NewPeerConnection(webrtc.Configuration{BundlePolicy: webrtc.BundlePolicyMaxBundle})
 	if err != nil {
 		return "", err
 	}
@@ -113,11 +133,20 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 			if err != nil {
 				return "", err
 			}
-			transceiver, err := pc.AddTransceiverFromTrack(local, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
+			out := &outboundTrack{local: local}
+			var send webrtc.TrackLocal = local
+			if dual && media == cameraMedia {
+				out.camera, err = formats.Track(local)
+				if err != nil {
+					return "", err
+				}
+				send = out.camera
+			}
+			transceiver, err := pc.AddTransceiverFromTrack(send, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
 			if err != nil {
 				return "", err
 			}
-			receives[slot][media] = &outboundTrack{local: local}
+			receives[slot][media] = out
 			feedback = append(feedback, feedbackChannel{slot, media, transceiver.Sender()})
 		}
 	}
@@ -177,7 +206,7 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		n.mu.Unlock()
 		return "", meetingmedia.ErrNotFound
 	}
-	peer.pc, peer.receives = pc, receives
+	peer.pc, peer.receives, peer.cameraFormats = pc, receives, formats
 	peer.expires = time.Now().Add(peerLease)
 	room.updateRoutes()
 	n.mu.Unlock()
@@ -273,6 +302,7 @@ func (r *conference) publish(peer *peer, media int, pc *webrtc.PeerConnection, t
 	}
 	buf := make([]byte, maxRTPSize)
 	var packet rtp.Packet
+	var requested time.Time
 	for {
 		n, _, err := track.Read(buf)
 		if err != nil {
@@ -284,6 +314,26 @@ func (r *conference) publish(peer *peer, media int, pc *webrtc.PeerConnection, t
 		routes := r.routes.Load()
 		if routes.stages[peer.slot] != peer {
 			return
+		}
+		// The archive, bridges, screens and ordinary subscribers use VP8.
+		// Never feed H.26x bytes to any of those consumers. Request a
+		// change at the publisher over this connection's authenticated RTCP.
+		if media != audioMedia && !strings.EqualFold(track.Codec().MimeType, webrtc.MimeTypeVP8) {
+			hevc := packet.PayloadType == rtc.HEVCPT && peer.cameraFormats.HEVC && strings.EqualFold(track.Codec().MimeType, webrtc.MimeTypeH265)
+			avc := packet.PayloadType == rtc.CameraPT && peer.cameraFormats.AVC && strings.EqualFold(track.Codec().MimeType, webrtc.MimeTypeH264)
+			if media != cameraMedia || (!hevc && !avc) {
+				continue
+			}
+			if r.requiresVP8(routes, hevc) {
+				if time.Since(requested) >= 250*time.Millisecond {
+					requested = time.Now()
+					_ = pc.WriteRTCP([]rtcp.Packet{&rtcp.ApplicationDefined{SSRC: uint32(track.SSRC()), Name: rtc.RequestVP8}, &rtcp.PictureLossIndication{MediaSSRC: uint32(track.SSRC())}})
+				}
+			}
+			// Existing compatible listeners keep their picture until the
+			// VP8 keyframe arrives. Other writers reject unsupported payloads.
+			r.forwardCodec(routes, peer.slot, media, source.version, &packet, true)
+			continue
 		}
 		if len(routes.bridges) > 0 {
 			// Only the local WebRTC read loop can export media. Never
@@ -315,6 +365,22 @@ func (r *conference) deliver(routes *routeTable, source *peer, media int, versio
 }
 
 func (r *conference) forward(routes *routeTable, slot, media int, version uint64, packet *rtp.Packet) {
+	r.forwardCodec(routes, slot, media, version, packet, false)
+}
+
+func (r *conference) requiresVP8(routes *routeTable, hevc bool) bool {
+	missing := routes.missingCamera.AVC
+	if hevc {
+		missing = routes.missingCamera.HEVC
+	}
+	if missing || len(routes.bridges) > 0 || len(routes.links) > 0 || r.upstream != "" {
+		return true
+	}
+	job := r.recording.current.Load()
+	return job != nil && job.state() == "recording"
+}
+
+func (r *conference) forwardCodec(routes *routeTable, slot, media int, version uint64, packet *rtp.Packet, native bool) {
 	var send uint16 = 1
 	if media == audioMedia && routes.stages[slot] != nil {
 		send = routes.stages[slot].channels.Load().Effective().Send
@@ -329,7 +395,7 @@ func (r *conference) forward(routes *routeTable, slot, media int, version uint64
 					continue // only the mixer can write the shared audio track
 				}
 				if out := s.target.receives[s.lane][media]; out != nil {
-					out.forward(s, version, packet, media)
+					out.forwardCodec(s, version, packet, media, native)
 				}
 			}
 		}
@@ -340,7 +406,7 @@ func (r *conference) forward(routes *routeTable, slot, media int, version uint64
 			continue
 		}
 		if out := target.receives[slot][media]; out != nil {
-			out.forward(nil, version, packet, media)
+			out.forwardCodec(nil, version, packet, media, native)
 		}
 	}
 }
@@ -384,6 +450,17 @@ func (r *conference) requestKeyframe(slot, media int) {
 }
 
 func (t *outboundTrack) forward(binding *subscription, version uint64, packet *rtp.Packet, media int) {
+	t.forwardCodec(binding, version, packet, media, false)
+}
+
+func (t *outboundTrack) forwardCodec(binding *subscription, version uint64, packet *rtp.Packet, media int, native bool) {
+	writer := t.local
+	if native {
+		writer = t.camera.Writer(packet.PayloadType)
+		if writer == nil {
+			return
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// A packet may have read the previous list immediately before a switch.
@@ -420,7 +497,7 @@ func (t *outboundTrack) forward(binding *subscription, version uint64, packet *r
 	if int32(out.Timestamp-t.lastTS) > 0 {
 		t.lastTS = out.Timestamp
 	}
-	_ = t.local.WriteRTP(&out)
+	_ = writer.WriteRTP(&out)
 }
 
 func (t *publishedTrack) requestKeyframe() {

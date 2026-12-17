@@ -227,7 +227,7 @@ func (s *API) agentRunActor(ctx context.Context, r *http.Request) (*storage.User
 	if err != nil {
 		return nil, err
 	}
-	if !u.Enabled || u.AuthSource == "bot" || u.AuthSource == "federated" || userScope(u).Key() != run.item.Scope {
+	if !u.Enabled || s.auth.CheckDirectory(ctx, u) != nil || u.AuthSource == "bot" || u.AuthSource == "federated" || userScope(u).Key() != run.item.Scope {
 		return nil, chat.ErrForbidden
 	}
 	policy, err := s.policy.Resolve(ctx, userScope(u))
