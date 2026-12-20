@@ -6,7 +6,7 @@
 <title>Тайга — сервер почты, телефонии и совместной работы</title>
 <meta name="description" content="Разверните корпоративную почту, календари, чаты, SIP-телефонию и видеовстречи в своей инфраструктуре. Интерфейс сервера, Android и мобильная веб-версия для iOS.">
 <meta property="og:image" content="https://rkislov.github.io/tayga-mail-server/forest.jpg">
-<link rel="icon" href="icon.png"><link rel="stylesheet" href="home.css">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="home.css?v=gallery3">
 </head>
 <body>
 <header><div class="wrap bar">
@@ -32,7 +32,7 @@
 <button data-id="meeting-room">Видеосвязь</button>
 </div>
 <p class="explain" aria-live="polite">Ищите письма, разбирайте вложения и отвечайте из общих ящиков. Фильтры и автоответы работают на сервере.</p>
-<a class="shot" href="shots/mail.jpg"><img src="shots/mail.jpg" alt="Почта в веб-интерфейсе Тайги" width="1600" height="1000"></a>
+<a class="shot" href="shots/mail.jpg"><img src="previews/mail.webp" alt="Почта в веб-интерфейсе Тайги" width="1600" height="1000" fetchpriority="high"><img src="previews/calendar.webp" alt="Календарь в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/chat.webp" alt="Чаты в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/call.webp" alt="Телефон в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/meetings.webp" alt="Встречи в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/meeting-room.webp" alt="Видеосвязь в веб-интерфейсе Тайги" width="1600" height="1000" hidden><span role="status" hidden></span></a>
 <div class="caption"><span>Демонстрационный стенд «Тайги»</span><a class="zoom" href="shots/mail.jpg">Увеличить ↗</a></div>
 </section>
 <div class="tint" id="server"><section class="wrap">
@@ -55,12 +55,12 @@
 <p>Настройте рабочий профиль Android Enterprise с блокировкой экрана. Адрес сервера и одноразовый код выдаст администратор.</p>
 <a href="privacy/">Политика конфиденциальности</a>
 </div>
-<div class="screens"><a href="01.png"><img loading="lazy" src="01.png" alt="Почта · ANDROID"><span>Почта</span></a><a href="02.png"><img loading="lazy" src="02.png" alt="Приложения · ANDROID"><span>Приложения</span></a><a href="03.png"><img loading="lazy" src="03.png" alt="Задачи · ANDROID"><span>Задачи</span></a></div></div>
+<div class="screens"><a href="01.png"><img width="390" height="845" src="previews/01.webp" alt="Почта · ANDROID"><span>Почта</span></a><a href="02.png"><img width="390" height="845" src="previews/02.webp" alt="Приложения · ANDROID"><span>Приложения</span></a><a href="03.png"><img width="390" height="845" src="previews/03.webp" alt="Задачи · ANDROID"><span>Задачи</span></a></div></div>
 <div class="device" id="ios"><div>
 <div class="label">iOS и iPadOS</div><h3>Веб-приложение на iPhone и iPad</h3>
 <p>Работайте с почтой, календарём и заметками в Safari. Чтобы запускать «Тайгу» с экрана «Домой», добавьте значок веб-приложения.</p>
 <ol><li>Откройте в Safari адрес сервера своей организации.</li><li>В меню «Поделиться» выберите «На экран „Домой“» и подтвердите добавление.</li><li>Откройте «Тайгу» с экрана «Домой» и войдите в рабочую учётную запись.</li></ol><a href="https://support.apple.com/ru-ru/guide/iphone/iphea86e5236/ios">Инструкция Apple ↗</a></div>
-<div class="screens"><a href="shots/ios-mail.png"><img loading="lazy" src="shots/ios-mail.png" alt="Почта · iOS"><span>Почта</span></a><a href="shots/ios-workspace.png"><img loading="lazy" src="shots/ios-workspace.png" alt="Приложения · iOS"><span>Приложения</span></a><a href="shots/ios-tasks.png"><img loading="lazy" src="shots/ios-tasks.png" alt="Задачи · iOS"><span>Задачи</span></a></div></div>
+<div class="screens"><a href="shots/ios-mail.png"><img width="390" height="845" src="previews/ios-mail.webp" alt="Почта · iOS"><span>Почта</span></a><a href="shots/ios-workspace.png"><img width="390" height="845" src="previews/ios-workspace.webp" alt="Приложения · iOS"><span>Приложения</span></a><a href="shots/ios-tasks.png"><img width="390" height="845" src="previews/ios-tasks.webp" alt="Задачи · iOS"><span>Задачи</span></a></div></div>
 </section>
 <div class="install"><section class="wrap" id="install"><div class="label">Развёртывание</div><h2>Запустите сервер «Тайги»</h2><p>Основной сервер написан на Go, веб-интерфейс встроен в него. Для новой установки понадобится PostgreSQL. Отдельный медиасервер можно подключить, когда команде потребуется видеосвязь.</p>
 <div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/setup.md">Руководство по установке ↗</a><a href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/admin-guide.md">Администратору ↗</a></div></section></div>
@@ -74,8 +74,9 @@ document.querySelectorAll('.features a,.screens a,.shot,.zoom').forEach(link => 
    if (event.metaKey || event.ctrlKey || event.shiftKey || !viewer.showModal) return;
    event.preventDefault();
    const picture = viewer.querySelector('img');
+   picture.removeAttribute('src');
    picture.src = link.href;
-   picture.alt = (link.querySelector('img') || document.querySelector('.shot img')).alt;
+   picture.alt = (link.querySelector('img:not([hidden])') || document.querySelector('.shot img:not([hidden])')).alt;
    viewer.setAttribute('aria-label', picture.alt);
    viewer.showModal();
  });
@@ -90,15 +91,32 @@ const descriptions = {
  'meeting-room': 'Общайтесь по аудио и видео, показывайте экран. Медиапотоки передаёт сервер Tayga SFU в вашей инфраструктуре.'
 };
 const buttons = document.querySelectorAll('.choices button');
-buttons.forEach(button => button.addEventListener('click', () => {
+const slides = document.querySelectorAll('.shot img');
+const statusText = document.querySelector('.shot span');
+function updateStatus(img) {
+ if (img.hidden) return;
+ statusText.hidden = img.naturalWidth > 0;
+ statusText.textContent = img.complete ? 'Открыть исходный снимок ↗' : 'Загружается снимок…';
+}
+document.querySelectorAll('.screens img, .shot img').forEach(img => {
+ img.addEventListener('error', () => {
+   if (img.src.includes('/previews/')) {
+     img.src = img.closest('.shot') ? 'shots/' + img.src.split('/').pop().replace('.webp','.jpg') : img.closest('a').href;
+   } else if (img.closest('.shot')) updateStatus(img);
+ });
+ if (img.closest('.shot')) img.addEventListener('load', () => updateStatus(img));
+ if (img.complete && !img.naturalWidth) img.dispatchEvent(new Event('error'));
+});
+function selectSlide(button, index) {
  const id = button.dataset.id;
  const url = 'shots/' + (id === 'sip-phone' ? 'call' : id) + '.jpg';
  buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
  document.querySelector('.explain').textContent = descriptions[id];
- const img = document.querySelector('.shot img');
- img.src = url;
- img.alt = button.textContent + ' в веб-интерфейсе Тайги';
+ slides.forEach((img, i) => img.hidden = i !== index);
+ updateStatus(slides[index]);
  document.querySelectorAll('.shot,.zoom').forEach(a => a.href = url);
-}));
+}
+buttons.forEach((button,index) => button.addEventListener('click', () => selectSlide(button,index)));
+selectSlide(buttons[0],0);
 </script>
 </body></html>
