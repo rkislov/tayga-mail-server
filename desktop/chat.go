@@ -299,7 +299,7 @@ func (d *desk) thread(panel *fyne.Container, r channel, me, team string) {
 	quoted := container.NewStack()
 	quoted.Hide()
 	if !c.offline {
-		bottom = col(quoted, border(nil, nil, nil, send, field))
+		bottom = col(quoted, border(nil, nil, nil, sendControl(send), field))
 	}
 	var call obj
 	if !c.offline {

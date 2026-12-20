@@ -347,5 +347,5 @@ func (d *desk) compose(initial draft) {
 			}
 		}, d.w)
 	})
-	set(d.pane, tile(border(col(row(title("Новое письмо"), stretch(), discard), line("От   "+c.Email, false), to, subject), border(nil, nil, row(add, clearFiles), send, summary), nil, nil, body)))
+	set(d.pane, tile(border(col(row(title("Новое письмо"), stretch(), discard), line("От   "+c.Email, false), to, subject), border(nil, nil, row(add, clearFiles), sendControl(send), summary), nil, nil, body)))
 }

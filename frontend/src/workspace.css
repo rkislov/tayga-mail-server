@@ -7209,3 +7209,44 @@ html[data-color-mode=dark] #app-backups { --backup-error:#ffa994; }
 }
 .gateway-key { margin-bottom: .85rem; }
 .meeting-dialer select { flex: 1 1 13rem; min-width: 0; }
+
+/* Send actions share one shape and focus treatment across composers. */
+#btn-compose-send, #mm-chat-send button[type=submit], .agents-main .agents-composer .agents-send {
+  --send-tone: var(--work-primary, #356e49);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  min-height: 40px;
+  color: #fff;
+  background: linear-gradient(160deg, var(--send-tone), color-mix(in srgb, var(--send-tone), #073e36 32%));
+  box-shadow: inset 0 1px 0 #ffffff35, 0 3px 8px color-mix(in srgb,var(--send-tone),transparent 79%);
+  transition: box-shadow .16s, transform .16s, filter .16s;
+}
+#btn-compose-send { padding: 9px 20px 9px 17px; font-size: 13px; font-weight: 600; gap: 9px; }
+#mm-chat-send button[type=submit], .agents-main .agents-composer .agents-send { width: 40px; height: 40px; padding: 0; }
+#btn-compose-send .ico, #mm-chat-send button[type=submit] .ico,
+#btn-compose-send svg, #mm-chat-send button[type=submit] svg { width: 19px; height: 19px; }
+#btn-compose-schedule, #btn-compose-close { border-radius: 999px; min-height: 38px; }
+:is(#btn-compose-send,#mm-chat-send button[type=submit],.agents-main .agents-composer .agents-send):enabled:hover {
+  filter: brightness(1.09);
+  box-shadow: inset 0 1px 0 #ffffff38,0 4px 11px color-mix(in srgb,var(--send-tone),transparent 70%);
+}
+:is(#btn-compose-send,#mm-chat-send button[type=submit],.agents-main .agents-composer .agents-send):focus-visible {
+  outline: 2px solid var(--send-tone); outline-offset: 3px;
+}
+:is(#btn-compose-send,#mm-chat-send button[type=submit],.agents-main .agents-composer .agents-send):disabled {
+  opacity: .53; filter: saturate(.5); box-shadow: none; cursor: not-allowed;
+}
+@media (prefers-reduced-motion:no-preference) {
+  :is(#btn-compose-send,#mm-chat-send button[type=submit],.agents-main .agents-composer .agents-send):enabled:active { transform:scale(.96); }
+}
+@media (max-width: 640px) {
+  #btn-compose-send { min-height: 44px; padding-inline: 14px; }
+  #btn-compose-schedule { min-height: 44px; padding-inline: 10px; }
+  #btn-compose-close { width: 44px; min-height: 44px; padding: 0; }
+  #btn-compose-close [data-i18n=cancel] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #mm-chat-send button[type=submit], .agents-main .agents-composer .agents-send { width: 44px; height: 44px; }
+}

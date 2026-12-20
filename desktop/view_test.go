@@ -90,7 +90,7 @@ func TestDesktopViews(t *testing.T) {
 	for i, b := range demo.Objects {
 		demo.Objects[i] = contextSurface(b, func(pos fyne.Position) { d.postMenu(pos, post{ID: "test"}, "me", "team", nil, nil) })
 	}
-	set(d.pane, d.split("chat", .28, tile(sized(204, 1, col(title("Чаты"), input("Найти чат"), bot))), tile(border(row(botPic(34), container.NewCenter(title("Помощник")), stretch(), button("Встреча", theme.MediaVideoIcon(), nil)), border(nil, nil, nil, action("Отправить", theme.MailSendIcon(), nil), input("Сообщение")), nil, nil, container.NewVScroll(demo)))))
+	set(d.pane, d.split("chat", .28, tile(sized(204, 1, col(title("Чаты"), input("Найти чат"), bot))), tile(border(row(botPic(34), container.NewCenter(title("Помощник")), stretch(), button("Встреча", theme.MediaVideoIcon(), nil)), border(nil, nil, nil, sendControl(action("Отправить", theme.MailSendIcon(), nil)), input("Сообщение")), nil, nil, container.NewVScroll(demo)))))
 	capture("chat-markdown")
 	d.shell("Телефон")
 	d.resetPhotos()

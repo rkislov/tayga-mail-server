@@ -111,6 +111,25 @@ func action(s string, ic fyne.Resource, cb func()) *widget.Button {
 	b.Importance = widget.HighImportance
 	return b
 }
+
+// Keep the capsule local to send actions. The button retains its native
+// keyboard focus, disabled state and existing submission handler.
+type sendTheme struct{ fyne.Theme }
+
+func (t sendTheme) Size(n fyne.ThemeSizeName) float32 {
+	switch n {
+	case theme.SizeNameButtonRadius:
+		return 21
+	case theme.SizeNameInnerPadding:
+		return 11
+	}
+	return t.Theme.Size(n)
+}
+
+func sendControl(b *widget.Button) obj {
+	return container.NewCenter(container.NewThemeOverride(b, sendTheme{fyne.CurrentApp().Settings().Theme()}))
+}
+
 func input(hint string) *widget.Entry { e := widget.NewEntry(); e.SetPlaceHolder(hint); return e }
 func secret(hint string) *widget.Entry {
 	e := widget.NewPasswordEntry()
