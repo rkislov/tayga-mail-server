@@ -59,6 +59,9 @@ func (s *Server) vksMeetingProvider(ctx context.Context, meeting vks.Meeting, u 
 	if err != nil || !s.vksAvailable(policy) {
 		return ""
 	}
+	if policy.Provider == vks.ProviderSFU && meeting.Backend() == vks.ProviderGomon && gomonScope(s.cfgLive().VKS.Gomon, meeting.TenantID, meeting.DomainID) {
+		return vks.ProviderGomon
+	}
 	if policy.Provider == vks.ProviderSFU && meeting.Backend() == vks.ProviderJitsi {
 		return vks.ProviderSFU
 	}

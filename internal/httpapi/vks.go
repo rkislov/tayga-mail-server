@@ -136,6 +136,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meetings.Policy = policy
+	pilot := cfg.Gomon.AllowNew && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)
 	switch r.URL.Path {
 	case "/api/v1/vks/ice":
 		if policy.Provider != vks.ProviderJitsi {
@@ -179,7 +180,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					items = append(items, m)
 				}
 			}
-			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider})
+			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot})
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -190,6 +191,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			Title        string   `json:"title"`
 			Participants []string `json:"participants"`
 			Webinar      bool     `json:"webinar"`
+			Gomon        bool     `json:"gomon"`
 		}
 		if !decodeVKS(w, r, &req) {
 			return
@@ -200,6 +202,17 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 400, map[string]string{"error": "invalid idempotency key"})
 				return
 			}
+		}
+		if req.Gomon {
+			if !pilot {
+				writeJSON(w, 403, map[string]string{"error": "gomon_disabled"})
+				return
+			}
+			if req.Webinar || len(req.Participants) > 19 || len(req.Title) > 120 {
+				writeJSON(w, 400, map[string]string{"error": "Gomon: до 20 участников, название до 120 байт, без вебинара"})
+				return
+			}
+			meetings.Policy.Provider = vks.ProviderGomon
 		}
 		meeting, e := meetings.CreateWithWebinar(r.Context(), user, req.Title, req.Participants, req.Webinar)
 		if errors.Is(e, vks.ErrMeetingCreateConflict) {
@@ -225,6 +238,22 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 		provider := s.vksMeetingProvider(r.Context(), meeting, user)
 		if e != nil || provider == "" {
 			http.NotFound(w, r)
+			return
+		}
+		if provider == vks.ProviderGomon {
+			link, status := resolveGomon(r.Context(), cfg.Gomon, meeting)
+			if status != 200 {
+				msg := "Сервис Gomon недоступен. Повторите вход позже."
+				if status == 403 {
+					msg = "Проверьте привязку участников к учётным записям Gomon."
+				}
+				if status == 409 {
+					msg = "Состав встречи Gomon изменился. Обратитесь к администратору."
+				}
+				writeJSON(w, status, map[string]string{"error": msg})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"provider": provider, "room": room, "join_url": link})
 			return
 		}
 		if provider == vks.ProviderSFU {

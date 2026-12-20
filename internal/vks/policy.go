@@ -16,6 +16,7 @@ type Provider string
 const (
 	ProviderJitsi  Provider = "jitsi"
 	ProviderKontur Provider = "kontur_talk"
+	ProviderGomon  Provider = "gomon"
 	ProviderSFU    Provider = "tayga_sfu"
 )
 

@@ -711,6 +711,33 @@ test('webinar archives show verified and pending copies per part, with AAC, WAV 
   assert.deepEqual(calls('/ticket').map(x=>x.path),paths.map(path=>path+'/ticket'));
 });
 
+test('Gomon is opt-in per meeting, separate from webinars and native archives',async t=>{
+  const {w,el,model}=await fixture(t);
+  el('leave').click();
+  w.mailImageText=ru=>ru;
+  w.directoryButton=(label,fn)=>{const b=w.document.createElement('button');b.textContent=label;b.onclick=fn;return b;};
+  w.eval(fs.readFileSync(path.join(root,'frontend/src/vks.js'),'utf8'));
+  model.list={provider:'tayga_sfu',gomon_available:true,meetings:[{provider:'gomon',title:'Pilot',room:roomID,owner_id:'owner'}]};
+  await w.refreshVKS();
+  const g=w.$('vks-gomon'), field=w.$('vks-gomon-field'), webinar=w.$('vks-webinar');
+  assert.equal(field.classList.contains('hidden'),false);
+  assert.equal(w.$('vks-meetings').querySelector('.meeting-archive'),null);
+  g.click();
+  webinar.click();
+  assert.ok(webinar.checked && !g.checked);
+  g.click();
+  assert.ok(!webinar.checked && g.checked);
+  model.list.gomon_available=false;
+  await w.refreshVKS();
+  assert.ok(!g.checked && field.classList.contains('hidden'));
+  const link='https://meet.example.test/abc-defg-hjk';
+  w.api=async()=>({provider:'gomon',join_url:link});
+  await w.joinVKS(roomID);
+  const a=w.$('vks-conference').querySelector('a');
+  assert.equal(a.href,link);
+  assert.equal(a.rel,'noopener noreferrer');
+});
+
 test('recordings after leaving are lazy, scoped to native owned rooms and webinars and reset on logout',async t=>{
   const {w,el,model,calls}=await fixture(t);
   el('leave').click();

@@ -110,7 +110,7 @@ func (s *Server) clusterMeetingRequest(r *http.Request) (*clusterMeetingRequest,
 	if err != nil || m.Room != parts[0] {
 		return nil, meetings.ErrNotFound
 	}
-	if !sfu && m.Backend() == vks.ProviderKontur {
+	if !sfu && (m.Backend() == vks.ProviderKontur || m.Backend() == vks.ProviderGomon) {
 		return nil, nil
 	}
 	if (len(parts) == 1 && r.Method == http.MethodDelete || len(parts) > 1 && parts[1] == "bans") && m.OwnerID != u.ID {

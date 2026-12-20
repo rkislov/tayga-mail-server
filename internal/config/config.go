@@ -33,6 +33,7 @@ type MattermostConfig struct {
 // VKSConfig connects TMS to native or containerized conferencing services.
 // TURN credentials are generated server-side from a protected shared-secret file.
 type VKSConfig struct {
+	Gomon          GomonConfig   `yaml:"gomon"`
 	Enabled        bool          `yaml:"enabled"`
 	Provider       string        `yaml:"provider"`
 	PublicURL      string        `yaml:"public_url"`
@@ -744,6 +745,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Meetings.Validate(); err != nil {
+		return err
+	}
+	if err := c.VKS.Gomon.Validate(); err != nil {
 		return err
 	}
 	switch c.VKS.Provider {
