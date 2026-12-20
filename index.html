@@ -1,15 +1,95 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Тайга — рабочее пространство на вашем сервере</title>
-<meta name="description" content="Открытая платформа для работы команды. Почта, календарь, чаты, задачи и видеовстречи на сервере вашей организации.">
-<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css">
-<header><a class="brand" href="./"><img src="icon.png" alt="">Тайга</a><nav><a href="#android">Android</a><a href="#server">Установка</a><a href="https://github.com/rkislov/tayga-mail-server">GitHub ↗</a></nav></header>
-<main><div class="hero"><div class="inner"><h1>Рабочее пространство<br>на вашем сервере</h1>
-<p>«Тайга» объединяет почту, календарь, чаты и видеовстречи. Команда работает в браузере или на Android, а организация выбирает, где хранить данные.</p>
-<a class="btn" href="https://github.com/rkislov/tayga-mail-server/releases/latest">Скачать сервер ↓</a><a href="#android">Посмотреть приложение</a></div></div>
-<section id="android"><h2>Рабочий день с «Тайгой»</h2>
-<div class="grid"><div><img src="01.png" alt="Входящие письма в приложении Тайга"><h3>Разберите почту</h3><p>Читайте письма, просматривайте вложения и отвечайте коллегам с телефона.</p></div>
-<div><img src="02.png" alt="Каталог приложений Тайги"><h3>Соберите команду</h3><p>Найдите коллегу в контактах, напишите в чат или начните видеовстречу.</p></div>
-<div><img src="03.png" alt="Список задач с процентом выполнения"><h3>Следите за задачами</h3><p>Запишите новую задачу и посмотрите, какие дела уже завершены.</p></div></div>
-<p>Для подключения нужен рабочий профиль Android Enterprise на Android 12 или новее. Адрес сервера и одноразовый код выдаёт администратор вашей организации.</p><a href="privacy/">Политика конфиденциальности приложения</a></section>
-<div class="band" id="server"><section><h2>Разверните «Тайгу»<br>для своей команды</h2><div><p>Установите сервер в своей инфраструктуре или в облаке. В руководстве описаны настройка PostgreSQL, подключение домена и первый запуск.</p><a class="btn dark" href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/setup.md">Инструкция по установке ↗</a></div></section></div></main>
-<footer><span>© Роман Кислов · Иллюстрация Алисы Кисловой</span><a href="privacy/">Политика конфиденциальности</a></footer></html>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тайга — сервер почты, телефонии и совместной работы</title>
+<meta name="description" content="Разверните корпоративную почту, календари, чаты, SIP-телефонию и видеовстречи в своей инфраструктуре. Интерфейс сервера, Android и мобильная веб-версия для iOS.">
+<meta property="og:image" content="https://rkislov.github.io/tayga-mail-server/forest.jpg">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="home.css">
+</head>
+<body>
+<header><div class="wrap bar">
+<a class="brand" href="./"><img src="icon.png" alt="" width="38" height="38">Тайга</a>
+<nav><a href="#tour">Обзор</a><a href="#server">Сервер</a><a href="#android">Android</a><a href="#ios">iOS</a></nav>
+<a class="source" href="https://github.com/rkislov/tayga-mail-server">GitHub ↗</a>
+</div></header>
+<main>
+<div class="landscape"><div class="wrap hero">
+<div class="label">Открытая платформа для организаций</div>
+<h1>Почта, чаты и звонки<br>на вашем сервере</h1>
+<p>Разверните «Тайгу» в своей сети или в облаке. Команда получит общее пространство для работы, а вы выберете, где хранить данные и кому давать доступ.</p>
+<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/releases/latest">Скачать сервер ↓</a><a href="#tour">Посмотреть интерфейс ↓</a></div>
+</div></div>
+<section class="wrap tour" id="tour">
+<h2>Рабочее пространство в браузере</h2>
+<div class="choices" aria-label="Разделы платформы">
+<button aria-pressed="true" data-id="mail">Почта</button>
+<button data-id="calendar">Календарь</button>
+<button data-id="chat">Чаты</button>
+<button data-id="sip-phone">Телефон</button>
+<button data-id="meetings">Встречи</button>
+<button data-id="meeting-room">Видеосвязь</button>
+</div>
+<p class="explain" aria-live="polite">Ищите письма, разбирайте вложения и отвечайте из общих ящиков. Фильтры и автоответы работают на сервере.</p>
+<a class="shot" href="shots/mail.jpg"><img src="shots/mail.jpg" alt="Почта в веб-интерфейсе Тайги" width="1600" height="1000"></a>
+<div class="caption"><span>Демонстрационный стенд · 1.3.13</span><a class="zoom" href="shots/mail.jpg">Увеличить ↗</a></div>
+</section>
+<div class="tint" id="server"><section class="wrap">
+<div class="label">Возможности сервера</div>
+<h2>Одна установка для нескольких организаций</h2>
+<div class="features">
+<div><h3>Почтовые домены</h3><p>Настройте домены, алиасы, группы рассылки и квоты. Подключайте почтовые клиенты по IMAP и SMTP, управляйте очередью доставки и архивом.</p></div>
+<div><h3>Корпоративный вход</h3><p>Подключите каталог LDAP и единый вход через Kerberos или SAML 2.0. Передайте администраторам доменов управление своими пользователями.</p></div>
+<div><h3>Файлы и документы</h3><p>Создавайте общие папки, назначайте права и восстанавливайте предыдущие версии файлов. Подключайте хранилище по WebDAV.</p></div>
+<div><h3>Чаты и интеграции</h3><p>Создавайте открытые и закрытые каналы. Подключайте ботов через совместимые методы API Mattermost и настраивайте ИИ-агентов с локальными моделями Ollama.</p></div>
+<div><h3>Офисная телефония</h3><p>Объедините SIP-телефоны и браузерные звонки. Назначайте внутренние номера, настраивайте маршруты и переводите вызовы коллегам.</p></div>
+<div><h3>Собственная видеосвязь</h3><p>Разверните медиасервер Tayga SFU для видеовстреч и вебинаров. Приглашайте гостей через зал ожидания и показывайте экран участникам.</p></div>
+</div>
+<div class="admin">
+<a href="shots/monitor.jpg"><img loading="lazy" src="shots/monitor.jpg" alt="Мониторинг состояния сервера"><strong>Состояние сервера ↗</strong></a>
+<a href="shots/telephony.jpg"><img loading="lazy" src="shots/telephony.jpg" alt="Панель телефонии"><strong>Телефония ↗</strong></a>
+<a href="shots/sfu.jpg"><img loading="lazy" src="shots/sfu.jpg" alt="Управление медиаузлами"><strong>Медиаузлы SFU ↗</strong></a>
+</div>
+</section></div>
+<section class="wrap phones">
+<h2>«Тайга» на телефоне</h2>
+<div class="device" id="android"><div>
+<div class="label">Android 12 и новее</div><h3>Приложение для рабочего профиля</h3>
+<p>Читайте почту, проверяйте задачи и звоните коллегам. Перед поездкой сохраните нужные письма и записи для работы без сети.</p>
+<p>Настройте рабочий профиль Android Enterprise с блокировкой экрана. Адрес сервера и одноразовый код выдаст администратор.</p>
+<a href="privacy/">Политика конфиденциальности</a>
+</div>
+<div class="screens"><a href="01.png"><img loading="lazy" src="01.png" alt="Входящие на Android"></a><a href="02.png"><img loading="lazy" src="02.png" alt="Приложения на Android"></a><a href="03.png"><img loading="lazy" src="03.png" alt="Задачи на Android"></a></div></div>
+<div class="device" id="ios"><div>
+<div class="label">iOS и iPadOS</div><h3>Веб-приложение на iPhone и iPad</h3>
+<p>Работайте с почтой, календарём и заметками в Safari. Чтобы запускать «Тайгу» с экрана «Домой», добавьте значок веб-приложения.</p>
+<ol><li>Откройте в Safari адрес сервера своей организации.</li><li>В меню «Поделиться» выберите «На экран „Домой“» и подтвердите добавление.</li><li>Откройте «Тайгу» с экрана «Домой» и войдите в рабочую учётную запись.</li></ol><a href="https://support.apple.com/ru-ru/guide/iphone/iphea86e5236/ios">Инструкция Apple ↗</a></div>
+<figure><div class="screens web"><a href="shots/ui-mail-tayga-light-mobile.png"><img loading="lazy" src="shots/ui-mail-tayga-light-mobile.png" alt="Почта в мобильном браузере"></a><a href="shots/ui-calendar-mobile-202610.png"><img loading="lazy" src="shots/ui-calendar-mobile-202610.png" alt="Календарь в мобильном браузере"></a></div><figcaption>Мобильный веб-интерфейс · Почта и календарь</figcaption></figure></div>
+</section>
+<div class="install"><section class="wrap" id="install"><div class="label">Развёртывание</div><h2>Запустите сервер «Тайги»</h2><p>Основной сервер написан на Go, веб-интерфейс встроен в него. Для новой установки понадобится PostgreSQL. Отдельный медиасервер можно подключить, когда команде потребуется видеосвязь.</p>
+<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/setup.md">Руководство по установке ↗</a><a href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/admin-guide.md">Администратору ↗</a></div></section></div>
+</main>
+<footer class="wrap bar"><span>© Роман Кислов · Иллюстрация Алисы Кисловой</span><a href="privacy/">Политика конфиденциальности</a></footer>
+<script>
+const descriptions = {
+ mail: document.querySelector('.explain').textContent,
+ calendar: 'Сверяйте расписание команды, отправляйте приглашения и планируйте повторяющиеся события в общих календарях.',
+ chat: 'Обсуждайте проекты в каналах, обменивайтесь файлами и находите нужные сообщения через поиск.',
+ 'sip-phone': 'Наберите внутренний номер прямо в браузере. Встроенный SIP-сервер соединит вас с офисным телефоном коллеги.',
+ meetings: 'Соберите участников в одной комнате или запланируйте вебинар. Отправьте приглашения коллегам и гостям.',
+ 'meeting-room': 'Общайтесь по аудио и видео, показывайте экран. Медиапотоки передаёт сервер Tayga SFU в вашей инфраструктуре.'
+};
+const buttons = document.querySelectorAll('.choices button');
+buttons.forEach(button => button.addEventListener('click', () => {
+ const id = button.dataset.id;
+ const url = 'shots/' + id + '.jpg';
+ buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+ document.querySelector('.explain').textContent = descriptions[id];
+ const img = document.querySelector('.shot img');
+ img.src = url;
+ img.alt = button.textContent + ' в веб-интерфейсе Тайги';
+ document.querySelectorAll('.shot,.zoom').forEach(a => a.href = url);
+}));
+</script>
+</body></html>
