@@ -142,6 +142,9 @@ func (m Meetings) CreateWithWebinar(ctx context.Context, u *storage.User, title 
 	}
 	title = strings.TrimSpace(title)
 	maxInvites := 100
+	if m.Policy.Provider == ProviderGomon {
+		maxInvites = 499
+	}
 	if m.Policy.Provider == ProviderSFU && !webinar {
 		maxInvites = meetingmedia.MaxStageSize - 1
 	}

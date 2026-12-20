@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/mmsettings"
 	"github.com/tayga/tms/internal/vks"
@@ -184,7 +185,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					items = append(items, m)
 				}
 			}
-			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot, "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
+			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot, "gomon_capacity": cfg.Gomon.Capacity(), "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -212,8 +213,8 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 403, map[string]string{"error": "gomon_disabled"})
 				return
 			}
-			if req.Webinar || len(req.Participants) > 19 || len(req.Title) > 120 {
-				writeJSON(w, 400, map[string]string{"error": "Gomon: до 20 участников, название до 120 байт, без вебинара"})
+			if req.Webinar || len(req.Participants) >= cfg.Gomon.Capacity() || len(req.Title) > 120 {
+				writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("Gomon поддерживает до %d участников и название до 120 байт, без вебинара", cfg.Gomon.Capacity())})
 				return
 			}
 			meetings.Policy.Provider = vks.ProviderGomon

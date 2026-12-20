@@ -46,6 +46,26 @@ func TestGomonPilot(t *testing.T) {
 	*g = config.GomonConfig{AllowNew: true, TokenEnv: "TAYGA_GOMON_TEST", TenantID: owner.TenantID, DomainID: "other", PublicURL: "https://meet.example.test", APIOrigins: []string{fail.URL, api.URL}}
 	f.call(0, "POST", path, body, 403)
 	g.DomainID = owner.DomainID
+	if !strings.Contains(f.call(0, "GET", path, "", 200).Body.String(), `"gomon_capacity":20`) {
+		t.Fatal("pilot capacity")
+	}
+	invite := func(n int) string {
+		users := make([]string, n)
+		for i := range users {
+			users[i] = f.users[1]
+		}
+		data, _ := json.Marshal(map[string]any{"title": "Limits", "participants": users, "gomon": true})
+		return string(data)
+	}
+	f.call(0, "POST", path, invite(20), 400)
+	g.Cascade = true
+	if !strings.Contains(f.call(0, "GET", path, "", 200).Body.String(), `"gomon_capacity":500`) {
+		t.Fatal("cascade capacity")
+	}
+	// Test the raw request limit. The store subsequently deduplicates addresses.
+	f.call(0, "POST", path, invite(499), 201)
+	f.call(0, "POST", path, invite(500), 400)
+	g.Cascade = false
 	f.call(0, "POST", path, `{"title":"Test","gomon":true,"webinar":true}`, 400)
 	if !strings.Contains(f.call(0, "GET", path, "", 200).Body.String(), `"gomon_available":true`) {
 		t.Fatal("pilot not visible")

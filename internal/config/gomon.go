@@ -9,6 +9,7 @@ import (
 // Gomon is a secondary provider. Disabling creation keeps existing links
 // routable. Removing the pilot configuration disables access altogether.
 type GomonConfig struct {
+	Cascade    bool     `yaml:"cascade"`
 	SSO        bool     `yaml:"sso"`
 	AllowNew   bool     `yaml:"allow_new"`
 	TenantID   string   `yaml:"tenant_id"`
@@ -18,8 +19,15 @@ type GomonConfig struct {
 	TokenEnv   string   `yaml:"token_env"`
 }
 
+func (g GomonConfig) Capacity() int {
+	if g.Cascade {
+		return 500
+	}
+	return 20
+}
+
 func (g GomonConfig) Validate() error {
-	if !g.SSO && !g.AllowNew && g.TenantID == "" && g.DomainID == "" && len(g.APIOrigins) == 0 && g.PublicURL == "" && g.TokenEnv == "" {
+	if !g.Cascade && !g.SSO && !g.AllowNew && g.TenantID == "" && g.DomainID == "" && len(g.APIOrigins) == 0 && g.PublicURL == "" && g.TokenEnv == "" {
 		return nil
 	}
 	if g.TenantID == "" || g.DomainID == "" || g.TokenEnv == "" || len(g.APIOrigins) < 1 || len(g.APIOrigins) > 4 {

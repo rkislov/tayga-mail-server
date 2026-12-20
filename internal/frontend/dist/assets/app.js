@@ -9952,8 +9952,12 @@ async function refreshVKS() {
   $('vks-webinar-field').classList.toggle('hidden',!native);
   if(!native) $('vks-webinar').checked=false;
   $('vks-gomon-field')?.classList.toggle('hidden',!out.gomon_available);
- const gomonLabel=$('vks-gomon-field')?.querySelector('span');
- if(gomonLabel)gomonLabel.textContent=out.gomon_sso?mailImageText('Gomon · до 20 участников, вход через Тайгу','Gomon · up to 20 participants, sign in with Tayga'):mailImageText('Gomon · до 20 участников, отдельный вход','Gomon · up to 20 participants, separate sign-in');
+  const gomonLabel=$('vks-gomon-field')?.querySelector('span');
+  const gomonCapacity=out.gomon_capacity===500?500:20;
+  if(gomonLabel)gomonLabel.textContent=mailImageText(
+    `Gomon · до ${gomonCapacity} участников, ${out.gomon_sso?'вход через Тайгу':'отдельный вход'}`,
+    `Gomon · up to ${gomonCapacity} participants, ${out.gomon_sso?'sign in with Tayga':'separate sign-in'}`
+  );
   if($('vks-gomon')) $('vks-gomon').checked=false;
   updateVKSSpeakers();
   $('vks-meetings').replaceChildren();
