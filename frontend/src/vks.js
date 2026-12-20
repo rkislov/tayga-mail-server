@@ -12,6 +12,8 @@ async function refreshVKS() {
   $('vks-webinar-field').classList.toggle('hidden',!native);
   if(!native) $('vks-webinar').checked=false;
   $('vks-gomon-field')?.classList.toggle('hidden',!out.gomon_available);
+ const gomonLabel=$('vks-gomon-field')?.querySelector('span');
+ if(gomonLabel)gomonLabel.textContent=out.gomon_sso?mailImageText('Gomon · до 20 участников, вход через Тайгу','Gomon · up to 20 participants, sign in with Tayga'):mailImageText('Gomon · до 20 участников, отдельный вход','Gomon · up to 20 participants, separate sign-in');
   if($('vks-gomon')) $('vks-gomon').checked=false;
   updateVKSSpeakers();
   $('vks-meetings').replaceChildren();
@@ -19,7 +21,13 @@ async function refreshVKS() {
    const item=document.createElement('article');item.className='vks-room-item';
    const title=document.createElement('strong');title.textContent=meeting.provider==='gomon'?'Gomon — '+meeting.title:meeting.title;
    const actions=document.createElement('div');actions.className='communications-actions';
-   const join=directoryButton(mailImageText('Войти', 'Join'),()=>joinVKS(meeting.room),true);
+   const join=directoryButton(mailImageText('Войти', 'Join'),()=>{
+    if(meeting.provider==='gomon' && out.gomon_sso){
+     const link=new URL('/',location.origin);
+     link.search=new URLSearchParams({app:'vks',room:meeting.room,join:'1'}).toString();
+     window.open(link.href,'_blank','noopener,noreferrer');
+    }else joinVKS(meeting.room);
+   },true);
    const share=directoryButton(mailImageText('Скопировать ссылку', 'Copy link'),async()=>{
     const link=new URL('/',location.origin);link.searchParams.set('app','vks');link.searchParams.set('room',meeting.room);
     try { await navigator.clipboard.writeText(link.href);setMsg($('vks-msg'),mailImageText('Ссылка скопирована','Link copied'),'ok'); }
@@ -174,7 +182,11 @@ $('vks-create')?.addEventListener('submit',async event=>{
 async function joinVKS(room, {direct = false} = {}){
  let epoch=vksEpoch,guard=vksGuard(epoch,state.me?.id);
  try{
-  const out=await api('/api/v1/vks/join/'+encodeURIComponent(room),{method:'POST',_guard:guard});
+  const url=new URL(location.href);
+  const challenge=direct && url.searchParams.get('room')===room ? url.searchParams.get('gomon_challenge') : null;
+  if(challenge!==null && !/^[A-Za-z0-9_-]{43}$/.test(challenge))throw new Error('Недействительный запрос входа Gomon');
+  const headers=challenge?{'X-Gomon-Challenge':challenge}:{};
+  const out=await api('/api/v1/vks/join/'+encodeURIComponent(room),{method:'POST',headers,_guard:guard});
   if(out.provider==='tayga_sfu'){
    guard();
    vksMeetingAPI?.dispose();vksMeetingAPI=null;
@@ -188,7 +200,13 @@ async function joinVKS(room, {direct = false} = {}){
    const destination=new URL(out.join_url);
    if(destination.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
    guard();vksMeetingAPI?.dispose();vksMeetingAPI=null;
-   if(direct){location.assign(destination.href);return;}
+   if(direct){
+    if(challenge){
+     if(out.provider!=='gomon'||!/^#ticket=[a-f0-9]{64}$/.test(destination.hash))throw new Error('Единый вход в Gomon недоступен');
+     location.replace(destination.href);
+    }else location.assign(destination.href);
+    return;
+   }
    const open=document.createElement('a');
    open.className='btn-spray';open.textContent=out.provider==='gomon'?mailImageText('Открыть встречу в Gomon','Open meeting in Gomon'):'Открыть встречу в Контур.Толке';
    open.href=destination.href;open.target='_blank';open.rel='noopener noreferrer';

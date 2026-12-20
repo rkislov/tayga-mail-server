@@ -114,6 +114,15 @@ func (s *Store) CreateOAuthToken(ctx context.Context, t *OAuthToken) (*OAuthToke
 	return t, err
 }
 
+// OAuthSessionActive checks the stable token row across access-token rotation.
+// It never returns a credential to an integrated service.
+func (s *Store) OAuthSessionActive(ctx context.Context, id, userID string) (bool, error) {
+	q := s.rebind(`SELECT EXISTS (SELECT 1 FROM oauth_tokens WHERE id=? AND user_id=? AND refresh_expires_at>? AND android_device_id IS NULL)`)
+	var active bool
+	err := s.db.QueryRowContext(ctx, q, id, userID, time.Now().UTC()).Scan(&active)
+	return active, err
+}
+
 func (s *Store) GetOAuthTokenByAccess(ctx context.Context, accessToken string) (*OAuthToken, error) {
 	q := s.rebind(`SELECT id, user_id, access_token, refresh_token, expires_at, refresh_expires_at, created_at, android_device_id
 		FROM oauth_tokens WHERE access_token = ?`)

@@ -727,6 +727,13 @@ test('Gomon is opt-in per meeting, separate from webinars and native archives',a
   assert.ok(webinar.checked && !g.checked);
   g.click();
   assert.ok(!webinar.checked && g.checked);
+  model.list.gomon_sso=true;
+  await w.refreshVKS();
+  assert.match(field.textContent,/вход через Тайгу/);
+  let launch;
+  w.open=(url,where,features)=>{launch={url,where,features};};
+  w.$('vks-meetings').querySelector('button').click();
+  assert.deepEqual(launch,{url:'https://meeting.test/?app=vks&room='+roomID+'&join=1',where:'_blank',features:'noopener,noreferrer'});
   model.list.gomon_available=false;
   await w.refreshVKS();
   assert.ok(!g.checked && field.classList.contains('hidden'));

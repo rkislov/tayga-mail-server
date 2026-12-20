@@ -45,6 +45,10 @@ func (s *Server) vksAvailable(policy vks.Effective) bool {
 
 func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == gomonCheckPath {
+		s.gomonCheck(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, recordingsPrefix) {
 		s.handleMeetingArchive(w, r)
 		return
@@ -180,7 +184,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					items = append(items, m)
 				}
 			}
-			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot})
+			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot, "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -241,7 +245,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if provider == vks.ProviderGomon {
-			link, status := resolveGomon(r.Context(), cfg.Gomon, meeting)
+			link, status := s.gomonJoin(r, cfg.Gomon, meeting, user.ID)
 			if status != 200 {
 				msg := "Сервис Gomon недоступен. Повторите вход позже."
 				if status == 403 {

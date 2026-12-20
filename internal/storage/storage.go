@@ -303,6 +303,7 @@ type Driver interface {
 	ConsumeWebAuthnSession(ctx context.Context, id, kind, userID string) error
 	ConsumeMFABackupCode(ctx context.Context, previous *UserMFA, remaining string) error
 	CreateOAuthToken(ctx context.Context, t *OAuthToken) (*OAuthToken, error)
+	OAuthSessionActive(ctx context.Context, id, userID string) (bool, error)
 	GetOAuthTokenByAccess(ctx context.Context, accessToken string) (*OAuthToken, error)
 	GetOAuthTokenByRefresh(ctx context.Context, refreshToken string) (*OAuthToken, error)
 	DeleteOAuthToken(ctx context.Context, id string) error

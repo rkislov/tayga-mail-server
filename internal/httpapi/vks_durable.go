@@ -26,6 +26,8 @@ func IsClusterMeetingCatalog(r *http.Request) bool {
 		// A deep link loads the existing session profile before joining.
 		// Referer is only a routing hint. handleMe still requires a token.
 		return clusterMeetingProfile(r)
+	case gomonCheckPath:
+		return r.Method == http.MethodPost
 	case "/api/v1/vks/meetings":
 		return r.Method == http.MethodGet || r.Method == http.MethodPost
 	case "/api/v1/admin/vks":
@@ -48,7 +50,7 @@ func (s *Server) meetingCatalog(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/v1/me":
 		s.handleMe(w, r)
-	case "/api/v1/vks/meetings":
+	case "/api/v1/vks/meetings", gomonCheckPath:
 		s.handleVKS(w, r)
 	case "/api/v1/admin/vks":
 		s.handleVKSSettings(w, r)
