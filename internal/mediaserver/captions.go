@@ -33,6 +33,8 @@ func languageBit(code string) uint32 {
 }
 
 type captionPool struct {
+	cluster                             *speechCluster
+	observeBatch                        func(*captionRun, time.Time, bool) // optional timing only, never audio or text
 	summaryModel                        string
 	engine, model, translations, source string
 	slots                               chan struct{}
@@ -43,7 +45,7 @@ type captionPool struct {
 }
 
 func newCaptionPool(o Options) (*captionPool, error) {
-	if o.CaptionEngine == "" && o.CaptionModel == "" && o.CaptionTranslations == "" && o.CaptionWarm == 0 {
+	if o.CaptionNodes == "" && o.CaptionEngine == "" && o.CaptionModel == "" && o.CaptionTranslations == "" && o.CaptionWarm == 0 {
 		return nil, nil
 	}
 	if o.CaptionRooms == 0 {
@@ -51,6 +53,16 @@ func newCaptionPool(o Options) (*captionPool, error) {
 	}
 	if o.CaptionSource == "" {
 		o.CaptionSource = "ru"
+	}
+	if o.CaptionNodes != "" {
+		if o.CaptionWarm != 0 || o.CaptionEngine != "" || o.CaptionTranslations != "" || o.CaptionModel != "" || (o.CaptionSource != "ru" && o.CaptionSource != "en") || o.CaptionRooms < 1 || o.CaptionRooms > 250 {
+			return nil, errors.New("caption nodes require a separate room limit and no local worker settings")
+		}
+		c, err := newSpeechCluster(o)
+		if err != nil {
+			return nil, err
+		}
+		return &captionPool{cluster: c, slots: make(chan struct{}, o.CaptionRooms), cold: make(chan struct{}, o.CaptionRooms), source: o.CaptionSource, summaryModel: o.SummaryModel}, nil
 	}
 	if o.CaptionWarm < 0 || o.CaptionWarm > min(8, o.CaptionRooms) {
 		return nil, errors.New("invalid live caption reserve")
@@ -102,6 +114,7 @@ type captionRun struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	frames    chan captionFrame
+	queued    atomic.Int32
 	languages atomic.Uint32
 	ready     bool // under captionRoom.mu
 }
@@ -224,12 +237,19 @@ func (h *captionRoom) status(s *captionListener, code string) {
 	s.send(captionEvent{State: code, Language: s.lang, Active: h.running.Load() != nil})
 }
 func (s *captionListener) send(e captionEvent) {
-	if s.dc.ReadyState() != webrtc.DataChannelStateOpen || s.dc.BufferedAmount() > 16384 {
+	if s.dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	// Discard replaceable live revisions under pressure, but reserve space
+	// for transcript lines and control events. A stalled reader must see
+	// the channel close instead of continuing with silent transcript gaps.
+	queued := s.dc.BufferedAmount()
+	if queued > 16<<10 && e.Text != "" && !e.Final {
 		return
 	}
 	data, err := json.Marshal(e)
-	if err == nil {
-		_ = s.dc.SendText(string(data))
+	if err != nil || queued+uint64(len(data)) > 128<<10 || s.dc.SendText(string(data)) != nil {
+		_ = s.dc.Close()
 	}
 }
 
@@ -256,7 +276,7 @@ func (h *captionRoom) update(changed *captionListener) {
 			return
 		}
 		ctx, cancel := context.WithCancel(h.ctx)
-		r = &captionRun{started: time.Now(), ctx: ctx, cancel: cancel, frames: make(chan captionFrame, 75)}
+		r = &captionRun{started: time.Now(), ctx: ctx, cancel: cancel, frames: make(chan captionFrame, transcriptFrames)}
 		r.languages.Store(mask)
 		h.running.Store(r)
 		go h.work(r)
@@ -315,10 +335,7 @@ func (h *captionRoom) capture(now time.Time, stages []*peer) {
 		}
 		f.tracks[i] = captionTrack{id: id, name: p.name, pcm: *p.voice.frame}
 	}
-	select {
-	case r.frames <- f:
-	default:
-	}
+	r.enqueue(f)
 }
 
 // Each tick contains up to 5 × 8 different sources. Silence pads the
@@ -435,8 +452,9 @@ func (h *captionRoom) work(r *captionRun) {
 		}
 	}
 	h.mu.Unlock()
-	// Batches of 100 ms. Bound the total pending PCM to 1.5 s. A stalled or
-	// dead adapter cannot block routing, leave an open pipe or build a backlog.
+	// Queues share one recognition pass. Only live drafts may be coalesced.
+	delivery := newCaptionDelivery()
+	go delivery.deliver(r.ctx, func(line captionResult) { h.publish(r, line) })
 	var batch captionBatch
 	voices := microphoneVoices{}
 	type phraseKey struct {
@@ -462,10 +480,7 @@ func (h *captionRoom) work(r *captionRun) {
 			lines = nil
 			window = now
 		case f := <-r.frames:
-			if time.Since(f.at) > 1500*time.Millisecond {
-				batch = captionBatch{}
-				continue
-			}
+			r.queued.Add(-int32(len(f.tracks)))
 			for _, track := range f.tracks {
 				if track.name != "" && len(names) < 1024 {
 					names[track.id] = track.name
@@ -475,11 +490,19 @@ func (h *captionRoom) work(r *captionRun) {
 			if pcm == nil {
 				continue
 			}
+			sent := time.Now()
 			deadline.Reset(6 * time.Second)
 			if _, err := in.Write(pcm); err != nil || !scan.Scan() || !deadline.Stop() {
 				return
 			}
-			if scan.Text() == "[]" {
+			if worker.observe != nil {
+				worker.observe(time.Since(sent))
+			}
+			empty := string(scan.Bytes()) == "[]"
+			if h.pool.observeBatch != nil {
+				h.pool.observeBatch(r, f.at.Add(20*time.Millisecond), !empty)
+			}
+			if empty {
 				continue
 			}
 			var replies []captionResult
@@ -498,7 +521,9 @@ func (h *captionRoom) work(r *captionRun) {
 					labels[key] = voices.assign(reply.Speaker, reply.Vector)
 				}
 				reply.name, reply.voice = names[reply.Speaker], labels[key]
-				h.publish(r, reply)
+				if !delivery.put(reply) {
+					return
+				}
 				if text := strings.TrimSpace(reply.Lines[h.pool.source]); reply.Final && text != "" && len(text) <= 3072 && len(lines) < 1500 {
 					lines = append(lines, speechLine{start: reply.Millis, speaker: voiceID(reply.Speaker, reply.voice), text: text})
 				}

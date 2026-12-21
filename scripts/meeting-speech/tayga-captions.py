@@ -4,6 +4,7 @@
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from functools import lru_cache
 import struct
 import importlib.util
 import json
@@ -162,10 +163,18 @@ def voice(models, data, start, end):
     return models.voice(data[max(0, start * 16):end * 16]).tolist()
 
 
+@lru_cache(maxsize=1)
+def resample_window():
+    # The default scipy 3:1 polyphase filter, constant across all 48 kHz packets.
+    import numpy as np
+    from scipy.signal import firwin
+    return firwin(61, 1/3, window=('kaiser', 5.0)).astype(np.float32)
+
+
 def samples(pcm):
     import numpy as np
     from scipy.signal import resample_poly
-    return resample_poly(np.frombuffer(pcm, dtype='<i2').astype(np.float32) / 32768, 1, 3)
+    return resample_poly(np.frombuffer(pcm, dtype='<i2').astype(np.float32) / 32768, 1, 3, window=resample_window())
 
 
 def archive(module, settings, models):
@@ -243,7 +252,7 @@ def warm_up(module, settings, models):
     warm.close()
 
 
-def room_stream(module, settings, models, translator, executor):
+def room_stream(module, settings, models, translator, executor, track_factory=None):
     """One independent room. Send each decoded 100 ms packet in order."""
     import numpy as np
     silence = np.zeros(1600, dtype=np.float32)
@@ -257,7 +266,7 @@ def room_stream(module, settings, models, translator, executor):
             if key not in tracks:
                 if len(tracks) >= 64:
                     raise RuntimeError('too many simultaneous microphone tracks')
-                tracks[key] = (module.TrackASR(models, settings),
+                tracks[key] = ((track_factory or module.TrackASR)(models, settings),
                                LiveTranslation(translator, executor), ms)
         for key, (asr, live, last) in list(tracks.items()):
             if key in packet:

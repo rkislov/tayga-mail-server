@@ -91,7 +91,32 @@ def summarize(path, corpus=None):
         result["frame_from_vad"] = delays(
             int(ts) - onsets[int(i)] * 1000 if int(ts) and onsets[int(i)] is not None else 0
             for i, ts, _ in panels)
+    # Do not let a slow catch-up pass as real-time transcription.
+    cutoff = re.findall(r'cutoff_room=(\d+) final="([^"]*)"', log)
+    if cutoff:
+        if sorted(int(i) for i, _ in cutoff) != list(range(count)):
+            raise ValueError('incomplete cutoff measurements')
+        clips = {i: clip for i, _, clip, _, _ in rows}
+        edits = sum(errors(words(references[clips[i]]), words(line))[0] for i, line in cutoff)
+        result["cutoff"] = dict(final=sum(bool(line) for _, line in cutoff),
+                                errors=edits, wer=100 * edits / result["n"])
+        for key in ('peak_frames', 'last_final_ms', 'elapsed_ms', 'late_sender_ticks',
+                    'queue_full', 'gap_over_150ms', 'worst_gap_ms'):
+            result[key] = int(re.search(key+r'=(\d+)', log)[1])
+    timing = re.search(r'updates=(\d+) update_within3s=(\d+) update_p95_us=(\d+) update_max_us=(\d+)', log)
+    if timing:
+        total, within, p95, worst = map(int, timing.groups())
+        result["asr_updates"] = dict(total=total, within_3s=within, p95_s=p95/1e6, max_s=worst/1e6)
     result["transcripts"] = sum(int(row[2]) > 0 for row in panels)
+    if timing and cutoff and "frame_from_vad" in result:
+        result["targets"] = dict(
+            all_rooms=count == ready == result["transcripts"] == result["cutoff"]["final"] == 250
+                      and all(row[1] == "ready" for row in rows),
+            wer=result["cutoff"]["wer"] <= 10,
+            first_from_voice=result["frame_from_vad"]["within_3s"] == count,
+            first_from_input=result["frame"]["within_3s"] == count,
+            every_asr_response=total > 0 and within == total,
+        )
     return result
 
 

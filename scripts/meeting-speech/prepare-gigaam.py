@@ -21,7 +21,10 @@ def main():
     parser.add_argument('weights', type=Path)
     parser.add_argument('dest', type=Path)
     parser.add_argument('--shared-mic', action='store_true', help='also install Gomon CAM++ for anonymous speaker grouping')
+    parser.add_argument('--batch', action='store_true', help='export dynamic batch axes for the speech node')
+    parser.add_argument('--apple', action='store_true', help='also export MLX weights for Apple Silicon, implies --batch')
     args = parser.parse_args()
+    args.batch = args.batch or args.apple
     if args.dest.exists():
         parser.error('choose a new destination')
     worker = args.gomon / 'workers/media-processing/live_worker.py'
@@ -45,13 +48,32 @@ def main():
         dst = Path(tmp) / 'asr'
         model = gigaam.load_model('v4_rnnt', streaming=True, future_context_ms=320,
                                   device='cpu', download_root=str(args.weights.resolve()))
+        if args.apple:
+            import numpy as np
+            core = model.model.encoder.encoder
+            arrays = {name: tensor.detach().cpu().numpy().astype(np.float16)
+                      for name, tensor in core.state_dict().items() if 'rope_bank' not in name}
+            for i, stack in enumerate(core.encoders):
+                projection = stack.proj
+                arrays[f'encoders.{i}.proj.weight'] = (
+                    projection.weight.detach().float().cpu().numpy() * projection.weight_scale
+                ).astype(np.float16)
+            np.savez(Path(tmp)/'apple.npz', **arrays)
+            del arrays
+        if args.batch:
+            # Switch used by the pinned GigaAM streaming ONNX exporter.
+            model.model.encoder._triton_batch = True
         model.to_onnx(str(dst))
+        if args.apple:
+            (Path(tmp)/'apple.npz').rename(dst/'apple.npz')
         if not (dst / 'streaming.json').is_file():
             raise ValueError('incomplete GigaAM streaming export')
         # Both call paths are streaming. Avoid a second 900 MB encoder in
         # each room and quantize only the matrix products in the stream step.
         from onnxruntime.quantization import quantize_dynamic, QuantType
         manifest = json.loads((dst / 'streaming.json').read_text())
+        if args.batch and not manifest.get('batched'):
+            raise RuntimeError('missing dynamic batch axes')
         (dst / manifest.pop('whole')['file']).unlink()
         for meta in dst.glob('*streaming.json'):
             meta.write_text(json.dumps(manifest))

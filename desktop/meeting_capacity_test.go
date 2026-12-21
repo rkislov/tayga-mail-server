@@ -25,6 +25,17 @@ func TestCaptionCapacityFrames(t *testing.T) {
 	if err != nil || count < 1 || count > 250 {
 		t.Fatal("invalid number of rooms")
 	}
+	offset := 0
+	if value := os.Getenv("TAYGA_TEST_CAPTION_VIEWERS"); value != "" {
+		num, e := strconv.Atoi(value)
+		index, e2 := strconv.Atoi(os.Getenv("TAYGA_TEST_VIEW_INDEX"))
+		if e != nil || e2 != nil || num < 1 || num > min(count, 8) || index < 0 || index >= num {
+			t.Fatal("invalid viewer index")
+		}
+		offset = (index*count + num - 1) / num
+		count = ((index+1)*count+num-1)/num - offset
+		path += "." + strconv.Itoa(index)
+	}
 	if st, e := os.Stat(path); e != nil || st.Mode()&os.ModeNamedPipe == 0 {
 		t.Fatal("expected a local FIFO")
 	}
@@ -107,6 +118,7 @@ func TestCaptionCapacityFrames(t *testing.T) {
 				stream = nil
 				break
 			}
+			msg.Room -= offset
 			if msg.Room < 0 || msg.Room >= count || msg.Start <= 0 || (!start.IsZero() && start.UnixNano() != msg.Start) {
 				t.Fatal("invalid frame source")
 			}
@@ -131,7 +143,7 @@ func TestCaptionCapacityFrames(t *testing.T) {
 		if len(p.captions.history) > 0 {
 			transcripts++
 		}
-		t.Logf("room=%d frame_us=%d lines=%d", i, p.first.Microseconds(), len(p.captions.history))
+		t.Logf("room=%d frame_us=%d lines=%d", i+offset, p.first.Microseconds(), len(p.captions.history))
 	}
 	t.Logf("rooms=%d rendered=%d within3s=%d transcripts=%d", count, rendered, within, transcripts)
 	if within != count || transcripts != count {

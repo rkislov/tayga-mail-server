@@ -30,7 +30,7 @@ func TestCaptionFloor(t *testing.T) {
 		t.Fatal("language mask")
 	}
 	h := (&captionPool{}).room(t.Context(), false, 0)
-	run := &captionRun{frames: make(chan captionFrame, 1)}
+	run := &captionRun{frames: make(chan captionFrame, 1), cancel: func() {}}
 	h.running.Store(run)
 	private, public := &peer{}, &peer{}
 	private.channels.Store(&meetingmedia.AudioChannels{Send: 2, Listen: 2})

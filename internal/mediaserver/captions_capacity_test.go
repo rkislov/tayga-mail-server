@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,6 +141,15 @@ func TestCaptionCapacity(t *testing.T) {
 	}
 	corpus := os.Getenv("TAYGA_TEST_CAPACITY_CORPUS")
 	clips := capacityClips(t, count, corpus)
+	// Keep CPU-heavy fixture encoding outside the measured interval.
+	if value := os.Getenv("TAYGA_TEST_CAPTION_SETTLE"); value != "" {
+		d, err := time.ParseDuration(value)
+		if err != nil || d < 0 || d > 45*time.Second {
+			t.Fatal("expected 0..45s settling time")
+		}
+		t.Logf("settle=%v", d)
+		time.Sleep(d)
+	}
 	t.Setenv("TAYGA_GOMON_MEDIA_URL", "")
 	t.Setenv("TAYGA_GOMON_MEDIA_TOKEN", "")
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
@@ -151,6 +161,16 @@ func TestCaptionCapacity(t *testing.T) {
 	if socket != "" {
 		opts.CaptionRooms = count
 	}
+	nodes := os.Getenv("TAYGA_TEST_CAPTION_NODES")
+	if nodes != "" {
+		for _, n := range strings.Split(nodes, ",") {
+			if !strings.HasPrefix(n, "unix:///") || socket != "" {
+				t.Fatal("local sockets only")
+			}
+		}
+		opts.CaptionNodes, opts.CaptionRooms = nodes, count
+		opts.CaptionEngine, opts.CaptionModel, opts.CaptionTranslations = "", "", ""
+	}
 	node, err := Start(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -159,22 +179,61 @@ func TestCaptionCapacity(t *testing.T) {
 	if node.captions == nil {
 		t.Fatal("captions not configured")
 	}
+	// End of the last PCM frame in the ASR request -> response at the SFU.
+	// Includes queueing, excludes publisher/VAD lookahead and UI rendering.
+	var timingMu sync.Mutex
+	type progress struct {
+		end time.Time
+		gap time.Duration
+	}
+	progressByRoom := map[*captionRun]progress{}
+	var updates []int64
+	if nodes != "" {
+		node.captions.observeBatch = func(r *captionRun, end time.Time, text bool) {
+			age := time.Since(end).Microseconds()
+			timingMu.Lock()
+			defer timingMu.Unlock()
+			v := progressByRoom[r]
+			if !v.end.IsZero() {
+				v.gap = max(v.gap, end.Sub(v.end)-100*time.Millisecond)
+			}
+			v.end = end
+			progressByRoom[r] = v
+			if text {
+				updates = append(updates, age)
+			}
+		}
+	}
 	var streams []*timedStream
 	if socket != "" {
 		streams = supplyTestStreams(t, node.captions, socket, count)
 	}
-	var output *json.Encoder
+	var output []*json.Encoder
 	if path := os.Getenv("TAYGA_TEST_CAPTION_PIPE"); path != "" {
-		st, err := os.Stat(path)
-		if err != nil || st.Mode()&os.ModeNamedPipe == 0 {
-			t.Fatal("expected a local FIFO")
+		viewers := os.Getenv("TAYGA_TEST_CAPTION_VIEWERS")
+		num := 1
+		if viewers != "" {
+			num, err = strconv.Atoi(viewers)
+			if err != nil || num < 1 || num > min(8, count) {
+				t.Fatal("invalid viewer count")
+			}
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
+		for index := range num {
+			name := path
+			if viewers != "" {
+				name += "." + strconv.Itoa(index)
+			}
+			st, err := os.Stat(name)
+			if err != nil || st.Mode()&os.ModeNamedPipe == 0 {
+				t.Fatal("expected a local FIFO")
+			}
+			file, err := os.OpenFile(name, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			output = append(output, json.NewEncoder(file))
 		}
-		defer file.Close()
-		output = json.NewEncoder(file)
 	}
 	type response struct {
 		i    int
@@ -255,13 +314,26 @@ func TestCaptionCapacity(t *testing.T) {
 	peaks := make([]int, len(active))
 	first := make([]time.Duration, count)
 	final := make([]string, count)
+	atCutoff := make([]string, count)
 	lateFrames := 0
+	duration := time.Duration(len(clips[0].packets)) * 20 * time.Millisecond
+	lastResult := time.Duration(0)
+	keep := time.NewTicker(15 * time.Second)
+	defer keep.Stop()
 	ticks := time.NewTimer(time.Until(start))
 	defer ticks.Stop()
 	for seq := 0; seq <= len(clips[0].packets); {
 		select {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
+		case <-keep.C:
+			node.mu.Lock()
+			for _, r := range node.rooms {
+				for _, p := range r.peers {
+					p.expires = time.Now().Add(peerLease)
+				}
+			}
+			node.mu.Unlock()
 		case msg := <-inbox:
 			ev, i := msg.line, msg.i
 			if ev.State == "error" {
@@ -278,9 +350,13 @@ func TestCaptionCapacity(t *testing.T) {
 			}
 			if ev.Final {
 				final[i] += " " + ev.Text
+				lastResult = max(lastResult, msg.at.Sub(start))
+				if msg.at.Sub(start) <= duration {
+					atCutoff[i] = final[i]
+				}
 			}
 			if output != nil {
-				if err := output.Encode(struct {
+				if err := output[i*len(output)/count].Encode(struct {
 					Room  int
 					Start int64
 					Line  captionEvent
@@ -290,6 +366,21 @@ func TestCaptionCapacity(t *testing.T) {
 			}
 		case <-ticks.C:
 			if seq == len(clips[0].packets) {
+				if nodes != "" && time.Since(start) < 60*time.Second {
+					pending := false
+					timingMu.Lock()
+					for _, r := range active {
+						if r.ctx.Err() == nil && progressByRoom[r].end.Before(start.Add(duration-150*time.Millisecond)) {
+							pending = true
+							break
+						}
+					}
+					timingMu.Unlock()
+					if pending || time.Since(start) < lastResult+250*time.Millisecond {
+						ticks.Reset(100 * time.Millisecond)
+						continue
+					}
+				}
 				seq++
 				break
 			}
@@ -310,6 +401,16 @@ func TestCaptionCapacity(t *testing.T) {
 			ticks.Reset(delay)
 		}
 	}
+	if nodes != "" {
+		var maxPeak int
+		for _, v := range peaks {
+			maxPeak = max(maxPeak, v)
+		}
+		t.Logf("peak_frames=%d elapsed_ms=%d last_final_ms=%d", maxPeak, time.Since(start).Milliseconds(), lastResult.Milliseconds())
+		for i, line := range atCutoff {
+			t.Logf("cutoff_room=%d final=%q", i, strings.TrimSpace(line))
+		}
+	}
 	full, discontinuous, worst := 0, 0, int64(0)
 	for i, peak := range peaks {
 		if peak == cap(active[i].frames) {
@@ -323,7 +424,29 @@ func TestCaptionCapacity(t *testing.T) {
 		}
 		worst = max(worst, gap)
 	}
-	t.Logf("active=%d queue_full=%d monitored_streams=%d gap_over_150ms=%d worst_gap_ms=%d", len(active), full, len(streams), discontinuous, worst)
+	monitored := len(streams)
+	if nodes != "" {
+		timingMu.Lock()
+		monitored = len(progressByRoom)
+		for _, r := range active {
+			gap := progressByRoom[r].gap.Milliseconds()
+			if gap > 150 {
+				discontinuous++
+			}
+			worst = max(worst, gap)
+		}
+		values := slices.Clone(updates)
+		timingMu.Unlock()
+		if n := len(values); n > 0 {
+			slices.Sort(values)
+			within, _ := slices.BinarySearch(values, int64(3000001))
+			t.Logf("updates=%d update_within3s=%d update_p95_us=%d update_max_us=%d", n, within, values[(95*n-1)/100], values[n-1])
+			if within != n {
+				t.Error("ASR update lag exceeded 3 seconds")
+			}
+		}
+	}
+	t.Logf("active=%d queue_full=%d monitored_streams=%d gap_over_150ms=%d worst_gap_ms=%d", len(active), full, monitored, discontinuous, worst)
 	// Full reference, not just the presence of any final or a keyword.
 	var received, within, finals, complete, failed int
 	for i, state := range status {

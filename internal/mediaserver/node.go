@@ -27,6 +27,7 @@ type Options struct {
 	SummaryModel                                                    string
 	Gomon                                                           *Gomon
 	CaptionEngine, CaptionModel, CaptionTranslations, CaptionSource string
+	CaptionNodes, CaptionNodeCA, CaptionNodeCert, CaptionNodeKey    string
 	CaptionRooms, CaptionWarm                                       int
 	RecordSpeech, RecordSpeechModel                                 string
 	RecordLiveReplica                                               bool
