@@ -1,4 +1,4 @@
-// Command tayga-media runs an optional media node for Tayga video meetings.
+// Command tayga-gomon runs the Gomon/LiveKit protocol adapter for Tayga video meetings.
 package main
 
 import (
@@ -56,7 +56,7 @@ func run() error {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println(version.For("tayga-media"))
+		fmt.Println(version.For("tayga-gomon"))
 		return nil
 	}
 	if *restoreLive != "" {
@@ -72,7 +72,11 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	node, err := mediaserver.Start(ctx, mediaserver.Options{
+	gomon, err := mediaserver.GomonFromEnv()
+	if err != nil {
+		return err
+	}
+	node, err := mediaserver.Start(ctx, mediaserver.Options{Gomon: gomon,
 		Listen: *listen, PublicIP: *public, Token: token, CAFile: *ca, Capacity: *capacity,
 		RecordSite: *recordSite, RecordReplicaSite: *recordReplicaSite, RecordReplicaURL: *recordReplicaURL,
 		CaptionEngine: *captionEngine, CaptionModel: *captionModel, CaptionTranslations: *captionTranslations, CaptionSource: *captionSource, CaptionRooms: *captionRooms, CaptionWarm: *captionWarm,
@@ -90,7 +94,7 @@ func run() error {
 	}
 	errs := make(chan error, 1)
 	go func() { errs <- server.ListenAndServeTLS(*cert, *key) }()
-	log.Printf("tayga-media signaling %s, WebRTC %s, capacity %d", *control, *listen, *capacity)
+	log.Printf("tayga-gomon signaling %s, WebRTC %s, capacity %d", *control, *listen, *capacity)
 	select {
 	case err := <-errs:
 		if !errors.Is(err, http.ErrServerClosed) {

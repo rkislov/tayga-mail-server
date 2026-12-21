@@ -1,18 +1,18 @@
 [Unit]
-Description=Tayga Pion WebRTC media node
+Description=Tayga Gomon protocol adapter
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=simple
-User=tayga-media
-Group=tayga-media
+User=tayga-gomon
+Group=tayga-gomon
 Environment=TAYGA_MEDIA_CONTROL_LISTEN=127.0.0.1:9444
 Environment=TAYGA_MEDIA_WEBRTC_LISTEN=0.0.0.0:10001
 Environment=TAYGA_MEDIA_CAPACITY=128
 Environment=TAYGA_MEDIA_PUBLIC_IP=
-EnvironmentFile=/etc/tayga-media/media.env
-ExecStart=/usr/bin/tayga-media -control-listen ${TAYGA_MEDIA_CONTROL_LISTEN} -media-listen ${TAYGA_MEDIA_WEBRTC_LISTEN} -media-public-ip ${TAYGA_MEDIA_PUBLIC_IP} -capacity ${TAYGA_MEDIA_CAPACITY} -cert /etc/tayga-media/tls.crt -key /etc/tayga-media/tls.key
+EnvironmentFile=/etc/tayga-gomon/media.env
+ExecStart=/usr/bin/tayga-gomon -control-listen ${TAYGA_MEDIA_CONTROL_LISTEN} -media-listen ${TAYGA_MEDIA_WEBRTC_LISTEN} -media-public-ip ${TAYGA_MEDIA_PUBLIC_IP} -capacity ${TAYGA_MEDIA_CAPACITY} -cert /etc/tayga-gomon/tls.crt -key /etc/tayga-gomon/tls.key
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=15s

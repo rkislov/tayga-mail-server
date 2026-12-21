@@ -39,14 +39,16 @@ jobs:
               ext=tar.gz
               case "$target" in windows_*) ext=zip;; esac
               test -s "tayga-mail_${version}_${target}.${ext}"
-              test -s "tayga-media_${version}_${target}.${ext}"
+              test -s "tayga-gomon_${version}_${target}.${ext}"
             done
             for arch in amd64 arm64; do
               for format in deb rpm; do
                 test -s "tayga-mail_${version}_${arch}.${format}"
-                test -s "tayga-media_${version}_${arch}.${format}"
+                test -s "tayga-gomon_${version}_${arch}.${format}"
               done
             done
+            test -s "gomon_${version}_source.tar.gz"
+            test -s "tayga-gomon-stack_${version}_linux_amd64.tar.gz"
             test -s "tayga-workspace-android_${version}.apk"
             test -s tayga-mattermost-webapp_10.11.0.tar.gz
             sha256sum --check checksums.txt
@@ -81,6 +83,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+
+      - name: Package Gomon source and Linux stack
+        if: steps.existing.outputs.published != 'true'
+        run: bash scripts/package-gomon.sh "${GITHUB_REF_NAME#v}" dist
 
       - name: Check for a signed Android APK
         id: android
@@ -151,8 +157,8 @@ jobs:
           else
             gh release upload "$RELEASE_TAG" "$apk" --clobber
           fi
-          sha256sum tayga-thunderbird-v*.xpi "$apk" tayga-mattermost-webapp_10.11.0.tar.gz >> checksums.txt
-          gh release upload "$RELEASE_TAG" tayga-thunderbird-v*.xpi tayga-mattermost-webapp_10.11.0.tar.gz checksums.txt --clobber
+          sha256sum gomon_*_source.tar.gz tayga-gomon-stack_*_linux_amd64.tar.gz tayga-thunderbird-v*.xpi "$apk" tayga-mattermost-webapp_10.11.0.tar.gz >> checksums.txt
+          gh release upload "$RELEASE_TAG" gomon_*_source.tar.gz tayga-gomon-stack_*_linux_amd64.tar.gz tayga-thunderbird-v*.xpi tayga-mattermost-webapp_10.11.0.tar.gz checksums.txt --clobber
 
       - name: Verify the complete draft and publish
         if: steps.existing.outputs.published != 'true'
@@ -164,7 +170,7 @@ jobs:
           gh release download "$RELEASE_TAG" --dir "$directory"
           cd "$directory"
           version="${RELEASE_TAG#v}"
-          for component in tayga-mail tayga-media; do
+          for component in tayga-mail tayga-gomon; do
             for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64 freebsd_amd64; do
               ext=tar.gz
               case "$target" in windows_*) ext=zip;; esac
@@ -177,6 +183,8 @@ jobs:
             done
           done
           test -s "tayga-mail_${version}_source.tar.gz"
+          test -s "gomon_${version}_source.tar.gz"
+          test -s "tayga-gomon-stack_${version}_linux_amd64.tar.gz"
           test -s "tayga-workspace-android_${version}.apk"
           test -s tayga-mattermost-webapp_10.11.0.tar.gz
           test -n "$(find . -maxdepth 1 -name 'tayga-thunderbird-v*.xpi' -print -quit)"

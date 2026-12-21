@@ -164,3 +164,10 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Gomon — Copyright © 2026 Anton Palgunov (Антон Палгунов, toxblh).
+Original project: https://altlinux.space/saratovmost/gomon
+Gomon is a separate service, licensed under AGPL-3.0-or-later.
+Modified source and build instructions: see docs/gomon.md and the Gomon
+source archive accompanying this release. Tayga integration by Roman Kislov.
+LiveKit Server and its Go SDK: https://github.com/livekit (Apache-2.0).

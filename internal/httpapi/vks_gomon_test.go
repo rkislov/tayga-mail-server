@@ -141,3 +141,23 @@ func TestGomonNoRedirectOrPolicyBypass(t *testing.T) {
 		}
 	}
 }
+
+func TestGomonNativeRooms(t *testing.T) {
+	f := newFileFixture(t)
+	f.s.cfg.VKS = config.VKSConfig{Enabled: true, Provider: "gomon"}
+	f.s.SetMeetings(&meetings.Service{})
+	const path = "/api/v1/vks/meetings"
+	for _, body := range []string{`{"title":"Встреча","participants":["reader@example.com"]}`, `{"title":"Трансляция","webinar":true}`} {
+		var m vks.Meeting
+		if e := json.Unmarshal(f.call(0, "POST", path, body, 201).Body.Bytes(), &m); e != nil || m.Backend() != vks.ProviderSFU {
+			t.Fatal("native signalling unavailable")
+		}
+		f.call(1, "POST", "/api/v1/vks/join/"+m.Room, "", 200)
+		if !m.Webinar {
+			f.call(2, "POST", "/api/v1/vks/join/"+m.Room, "", 404)
+		}
+	}
+	if !strings.Contains(f.call(0, "GET", path, "", 200).Body.String(), `"media_transport":"gomon"`) {
+		t.Fatal("wrong media transport")
+	}
+}

@@ -2,6 +2,6 @@
 set -eu
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    systemctl try-restart tayga-media.service
+    systemctl try-restart tayga-gomon.service
 fi
-printf '%s\n' 'Tayga media: configure /etc/tayga-media/media.env and TLS PEM files readable by group tayga-media before starting the service.'
+printf '%s\n' 'Tayga media: configure /etc/tayga-gomon/media.env and TLS PEM files readable by group tayga-gomon before starting the service.'

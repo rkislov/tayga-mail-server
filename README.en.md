@@ -7,11 +7,11 @@
 
 **Tayga** is an open-source universal communications platform for organizations. One workspace connects email, calendars, contacts, tasks, notes, files and team conversations with voice calls and video meetings. Organizations run it on their own infrastructure and manage domains, accounts, permissions and data storage.
 
-The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-media` SFU for WebRTC meetings and screen sharing.
+The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-gomon` SFU for WebRTC meetings and screen sharing.
 
 **Stable release 1.3.34.** This release adds Kerberos and SAML 2.0 sign-in, LDAP failover and session revocation, meeting gateway management and diagnostics for scheduled agent tasks. Screenshots were captured on an isolated demonstration instance of the 1.3.13 line. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.34) · [Release notes](docs/release-1.3.34.md) · [Installation](docs/setup.md).
 
-[Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/meetings.md)
+[Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/gomon.md)
 
 ![Tayga workspace — inbox and message reader](docs/screenshots/platform-2026-12-03/mail.jpg)
 
@@ -66,15 +66,15 @@ External calling requires a configured carrier trunk. IP phones and media paths 
 
 ### Native SFU and video meetings
 
-**Tayga SFU** runs in a separate `tayga-media` process. The application server controls rooms and access; media nodes negotiate WebRTC connections and forward audio, video and shared screens. Features include meetings, webinars, invitations and a guest waiting room. Administrators can inspect media-node health and capacity and configure meeting policies by organization and domain.
+Meetings use [Gomon](https://altlinux.space/saratovmost/gomon) by Anton Palgunov (toxblh) with LiveKit. The `tayga-gomon` adapter connects Tayga clients, SIP and H.323 to LiveKit. [Deployment and migration](docs/gomon.md).
 
-![Tayga SFU meeting with two demonstration participants](docs/screenshots/platform-2026-12-03/meeting-room.jpg)
+![Gomon / LiveKit meeting with two demonstration participants](docs/screenshots/platform-2026-12-03/meeting-room.jpg)
 
-![Tayga SFU media-node administration](docs/screenshots/platform-2026-12-03/sfu.jpg)
+![Gomon / LiveKit media-node administration](docs/screenshots/platform-2026-12-03/sfu.jpg)
 
 SFU deployments require media nodes with private HTTPS control and reachable WebRTC transport, with TURN configured where needed. Separately deployed Jitsi Meet with Videobridge and Kontur Talk spaces remain alternative video providers.
 
-[Deploy Tayga SFU](docs/meetings.md) · [Video providers](docs/vks.md)
+[Deploy Gomon / LiveKit](docs/gomon.md) · [Video providers](docs/vks.md)
 
 ### Agents and DeepSeek API
 
@@ -115,7 +115,7 @@ Operational features include Prometheus metrics, data migration and encrypted fu
 - **FlowSync:** an original implementation of a subset of ActiveSync and EWS. See the [compatibility document](docs/flowsync-compatibility.md) for supported operations and limitations; full Microsoft Exchange compatibility is not claimed.
 - **Thunderbird:** the Tayga extension is included in the [release](https://github.com/rkislov/tayga-mail-server/releases/latest), with a separate [guide](extensions/thunderbird-tayga/README.md).
 - **Telephony:** SIP phones and carrier trunks, with a WebRTC browser phone.
-- **Video:** native Tayga SFU, with separately configured Jitsi Meet and Kontur Talk as alternative providers.
+- **Video:** native Gomon / LiveKit, with separately configured Jitsi Meet and Kontur Talk as alternative providers.
 - **Infrastructure:** LDAP/OIDC, Prometheus, optional S3/MinIO storage and external spam, antivirus, office-editing and video services.
 
 Available integrations depend on configuration. Mattermost API and plugin support have [documented compatibility boundaries](docs/mattermost-plugins.md).
@@ -141,7 +141,7 @@ cd tayga-mail-server
 git checkout v1.3.34
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
 # Separate media node for video meetings:
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-media ./cmd/tayga-media
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-gomon ./cmd/tayga-gomon
 ./tayga-mail version
 ./tayga-mail menu -config /path/to/tayga.yaml
 ```
@@ -153,7 +153,7 @@ To modify the interface, run `npm --prefix frontend ci` and `npm --prefix fronte
 - [User guide](docs/user-guide.md) — everyday workflows with screenshots.
 - [Administrator guide](docs/admin-guide.md) — configuration and operation.
 - [Interface gallery](docs/screenshots/README.md) — personal workspace and administration.
-- [Platform components](docs/platform.md), [SIP](docs/sip.md) and [Tayga SFU](docs/meetings.md) — architecture and release components.
+- [Platform components](docs/platform.md), [SIP](docs/sip.md) and [Gomon / LiveKit](docs/gomon.md) — architecture and release components.
 - [Stable release 1.3.34](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.34) and [roadmap](docs/roadmap.md).
 - [Product comparison](docs/product-comparison.md) — a separate review with dates and sources.
 

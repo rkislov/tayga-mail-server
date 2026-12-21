@@ -55,7 +55,7 @@ func (a *archiveWriter) manifest(state string) archiveManifest {
 	return archiveManifest{
 		ID: j.id, Room: j.room, State: state, Layout: j.command.Layout, Screen: j.command.Screen,
 		Scope: j.command.Scope, GroupID: j.command.GroupID, Part: j.command.Part, Recovered: a.recovered,
-		Automatic: j.command.Automatic, Started: j.started.UTC(), DurationMS: a.duration.Milliseconds(),
+		Automatic: j.command.Automatic, Started: j.mediaStart().UTC(), DurationMS: a.duration.Milliseconds(),
 		Microphones: len(a.microphones), VideoTracks: len(a.video), Width: j.store.width, Height: j.store.height, MaxVideoKbps: j.store.kbps,
 		Transcribed: a.transcribed,
 		AudioFormat: format, AudioFallback: state == "ready" && j.store.compressAudio && !a.compressed,

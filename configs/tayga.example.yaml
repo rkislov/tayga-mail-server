@@ -94,6 +94,8 @@ log:
 #   enabled: true
 #   plugins_enabled: false
 #
+# For native Gomon meetings set vks.enabled: true, vks.provider: gomon
+# and configure meetings.nodes below. See docs/gomon.md.
 # Optional Jitsi integration. See docs/vks.md for authentication and TURN setup.
 # vks:
 #   enabled: true

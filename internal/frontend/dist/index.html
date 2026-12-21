@@ -276,7 +276,7 @@
           <button type="button" class="nav-btn" data-app="tenants"><span class="nav-ico" data-ico="domains" aria-hidden="true"></span><span data-i18n="nav_tenants">Домены и пользователи</span></button>
           <button type="button" class="nav-btn" data-app="tls"><span class="nav-ico" data-ico="tls" aria-hidden="true"></span><span data-i18n="nav_tls">УЦ</span></button>
           <button type="button" class="nav-btn" data-app="telephony" hidden><span class="nav-ico" data-ico="phone" aria-hidden="true"></span><span data-i18n="nav_telephony">Телефония</span></button>
-          <button type="button" class="nav-btn" data-app="sfu"><span class="nav-ico" data-ico="server" aria-hidden="true"></span><span data-i18n="nav_sfu">Tayga SFU</span></button>
+          <button type="button" class="nav-btn" data-app="sfu"><span class="nav-ico" data-ico="server" aria-hidden="true"></span><span data-i18n="nav_sfu">Gomon / LiveKit</span></button>
           <button type="button" class="nav-btn" data-app="mattermost"><span class="nav-ico" data-ico="chat" aria-hidden="true"></span><span data-i18n="nav_mattermost">Mattermost</span></button>
           <button type="button" class="nav-btn" data-app="server"><span class="nav-ico" data-ico="server" aria-hidden="true"></span><span data-i18n="nav_server">Сервер</span></button>
           <button type="button" class="nav-btn" data-app="cos"><span class="nav-ico" data-ico="filter" aria-hidden="true"></span><span data-i18n="nav_cos">CoS</span></button>
@@ -1309,6 +1309,7 @@ keep;</textarea>
       <div id="app-vks" class="app-page hidden panel-page panel-page-wide">
         <div class="card communications-page">
           <h3 class="heading communications-title" data-i18n="nav_vks">Видеоконференции</h3>
+          <p class="muted small">Видеосвязь · <a href="https://altlinux.space/saratovmost/gomon" target="_blank" rel="noopener noreferrer">Gomon · Антон Палгунов</a> · <a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.0/gomon_1.4.0_source.tar.gz" target="_blank" rel="noopener noreferrer">Исходный код AGPL-3.0+</a></p>
           <p id="vks-msg" class="msg" role="status"></p>
           <div class="vks-room-layout">
             <form id="vks-create" class="communications-card vks-create">
@@ -1359,7 +1360,7 @@ keep;</textarea>
       </div>
       <div id="app-sfu" class="app-page hidden panel-page panel-page-wide">
         <div class="card communications-page">
-          <h3 class="heading communications-title">Tayga SFU</h3>
+          <h3 class="heading communications-title">Gomon / LiveKit</h3>
           <div class="sfu-admin-layout">
             <section id="sfu-node-overview" class="communications-card sfu-node-overview" hidden>
               <header class="communications-section-head">
@@ -1379,7 +1380,7 @@ keep;</textarea>
               <form id="vks-policy-form" inert>
                 <div class="communications-fields">
                   <label class="field-label"><span data-i18n="sfu_access">Доступ к ВКС</span><select id="vks-enabled" class="field-input"><option value="inherit" data-i18n="sfu_inherit">Наследовать</option><option value="on" data-i18n="sfu_allow">Разрешить</option><option value="off" data-i18n="sfu_deny">Запретить</option></select></label>
-                  <label class="field-label"><span data-i18n="sfu_provider">Видеосервис</span><select id="vks-provider" class="field-input"><option value="inherit" data-i18n="sfu_inherit">Наследовать</option><option value="tayga_sfu">Tayga SFU</option><option value="jitsi">Jitsi Meet</option><option value="kontur_talk">Контур.Толк</option></select></label>
+                  <label class="field-label"><span data-i18n="sfu_provider">Видеосервис</span><select id="vks-provider" class="field-input"><option value="inherit" data-i18n="sfu_inherit">Наследовать</option><option value="tayga_sfu">Gomon / LiveKit</option><option value="jitsi">Jitsi Meet</option><option value="kontur_talk">Контур.Толк</option></select></label>
                 </div>
                 <div id="vks-kontur-fields" class="sfu-network" hidden>
                   <label class="field-check"><input type="checkbox" id="vks-kontur-inherit"><span data-i18n="sfu_kontur_inherit">Наследовать адрес Контур.Толка</span></label>
@@ -1510,7 +1511,7 @@ keep;</textarea>
             <p id="branding-file-hint" class="meta" data-i18n="branding_file_hint">PNG или JPEG до 1 МБ, до 4096 × 4096 пикселей. Картинка вписывается целиком.</p>
             <label class="field-check">
               <input type="checkbox" id="branding-meeting-watermark" disabled />
-              <span data-i18n="branding_meeting_watermark">Логотип как водяной знак в Tayga SFU</span>
+              <span data-i18n="branding_meeting_watermark">Логотип как водяной знак в Gomon / LiveKit</span>
             </label>
             <div class="header-branding branding-preview" aria-label="Предпросмотр" data-i18n-title="signature_preview">
               <img id="branding-preview-image" class="hidden" alt="" />

@@ -24,6 +24,7 @@ import (
 const peerLease = 45 * time.Second
 
 type Options struct {
+	Gomon                                                           *Gomon
 	CaptionEngine, CaptionModel, CaptionTranslations, CaptionSource string
 	CaptionRooms, CaptionWarm                                       int
 	RecordSpeech, RecordSpeechModel                                 string
@@ -38,6 +39,7 @@ type Options struct {
 }
 
 type Node struct {
+	gomon           *Gomon
 	captions        *captionPool
 	live            *liveArchive
 	mu              sync.Mutex
@@ -58,25 +60,30 @@ type Node struct {
 }
 
 type conference struct {
-	id, upstream string
-	stageSize    int
-	ctx          context.Context
-	cancel       context.CancelFunc
-	peers        map[string]*peer // protected by Node.mu
-	links        map[*cascadeStream]bool
-	keepUntil    time.Time
-	routes       atomic.Pointer[routeTable]
-	listeners    []atomic.Pointer[subscriberList] // indexed by publisher slot in large rooms
-	mix          roomMixer
-	recording    roomRecorder
-	bridge       bridgeRoom
-	version      atomic.Uint64
-	dropped      atomic.Uint64
-	keyframes    chan meetingmedia.Keyframe
-	lastRequest  [Capacity][mediaCount]atomic.Int64
+	instance         string
+	gomon            *Gomon
+	origins, imports sync.Map
+	id, upstream     string
+	stageSize        int
+	ctx              context.Context
+	cancel           context.CancelFunc
+	peers            map[string]*peer // protected by Node.mu
+	links            map[*cascadeStream]bool
+	keepUntil        time.Time
+	routes           atomic.Pointer[routeTable]
+	listeners        []atomic.Pointer[subscriberList] // indexed by publisher slot in large rooms
+	mix              roomMixer
+	recording        roomRecorder
+	bridge           bridgeRoom
+	version          atomic.Uint64
+	dropped          atomic.Uint64
+	keyframes        chan meetingmedia.Keyframe
+	lastRequest      [Capacity][mediaCount]atomic.Int64
 }
 
 type peer struct {
+	link           *gomonPeer
+	ready          atomic.Bool
 	captionsClosed atomic.Bool
 	cameraFormats  rtc.CameraSet
 	id             string
@@ -102,6 +109,9 @@ type routeTable struct {
 }
 
 func Start(ctx context.Context, options Options) (*Node, error) {
+	if err := configuredGomon(&options); err != nil {
+		return nil, err
+	}
 	if len(options.Token) < 32 || len(options.Token) > 256 || options.Capacity < 1 || options.Capacity > meetingmedia.MaxAudience {
 		return nil, meetingmedia.ErrInvalid
 	}
@@ -154,7 +164,7 @@ func Start(ctx context.Context, options Options) (*Node, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	n := &Node{live: live, captions: captions,
+	n := &Node{gomon: options.Gomon, live: live, captions: captions,
 		recorder: store,
 		rooms:    make(map[string]*conference), generations: make(map[string]generationMark), capacity: options.Capacity, token: options.Token,
 		api: api, cameraAPI: cameraAPI, http: client, closeUDP: closeUDP, ctx: ctx, cancel: cancel, done: make(chan struct{}),
@@ -213,6 +223,9 @@ func (n *Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		health := map[string]any{"ready": true, "peers": peers, "rooms": rooms,
 			"capacity": n.capacity, "cascade_packets_dropped": dropped, "generation_inventory": true}
+		if n.gomon != nil {
+			health["transport"] = "gomon-livekit"
+		}
 		if n.live != nil {
 			health["live_replica_checkpoints"] = n.live.confirmed.Load()
 			health["live_replica_retries"] = n.live.retries.Load()
@@ -444,7 +457,7 @@ func (n *Node) getRoom(id, upstream string, stageSize int) (*conference, error) 
 		return nil, meetingmedia.ErrCapacity
 	}
 	ctx, cancel := context.WithCancel(n.ctx)
-	room := &conference{
+	room := &conference{gomon: n.gomon, instance: uuid.NewString(),
 		id: id, upstream: upstream, stageSize: stageSize, ctx: ctx, cancel: cancel, peers: make(map[string]*peer), links: make(map[*cascadeStream]bool),
 		keepUntil: time.Now().Add(peerLease),
 	}
@@ -579,6 +592,8 @@ func (n *Node) detach(room *conference, p *peer, now time.Time) *webrtc.PeerConn
 		return nil
 	}
 	delete(room.peers, p.id)
+	p.ready.Store(false)
+	room.closeGomon(p.link)
 	p.captionsClosed.Store(true)
 	if h := room.mix.captions; h != nil {
 		h.remove(p, nil)

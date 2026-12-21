@@ -154,7 +154,7 @@ async function loadVKSScope(){
   syncSfuPolicyFields();
   const status=value.available?mailImageText('ВКС доступна','Video meetings available'):
    effective.enabled?mailImageText('Требуется настройка','Setup required'):mailImageText('ВКС выключена','Video meetings disabled');
-  const provider={tayga_sfu:'Tayga SFU',kontur_talk:'Контур.Толк',jitsi:'Jitsi Meet'}[effective.provider]||effective.provider;
+  const provider={tayga_sfu:'Gomon / LiveKit',kontur_talk:'Контур.Толк',jitsi:'Jitsi Meet'}[effective.provider]||effective.provider;
   $('vks-policy-status').textContent=[status,provider].filter(Boolean).join(' · ');
   setMsg($('vks-policy-msg'),'');
  }catch(e){if(epoch===vksScopeEpoch)setMsg($('vks-policy-msg'),e.message,'err');}finally{if(epoch===vksScopeEpoch)$('vks-policy-form').inert=false;}

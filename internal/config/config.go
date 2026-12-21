@@ -752,17 +752,17 @@ func (c *Config) Validate() error {
 	}
 	switch c.VKS.Provider {
 	case "", "jitsi":
-	case "tayga_sfu":
+	case "gomon", "tayga_sfu":
 		if len(c.Meetings.Nodes) == 0 {
-			return fmt.Errorf("vks.provider tayga_sfu requires meetings.nodes")
+			return fmt.Errorf("vks.provider %s requires meetings.nodes", c.VKS.Provider)
 		}
 	default:
-		return fmt.Errorf("vks.provider must be jitsi or tayga_sfu")
+		return fmt.Errorf("vks.provider must be jitsi, gomon or tayga_sfu")
 	}
 	if c.FlowSync.StateRetentionDays != 0 && (c.FlowSync.StateRetentionDays < 30 || c.FlowSync.StateRetentionDays > 3650) {
 		return fmt.Errorf("flowsync.state_retention_days must be 0 or 30..3650")
 	}
-	if c.VKS.Enabled && (c.VKS.Provider != "tayga_sfu" || c.VKS.PublicURL != "") {
+	if c.VKS.Enabled && ((c.VKS.Provider != "tayga_sfu" && c.VKS.Provider != "gomon") || c.VKS.PublicURL != "") {
 		u, err := url.Parse(c.VKS.PublicURL)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("vks.public_url must be an HTTPS origin")

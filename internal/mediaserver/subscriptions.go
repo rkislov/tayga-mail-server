@@ -127,6 +127,7 @@ func (r *conference) subscribe(p *peer, slots []int) (changed []*subscription) {
 	} else {
 		p.selection.Store(&next)
 	}
+	p.link.refresh()
 	return changed
 }
 

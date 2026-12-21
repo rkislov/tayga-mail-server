@@ -74,7 +74,7 @@ func (w *archiveWriter) checkpoint() error {
 	if j.command.GroupID == "" {
 		return nil
 	}
-	save := savedCapture{ID: j.id, Room: j.room, Command: j.command, Started: j.started.UTC(), Duration: w.duration, Audio: map[string]int64{}, Video: map[string]savedVideo{}}
+	save := savedCapture{ID: j.id, Room: j.room, Command: j.command, Started: j.mediaStart().UTC(), Duration: w.duration, Audio: map[string]int64{}, Video: map[string]savedVideo{}}
 	for id, a := range w.microphones {
 		if a.samples > 0 {
 			save.Audio[id] = a.samples

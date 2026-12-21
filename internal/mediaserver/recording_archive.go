@@ -24,14 +24,16 @@ const maxRecordSources = 500
 const maxRecordFrame = 4 << 20
 
 type recordAudio struct {
-	file            *os.File
-	decode          *codec.Decoder
-	last            uint16
-	version         uint64
-	base            uint32
-	origin, samples int64
-	pcm             [5760]int16
-	bytes           [11520]byte
+	previousArrival   int64
+	previousTimestamp uint32
+	file              *os.File
+	decode            *codec.Decoder
+	last              uint16
+	version           uint64
+	base              uint32
+	origin, samples   int64
+	pcm               [5760]int16
+	bytes             [11520]byte
 }
 
 func (a *recordAudio) write(f recordFrame) error {
@@ -56,7 +58,13 @@ func (a *recordAudio) write(f recordFrame) error {
 	start := a.origin + int64(uint32(f.timestamp-a.base))
 	// The RTP clock is authoritative within a talkspurt. A track restart
 	// or a clock discontinuity is anchored to the room's monotonic clock.
-	if start < at-24000 || start > at+24000 {
+	// Do not insert half a second of silence when scheduling jitter
+	// accumulates across an otherwise continuous stream. A real pause or
+	// a discontinuous media clock still needs to resynchronise with video.
+	elapsed := at - a.previousArrival
+	delta := int64(int32(f.timestamp - a.previousTimestamp))
+	a.previousArrival, a.previousTimestamp = at, f.timestamp
+	if start > at+24000 || start < at-24000 && (elapsed-delta > 12000 || delta <= 0) {
 		a.origin, a.base, start = at, f.timestamp, at
 	}
 	start = max(start, a.samples)
@@ -468,7 +476,11 @@ func (j *recordJob) capture(r *conference) (err error) {
 	for {
 		select {
 		case <-checkpoint.C:
-			w.duration = min(j.limit, time.Since(j.started))
+			w.duration = j.mediaDuration()
+			if w.duration <= 0 {
+				checkpoint.Reset(time.Second)
+				continue
+			}
 			if err = w.checkpoint(); err != nil {
 				return err
 			}
@@ -489,7 +501,7 @@ func (j *recordJob) capture(r *conference) (err error) {
 			break
 		}
 	}
-	w.duration = min(j.limit, time.Since(j.started))
+	w.duration = j.mediaDuration()
 	for len(j.inbox) > 0 {
 		if err = w.write(<-j.inbox); err != nil {
 			return err

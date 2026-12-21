@@ -49,7 +49,7 @@ func speechDocuments(job *recordJob, lines []speechLine) (string, string) {
 		}
 	}
 	header := func(out *strings.Builder, title string) {
-		fmt.Fprintf(out, "%s\n\nВстреча %s\nЧасть %d от %s UTC\n", title, job.room, max(1, job.command.Part), job.started.UTC().Format("02.01.2006 15:04:05"))
+		fmt.Fprintf(out, "%s\n\nВстреча %s\nЧасть %d от %s UTC\n", title, job.room, max(1, job.command.Part), job.mediaStart().UTC().Format("02.01.2006 15:04:05"))
 		out.WriteString("Время отсчитывается от начала части. Номер микрофона обозначает сеанс подключения.\n")
 		for i, sid := range speakers {
 			fmt.Fprintf(out, "Микрофон %d — %s\n", i+1, sid)

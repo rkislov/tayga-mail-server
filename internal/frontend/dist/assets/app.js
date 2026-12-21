@@ -25,7 +25,7 @@ const I18N = {
     sip_extension_required: "Попросите администратора назначить вам добавочный SIP.",
     sip_browser_required: "Для звонков нужен HTTPS и браузер с поддержкой WebRTC.",
     nav_telephony: "Телефония",
-    nav_sfu: "Tayga SFU",
+    nav_sfu: "Gomon / LiveKit",
     sip_admin_tenant: "Организация",
     sip_admin_domain: "Домен",
     sip_call_log: "Журнал звонков",
@@ -153,7 +153,7 @@ const I18N = {
     meeting_invalid:"Проверьте название встречи или настройки WebRTC.", meeting_error:"Не удалось открыть встречу.",
     meeting_connect_failed:"Не удалось подключить звук и видео. Повторите вход.",
  branding_enabled: "Свой брендинг", branding_tenant: "Брендинг тенанта", branding_domain: "Брендинг домена",
-    branding_meeting_watermark: "Логотип как водяной знак в Tayga SFU",
+    branding_meeting_watermark: "Логотип как водяной знак в Gomon / LiveKit",
     branding_title: "Логотип и название",
     branding_hint: "Брендинг домена заменяет брендинг тенанта. Если свой брендинг выключен, используется оформление тенанта или Тайга Майл. Подпись платформы всегда видна.",
     branding_name: "Название",
@@ -740,7 +740,7 @@ contacts_search: "Поиск контактов…",
     sip_extension_required: "Ask your administrator to assign you a SIP extension.",
     sip_browser_required: "Calls require HTTPS and a browser with WebRTC support.",
     nav_telephony: "Telephony",
-    nav_sfu: "Tayga SFU",
+    nav_sfu: "Gomon / LiveKit",
     sip_admin_tenant: "Organization",
     sip_admin_domain: "Domain",
     sip_call_log: "Call log",
@@ -868,7 +868,7 @@ contacts_search: "Поиск контактов…",
     meeting_invalid:"Check the meeting title or WebRTC settings.", meeting_error:"Could not open the meeting.",
     meeting_connect_failed:"Could not connect audio and video. Try joining again.",
  branding_enabled: "Custom branding", branding_tenant: "Tenant branding", branding_domain: "Domain branding",
-    branding_meeting_watermark: "Use the logo as a Tayga SFU watermark",
+    branding_meeting_watermark: "Use the logo as a Gomon / LiveKit watermark",
     branding_title: "Logo and name",
     branding_hint: "Domain branding overrides tenant branding. When disabled, tenant branding or Tayga Mail is used. Platform attribution always stays visible.",
     branding_name: "Name",
@@ -8203,7 +8203,7 @@ const CONFIG_SECTIONS = {
   flowsync: ["FlowSync", "Синхронизация клиентов ActiveSync и EWS."],
   mattermost:["Mattermost","Сервер, тенанты, домены и плагины."],
   sip: ["SIP", "Слушатели, TLS, WebRTC и автопровижининг."],
-  meetings: ["Медиаузлы Tayga SFU", "Узлы, TLS и переменные окружения для подключения."],
+  meetings: ["Медиаузлы Gomon / LiveKit", "Узлы, TLS и переменные окружения для подключения."],
   spam: ["Антиспам", "Rspamd, пороги оценки и обработка подозрительных писем."],
   scan: ["Антивирус", "ClamAV, ICAP или внешняя команда проверки."],
   dkim_verify: ["Проверка DKIM", "Проверка подписей входящей почты."],
@@ -10094,7 +10094,7 @@ async function loadVKSScope(){
   syncSfuPolicyFields();
   const status=value.available?mailImageText('ВКС доступна','Video meetings available'):
    effective.enabled?mailImageText('Требуется настройка','Setup required'):mailImageText('ВКС выключена','Video meetings disabled');
-  const provider={tayga_sfu:'Tayga SFU',kontur_talk:'Контур.Толк',jitsi:'Jitsi Meet'}[effective.provider]||effective.provider;
+  const provider={tayga_sfu:'Gomon / LiveKit',kontur_talk:'Контур.Толк',jitsi:'Jitsi Meet'}[effective.provider]||effective.provider;
   $('vks-policy-status').textContent=[status,provider].filter(Boolean).join(' · ');
   setMsg($('vks-policy-msg'),'');
  }catch(e){if(epoch===vksScopeEpoch)setMsg($('vks-policy-msg'),e.message,'err');}finally{if(epoch===vksScopeEpoch)$('vks-policy-form').inert=false;}
@@ -19123,7 +19123,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  button(apps,'mail','Почта','Mail','mail');if(folders&&!mobileWorkspace){folders.className='workspace-mail-folders';apps.append(folders)}
  for(const row of [['calendar','Календарь','Calendar','calendar'],['contacts','Контакты','Contacts','contacts'],['tasks','Задачи','Tasks','tasks'],['notes','Заметки','Notes','notes'],['files','Файлы','Files','files'],['chat','Чат','Chat','chat']])button(apps,...row);
  const appFooter=document.createElement('div');appFooter.className='workspace-nav-footer';apps.append(appFooter);const settings=button(appFooter,'profile','Настройки','Settings','settings');settings.id='workspace-settings-entry';const adminEntry=button(appFooter,'monitor','Администрирование','Administration','admin');adminEntry.id='workspace-admin-entry';
- for(const row of [['monitor','Обзор','Overview','monitor'],['backups','Резервные копии','Backups','download'],['sessions','Сессии','Sessions','key'],['devices','Устройства','Devices','contacts'],['tenants','Домены и пользователи','Domains & users','contacts'],['telephony','Телефония','Telephony','phone'],['sfu','Tayga SFU','Tayga SFU','server'],['outbound','Очередь','Mail queue','queue'],['antispam','Антиспам','Antispam','admin'],['maillog','Лог писем','Mail log','notes'],['migration','Миграция','Migration','migration'],['tls','Сертификаты','Certificates','certificate'],['mattermost','Mattermost','Mattermost','chat'],['server','Сервер','Server','server'],['cos','CoS','CoS','cos']])button(admins,...row);
+ for(const row of [['monitor','Обзор','Overview','monitor'],['backups','Резервные копии','Backups','download'],['sessions','Сессии','Sessions','key'],['devices','Устройства','Devices','contacts'],['tenants','Домены и пользователи','Domains & users','contacts'],['telephony','Телефония','Telephony','phone'],['sfu','Gomon / LiveKit','Gomon / LiveKit','server'],['outbound','Очередь','Mail queue','queue'],['antispam','Антиспам','Antispam','admin'],['maillog','Лог писем','Mail log','notes'],['migration','Миграция','Migration','migration'],['tls','Сертификаты','Certificates','certificate'],['mattermost','Mattermost','Mattermost','chat'],['server','Сервер','Server','server'],['cos','CoS','CoS','cos']])button(admins,...row);
  if(extras.length){const more=document.createElement('details');more.className='workspace-admin-more';const title=document.createElement('summary');title.textContent=words('Дополнительно','More');more.append(title,...extras);admins.append(more)}
  const adminFooter=document.createElement('div');adminFooter.className='workspace-nav-footer';admins.append(adminFooter);const back=button(adminFooter,'mail','К приложениям','Back to apps','back');back.id='workspace-apps-entry';
  const collapse=button(nav,null,'Свернуть','Collapse','collapse');collapse.id='sidebar-collapse';

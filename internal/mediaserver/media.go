@@ -81,7 +81,7 @@ type feedbackChannel struct {
 func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offer string, g commandGeneration) (string, error) {
 	api := n.api
 	var formats rtc.CameraSet
-	if n.cameraAPI != nil && peer.slot >= 0 {
+	if n.cameraAPI != nil && peer.slot >= 0 && n.gomon == nil {
 		formats = rtc.CameraOffer(offer)
 	}
 	dual := formats.AVC || formats.HEVC
@@ -195,6 +195,18 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 	if local == nil || !strings.Contains(local.SDP, "a=candidate:") {
 		return "", meetingmedia.ErrUnavailable
 	}
+	var link *gomonPeer
+	if n.gomon != nil {
+		link, err = room.joinGomon(ctx, peer, peer.slot, nil, func() { n.remove(room, peer) })
+		if err != nil {
+			return "", err
+		}
+		defer func() {
+			if !keep {
+				room.closeGomon(link)
+			}
+		}()
+	}
 	n.mu.Lock()
 	// Gathering can outlive a generation handover. Never publish or expose
 	// a connection authorized by a superseded coordinator.
@@ -207,6 +219,8 @@ func (n *Node) negotiate(ctx context.Context, room *conference, peer *peer, offe
 		return "", meetingmedia.ErrNotFound
 	}
 	peer.pc, peer.receives, peer.cameraFormats = pc, receives, formats
+	peer.link = link
+	peer.ready.Store(true)
 	peer.expires = time.Now().Add(peerLease)
 	room.updateRoutes()
 	n.mu.Unlock()
@@ -361,6 +375,14 @@ func (r *conference) deliver(routes *routeTable, source *peer, media int, versio
 		r.ingestAudio(source, packet)
 	}
 	r.recordRTP(source.id, source.slot, media, version, packet)
+	if r.gomon != nil {
+		if source.remote != nil {
+			r.importPacket(source, source.slot, media, version, packet)
+		} else if !source.link.write(media, packet) {
+			r.dropped.Add(1)
+		}
+		return
+	}
 	r.forward(routes, source.slot, media, version, packet)
 }
 

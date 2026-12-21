@@ -1,6 +1,7 @@
 package mediaserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
 	"fmt"
@@ -109,6 +110,9 @@ func expectMeetingTracks(t *testing.T, ctx context.Context, tracks [mediaCount]*
 	for i, medium := range trackNames {
 		pending[fmt.Sprintf("slot-%d-%s", slot, medium)] = byte(i + 1)
 	}
+	// A VP8 interframe without a preceding keyframe cannot start a
+	// subscription. Verify actual, distinct keyframes across both hops.
+	payloads := [mediaCount][]byte{audioMedia: {0xf8, 0xff, 0xfe}, cameraMedia: append([]byte{0x10}, windowCamera...), screenMedia: append([]byte{0x10}, windowScreen...)}
 	var sequence uint16
 	for len(pending) > 0 {
 		select {
@@ -119,7 +123,7 @@ func expectMeetingTracks(t *testing.T, ctx context.Context, tracks [mediaCount]*
 			for i, track := range tracks {
 				err := track.WriteRTP(&rtp.Packet{
 					Header:  rtp.Header{Version: 2, SequenceNumber: sequence, Timestamp: uint32(sequence) * 3000, Marker: true},
-					Payload: []byte{0x10, byte(i + 1)},
+					Payload: payloads[i],
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -146,8 +150,17 @@ func connectMeetingPeer(t *testing.T, ctx context.Context, server *Node, room st
 	received := make(chan meetingPacket, max(stageSize, meetingmedia.WebinarStageSize)*mediaCount)
 	tracks, pc := connectMeetingTracks(t, ctx, server, room, uuid.NewString(), slot, stageSize, upstream, func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 		packet, _, err := track.ReadRTP()
-		if err == nil && len(packet.Payload) == 2 {
-			received <- meetingPacket{track.ID(), packet.Payload[1]}
+		if err == nil {
+			var marker byte
+			switch {
+			case string(packet.Payload) == "\xf8\xff\xfe":
+				marker = audioMedia + 1
+			case bytes.HasSuffix(packet.Payload, []byte(windowCamera)):
+				marker = cameraMedia + 1
+			case bytes.HasSuffix(packet.Payload, []byte(windowScreen)):
+				marker = screenMedia + 1
+			}
+			received <- meetingPacket{track.ID(), marker}
 		}
 	})
 	return tracks, pc, received

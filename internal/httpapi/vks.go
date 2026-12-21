@@ -19,6 +19,11 @@ import (
 
 func (s *Server) vksPolicies() vks.Policies {
 	c := s.cfgLive().VKS
+	// Keep the native SDP wire identifier for previous desktop and mobile
+	// clients. "gomon" on an individual meeting identifies the web handoff.
+	if c.Provider == "gomon" {
+		c.Provider = string(vks.ProviderSFU)
+	}
 	return vks.Policies{Store: s.store, Defaults: vks.Effective{Enabled: c.Enabled, Provider: vks.Provider(c.Provider), STUNURLs: c.STUNURLs, TURNURLs: c.TURNURLs}}
 }
 
@@ -185,7 +190,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					items = append(items, m)
 				}
 			}
-			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot, "gomon_default_for_web": pilot && cfg.Gomon.DefaultForWeb, "gomon_capacity": cfg.Gomon.Capacity(), "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
+			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "media_transport": cfg.Provider, "gomon_available": pilot, "gomon_default_for_web": pilot && cfg.Gomon.DefaultForWeb, "gomon_capacity": cfg.Gomon.Capacity(), "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
 			return
 		}
 		if r.Method != http.MethodPost {

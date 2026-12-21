@@ -76,9 +76,9 @@
   "meetings.nodes_per_room": {"label": "Медиасерверы одной встречи", "description": "Ноль или один оставляет встречу на одном узле. От 2 до 8 распределяет места комнаты вместимостью от 21 участника между разными узлами."},
   "meetings.auto_record": {"label": "Автоматическая запись встреч", "description": "Начать запись встречи или сцены вебинара при подключении организатора. Организатор может остановить её. Требуется включить запись встреч и настроить архив на каждом узле."},
   "meetings.recording": {"label": "Запись встреч", "description": "Организатор может записывать встречу или сцену вебинара и отдельные микрофоны. На каждом медиасервере нужны закрытый каталог записи и FFmpeg."},
-  "meetings.nodes": {"label": "Медиаузлы", "description": "Отдельные узлы tayga-media. Пустой список выключает встречи."},
+  "meetings.nodes": {"label": "Медиаузлы", "description": "Отдельные узлы tayga-gomon. Пустой список выключает встречи."},
   "meetings.nodes.*": {"label": "Медиаузел", "description": "Адрес узла и лимит подключений."},
-  "meetings.nodes.*.url": {"label": "Адрес управления", "description": "HTTPS-адрес закрытого API узла tayga-media."},
+  "meetings.nodes.*.url": {"label": "Адрес управления", "description": "HTTPS-адрес закрытого API узла tayga-gomon."},
   "meetings.nodes.*.capacity": {"label": "Ёмкость узла", "description": "Максимальное число одновременных WebRTC-подключений на узле."},
   "meetings.media_token_env": {"label": "Переменная токена медиаузлов", "description": "Имя переменной с общим токеном закрытого API."},
   "meetings.media_ca_file": {"label": "Доверенный УЦ медиаузлов", "description": "PEM-файл внутреннего центра сертификации медиаузлов."},
@@ -101,6 +101,17 @@
   "sip.trunks.*.inbound.*": {"label": "Добавочный номер", "description": "Внутренний номер, принимающий звонки на этот городской номер."},
   "sip.trunks.*.outbound_prefixes": {"label": "Исходящие префиксы", "description": "Префиксы E.164, по которым разрешены исходящие вызовы."},
   "sip.trunks.*.outbound_extensions": {"label": "Разрешённые добавочные", "description": "Добавочные номера, которым разрешено совершать исходящие вызовы через транк."},
+  "vks.gomon": {"label": "Веб-встречи Gomon", "description": "Настройки отдельного веб-интерфейса Gomon. Для встроенной ВКС укажите провайдер gomon."},
+  "vks.gomon.default_for_web": {"label": "Выбирать по умолчанию", "description": "Предлагать отдельный интерфейс Gomon для новых веб-встреч."},
+  "vks.gomon.cascade": {"label": "Каскадирование", "description": "Требует настроенного кластера Gomon с каскадом LiveKit."},
+  "vks.gomon.sso": {"label": "Единый вход", "description": "Подтверждать сессии веб-встреч через Тайгу."},
+  "vks.gomon.allow_new": {"label": "Создание встреч", "description": "Разрешить создание встреч в отдельном веб-интерфейсе Gomon."},
+  "vks.gomon.tenant_id": {"label": "Организация", "description": "Идентификатор организации Тайги для Gomon."},
+  "vks.gomon.domain_id": {"label": "Домен", "description": "Идентификатор домена Тайги для Gomon."},
+  "vks.gomon.api_origins": {"label": "Адреса API", "description": "Доверенные адреса серверов Gomon."},
+  "vks.gomon.api_origins.*": {"label": "Адрес API", "description": "HTTPS или локальный HTTP без пути."},
+  "vks.gomon.token_env": {"label": "Переменная токена", "description": "Имя переменной с токеном сервисного входа."},
+  "vks.gomon.public_url": {"label": "Адрес веб-встреч", "description": "Публичный HTTPS-адрес веб-интерфейса Gomon."},
   "vks.provider": {"label": "Провайдер видеосвязи", "description": "Видеосервис по умолчанию. Настройки тенанта и домена могут его переопределять."},
   "mattermost.webapp_dir": {
     "label": "Каталог Mattermost Web App",
@@ -972,7 +983,7 @@
   },
   "cluster.meeting_routing": {
     "label": "Распределение видеовстреч",
-    "description": "Распределяет встречи Tayga SFU, календарные комнаты и гостевой доступ между координаторами. Состояние и резервы SFU сохраняются в общей PostgreSQL. По умолчанию выключено. На всех frontend и backend установите одинаковое значение."
+    "description": "Распределяет встречи Gomon / LiveKit, календарные комнаты и гостевой доступ между координаторами. Состояние и резервы SFU сохраняются в общей PostgreSQL. По умолчанию выключено. На всех frontend и backend установите одинаковое значение."
   },
   "cluster.meeting_tenant_slots": {
     "label": "Общий лимит мест организации",

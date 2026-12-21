@@ -44,6 +44,7 @@ type recordFrame struct {
 }
 
 type recordJob struct {
+	mediaOffset    atomic.Int64
 	live           *liveSender
 	store          *recordStore
 	id, room, path string
@@ -286,7 +287,12 @@ func (r *conference) recordRTP(id string, slot, media int, version uint64, packe
 	if media == audioMedia && p.channels.Load().Effective().Send&owner.channels.Load().Effective().Listen == 0 {
 		return
 	}
-	f := recordFrame{id: id, slot: slot, medium: media, version: version, at: time.Since(j.started), speaker: r.activeSpeaker(owner), seq: packet.SequenceNumber, timestamp: packet.Timestamp, marker: packet.Marker, payload: append([]byte(nil), packet.Payload...)}
+	elapsed := time.Since(j.started)
+	// The recording policy clock starts at admission. The media timeline
+	// starts at the first authorised RTP packet, after signalling and ICE.
+	// Use a single offset for every microphone, camera and presentation.
+	j.mediaOffset.CompareAndSwap(0, max(1, elapsed.Nanoseconds()))
+	f := recordFrame{id: id, slot: slot, medium: media, version: version, at: max(0, elapsed-time.Duration(j.mediaOffset.Load())), speaker: r.activeSpeaker(owner), seq: packet.SequenceNumber, timestamp: packet.Timestamp, marker: packet.Marker, payload: append([]byte(nil), packet.Payload...)}
 	select {
 	case j.inbox <- f:
 	default:
@@ -294,4 +300,15 @@ func (r *conference) recordRTP(id string, slot, media int, version uint64, packe
 		j.failed.Store(true)
 		j.finish()
 	}
+}
+
+func (j *recordJob) mediaStart() time.Time {
+	return j.started.Add(time.Duration(j.mediaOffset.Load()))
+}
+func (j *recordJob) mediaDuration() time.Duration {
+	offset := time.Duration(j.mediaOffset.Load())
+	if offset == 0 {
+		return 0
+	}
+	return max(0, min(j.limit, time.Since(j.started))-offset)
 }
