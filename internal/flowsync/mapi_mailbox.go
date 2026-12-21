@@ -99,6 +99,7 @@ const (
 	mapiSyncObject
 	mapiNotificationObjectKind
 	mapiCategoryObject
+	mapiAssociatedObject
 )
 
 func (k mapiObjectKind) isTable() bool {
@@ -126,6 +127,7 @@ type mapiFolderTree struct {
 }
 
 type mapiObject struct {
+	associated       *associatedEdit
 	kind             mapiObjectKind
 	logon            byte
 	folder           uint64
@@ -167,6 +169,7 @@ type mapiMailboxSession struct {
 }
 
 type mapiROPBatch struct {
+	names *mapiNameTable
 	mapiMailboxSession
 	store           storage.Driver
 	user            *storage.User
@@ -265,6 +268,11 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 		}
 		response = append(response, result...)
 	}
+	if batch.names != nil && len(batch.names.pending) > 0 {
+		if err := store.(mapiNameStore).RegisterMAPINames(ctx, user.ID, batch.names.pending); err != nil {
+			return mapiWords(mapiCallFailed, 0)
+		}
+	}
 	response = batch.commitWrites(ctx, response)
 	if notifier != nil {
 		response = notifier.drain(ctx, &batch, response, batch.maxReply)
@@ -327,7 +335,23 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.createFolder(ctx, r, object), 0
 	case ropCreateMessage:
 		return b.createDraft(ctx, r, object, now), 0
+	case ropReloadCached:
+		if r.number(2) != 0 || r.bad {
+			return mapiROPResult(op, index, mapiBadROP), 0
+		}
+		if object.kind == mapiAssociatedObject || object.kind == mapiPIMObject {
+			// Empty subject prefix and normalised subject on a fresh import,
+			// with an empty recipient table.
+			return append(mapiROPResult(op, index, 0), 0, 1, 1, 0, 0, 0, 0, 0), 0
+		}
+		if object.kind == 0 {
+			return mapiROPResult(op, index, mapiInvalidObject), 0
+		}
+		return mapiROPResult(op, index, mapiNotSupported), 0
 	case ropSetProperties:
+		if object.kind == mapiAssociatedObject {
+			return b.setAssociated(r, handle, index, object), 0
+		}
 		if object.kind == mapiFolderObject || object.kind == mapiLogonObject {
 			return b.setFolderProperties(ctx, r, index, object), 0
 		}
@@ -470,9 +494,9 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		tags := mapiReadTags(r, int(r.number(2)))
 		return b.getProperties(ctx, index, object, tags, size, wantUnicode), 0
 	case ropIDsFromNames:
-		return mapiIDsFromNames(r, index, accessible), 0
+		return b.idsFromNames(ctx, r, index, accessible), 0
 	case ropNamesFromIDs:
-		return mapiNamesFromIDs(r, index, accessible), 0
+		return b.namesFromIDs(ctx, r, index, accessible), 0
 	default:
 		// The size of an unsupported operation is unknown, so it cannot be
 		// skipped safely in a chain.

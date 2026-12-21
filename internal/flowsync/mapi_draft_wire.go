@@ -50,6 +50,22 @@ func mapiDraftString(r *mapiReader, wide bool, codePage uint16) string {
 // whose layout is unknown fails that ROP without consuming the next one.
 func mapiReadDraftValue(r *mapiReader, kind, codePage uint16) mapiDraftValue {
 	switch kind {
+	case 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007, 0x1014, 0x101e, 0x101f, 0x1040, 0x1048, 0x1102:
+		// A multivalue field must be consumed even if this PIM model cannot
+		// write it. Report a problem on that property, not the entire block.
+		start := r.data
+		n := r.number(4)
+		if n > 4096 {
+			r.bad = true
+			return mapiDraftValue{}
+		}
+		for range n {
+			mapiReadDraftValue(r, kind&^0x1000, codePage)
+			if r.bad {
+				return mapiDraftValue{}
+			}
+		}
+		return mapiDraftValue{raw: start[:len(start)-len(r.data)]}
 	case 0x0001:
 		return mapiDraftValue{}
 	case 0x000b:

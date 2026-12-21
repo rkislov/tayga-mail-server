@@ -123,6 +123,8 @@ func (b *mapiROPBatch) draftMemory(except uint32) int {
 		}
 		if object.kind == mapiDraftObject {
 			size += object.draft.size()
+		} else if object.associated != nil {
+			size += object.associated.size()
 		} else if object.pimEdit != nil {
 			size += object.pimEdit.size()
 		} else if object.outAttachment != nil {
@@ -158,6 +160,9 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	}
 	handle := binary.LittleEndian.Uint32(b.indices[input*4:])
 	object := b.handles[handle]
+	if object.logon == logon && object.associated != nil {
+		return b.saveAssociated(responseIndex, input, handle, object)
+	}
 	if object.logon == logon && object.kind == mapiPIMObject {
 		return b.deferPIMSave(ctx, responseIndex, input, handle, object)
 	}

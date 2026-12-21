@@ -3,6 +3,7 @@ package flowsync_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"strings"
 	"testing"
@@ -88,6 +89,41 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		return append(bytes.Repeat([]byte{0x53}, 16), 0, 0, 0, 0, 0, iteration)
 	}
 
+	// Outlook uses an associated item for private views. Upload,
+	// reload, save, retry and download without creating mail.
+	{
+		f := open(inbox)
+		c := collector(f, 1)
+		change := mapiTestReplicaChange(key(15), foreignCK(80), nil)
+		change[4] = 0x10
+		request := append(bytes.Clone(change), 0x10, 0, 1, 0, 0)
+		result, h := call(request, c, mapiTestUnused)
+		success(result, 0x72)
+		success(result[14:], 0x10)
+		props := mapiTestTaggedText(1, 0x0037001f, "private-folder-view")
+		result, _ = call(append(props, 0x0c, 0, 0, 1, 2), c, h[1])
+		success(result, 0x0a)
+		success(result[8:], 0x0c)
+		release(h[1])
+		retry, _ := call(change, c, mapiTestUnused)
+		if len(retry) != 6 || binary.LittleEndian.Uint32(retry[2:]) != 0x80040801 {
+			t.Fatalf("associated retry: %x", retry)
+		}
+		setup, syncHandles := call([]byte{0x70, 0, 0, 1, 1, 1, 0x11, 0, 0, 0, 1, 0, 0, 0, 0, 0}, f, mapiTestUnused)
+		success(setup, 0x70)
+		data, _ := call([]byte{0x4e, 0, 0, 0, 8}, syncHandles[1])
+		success(data, 0x4e)
+		if !bytes.Contains(data, mapiTestUTF16("private-folder-view")) || !bytes.Contains(data, key(15)) {
+			t.Fatal("missing associated item")
+		}
+		release(syncHandles[1])
+		visible, _ := getState(f, 1, nil)
+		if bytes.Contains(visible, mapiTestUTF16("private-folder-view")) {
+			t.Fatal("metadata appeared in mail")
+		}
+		release(c)
+		release(f)
+	}
 	rootHandle := open(root)
 	hierarchy := collector(rootHandle, 0)
 	createFolder := func(offset uint64, parent []byte, name string) {
@@ -250,6 +286,40 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		success(out, 0x72)
 		if len(handles) != 2 || handles[1] == mapiTestUnused {
 			t.Fatalf("missing offline object handle: %v", handles)
+		}
+		// Outlook resolves a series of LIDs and string names on the new
+		// message before sending any calendar properties to SaveChanges.
+		if i == 1 {
+			setGUID := []byte{2, 0x20, 6, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46}
+			lid := binary.LittleEndian.AppendUint32(append([]byte{0}, setGUID...), 0x8217)
+			str := mapiTestUTF16("Проект")
+			labelName := append(append(append([]byte{1}, setGUID...), byte(len(str))), str...)
+			lookup := append(append([]byte{0x56, 0, 0, 0, 2, 0}, lid...), labelName...)
+			miss, _ := call(lookup, handles[1])
+			if len(miss) != 12 || binary.LittleEndian.Uint32(miss[8:]) != 0 {
+				t.Fatalf("unregistered names: %x", miss)
+			}
+			lookup[3] = 2
+			ids, _ := call(lookup, handles[1])
+			if len(ids) != 12 || binary.LittleEndian.Uint16(ids[8:]) < 0x9000 || binary.LittleEndian.Uint16(ids[10:]) < 0x9000 || bytes.Equal(ids[8:10], ids[10:]) {
+				t.Fatalf("property registration: %x", ids)
+			}
+			lookup[3] = 0
+			again, _ := call(lookup, logon)
+			if !bytes.Equal(again, ids) {
+				t.Fatalf("property IDs changed across handles: %x", again)
+			}
+			reverse, _ := call(append([]byte{0x55, 0, 0, 2, 0}, ids[8:]...), handles[1])
+			if len(reverse) < 8 || !bytes.Equal(reverse[8:], lookup[6:]) {
+				t.Fatalf("reverse name lookup: %x", reverse)
+			}
+			storeNames := store.(interface {
+				MAPINames(context.Context, string) (map[uint16][]byte, error)
+			})
+			saved, err := storeNames.MAPINames(ctx, owner.ID)
+			if err != nil || !bytes.Equal(saved[binary.LittleEndian.Uint16(ids[8:])], lid) {
+				t.Fatalf("missing persistent name: %v", err)
+			}
 		}
 		set := mapiTestTaggedText(1, 0x0037001f, label)
 		if i == 1 {

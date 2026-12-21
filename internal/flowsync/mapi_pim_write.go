@@ -120,7 +120,7 @@ func mapiPIMWriteProperty(kind collectionKind, tag uint32, value mapiDraftValue)
 	switch kind {
 	case kindCalendar:
 		switch tag {
-		case 0x1000001f, 0x8208001f, 0x00600040, 0x00610040, 0x820d0040, 0x820e0040, 0x8215000b:
+		case 0x1000001f, 0x8208001f, 0x0e1d001f, 0x85160040, 0x85170040, 0x00600040, 0x00610040, 0x820d0040, 0x820e0040, 0x8215000b:
 			return true
 		}
 	case kindContacts:
@@ -297,6 +297,8 @@ func (b *mapiROPBatch) writePIMCalendar(ctx context.Context, folder mapiFolder, 
 	}
 	if value, ok := values[0x0037001f]; ok {
 		event.Summary = value.text
+	} else if value, ok := values[0x0e1d001f]; ok {
+		event.Summary = value.text
 	}
 	if value, ok := values[0x1000001f]; ok {
 		event.Description = value.text
@@ -307,12 +309,12 @@ func (b *mapiROPBatch) writePIMCalendar(ctx context.Context, folder mapiFolder, 
 	if value, ok := values[0x8215000b]; ok {
 		event.AllDay = value.raw[0] != 0
 	}
-	for _, tag := range []uint32{0x00600040, 0x820d0040} {
+	for _, tag := range []uint32{0x85160040, 0x00600040, 0x820d0040} {
 		if value, ok := values[tag]; ok {
 			event.Start = mapiReadFileTime(value.raw)
 		}
 	}
-	for _, tag := range []uint32{0x00610040, 0x820e0040} {
+	for _, tag := range []uint32{0x85170040, 0x00610040, 0x820e0040} {
 		if value, ok := values[tag]; ok {
 			event.End = mapiReadFileTime(value.raw)
 		}

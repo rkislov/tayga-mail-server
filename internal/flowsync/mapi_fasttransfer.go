@@ -4,6 +4,7 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
+	"maps"
 	"math"
 	"net/mail"
 	"slices"
@@ -44,6 +45,7 @@ type mapiFastAtom struct {
 }
 
 type mapiFastFragment struct {
+	names map[uint16][]byte
 	data  []byte
 	atoms []mapiFastAtom
 }
@@ -66,16 +68,52 @@ func (f *mapiFastFragment) property(tag uint32, value []byte) {
 	definition := mapiWords(tag)
 	if id := uint16(tag >> 16); id >= 0x8000 {
 		set := mapiNamedSet(id)
-		if set == uuid.Nil {
+		if name := f.names[id]; len(name) >= 18 {
+			// FastTransfer emits GUID, kind and unprefixed LID or UTF-16 name.
+			definition = append(definition, name[1:17]...)
+			definition = append(definition, name[0])
+			if name[0] == 0 {
+				definition = append(definition, name[17:]...)
+			} else {
+				definition = append(definition, name[18:]...)
+			}
+		} else if set != uuid.Nil {
+			definition = binary.LittleEndian.AppendUint32(append(mapiGUID(definition, set), 0), uint32(id))
+		} else {
 			return
 		}
-		definition = binary.LittleEndian.AppendUint32(append(mapiGUID(definition, set), 0), uint32(id))
 	}
 	f.add(definition, false)
+	if kind := uint16(tag); kind&0x1000 != 0 {
+		r := mapiReader{data: value}
+		n := r.number(4)
+		if n > 4096 || r.bad {
+			return
+		}
+		f.add(mapiWords(uint32(n)), false)
+		for range n {
+			start := r.data
+			mapiReadDraftValue(&r, kind&^0x1000, 1252)
+			if r.bad {
+				return
+			}
+			data := start[:len(start)-len(r.data)]
+			if kind == 0x1102 {
+				data = data[2:]
+			}
+			if kind == 0x101e || kind == 0x101f || kind == 0x1102 {
+				f.add(mapiWords(uint32(len(data))), false)
+				f.add(data, true)
+			} else {
+				f.add(data, false)
+			}
+		}
+		return
+	}
 	switch uint16(tag) {
 	case 0x000b:
 		f.add([]byte{value[0], 0}, false)
-	case 0x001e, 0x001f, 0x0102:
+	case 0x001e, 0x001f, 0x0102, 0x00fb:
 		f.add(mapiWords(uint32(len(value))), false)
 		f.add(value, true)
 	default:
@@ -191,7 +229,11 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 	f.property(fxModified, modified)
 	f.property(fxChangeKey, change)
 	f.property(fxPredecessor, predecessors)
-	f.property(fxAssociated, []byte{0})
+	if item.associated != nil {
+		f.property(fxAssociated, []byte{1})
+	} else {
+		f.property(fxAssociated, []byte{0})
+	}
 	if s.extra&mapiSyncEID != 0 {
 		f.property(0x674a0014, binary.LittleEndian.AppendUint64(nil, item.objectID))
 	}
@@ -206,7 +248,28 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 		f.property(0x67a40014, binary.LittleEndian.AppendUint64(nil, mapiReplicaID(item.change)))
 	}
 	f.marker(fxMessage)
-	if item.pim != nil {
+	if item.associated != nil {
+		if !b.loadNames(ctx) {
+			return mapiFastFragment{}, mapiCallFailed
+		}
+		f.names = b.names.names
+		for _, tag := range slices.Sorted(maps.Keys(item.associated)) {
+			if !s.includes(tag) {
+				continue
+			}
+			v := item.associated[tag]
+			if uint16(tag) == 0x0102 || uint16(tag) == 0xfb {
+				if len(v) < 2 || int(binary.LittleEndian.Uint16(v)) != len(v)-2 {
+					return mapiFastFragment{}, mapiCallFailed
+				}
+				v = v[2:]
+			}
+			if uint16(tag) == 0xb && len(v) != 1 {
+				return mapiFastFragment{}, mapiCallFailed
+			}
+			f.property(tag, v)
+		}
+	} else if item.pim != nil {
 		b.syncPIMProperties(&f, s, item, textKind)
 	} else if !b.syncMailProperties(&f, s, item, textKind) {
 		return mapiFastFragment{}, mapiCallFailed

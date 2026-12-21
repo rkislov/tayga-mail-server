@@ -721,6 +721,11 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 		return mapiFileProperty(&object.outAttachment.file, object.part, tag)
 	case mapiDraftObject:
 		return b.draftProperty(object, tag)
+	case mapiAssociatedObject:
+		if tag == fxAssociated {
+			return []byte{1}
+		}
+		return object.associated.values[tag]
 	case mapiPIMObject:
 		if object.pimEdit != nil {
 			key := tag

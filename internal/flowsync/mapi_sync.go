@@ -70,6 +70,7 @@ type mapiSyncContext struct {
 }
 
 type mapiSyncItem struct {
+	associated   map[uint32][]byte
 	id, revision string
 	objectID     uint64
 	folder       mapiFolder
@@ -222,8 +223,14 @@ func (b *mapiROPBatch) getSyncSnapshot(ctx context.Context, fid uint64, s *mapiS
 	}
 	b.tree = tree
 	if s.kind == mapiSyncContents && s.flags&mapiSyncNormal == 0 {
-		// Tayga keeps inbox rules in Sieve and does not store FAI messages.
-		return &mapiSyncSnapshot{state: s.initial}, 0
+		final := &mapiSyncSnapshot{state: make(mapiSyncState)}
+		for key, val := range s.initial {
+			final.state[key] = val
+		}
+		if s.flags&mapiSyncAssociated != 0 {
+			return final, b.mergeAssociated(ctx, folder, s, final)
+		}
+		return final, 0
 	}
 	items, status := b.syncItems(ctx, folder, s)
 	if status != 0 {
@@ -301,6 +308,11 @@ func (b *mapiROPBatch) getSyncSnapshot(ctx context.Context, fid uint64, s *mapiS
 	final.state[mapiSyncSeenRead] = mapiNormalizeIDSet(append(read, s.initial[mapiSyncSeenRead]...))
 	if len(final.state[mapiSyncSeen]) > mapiSyncMaxRanges || len(final.state[mapiSyncSeenRead]) > mapiSyncMaxRanges {
 		return nil, mapiOutOfMemory
+	}
+	if s.kind == mapiSyncContents {
+		if status := b.mergeAssociated(ctx, folder, s, final); status != 0 {
+			return nil, status
+		}
 	}
 	final.read, final.unread = mapiNormalizeIDSet(final.read), mapiNormalizeIDSet(final.unread)
 	return final, 0

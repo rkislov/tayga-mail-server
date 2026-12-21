@@ -120,7 +120,7 @@ func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, col
 		object.sync.upload.tag != 0 {
 		return reply(mapiInvalidObject)
 	}
-	if flags&^0x40 != 0 {
+	if flags&^0x50 != 0 {
 		return reply(mapiNotSupported)
 	}
 	key, change := values[0].raw, values[2].raw
@@ -134,6 +134,9 @@ func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, col
 	}
 	if !bytes.Equal(key[:16], replica) {
 		return reply(mapiNotSupported)
+	}
+	if flags&0x10 != 0 {
+		return b.importAssociated(ctx, output, collector, object, key, change, lineage)
 	}
 	folder := b.tree.folders[object.folder]
 	store, ok := b.store.(mapiLineageStore)
@@ -266,6 +269,9 @@ func (b *mapiROPBatch) acknowledgeSyncImport(ctx context.Context, entry mapiObje
 }
 
 func (b *mapiROPBatch) acknowledgeSyncChange(ctx context.Context, collector uint32, scope string, key uint64) {
+	b.acknowledgeSyncChangeFor(ctx, collector, scope, key, mapiSyncSeen)
+}
+func (b *mapiROPBatch) acknowledgeSyncChangeFor(ctx context.Context, collector uint32, scope string, key uint64, tag uint32) {
 	handle, exists := b.handles[collector]
 	if !exists || handle.sync == nil || !handle.sync.collector {
 		return
@@ -279,12 +285,12 @@ func (b *mapiROPBatch) acknowledgeSyncChange(ctx context.Context, collector uint
 	if state.initial == nil {
 		state.initial = make(mapiSyncState)
 	}
-	set := append(slices.Clone(state.initial[mapiSyncSeen]), mapiIDRange{current.Counter, current.Counter})
+	set := append(slices.Clone(state.initial[tag]), mapiIDRange{current.Counter, current.Counter})
 	set = mapiNormalizeIDSet(set)
 	if len(set) > mapiSyncMaxRanges {
 		return
 	}
-	state.initial[mapiSyncSeen] = set
+	state.initial[tag] = set
 	handle.sync = &state
 	b.handles[collector] = handle
 }
