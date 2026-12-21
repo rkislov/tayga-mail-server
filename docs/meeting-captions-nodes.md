@@ -36,6 +36,8 @@ export TAYGA_TEST_CAPTION_NODES="unix://$run/n1,unix://$run/n2"
 
 Для раздельных машин вместо `--socket` укажите `--listen адрес:порт --ca clients.pem --cert server.pem --key server.key` для узла. На SFU укажите, например, `-caption-nodes 'tls://asr-a.example:9445?rooms=120,tls://asr-b.example:9445?rooms=60' -caption-node-ca servers.pem -caption-node-cert client.pem -caption-node-key client.key`. Используйте выделенные центры сертификации и имена из сертификатов. Требуется двусторонняя проверка сертификатов TLS 1.3. Сетевой режим на отдельных машинах не проверялся.
 
+Отдельно описаны [проверка 250 конференций в течение 15 минут и режим восстановления при перегрузке](meeting-captions-continuous.md). Параметр `--live-lag-ms` по умолчанию равен 0. При положительном значении возможны пропуски в живой стенограмме.
+
 ## Как повторить проверку
 
 Подготовьте `$work/corpus` с 250 исходными записями, эталонами и `onsets.json` по [инструкции FLEURS](meeting-captions.md). Для вычисления начала речи нужен `TAYGA_TEST_SPEECH_MODEL`. Тест разрешает только локальные Unix-сокеты. В журнале сохраняются гипотезы распознавания из тестовой выборки.

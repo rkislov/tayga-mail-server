@@ -70,11 +70,12 @@ func supplyTestStreams(t *testing.T, pool *captionPool, path string, count int) 
 	return streams
 }
 
-// Reuse encoded input, never a recognition result. Send 20 ms of real-time
-// Opus to each WebRTC microphone, including the rooms refused by admission.
+// Reuse encoded input, never a recognition result. Send real-time Opus to
+// each WebRTC microphone, including rooms refused by admission.
 type capacityClip struct {
 	name, reference string
 	packets         [][]byte
+	voiceTicks      int
 }
 
 func capacityClips(t *testing.T, count int, corpus string) []capacityClip {
@@ -118,6 +119,7 @@ func capacityClips(t *testing.T, count int, corpus string) []capacityClip {
 			t.Fatal("clip too long")
 		}
 		copy(pcm, raw)
+		clip.voiceTicks = (len(raw) + stride - 1) / stride
 		var data [1275]byte
 		for i := 0; i < len(pcm); i += stride {
 			n, err := enc.Encode(pcm[i:i+stride], data[:])
@@ -152,7 +154,16 @@ func TestCaptionCapacity(t *testing.T) {
 	}
 	t.Setenv("TAYGA_GOMON_MEDIA_URL", "")
 	t.Setenv("TAYGA_GOMON_MEDIA_TOKEN", "")
-	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	duration := time.Duration(len(clips[0].packets)) * 20 * time.Millisecond
+	continuous := os.Getenv("TAYGA_TEST_CONTINUOUS")
+	if continuous != "" {
+		duration, err = time.ParseDuration(continuous)
+		if err != nil || duration < 30*time.Second || duration > 15*time.Minute || duration%(30*time.Second) != 0 || corpus == "" || os.Getenv("TAYGA_TEST_CAPTION_NODES") == "" || count != 250 {
+			t.Fatal("continuous mode requires 250 corpus rooms on local nodes for 30s..15m in 30s steps")
+		}
+	}
+	ticksTotal := int(duration / (20 * time.Millisecond))
+	ctx, cancel := context.WithTimeout(t.Context(), duration+65*time.Second)
 	defer cancel()
 
 	socket := os.Getenv("TAYGA_TEST_SHARED_ASR")
@@ -188,8 +199,16 @@ func TestCaptionCapacity(t *testing.T) {
 	}
 	progressByRoom := map[*captionRun]progress{}
 	var updates []int64
+	type eventKey struct {
+		speaker, text string
+		ms            int64
+		final         bool
+	}
+	type eventTiming struct{ end, phrase time.Time }
+	events := map[eventKey]eventTiming{}
+	mark := 0
 	if nodes != "" {
-		node.captions.observeBatch = func(r *captionRun, end time.Time, text bool) {
+		node.captions.observeBatch = func(r *captionRun, end time.Time, replies []captionResult) {
 			age := time.Since(end).Microseconds()
 			timingMu.Lock()
 			defer timingMu.Unlock()
@@ -199,8 +218,15 @@ func TestCaptionCapacity(t *testing.T) {
 			}
 			v.end = end
 			progressByRoom[r] = v
-			if text {
+			if len(replies) > 0 && replies[0].GapMS == 0 {
 				updates = append(updates, age)
+				if continuous != "" {
+					for _, line := range replies {
+						if txt := strings.TrimSpace(line.Lines["ru"]); txt != "" {
+							events[eventKey{line.Speaker, txt, line.Millis, line.Final}] = eventTiming{end, r.started.Add(time.Duration(line.Millis) * time.Millisecond)}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -301,7 +327,6 @@ func TestCaptionCapacity(t *testing.T) {
 		}
 	}
 	t.Logf("rooms=%d ready=%d busy=%d errors=%d admission=%s shared=%t", count, ready, busy, count-ready-busy, time.Since(requested).Round(time.Millisecond), socket != "")
-	start := time.Now().Add(200 * time.Millisecond)
 	// Record pressure on the bounded 20 ms audio queues, without draining them.
 	node.mu.Lock()
 	var active []*captionRun
@@ -316,13 +341,77 @@ func TestCaptionCapacity(t *testing.T) {
 	final := make([]string, count)
 	atCutoff := make([]string, count)
 	lateFrames := 0
-	duration := time.Duration(len(clips[0].packets)) * 20 * time.Millisecond
+	bundle := 1
+	if continuous != "" {
+		bundle = 3
+	}
+	skippedTicks := 0
+	peakLateness := time.Duration(0)
+	sentPackets := 0
+	gaps := make([]int64, count)
+	gapCount := 0
+	sources := make([][][]byte, count)
+	for i := range count {
+		if continuous == "" {
+			sources[i] = clips[i%len(clips)].packets
+			continue
+		}
+		// Rotate through real recordings, retaining their natural pauses.
+		// No replay of the 20 s padded capacity fixture between utterances.
+		sources[i] = make([][]byte, 0, ticksTotal)
+		var order []int
+		j := i
+		for len(sources[i]) < ticksTotal {
+			remaining := ticksTotal - len(sources[i])
+			found := false
+			for range len(clips) {
+				if clips[j].voiceTicks <= remaining {
+					found = true
+					break
+				}
+				j = (j + 37) % len(clips)
+			}
+			if !found {
+				break
+			}
+			order = append(order, j)
+			sources[i] = append(sources[i], clips[j].packets[:clips[j].voiceTicks]...)
+			j = (j + 37) % len(clips)
+		}
+		t.Logf("playlist=%d audio_ticks=%d total_ticks=%d files=%v", i, len(sources[i]), ticksTotal, order)
+		// Pad only the final fraction too short for another whole recording.
+		for len(sources[i]) < ticksTotal {
+			sources[i] = append(sources[i], clips[0].packets[len(clips[0].packets)-1])
+		}
+	}
+	start := time.Now().Add(200 * time.Millisecond)
+	tickReport := func(seq int) {
+		timingMu.Lock()
+		vals := slices.Clone(updates[mark:])
+		mark = len(updates)
+		timingMu.Unlock()
+		var depth, alive int
+		for _, r := range active {
+			depth = max(depth, len(r.frames))
+			if r.ctx.Err() == nil {
+				alive++
+			}
+		}
+		var p95, worst int64
+		slices.Sort(vals)
+		if len(vals) > 0 {
+			p95 = vals[(len(vals)*95-1)/100]
+			worst = vals[len(vals)-1]
+		}
+		within, _ := slices.BinarySearch(vals, int64(3000001))
+		t.Logf("interval_s=%d alive=%d depth_ms=%d responses=%d on_time=%d p95_us=%d max_us=%d late_ticks=%d missed=%d wall_ms=%d", seq/50, alive, depth*20, len(vals), within, p95, worst, lateFrames, skippedTicks, time.Since(start).Milliseconds())
+	}
 	lastResult := time.Duration(0)
 	keep := time.NewTicker(15 * time.Second)
 	defer keep.Stop()
 	ticks := time.NewTimer(time.Until(start))
 	defer ticks.Stop()
-	for seq := 0; seq <= len(clips[0].packets); {
+	for seq := 0; seq <= ticksTotal; {
 		select {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
@@ -338,6 +427,11 @@ func TestCaptionCapacity(t *testing.T) {
 			ev, i := msg.line, msg.i
 			if ev.State == "error" {
 				status[i] = "error"
+			}
+			if ev.GapMS != 0 {
+				gaps[i] += ev.GapMS
+				gapCount++
+				continue
 			}
 			if ev.Text == "" {
 				continue
@@ -355,18 +449,48 @@ func TestCaptionCapacity(t *testing.T) {
 					atCutoff[i] = final[i]
 				}
 			}
+			var end, phrase int64
+			if continuous != "" {
+				k := eventKey{ev.Speaker, ev.Text, ev.Millis, ev.Final}
+				timingMu.Lock()
+				stamp, ok := events[k]
+				delete(events, k)
+				timingMu.Unlock()
+				if !ok {
+					t.Fatal("unmatched caption timestamp", i)
+				}
+				end = stamp.end.UnixNano()
+				phrase = stamp.phrase.UnixNano()
+			}
 			if output != nil {
 				if err := output[i*len(output)/count].Encode(struct {
-					Room  int
-					Start int64
-					Line  captionEvent
-				}{i, start.UnixNano(), ev}); err != nil {
+					Room        int
+					Start       int64
+					Line        captionEvent
+					End, Phrase int64
+				}{i, start.UnixNano(), ev, end, phrase}); err != nil {
 					t.Fatal(err)
 				}
 			}
 		case <-ticks.C:
-			if seq == len(clips[0].packets) {
-				if nodes != "" && time.Since(start) < 60*time.Second {
+			if continuous != "" && seq < ticksTotal {
+				elapsed := time.Since(start)
+				peakLateness = max(peakLateness, elapsed-time.Duration(seq)*20*time.Millisecond)
+				next := duePacket(seq, ticksTotal, elapsed)
+				// Report every nominal interval even during a host stall.
+				for boundary := (seq/1500 + 1) * 1500; boundary <= next; boundary += 1500 {
+					skippedTicks += boundary - seq
+					seq = boundary
+					tickReport(seq)
+				}
+				skippedTicks += next - seq
+				if next == ticksTotal && seq != next {
+					tickReport(next)
+				}
+				seq = next
+			}
+			if seq == ticksTotal {
+				if nodes != "" && time.Since(start) < duration+35*time.Second {
 					pending := false
 					timingMu.Lock()
 					for _, r := range active {
@@ -376,7 +500,7 @@ func TestCaptionCapacity(t *testing.T) {
 						}
 					}
 					timingMu.Unlock()
-					if pending || time.Since(start) < lastResult+250*time.Millisecond {
+					if pending || (continuous != "" && time.Since(start) < duration+4*time.Second) || time.Since(start) < lastResult+250*time.Millisecond {
 						ticks.Reset(100 * time.Millisecond)
 						continue
 					}
@@ -388,17 +512,43 @@ func TestCaptionCapacity(t *testing.T) {
 				peaks[i] = max(peaks[i], len(run.frames))
 			}
 			for i, tr := range tracks {
-				err := tr.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(seq + 1), Timestamp: uint32(seq+1) * voiceSamples}, Payload: clips[i%len(clips)].packets[seq]})
+				payload := sources[i][seq]
+				if bundle == 3 {
+					payload = groupOpus(make([]byte, 0, 320), sources[i][seq:seq+3])
+					if len(payload) == 0 {
+						t.Fatal("invalid 60 ms Opus group", i, seq)
+					}
+				}
+				err := tr.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(seq/bundle + 1), Timestamp: uint32(seq+1) * voiceSamples}, Payload: payload})
 				if err != nil {
 					t.Fatal(err)
 				}
+				sentPackets++
 			}
-			seq++
+			seq += bundle
+			if continuous != "" && (seq%1500 == 0 || seq == ticksTotal) {
+				tickReport(seq)
+			}
 			delay := time.Until(start.Add(time.Duration(seq) * 20 * time.Millisecond))
 			if delay < 0 {
 				lateFrames++
 			}
 			ticks.Reset(delay)
+		}
+	}
+	if continuous != "" {
+		t.Logf("source_packets=%d missed_ticks=%d peak_lateness_ms=%d", sentPackets, skippedTicks, peakLateness.Milliseconds())
+		if skippedTicks != 0 || sentPackets != count*ticksTotal/bundle {
+			t.Error("source missed scheduled audio")
+		}
+		var total int64
+		for i, v := range gaps {
+			total += v
+			t.Logf("missing_room=%d gap_ms=%d", i, v)
+		}
+		t.Logf("live_gaps=%d skipped_ms=%d", gapCount, total)
+		if gapCount > 0 {
+			t.Error("some audio could not be transcribed in real time")
 		}
 	}
 	if nodes != "" {
@@ -463,12 +613,12 @@ func TestCaptionCapacity(t *testing.T) {
 			finals++
 		}
 		check := clips[i%len(clips)]
-		if strings.ReplaceAll(strings.ToLower(strings.TrimSpace(final[i])), "ё", "е") == check.reference {
+		if continuous == "" && strings.ReplaceAll(strings.ToLower(strings.TrimSpace(final[i])), "ё", "е") == check.reference {
 			complete++
 		}
 		t.Logf("room=%d state=%s clip=%s first_us=%d final=%q", i, state, check.name, first[i].Microseconds(), strings.TrimSpace(final[i]))
 	}
-	t.Logf("requested=%d first=%d within3s=%d final=%d complete=%d error=%d late_sender_ticks=%d/%d", count, received, within, finals, complete, failed, lateFrames, len(clips[0].packets))
+	t.Logf("requested=%d first=%d within3s=%d final=%d complete=%d error=%d late_sender_ticks=%d/%d", count, received, within, finals, complete, failed, lateFrames, ticksTotal/bundle)
 	if ready != count || within != count || finals != count || (corpus == "" && complete != count) || failed != 0 {
 		t.Error("caption capacity target missed")
 	}

@@ -63,15 +63,21 @@ case "$TAYGA_TEST_CAPTION_VIEWERS" in
   [1-8]) ;;
   *) exit 2 ;;
 esac
+viewer_timeout=175s
+node_timeout=160s
+if [ -n "${TAYGA_TEST_CONTINUOUS:-}" ]; then
+  viewer_timeout=1100s
+  node_timeout=1080s
+fi
 i=0
 while [ "$i" -lt "$TAYGA_TEST_CAPTION_VIEWERS" ]; do
   mkfifo -m 600 "$work/frames.$i"
-  TAYGA_TEST_VIEW_INDEX="$i" "$TAYGA_TEST_CAPTION_VIEWER" -test.v -test.timeout 175s -test.run '^TestCaptionCapacityFrames$' >"$work/desktop.$i" 2>&1 &
+  TAYGA_TEST_VIEW_INDEX="$i" "$TAYGA_TEST_CAPTION_VIEWER" -test.v -test.timeout "$viewer_timeout" -test.run '^TestCaptionCapacityFrames$' >"$work/desktop.$i" 2>&1 &
   viewer="$viewer $!"
   i=$((i+1))
 done
 status=0
-"$TAYGA_TEST_CAPTION_SFU" -test.v -test.timeout 160s -test.run '^TestCaptionCapacity$' >"$work/node.log" 2>&1 || status=$?
+"$TAYGA_TEST_CAPTION_SFU" -test.v -test.timeout "$node_timeout" -test.run '^TestCaptionCapacity$' >"$work/node.log" 2>&1 || status=$?
 cat "$work/node.log"
 if ! grep -q '^--- PASS: TestCaptionCapacity ' "$work/node.log"; then status=1; fi
 for pid in $viewer; do

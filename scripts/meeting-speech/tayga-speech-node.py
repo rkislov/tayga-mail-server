@@ -93,6 +93,15 @@ class Batch:
                 self._decoders = {"raw": (owner.head, owner.decoder)}
 
             def transcribe_partial(self, waveform, final=False):
+                # Gomon flushes a final tail of 1..9 VAD windows with an
+                # empty packet immediately afterwards. It cannot fill a new
+                # 32-frame step on its own. Submit it once with final=True.
+                if not final and 0 < waveform.numel() < 5120:
+                    self.tail = waveform
+                    return {"raw": ""}
+                if final and hasattr(self, "tail"):
+                    waveform = self.tail
+                    del self.tail
                 result = Future()
                 # First words have a small head start. Aging bounds the
                 # penalty for an already active speaker or a final flush.
@@ -197,6 +206,33 @@ def tls_address(args):
     return ctx
 
 
+class LiveBudget:
+    """Optional live-only recovery. Always expose a gap to the receiver."""
+
+    def __init__(self, limit_ms):
+        self.limit = limit_ms / 1000
+        self.epoch = None
+        self.gap_start = 0
+        self.skipped = 0
+
+    def advance(self, stamp_ms, now):
+        offset = now - stamp_ms / 1000
+        self.epoch = offset if self.epoch is None else min(self.epoch, offset)
+        lag = offset - self.epoch
+        due = now - min(3.0, lag)
+        if self.skipped:
+            self.skipped += 100
+            if lag > 0.15 and self.skipped < 5000:
+                return due, "skip", 0
+            gap, self.skipped = self.skipped, 0
+            return due, "resume", gap
+        if self.limit and lag > self.limit:
+            self.gap_start = stamp_ms
+            self.skipped = 100
+            return due, "flush", 0
+        return due, "run", 0
+
+
 async def serve(
     args,
     adapter,
@@ -230,7 +266,11 @@ async def serve(
 
     def execute(room, packet, due):
         batch.clock.due = due
-        tick = next(adapter.read_packets(io.BytesIO(packet)))
+        tick = (
+            packet
+            if isinstance(packet, tuple)
+            else next(adapter.read_packets(io.BytesIO(packet)))
+        )
         return (
             json.dumps(
                 room.send(tick),
@@ -258,7 +298,7 @@ async def serve(
             next(room)
             writer.write(f"ready {args.source} {args.rooms}\n".encode())
             await writer.drain()
-            epoch = None
+            budget = LiveBudget(args.live_lag_ms)
             while True:
                 async with asyncio.timeout(15):
                     header = await reader.readexactly(6)
@@ -266,13 +306,26 @@ async def serve(
                     if not 1 <= mask <= 15 or n > 40:
                         raise ValueError("invalid batch")
                     packet = header + await reader.readexactly(n * 9636)
-                # Prioritize the oldest audio, not the room that finished its
-                # previous batch first. Bound the advantage of a delayed room.
-                now = time.monotonic()
-                if epoch is None:
-                    epoch = now - stamp / 1000
-                due = max(now - 1.0, min(now, epoch + stamp / 1000))
-                result = await loop.run_in_executor(workers, execute, room, packet, due)
+                due, action, gap = budget.advance(stamp, time.monotonic())
+                if action == "flush":
+                    # Finalize the accepted audio before separating contexts.
+                    result = await loop.run_in_executor(
+                        workers, execute, room, (mask, stamp, None), due
+                    )
+                elif action == "skip":
+                    result = b"[]\n"
+                else:
+                    if gap:
+                        result = (
+                            json.dumps(
+                                [{"ms": budget.gap_start, "gap_ms": gap}]
+                            ).encode()
+                            + b"\n"
+                        )
+                    else:
+                        result = await loop.run_in_executor(
+                            workers, execute, room, packet, due
+                        )
                 writer.write(result)
                 await asyncio.wait_for(writer.drain(), 6)
         except (asyncio.IncompleteReadError, ConnectionError):
@@ -324,7 +377,15 @@ def main():
     parser.add_argument("--rooms", type=int, default=64)
     parser.add_argument("--batch", type=int, default=6)
     parser.add_argument("--wait-ms", type=float, default=2)
+    parser.add_argument(
+        "--live-lag-ms",
+        type=int,
+        default=0,
+        help="opt in to explicit transcript gaps on overload (500..3000 ms, off by default)",
+    )
     args = parser.parse_args()
+    if args.live_lag_ms and not 500 <= args.live_lag_ms <= 3000:
+        parser.error("live lag must be 0 or 500..3000 ms")
     if (
         not 1 <= args.rooms <= 250
         or not 1 <= args.batch <= 32

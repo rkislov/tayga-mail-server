@@ -4,6 +4,7 @@
 import importlib.util
 import json
 import os
+import random
 import tempfile
 import unittest
 from concurrent.futures import Future
@@ -25,6 +26,88 @@ scores = load("check-ru-speech.py")
 
 
 class NodeTest(unittest.TestCase):
+    def test_live_budget_disabled_and_bounded_priority(self):
+        budget = node.LiveBudget(0)
+        self.assertEqual(budget.advance(100, 4), (4, "run", 0))
+        self.assertEqual(budget.advance(200, 15), (12, "run", 0))
+        self.assertEqual(budget.skipped, 0)
+
+    def test_gap_is_reported_once_and_counts_all_affected_batches(self):
+        budget = node.LiveBudget(1600)
+        self.assertEqual(budget.advance(0, 100)[1], "run")
+        self.assertEqual(budget.advance(100, 101.8)[1], "flush")
+        for i in range(2, 17):
+            self.assertEqual(budget.advance(100 * i, 101.8)[1:], ("skip", 0))
+        self.assertEqual(budget.advance(1700, 101.8)[1:], ("resume", 1700))
+        self.assertEqual(budget.gap_start, 100)
+        self.assertEqual(budget.advance(1800, 101.8)[1:], ("run", 0))
+        self.assertEqual(budget.skipped, 0)
+
+    def test_budget_has_separate_clock_for_each_room(self):
+        a, b = node.LiveBudget(1600), node.LiveBudget(1600)
+        a.advance(0, 0)
+        self.assertEqual(a.advance(100, 10)[1], "flush")
+        self.assertEqual(b.advance(100, 10)[1], "run")
+        for i in range(2, 50):
+            self.assertEqual(a.advance(100 * i, 10)[1], "skip")
+        self.assertEqual(a.advance(5000, 10)[1:], ("resume", 5000))
+        self.assertEqual(b.skipped, 0)
+
+    def test_long_word_distance_matches_reference(self):
+        rng = random.Random(1600)
+        for n in (0, 1, 15, 63, 64, 65, 185):
+            a = rng.choices(["три", "два", "один"], k=n)
+            for m in (0, 5, 64, 120):
+                b = rng.choices(["три", "пять", "два", "один"], k=m)
+                self.assertEqual(scores.distance(a, b), scores.errors(a, b)[0])
+        self.assertEqual(scores.distance(["слово"] * 1800, ["слово"] * 1500), 300)
+
+    def test_long_report_counts_missing_and_late_results(self):
+        with tempfile.TemporaryDirectory() as work:
+            corpus = Path(work)
+            (corpus / "references.txt").write_text("раз два\n" * 250, encoding="utf-8")
+            (corpus / "onsets.json").write_text(json.dumps([0] * 250))
+            progress = [
+                "rooms=250 ready=250 busy=0",
+                "interval_s=30 alive=250 depth_ms=600 responses=250 on_time=249 p95_us=600000 max_us=3200000 late_ticks=3 missed=3 wall_ms=29940",
+                "source_packets=124750 missed_ticks=3 peak_lateness_ms=60",
+                "coalesced=2 gap_over_150ms=0 worst_gap_ms=30",
+                "updates=250 update_within3s=249 update_p95_us=600000 update_max_us=3200000",
+                "draws=250 timely=249 ui_p95_us=610000 ui_max_us=3400000",
+                "live_gaps=1 skipped_ms=700 elapsed_ms=34000 peak_frames=30 queue_full=0",
+            ]
+            for i in range(250):
+                with (corpus / f"{i}.pcm").open("wb") as file:
+                    file.truncate(1500 * 1920)
+                final = "раз два" if i else ""
+                progress.extend(
+                    [
+                        f"playlist={i} audio_ticks=1500 total_ticks=1500 files=[{i}]",
+                        f'room={i} state=ready clip={i} first_us=500000 final="раз два"',
+                        f'cutoff_room={i} final="{final}"',
+                        f"missing_room={i} gap_ms={0 if i else 700}",
+                        f"room={i} frame_us=600000 lines=1",
+                    ]
+                )
+                if i:
+                    progress.append(f"panel={i} phrase_us=0 drawn_us=600000")
+            report = scores.continuous_report("\n".join(progress), corpus)
+            self.assertEqual(report["words"], 500)
+            self.assertEqual(report["source"]["missed_ms_per_room"], 60)
+            self.assertEqual(report["draws"]["coalesced"], 2)
+            with self.assertRaises(ValueError):
+                scores.continuous_report(
+                    "\n".join(progress).replace("124750", "124749"), corpus
+                )
+            self.assertEqual(report["errors"], 2)
+            self.assertAlmostEqual(report["wer"], 0.4)
+            self.assertEqual(report["wer_after_drain"], 0)
+            self.assertEqual(report["clip_starts"]["missing"], 1)
+            for key in ("continuity", "full_load", "all_updates"):
+                self.assertFalse(report["targets"][key])
+            with self.assertRaises(ValueError):
+                scores.continuous_report("\n".join(progress[:-2]), corpus)
+
     def test_private_socket_or_mtls(self):
         with tempfile.TemporaryDirectory() as work:
             args = SimpleNamespace(
@@ -105,6 +188,33 @@ updates=5 update_within3s=4 update_p95_us=3100000 update_max_us=3100000
                     self.assertEqual(final, len(wave[i]) == 0)
                     self.assertEqual(streams[i]._samples, reference[i]._samples)
                     torch.testing.assert_close(streams[i]._wave, reference[i]._wave)
+
+            # Gomon sends 11 windows on the first step, then 10. For
+            # every possible short tail the fused final must fit in one
+            # encoder invocation and contain every original mel frame.
+            for windows in range(1, 10):
+                mic = models.asr_stream()
+                original = models.asr_stream()
+                processed, reference_frames = [], []
+                for n, final in [(5632, False), (5120, False), (windows * 512, True)]:
+                    wave = torch.randn(n, generator=rng)
+                    ((features, state, _, _),) = node.packet_features(
+                        [(mic, wave, final, None)], torch
+                    )
+                    expected = original._packet_features(wave)
+                    ready, count = state.take_ready(features, 32, final, axis=2)
+                    processed.append(ready)
+                    if final:
+                        self.assertLessEqual(count, 32)
+                    else:
+                        self.assertEqual(count, 32)
+                    reference_frames.append(expected)
+                torch.testing.assert_close(
+                    torch.cat(processed, 2),
+                    torch.cat(reference_frames, 2),
+                    rtol=2e-5,
+                    atol=1e-5,
+                )
 
 
 if __name__ == "__main__":

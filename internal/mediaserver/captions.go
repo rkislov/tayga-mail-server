@@ -23,6 +23,13 @@ const captionLabel = "tayga-captions-v1"
 
 var captionLanguages = [...]string{"ru", "en", "zh", "ar"}
 
+var captionGapWarning = map[string]string{
+	"ru": "[Пропуск в стенограмме из-за перегрузки]",
+	"en": "[Transcript gap due to overload]",
+	"zh": "[过载导致转录缺失]",
+	"ar": "[فجوة في النص بسبب الحمل الزائد]",
+}
+
 func languageBit(code string) uint32 {
 	for i, c := range captionLanguages {
 		if c == code {
@@ -34,7 +41,7 @@ func languageBit(code string) uint32 {
 
 type captionPool struct {
 	cluster                             *speechCluster
-	observeBatch                        func(*captionRun, time.Time, bool) // optional timing only, never audio or text
+	observeBatch                        func(*captionRun, time.Time, []captionResult) // optional local benchmark hook
 	summaryModel                        string
 	engine, model, translations, source string
 	slots                               chan struct{}
@@ -128,6 +135,7 @@ type captionTrack struct {
 	pcm  voiceFrame
 }
 type captionEvent struct {
+	GapMS   int64  `json:"gap_ms,omitempty"`
 	Voice   int    `json:"voice,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Speaker string `json:"speaker,omitempty"`
@@ -381,6 +389,7 @@ func (b *captionBatch) push(f captionFrame, start time.Time, mask byte) []byte {
 }
 
 type captionResult struct {
+	GapMS   int64     `json:"gap_ms,omitempty"`
 	Vector  []float32 `json:"vector,omitempty"`
 	voice   int
 	name    string
@@ -401,6 +410,10 @@ func (h *captionRoom) publish(r *captionRun, result captionResult) {
 			continue
 		}
 		if s.since.After(r.started.Add(time.Duration(result.Millis) * time.Millisecond)) {
+			continue
+		}
+		if result.GapMS > 0 {
+			s.send(captionEvent{GapMS: result.GapMS, Millis: result.Millis, Language: s.lang, Text: captionGapWarning[s.lang], Final: true, Active: true})
 			continue
 		}
 		text := strings.TrimSpace(result.Lines[s.lang])
@@ -498,19 +511,25 @@ func (h *captionRoom) work(r *captionRun) {
 			if worker.observe != nil {
 				worker.observe(time.Since(sent))
 			}
-			empty := string(scan.Bytes()) == "[]"
-			if h.pool.observeBatch != nil {
-				h.pool.observeBatch(r, f.at.Add(20*time.Millisecond), !empty)
-			}
-			if empty {
-				continue
-			}
 			var replies []captionResult
-			if json.Unmarshal(scan.Bytes(), &replies) != nil || len(replies) > 128 {
+			if string(scan.Bytes()) != "[]" && (json.Unmarshal(scan.Bytes(), &replies) != nil || len(replies) > 128) {
 				return
 			}
+			if h.pool.observeBatch != nil {
+				h.pool.observeBatch(r, f.at.Add(20*time.Millisecond), replies)
+			}
 			for _, reply := range replies {
-				if reply.Millis < 0 || reply.Millis > time.Since(r.started).Milliseconds()+200 || reply.Speaker == "" || len(reply.Speaker) > 36 {
+				if reply.Millis < 0 || reply.Millis > time.Since(r.started).Milliseconds()+200 || len(reply.Speaker) > 36 {
+					return
+				}
+				if reply.GapMS != 0 {
+					if reply.GapMS < 100 || reply.GapMS > 5000 || reply.GapMS%100 != 0 || len(replies) != 1 ||
+						!delivery.put(captionResult{Millis: reply.Millis, GapMS: reply.GapMS, Final: true}) {
+						return
+					}
+					continue
+				}
+				if reply.Speaker == "" {
 					return
 				}
 				key := phraseKey{reply.Speaker, reply.Millis}

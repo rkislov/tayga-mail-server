@@ -44,6 +44,9 @@ func (q *captionDelivery) put(line captionResult) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	line.Vector = nil
+	if line.GapMS > 0 {
+		clear(q.drafts)
+	}
 	if line.Final {
 		if len(q.finals) >= 256 {
 			return false

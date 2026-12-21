@@ -230,3 +230,27 @@ func TestCaptionDeliveryBound(t *testing.T) {
 		t.Fatal("oldest final was evicted")
 	}
 }
+
+func TestCaptionDiscontinuity(t *testing.T) {
+	q := newCaptionDelivery()
+	for _, line := range []captionResult{
+		{Speaker: "first", Millis: 10, Final: true, Lines: map[string]string{"ru": "до"}},
+		{Speaker: "first", Millis: 200, Lines: map[string]string{"ru": "черновик"}},
+		{Speaker: "second", Millis: 220, Lines: map[string]string{"en": "draft"}},
+		{Millis: 300, GapMS: 1400, Final: true},
+		{Speaker: "second", Millis: 1800, Lines: map[string]string{"ru": "после"}},
+	} {
+		if !q.put(line) {
+			t.Fatal("enqueue failed")
+		}
+	}
+	for _, want := range []int64{10, 300, 1800} {
+		got, ok := q.take()
+		if !ok || got.Millis != want || (want == 300 && (got.GapMS != 1400 || !got.Final)) {
+			t.Fatal(want, got)
+		}
+	}
+	if _, ok := q.take(); ok {
+		t.Fatal("stale draft after transcript gap")
+	}
+}

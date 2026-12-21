@@ -1,18 +1,18 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
 """Offline, single-room streaming worker. No microphone, network or file output."""
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
-from functools import lru_cache
-import struct
 import importlib.util
 import json
 import os
-from pathlib import Path
+import struct
 import sys
 import time
 import unicodedata
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from pathlib import Path
 
 import ctranslate2
 import sentencepiece
@@ -82,6 +82,16 @@ class LiveTranslation:
         self.pending = deque()
         self.active = None
         self.previous = ("", 0)
+
+    def discontinuity(self):
+        # An interim translation from the lost context must not resurface
+        # after the gap. Already accepted finals still belong to the meeting.
+        self.previous = ("", 0)
+        self.pending = deque(job for job in self.pending if job[2])
+        if self.active and not self.final:
+            self.allowed = 0
+            if self.active.cancel():
+                self.active = None
 
     def advance(self, text, mask, final, start=None):
         # The SFU expects exactly one response to every 100 ms of sound.
@@ -212,7 +222,7 @@ def archive(module, settings, models):
                     if a >= end:
                         a = max(start, end - 0.04)
                     if clean(w.text):
-                        words.append(dict(word=clean(w.text), start=a, end=max(a + 0.001, b)))
+                        words.append({"word": clean(w.text), "start": a, "end": max(a + 0.001, b)})
                 if len(words) > first:
                     words[first]['boundary'] = True
                     words[first]['vector'] = voice(models, pcm, self.start_ms, self.last_voice_ms)
@@ -262,6 +272,9 @@ def room_stream(module, settings, models, translator, executor, track_factory=No
     while True:
         mask, ms, packet = yield updates
         updates = []
+        flush = packet is None
+        if flush:
+            packet = {}
         for key in packet:
             if key not in tracks:
                 if len(tracks) >= 64:
@@ -273,9 +286,13 @@ def room_stream(module, settings, models, translator, executor, track_factory=No
                 tracks[key] = (asr, live, ms)
                 last = ms
             chunk = packet.get(key, silence)
-            if models.voice is not None:
+            if models.voice is not None and not flush:
                 buffers.setdefault(key, deque(maxlen=65)).append(chunk)
-            phrases = asr.feed(chunk, ms)
+            if flush:
+                live.discontinuity()
+                phrases = asr.close()
+            else:
+                phrases = asr.feed(chunk, ms)
             if not phrases:
                 phrases = [module.Phrase(ms, ms, '', False)]
             for phrase in phrases:
@@ -285,11 +302,17 @@ def room_stream(module, settings, models, translator, executor, track_factory=No
                 row = live.advance(text, mask | live.original, phrase.final, phrase.start_ms)
                 if row:
                     if phrase.final and text and key in buffers:
-                        base = ms + 100 - 100 * len(buffers[key])
+                        base = ms + (0 if flush else 100) - 100 * len(buffers[key])
                         row['vector'] = voice(models, np.concatenate(buffers[key]),
                                               max(0, phrase.start_ms-base), phrase.end_ms-base)
                     updates.append(dict(row, speaker=key))
-            if ms - last > 2000 and not live.active and not live.pending and asr.stream is None:
+            if flush:
+                buffers.pop(key, None)
+                if live.active or live.pending:
+                    tracks[key] = ((track_factory or module.TrackASR)(models, settings), live, last)
+                else:
+                    del tracks[key]
+            elif ms - last > 2000 and not live.active and not live.pending and asr.stream is None:
                 del tracks[key]
                 buffers.pop(key, None)
 
