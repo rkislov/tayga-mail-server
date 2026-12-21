@@ -23,7 +23,7 @@ func sectionFor(s string) int {
 	if strings.HasSuffix(s, "?") {
 		return 2
 	}
-	s = strings.ToLower(s) + " "
+	s = strings.TrimRight(strings.ToLower(s), ".!, ") + " "
 	for i, section := range minuteSections {
 		for _, cue := range section.cues {
 			if strings.HasPrefix(s, cue+" ") {
@@ -39,20 +39,28 @@ func speechTime(ms int64) string {
 }
 
 func speechDocuments(job *recordJob, lines []speechLine) (string, string) {
+	return namedDocuments(job, lines, nil, "")
+}
+func namedDocuments(job *recordJob, lines []speechLine, names map[string]string, summary string) (string, string) {
 	var transcript, minutes strings.Builder
 	labels := make(map[string]int)
 	var speakers []string
 	for _, l := range lines {
-		if _, ok := labels[l.speaker]; !ok {
-			speakers = append(speakers, l.speaker)
-			labels[l.speaker] = len(speakers)
+		mic, _, _ := strings.Cut(l.speaker, "#")
+		if _, ok := labels[mic]; !ok {
+			speakers = append(speakers, mic)
+			labels[mic] = len(speakers)
 		}
 	}
 	header := func(out *strings.Builder, title string) {
 		fmt.Fprintf(out, "%s\n\nВстреча %s\nЧасть %d от %s UTC\n", title, job.room, max(1, job.command.Part), job.mediaStart().UTC().Format("02.01.2006 15:04:05"))
 		out.WriteString("Время отсчитывается от начала части. Номер микрофона обозначает сеанс подключения.\n")
 		for i, sid := range speakers {
-			fmt.Fprintf(out, "Микрофон %d — %s\n", i+1, sid)
+			label := sid
+			if name := voiceLabel(sid, names); name != "" {
+				label = name
+			}
+			fmt.Fprintf(out, "Микрофон %d — %s\n", i+1, label)
 		}
 		if len(lines) == 0 {
 			out.WriteString("\nВ этой части не обнаружено распознанной речи.\n")
@@ -69,8 +77,13 @@ func speechDocuments(job *recordJob, lines []speechLine) (string, string) {
 	var highlights []string
 	seen := map[string]bool{}
 	for _, l := range lines {
-		source := fmt.Sprintf("%s · Микрофон %d", speechTime(l.start), labels[l.speaker])
-		fmt.Fprintf(&transcript, "%s–%s · Микрофон %d\n%s\n\n", speechTime(l.start), speechTime(l.end), labels[l.speaker], l.text)
+		mic, _, _ := strings.Cut(l.speaker, "#")
+		label := fmt.Sprintf("Микрофон %d", labels[mic])
+		if name := voiceLabel(l.speaker, names); name != "" {
+			label = name + " · " + label
+		}
+		source := fmt.Sprintf("%s · %s", speechTime(l.start), label)
+		fmt.Fprintf(&transcript, "%s–%s · %s\n%s\n\n", speechTime(l.start), speechTime(l.end), label, l.text)
 		if seen[l.text] {
 			continue
 		}
@@ -83,7 +96,9 @@ func speechDocuments(job *recordJob, lines []speechLine) (string, string) {
 			sections[i] = append(sections[i], quote)
 		}
 	}
-	if len(lines) > 8 {
+	if summary != "" {
+		minutes.WriteString("\nИтоги встречи · сводка ИИ\n" + summary + "\n")
+	} else {
 		minutes.WriteString("\nКраткая сводка\n")
 		shown := false
 		for _, i := range []int{0, 1, 3, 4} {
@@ -101,15 +116,10 @@ func speechDocuments(job *recordJob, lines []speechLine) (string, string) {
 		}
 	}
 	for i, section := range minuteSections {
-		fmt.Fprintf(&minutes, "\n%s\n", section.title)
-		switch {
-		case len(sections[i]) > 0:
-			minutes.WriteString(strings.Join(sections[i], ""))
-		case i == 1 && len(highlights) > 0:
-			minutes.WriteString("Первые реплики для проверки темы\n" + strings.Join(highlights, ""))
-		default:
-			minutes.WriteString("Явных формулировок не найдено.\n")
+		if len(sections[i]) == 0 {
+			continue
 		}
+		fmt.Fprintf(&minutes, "\n%s\n%s", section.title, strings.Join(sections[i], ""))
 	}
 	return transcript.String(), minutes.String()
 }

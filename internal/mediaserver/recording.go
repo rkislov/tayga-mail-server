@@ -20,6 +20,7 @@ import (
 
 type roomRecorder struct{ current atomic.Pointer[recordJob] }
 type recordStore struct {
+	summaryModel        string
 	speech, speechModel string
 	wakeReplica         chan struct{}
 	compressAudio       bool
@@ -33,6 +34,7 @@ type recordStore struct {
 }
 
 type recordFrame struct {
+	name         string
 	at           time.Duration
 	id, speaker  string
 	slot, medium int
@@ -63,7 +65,7 @@ func openRecordStore(options Options) (*recordStore, error) {
 	if options.RecordAudio != "" && options.RecordAudio != "wav" && options.RecordAudio != "aac" {
 		return nil, errors.New("recording audio must be aac or wav")
 	}
-	if err := validateSpeech(options.RecordSpeech, options.RecordSpeechModel); err != nil {
+	if err := validateGigaAM(options.RecordSpeech, options.RecordSpeechModel); err != nil {
 		return nil, err
 	}
 	if options.RecordDir == "" {
@@ -108,6 +110,7 @@ func openRecordStore(options Options) (*recordStore, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &recordStore{width: height * 16 / 9, height: height, kbps: kbps, dir: options.RecordDir, ffmpeg: tool, limit: options.RecordLimit, retention: options.RecordRetention, ctx: ctx, cancel: cancel, slots: make(chan struct{}, 4)}
+	s.summaryModel = options.SummaryModel
 	s.speech, s.speechModel = options.RecordSpeech, options.RecordSpeechModel
 	s.compressAudio = options.RecordAudio == "aac"
 	s.wakeReplica = make(chan struct{}, 1)
@@ -292,7 +295,7 @@ func (r *conference) recordRTP(id string, slot, media int, version uint64, packe
 	// starts at the first authorised RTP packet, after signalling and ICE.
 	// Use a single offset for every microphone, camera and presentation.
 	j.mediaOffset.CompareAndSwap(0, max(1, elapsed.Nanoseconds()))
-	f := recordFrame{id: id, slot: slot, medium: media, version: version, at: max(0, elapsed-time.Duration(j.mediaOffset.Load())), speaker: r.activeSpeaker(owner), seq: packet.SequenceNumber, timestamp: packet.Timestamp, marker: packet.Marker, payload: append([]byte(nil), packet.Payload...)}
+	f := recordFrame{id: id, name: p.name, slot: slot, medium: media, version: version, at: max(0, elapsed-time.Duration(j.mediaOffset.Load())), speaker: r.activeSpeaker(owner), seq: packet.SequenceNumber, timestamp: packet.Timestamp, marker: packet.Marker, payload: append([]byte(nil), packet.Payload...)}
 	select {
 	case j.inbox <- f:
 	default:

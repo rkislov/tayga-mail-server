@@ -57,7 +57,8 @@ func (p *captionPool) launch(parent context.Context) *captionWorker {
 		return nil
 	}
 	w := &captionWorker{cancel: cancel, stdin: in, stdout: out, scan: bufio.NewScanner(out), done: make(chan struct{})}
-	w.scan.Buffer(make([]byte, 4096), 32768)
+	// Batches can include multiple simultaneous phrases and temporary voice vectors.
+	w.scan.Buffer(make([]byte, 4096), 512<<10)
 	context.AfterFunc(ctx, func() { _ = out.Close() })
 	go func() {
 		_ = cmd.Wait()

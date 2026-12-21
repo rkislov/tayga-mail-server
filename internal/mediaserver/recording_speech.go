@@ -44,9 +44,23 @@ func validateSpeech(tool, model string) error {
 	return nil
 }
 
+func validateGigaAM(tool, model string) error {
+	if err := validateSpeech(tool, model); err != nil || tool == "" {
+		return err
+	}
+	for _, name := range []string{"streaming.json", "live_worker.py", "silero_vad.onnx", "v4_rnnt_dynamic_stream_step.onnx"} {
+		info, err := os.Stat(filepath.Join(model, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return errors.New("incomplete GigaAM-v4 model: " + name)
+		}
+	}
+	return nil
+}
+
 // Snapshot only committed sample counts. The worker reads completed PCM ranges
 // via its own descriptors and never touches the recorder's mutable stream map.
 type speechProgress struct {
+	voices           microphoneVoices
 	dir, tool, model string
 	offsets          map[string]int64
 	lines            []speechLine
@@ -139,7 +153,12 @@ func (w *archiveWriter) transcribe() error {
 		}
 		return cmp.Compare(x.speaker, y.speaker)
 	})
-	transcript, minutes := speechDocuments(w.job, p.lines)
+	names := make(map[string]string)
+	for id, mic := range w.microphones {
+		names[id] = mic.name
+	}
+	summary := languageSummary(ctx, w.job.store.summaryModel, p.lines, names)
+	transcript, minutes := namedDocuments(w.job, p.lines, names, summary)
 	if err := storeMetadata(p.dir, "transcript.txt", []byte(transcript)); err != nil {
 		return errors.New("cannot save transcript")
 	}
@@ -228,12 +247,36 @@ func (p *speechProgress) chunk(ctx context.Context, f *os.File, id string, first
 	if err := cmd.Run(); err != nil {
 		return errors.New("local speech engine failed")
 	}
-	var words []speechWord
+	var words []struct {
+		speechWord
+		Vector   []float32 `json:"vector"`
+		Boundary bool      `json:"boundary"`
+	}
 	data := out.buf.Bytes()
 	if !utf8.Valid(data) || json.Unmarshal(data, &words) != nil || words == nil || len(words) > 1500 {
 		return errors.New("invalid speech response")
 	}
-	return p.appendWords(id, first, last, from, to, words)
+	if p.voices == nil {
+		p.voices = microphoneVoices{}
+	}
+	// Silence boundaries come from Gomon VAD. Streaming word alignments
+	// can otherwise split a single phrase around a short decoding pause.
+	for start := 0; start < len(words); {
+		end := start + 1
+		for end < len(words) && !words[end].Boundary {
+			end++
+		}
+		phrase := make([]speechWord, end-start)
+		for i := range phrase {
+			phrase[i] = words[start+i].speechWord
+		}
+		label := voiceID(id, p.voices.assign(id, words[start].Vector))
+		if err := p.appendWords(label, first, last, from, to, phrase); err != nil {
+			return err
+		}
+		start = end
+	}
+	return nil
 }
 
 func (p *speechProgress) appendWords(id string, first, last, from, to int64, words []speechWord) error {
@@ -253,7 +296,7 @@ func (p *speechProgress) appendWords(id string, first, last, from, to int64, wor
 			continue
 		}
 		start, end := a/48, b/48
-		if line.text != "" && (start-line.end >= 600 || end-line.start > 15000 || len(line.text) > 512) {
+		if line.text != "" && (end-line.start > 15000 || len(line.text) > 512) {
 			p.lines = append(p.lines, line)
 			line = speechLine{}
 		}

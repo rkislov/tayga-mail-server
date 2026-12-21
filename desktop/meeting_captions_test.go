@@ -176,3 +176,23 @@ func TestCaptionRenderClock(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveTranscriptAttribution(t *testing.T) {
+	c := liveCaptions{send: func(string) error { return nil }}
+	now := time.Now()
+	for _, message := range []string{
+		`{"state":"ready","lang":"ru"}`,
+		`{"lang":"ru","text":"промежуточный текст"}`,
+		`{"lang":"ru","name":"Зал","text":"готово","voice":2,"ms":7000,"final":true}`,
+		`{"lang":"ru","summary":"Результаты"}`,
+	} {
+		c.receive([]byte(message), now)
+	}
+	if len(c.history) != 1 || c.history[0] != "00:00:07  Зал · Голос 2 · готово" || c.summary != "Результаты" {
+		t.Fatal(c.history, c.summary)
+	}
+	c.receive([]byte(`{"state":"denied"}`), now)
+	if len(c.history) != 0 || c.summary != "" {
+		t.Fatal("history retained after revocation")
+	}
+}

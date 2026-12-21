@@ -190,7 +190,8 @@ func TestRecordingSpeechOffline(t *testing.T) {
 		t.Fatalf("expected 5 utterances, got %d", len(p.lines))
 	}
 	for i, l := range p.lines {
-		if delta := l.start - wantStarts[i]; delta < -300 || delta > 300 || l.speaker != mics[wantSource[i]] {
+		mic, _, _ := strings.Cut(l.speaker, "#")
+		if delta := l.start - wantStarts[i]; delta < -300 || delta > 300 || mic != mics[wantSource[i]] {
 			t.Fatal("utterance assigned to wrong microphone or timestamp", i, l.start)
 		}
 	}
