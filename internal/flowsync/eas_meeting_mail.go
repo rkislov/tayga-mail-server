@@ -15,7 +15,7 @@ import (
 // MS-ASEMAIL 2.2.2.48 requires the Email/MeetingRequest envelope for the native inbox.
 func easMeetingMail(ctx context.Context, content messageContent, viewer string) string {
 	for _, attachment := range content.Attachments {
-		if !strings.EqualFold(attachment.ContentType, "text/calendar") {
+		if !strings.EqualFold(attachment.ContentType, "text/calendar") && attachment.ContentType != "application/ics" && attachment.ContentType != "application/icalendar" {
 			continue
 		}
 		data := string(attachment.Data)
@@ -38,6 +38,12 @@ func easMeetingMail(ctx context.Context, content messageContent, viewer string) 
 			continue
 		}
 		method := p.Method
+		if method == "" {
+			method = attachment.CalendarMethod
+		}
+		if attachment.CalendarMethod == "REPLY" || method == "REPLY" {
+			return ""
+		}
 		class, typ := "IPM.Schedule.Meeting.Request", "1"
 		if method == "CANCEL" {
 			class, typ = "IPM.Schedule.Meeting.Canceled", "3"

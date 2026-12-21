@@ -1094,6 +1094,7 @@ func (s *session) deliver(ctx context.Context, rcpt string, data []byte, msgid s
 	if err != nil {
 		return err
 	}
+	storage.CalendarMailDelivered(ctx, s.backend.store, u.ID, "INBOX", data)
 	_ = mailsearch.Index(ctx, s.backend.store, inserted.ID, data)
 	return nil
 }

@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Store) calDAVInvitesTx(ctx context.Context, tx *sql.Tx, userID, objectID string) (map[string]*CalendarInvite, error) {
-	rows, err := tx.QueryContext(ctx, s.rebind(`SELECT id,organizer_user_id,attendee_email,attendee_user_id,event_uid,calendar_object_id,summary,partstat,proposed_start,proposed_end,created_at,updated_at FROM calendar_invites WHERE attendee_user_id=? AND calendar_object_id=?`), userID, objectID)
+	rows, err := tx.QueryContext(ctx, s.rebind(`SELECT id,organizer_user_id,attendee_email,attendee_user_id,event_uid,calendar_object_id,summary,partstat,proposed_start,proposed_end,created_at,updated_at FROM calendar_received_invites WHERE attendee_user_id=? AND calendar_object_id=?`), userID, objectID)
 	if err != nil {
 		return nil, err
 	}

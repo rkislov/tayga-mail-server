@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+package calutil
+
+import (
+	"bytes"
+	"io"
+	"mime"
+	"net/mail"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/emersion/go-ical"
+	"github.com/emersion/go-message"
+	_ "github.com/emersion/go-message/charset"
+	msgmail "github.com/emersion/go-message/mail"
+)
+
+const MaxInvitationMail = 32 << 20
+
+// IncomingMeeting contains one scheduling identity, not all the MIME
+// alternatives. An empty result means ordinary mail, including replies.
+type IncomingMeeting struct {
+	ParseResult
+	Data         string
+	Stamp        int64
+	RecurrenceID string
+}
+
+func IncomingInvitation(raw []byte) *IncomingMeeting {
+	if len(raw) == 0 || len(raw) > MaxInvitationMail {
+		return nil
+	}
+	r, err := msgmail.CreateReader(bytes.NewReader(raw))
+	if err != nil && !message.IsUnknownCharset(err) || r == nil {
+		return nil
+	}
+	defer r.Close()
+	if strings.EqualFold(r.Header.Get("X-Virus-Status"), "Quarantined") || strings.EqualFold(r.Header.Get("X-Spam-Flag"), "YES") {
+		return nil
+	}
+	from, err := r.Header.AddressList("From")
+	if err != nil || len(from) != 1 || len(r.Header.Values("From")) != 1 {
+		return nil
+	}
+	var result *IncomingMeeting
+	for i := 0; i < 128; i++ {
+		part, err := r.NextPart()
+		if err == io.EOF {
+			return result
+		}
+		if err != nil && !message.IsUnknownCharset(err) || part == nil {
+			return nil
+		}
+		typ, params, e := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if e != nil {
+			continue
+		}
+		_, disposition, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		if typ != "text/calendar" && typ != "application/ics" && typ != "application/icalendar" &&
+			!(typ == "application/octet-stream" && (strings.HasSuffix(strings.ToLower(params["name"]), ".ics") || strings.HasSuffix(strings.ToLower(disposition["filename"]), ".ics"))) {
+			continue
+		}
+		data, e := io.ReadAll(io.LimitReader(part.Body, (1<<20)+1))
+		if e != nil || len(data) > 1<<20 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+			return nil
+		}
+		invite := incomingPart(strings.TrimPrefix(string(data), "\uFEFF"), strings.ToUpper(params["method"]), from[0].Address)
+		// Never reinterpret a REPLY with an attached copy of the original
+		// REQUEST. A provider can send both inline and attachment alternatives.
+		if invite == nil {
+			return nil
+		}
+		if result != nil {
+			if result.UID != invite.UID || result.Method != invite.Method || result.Sequence != invite.Sequence ||
+				result.RecurrenceID != invite.RecurrenceID || !sameTime(result.Start, invite.Start) || !sameTime(result.End, invite.End) {
+				return nil
+			}
+			continue
+		}
+		result = invite
+	}
+	return nil
+}
+
+func incomingPart(data, method, from string) *IncomingMeeting {
+	cal, p, err := DecodeICS(data)
+	if err != nil || p.UID == "" || len(p.UID) > 512 || strings.ContainsAny(p.UID, "\r\n") || len(p.Attendees) > 512 ||
+		len(cal.Props.Values("METHOD")) > 1 {
+		return nil
+	}
+	if p.Method == "" {
+		p.Method = method
+	}
+	if (method != "" && p.Method != method) || (p.Method != "REQUEST" && p.Method != "CANCEL") {
+		return nil
+	}
+	if p.Method == "REQUEST" && (p.Start == nil || p.End == nil || !p.End.After(*p.Start) || strings.EqualFold(p.Status, "CANCELLED")) {
+		return nil
+	}
+	addr, err := mail.ParseAddress(p.Organizer.Email)
+	if err != nil || addr.Address != p.Organizer.Email || !strings.EqualFold(addr.Address, from) {
+		return nil
+	}
+	_, master, err := validateRecurrenceCalendar(cal)
+	if err != nil {
+		return nil
+	}
+	out := &IncomingMeeting{ParseResult: p}
+	for _, c := range cal.Children {
+		if c.Name == "VTIMEZONE" {
+			continue
+		}
+		if c.Name != "VEVENT" || len(c.Props.Values("UID")) != 1 || len(c.Props.Values("ORGANIZER")) != 1 ||
+			len(c.Props.Values("SEQUENCE")) > 1 || len(c.Props.Values("DTSTAMP")) > 1 ||
+			len(c.Props.Values("RECURRENCE-ID")) > 1 || len(c.Props.Values("DTSTART")) > 1 || len(c.Props.Values("DTEND")) > 1 {
+			return nil
+		}
+		org := c.Props.Get("ORGANIZER")
+		if !strings.EqualFold(org.Value, "mailto:"+addr.Address) {
+			return nil
+		}
+		if seq := c.Props.Get("SEQUENCE"); seq != nil {
+			n, e := seq.Int()
+			if e != nil || n < 0 || n > 2147483647 {
+				return nil
+			}
+		}
+		// An inbound invitation cannot inject alarms or local delivery controls.
+		c.Children = nil
+		for _, kind := range []string{"ORGANIZER", "ATTENDEE"} {
+			for _, prop := range c.Props.Values(kind) {
+				for _, key := range []string{"SCHEDULE-AGENT", "SCHEDULE-STATUS", "SCHEDULE-FORCE-SEND"} {
+					delete(prop.Params, key)
+				}
+			}
+		}
+		delete(c.Props, "ATTACH")
+	}
+	if stamp := master.Props.Get("DTSTAMP"); stamp != nil {
+		t, e := stamp.DateTime(time.UTC)
+		if e != nil {
+			return nil
+		}
+		out.Stamp = t.Unix()
+	}
+	out.RecurrenceID, err = meetingComponentKey(master)
+	if err != nil || out.RecurrenceID != "" && len(cal.Events()) != 1 {
+		return nil
+	}
+	delete(cal.Props, "METHOD")
+	out.Data, err = encode(cal)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+// Compare the organizer's revision, never the transport delivery date.
+// Cancellation wins a tie. A replay cannot undo a participant's answer.
+func (m *IncomingMeeting) Newer(sequence int, stamp int64, cancelled bool) bool {
+	if m.Sequence != sequence {
+		return m.Sequence > sequence
+	}
+	if cancelled {
+		return false
+	}
+	if m.Stamp != stamp {
+		return m.Stamp > stamp
+	}
+	return m.Method == "CANCEL"
+}
+
+// Apply incoming changes to the attendee's copy only. A CANCEL can lack
+// dates and summary. For a detached change, keep the rest of the series.
+func (m *IncomingMeeting) Apply(previous, attendee, status string) (string, error) {
+	before := previous
+	if m.RecurrenceID != "" {
+		if previous == "" {
+			return "", nil
+		}
+		occ, err := GetOccurrence(previous, m.RecurrenceID)
+		if err != nil {
+			return "", nil
+		}
+		before = occ.source
+		cal, _, err := DecodeICS(before)
+		if err != nil {
+			return "", err
+		}
+		var stamp int64
+		if ts := MasterEvent(cal).Props.Get("DTSTAMP"); ts != nil {
+			if t, e := ts.DateTime(time.UTC); e == nil {
+				stamp = t.Unix()
+			}
+		}
+		if !m.Newer(occ.Sequence, stamp, strings.EqualFold(occ.Status, "CANCELLED")) {
+			return "", nil
+		}
+	}
+	var data string
+	var err error
+	if m.Method == "CANCEL" {
+		if before == "" {
+			return "", nil
+		}
+		cal, _, e := DecodeICS(before)
+		if e != nil {
+			return "", e
+		}
+		for _, ev := range cal.Events() {
+			ev.Props.SetText("STATUS", "CANCELLED")
+			ev.Props.SetDateTime("DTSTAMP", time.Unix(m.Stamp, 0).UTC())
+			seq := ical.NewProp("SEQUENCE")
+			seq.Value = strconv.Itoa(m.Sequence)
+			ev.Props.Set(seq)
+		}
+		data, err = encode(cal)
+	} else {
+		data, err = MergeMeetingCopy(m.Data, before)
+		if err == nil {
+			cal, _, e := DecodeICS(data)
+			if e != nil {
+				return "", e
+			}
+			found := false
+			for _, a := range MasterEvent(cal).Props.Values("ATTENDEE") {
+				if strings.EqualFold(attendeeFromProp(a).Email, attendee) {
+					a.Params.Set("PARTSTAT", status)
+					if status == "NEEDS-ACTION" {
+						a.Params.Set("RSVP", "TRUE")
+					} else {
+						a.Params.Set("RSVP", "FALSE")
+					}
+					found = true
+				}
+			}
+			if !found {
+				return "", nil
+			}
+			data, err = encode(cal)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if m.RecurrenceID != "" {
+		return MergeOccurrence(previous, data)
+	}
+	return data, nil
+}
+
+// ExternalReply emits only the participant's answer and scheduling identity.
+// Never reflect remote extensions, URLs, other attendees or private alarms.
+func ExternalReply(p ParseResult, responder Attendee, comment string) (string, error) {
+	reply := Event{UID: p.UID, Summary: p.Summary, Start: p.Start, End: p.End, AllDay: p.AllDay, Sequence: p.Sequence,
+		Organizer: Attendee{Email: p.Organizer.Email}, Attendees: []Attendee{responder}, Comment: comment}
+	cal, err := buildCalendar("REPLY", reply)
+	if err != nil {
+		return "", err
+	}
+	original, _, err := DecodeICS(p.source)
+	if err != nil {
+		return "", err
+	}
+	if id := MasterEvent(original).Props.Get("RECURRENCE-ID"); id != nil {
+		t, err := id.DateTime(time.UTC)
+		if err != nil {
+			return "", err
+		}
+		if dateProp(id) {
+			MasterEvent(cal).Props.SetDate("RECURRENCE-ID", t)
+		} else {
+			MasterEvent(cal).Props.SetDateTime("RECURRENCE-ID", t.UTC())
+		}
+	}
+	return encode(cal)
+}

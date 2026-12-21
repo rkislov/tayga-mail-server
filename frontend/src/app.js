@@ -4182,7 +4182,7 @@ async function refreshCalInvites() {
           ${inv.can_reply !== false && !inv.cancelled ? `<button type="button" class="btn-spray btn-sm" data-inv-act="accept" data-id="${escapeHtml(inv.id)}">${escapeHtml(t("cal_accept"))}</button>
           <button type="button" class="btn-secondary btn-sm" data-inv-act="tentative" data-id="${escapeHtml(inv.id)}">${escapeHtml(t("cal_tentative"))}</button>
           <button type="button" class="btn-secondary btn-sm" data-inv-act="decline" data-id="${escapeHtml(inv.id)}">${escapeHtml(t("cal_decline"))}</button>
-          <button type="button" class="btn-secondary btn-sm" data-inv-act="counter" data-id="${escapeHtml(inv.id)}">${escapeHtml(t("cal_counter"))}</button>` : ''}
+          ${inv.external ? '' : `<button type="button" class="btn-secondary btn-sm" data-inv-act="counter" data-id="${escapeHtml(inv.id)}">${escapeHtml(t("cal_counter"))}</button>`}` : ''}
         </div>
       </li>`;
     }).join("");
@@ -4484,6 +4484,38 @@ $('cal-inbox-filters')?.addEventListener('click', event => {
   refreshCalInvites();
 });
 $('btn-cal-inbox-refresh')?.addEventListener('click', () => refreshCalInvites());
+$("btn-cal-import")?.addEventListener("click", async event => {
+  const button = event.currentTarget;
+  const notice = $("cal-import-msg");
+  const user = state.me?.id;
+  if (!user || button.disabled) return;
+  let after = "", checked = 0, changed = 0, failed = 0;
+  button.disabled = true;
+  notice.hidden = false;
+  try {
+    do {
+      notice.textContent = mailImageText(`Проверено писем — ${checked}…`, `Messages checked — ${checked}…`);
+      const result = await api("/api/v1/calendar/invites/import?after=" + encodeURIComponent(after), {method:"POST"});
+      if (state.me?.id !== user) return;
+      checked += result.checked;
+      changed += result.changed;
+      failed += result.failed;
+      after = result.next;
+    } while (after);
+    await refreshCalInvites();
+    if (state.me?.id !== user) return;
+    if (changed) await loadCalEvents();
+    if (state.me?.id !== user) return;
+    notice.textContent = mailImageText(
+      `Проверено писем — ${checked}. Изменений в календаре — ${changed}. Ошибок — ${failed}.`,
+      `Messages checked — ${checked}. Calendar changes — ${changed}. Errors — ${failed}.`);
+  } catch (err) {
+    if (state.me?.id === user) notice.textContent = err.message;
+  } finally {
+    button.disabled = false;
+    if (state.me?.id !== user) notice.hidden = true;
+  }
+});
 $("btn-cal-invites")?.addEventListener("click", openCalInviteInbox);
 $("btn-cal-invites-close")?.addEventListener("click", closeCalInviteInbox);
 $("cal-invites-backdrop")?.addEventListener("click", event => { if (event.target === $("cal-invites-backdrop")) closeCalInviteInbox(); });

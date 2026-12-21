@@ -82,14 +82,14 @@ func (s *Store) UpsertCalendarInvite(ctx context.Context, inv *CalendarInvite) (
 func (s *Store) GetCalendarInvite(ctx context.Context, id string) (*CalendarInvite, error) {
 	q := s.rebind(`SELECT id, organizer_user_id, attendee_email, attendee_user_id, event_uid, calendar_object_id,
 		summary, partstat, proposed_start, proposed_end, created_at, updated_at
-		FROM calendar_invites WHERE id = ?`)
+		FROM calendar_received_invites WHERE id = ?`)
 	return s.scanCalendarInvite(s.db.QueryRowContext(ctx, q, id))
 }
 
 func (s *Store) ListCalendarInvitesForUser(ctx context.Context, userID string, pendingOnly bool) ([]*CalendarInvite, error) {
 	q := `SELECT id, organizer_user_id, attendee_email, attendee_user_id, event_uid, calendar_object_id,
 		summary, partstat, proposed_start, proposed_end, created_at, updated_at
-		FROM calendar_invites WHERE attendee_user_id = ?`
+		FROM calendar_received_invites WHERE attendee_user_id = ?`
 	if pendingOnly {
 		q += ` AND UPPER(partstat) IN ('NEEDS-ACTION','TENTATIVE')`
 	}
@@ -113,7 +113,7 @@ func (s *Store) ListCalendarInvitesForUser(ctx context.Context, userID string, p
 func (s *Store) ListCalendarInvitesByEventUID(ctx context.Context, eventUID string) ([]*CalendarInvite, error) {
 	q := s.rebind(`SELECT id, organizer_user_id, attendee_email, attendee_user_id, event_uid, calendar_object_id,
 		summary, partstat, proposed_start, proposed_end, created_at, updated_at
-		FROM calendar_invites WHERE event_uid = ? ORDER BY attendee_email`)
+		FROM calendar_received_invites WHERE event_uid = ? ORDER BY attendee_email`)
 	rows, err := s.db.QueryContext(ctx, q, eventUID)
 	if err != nil {
 		return nil, err

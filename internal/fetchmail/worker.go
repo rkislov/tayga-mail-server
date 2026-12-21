@@ -235,6 +235,7 @@ func (s *Service) deliver(ctx context.Context, a *Source, key string, raw []byte
 		}
 		return false, err
 	}
+	storage.CalendarMailDelivered(ctx, s.store, u.ID, a.TargetFolder, raw)
 	if err = mailsearch.Index(ctx, s.store, inserted.ID, raw); err != nil {
 		s.log.Warn("collected mail search index failed", "message_id", inserted.ID, "error", err)
 	}

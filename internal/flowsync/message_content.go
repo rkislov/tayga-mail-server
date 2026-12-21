@@ -26,6 +26,7 @@ type messageAttachment struct {
 	EWSItemXML                   string
 	EWSItemType                  string
 	Name, ContentType, ContentID string
+	CalendarMethod               string
 	ContentLocation              string
 	Inline                       bool
 	Data                         []byte
@@ -100,7 +101,7 @@ func readMessageContent(source io.Reader, raw []byte, metadataOnly bool) (messag
 		}
 		switch h := p.Header.(type) {
 		case *msgmail.InlineHeader:
-			media, _, _ := h.ContentType()
+			media, params, _ := h.ContentType()
 			if media == "text/plain" && out.Text == "" {
 				out.Text = string(data)
 			}
@@ -108,18 +109,17 @@ func readMessageContent(source io.Reader, raw []byte, metadataOnly bool) (messag
 				out.HTML = string(data)
 			}
 			if media != "text/plain" && media != "text/html" {
-				_, params, _ := h.ContentType()
 				_, disposition, _ := h.ContentDisposition()
 				name := disposition["filename"]
 				if name == "" {
 					name = params["name"]
 				}
-				out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Inline: true, Data: data})
+				out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, CalendarMethod: strings.ToUpper(params["method"]), ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Inline: true, Data: data})
 			}
 		case *msgmail.AttachmentHeader:
 			name, _ := h.Filename()
-			media, _, _ := h.ContentType()
-			out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Data: data})
+			media, params, _ := h.ContentType()
+			out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, CalendarMethod: strings.ToUpper(params["method"]), ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Data: data})
 		}
 		// Metadata only needs to know whether any attachment exists. Do not
 		// drain its payload or subsequent parts once the answer is known.

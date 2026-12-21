@@ -180,6 +180,8 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "resources":
 		s.handleCalendarResourcesList(w, r, au)
 
+	case r.Method == http.MethodPost && path == "invites/import":
+		s.importCalendarMail(w, r, au)
 	case r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "invites":
 		s.handleCalendarInvitesList(w, r, au)
 
@@ -731,7 +733,7 @@ func (s *Server) handleCalendarInvitesList(w http.ResponseWriter, r *http.Reques
 		item := map[string]any{
 			"id": inv.ID, "event_uid": inv.EventUID, "calendar_object_id": inv.CalendarObjectID,
 			"summary": inv.Summary, "partstat": inv.PartStat, "attendee_email": inv.AttendeeEmail,
-			"organizer_user_id": inv.OrganizerUserID, "delegated": inv.AttendeeUserID != au.ID,
+			"organizer_user_id": inv.OrganizerUserID, "external": inv.OrganizerUserID == "", "delegated": inv.AttendeeUserID != au.ID,
 			"created_at": inv.CreatedAt.UTC().Format(time.RFC3339),
 		}
 		if inv.ProposedStart != nil {

@@ -1,0 +1,53 @@
+From: organizer@outside.example
+To: alice@example.com
+Subject: Local test
+Message-ID: <ya-1@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer-local-54"
+
+--outer-local-54
+Content-Type: multipart/alternative; boundary="alt-local-inner-b5"
+
+--alt-local-inner-b5
+Content-Type: text/plain; charset=UTF-8
+
+Local
+--alt-local-inner-b5
+Content-Type: text/calendar; charset=UTF-8; method=REQUEST
+
+BEGIN:VCALENDAR
+PRODID:-//Yandex//Calendar//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:ya-local-check@example.org
+SEQUENCE:0
+DTSTAMP:20261221T150000Z
+DTSTART;TZID=Europe/Moscow:20261224T100000
+DTEND;TZID=Europe/Moscow:20261224T110000
+ORGANIZER:mailto:organizer@outside.example
+ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alice@example.com
+SUMMARY:Local
+END:VEVENT
+END:VCALENDAR
+--alt-local-inner-b5--
+--outer-local-54
+Content-Type: application/ics; name="invite.ics"
+Content-Disposition: attachment; filename="invite.ics"
+
+BEGIN:VCALENDAR
+PRODID:-//Yandex//Calendar//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:ya-local-check@example.org
+SEQUENCE:0
+DTSTAMP:20261221T150000Z
+DTSTART;TZID=Europe/Moscow:20261224T100000
+DTEND;TZID=Europe/Moscow:20261224T110000
+ORGANIZER:mailto:organizer@outside.example
+ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alice@example.com
+SUMMARY:Local
+END:VEVENT
+END:VCALENDAR
+--outer-local-54--

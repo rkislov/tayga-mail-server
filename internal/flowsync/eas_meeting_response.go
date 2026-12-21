@@ -142,6 +142,7 @@ func (h *easHandler) meetingResponseTarget(ctx context.Context, u *storage.User,
 		return nil, nil, storage.ErrNotFound
 	}
 	var event calutil.ParseResult
+	var incoming *calutil.IncomingMeeting
 	var objectID string
 	switch kind {
 	case kindCalendar:
@@ -175,6 +176,15 @@ func (h *easHandler) meetingResponseTarget(ctx context.Context, u *storage.User,
 		if err != nil {
 			return nil, nil, err
 		}
+		incoming = calutil.IncomingInvitation(raw)
+		if incoming != nil {
+			if incoming.Method != "REQUEST" || incoming.RecurrenceID != "" {
+				return nil, nil, storage.ErrNotFound
+			}
+			event = incoming.ParseResult
+			break
+		}
+		// Locally generated scheduling mail can have a delegated sender.
 		content, err := parseMessageContent(raw)
 		if err != nil {
 			return nil, nil, storage.ErrNotFound
@@ -216,7 +226,13 @@ func (h *easHandler) meetingResponseTarget(ctx context.Context, u *storage.User,
 		}
 		p, err := calutil.ParseICS(obj.Data)
 		if err != nil || p.Sequence != event.Sequence || !strings.EqualFold(p.Organizer.Email, event.Organizer.Email) || strings.EqualFold(p.Status, "CANCELLED") {
-			return nil, nil, storage.ErrNotFound
+			continue
+		}
+		if inv.OrganizerUserID == "" && kind == kindMail {
+			// A same-sequence reschedule still supersedes the older mail.
+			if incoming == nil || p.Start == nil || p.End == nil || !p.Start.Equal(*event.Start) || !p.End.Equal(*event.End) {
+				continue
+			}
 		}
 		return inv, obj, nil
 	}

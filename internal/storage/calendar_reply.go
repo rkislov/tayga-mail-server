@@ -64,6 +64,12 @@ func (s *Store) replyCalendarInviteTx(ctx context.Context, tx *sql.Tx, userID, i
 		q += ` FOR UPDATE`
 	}
 	inv, err := s.scanCalendarInvite(tx.QueryRowContext(ctx, s.rebind(q), inviteID))
+	if errors.Is(err, ErrNotFound) {
+		if proposedStart != nil {
+			return nil, ErrCalendarConflict
+		}
+		return s.replyExternalTx(ctx, tx, userID, inviteID, status, etag, rid, sendMail, comment...)
+	}
 	if err != nil {
 		return nil, err
 	}

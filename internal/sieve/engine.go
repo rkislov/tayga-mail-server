@@ -161,6 +161,7 @@ func (e *Engine) FileInto(ctx context.Context, user *storage.User, folder string
 	mailsearch.ApplyHeaders(msg, data)
 	inserted, err := e.Store.InsertMessage(ctx, msg)
 	if err == nil {
+		storage.CalendarMailDelivered(ctx, e.Store, user.ID, folder, data)
 		_ = mailsearch.Index(ctx, e.Store, inserted.ID, data)
 		if dn, ok := e.Notifier.(DeliveryNotifier); ok {
 			dn.NotifyDelivery(user.Email, folder, msg.Subject, msg.FromAddr)
