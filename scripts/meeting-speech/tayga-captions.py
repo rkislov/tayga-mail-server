@@ -233,20 +233,25 @@ def read_packets(pipe):
         yield mask, ms, packet
 
 
-def stream(module, settings, models, translator, executor):
+def warm_up(module, settings, models):
     import numpy as np
-    silence = np.zeros(1600, dtype=np.float32)
     samples(bytes(9600))
     # Exercise inference once before accepting a room. Never reuse this track.
     warm = module.TrackASR(models, settings)
     warm.stream = models.asr_stream()
     warm._asr(np.zeros(10240, dtype=np.float32))
     warm.close()
-    del warm
+
+
+def room_stream(module, settings, models, translator, executor):
+    """One independent room. Send each decoded 100 ms packet in order."""
+    import numpy as np
+    silence = np.zeros(1600, dtype=np.float32)
     tracks = {}
     buffers = {}
-    print("ready", flush=True)
-    for mask, ms, packet in read_packets(sys.stdin.buffer):
+    updates = []
+    while True:
+        mask, ms, packet = yield updates
         updates = []
         for key in packet:
             if key not in tracks:
@@ -278,6 +283,15 @@ def stream(module, settings, models, translator, executor):
             if ms - last > 2000 and not live.active and not live.pending and asr.stream is None:
                 del tracks[key]
                 buffers.pop(key, None)
+
+
+def stream(module, settings, models, translator, executor):
+    warm_up(module, settings, models)
+    room = room_stream(module, settings, models, translator, executor)
+    next(room)
+    print("ready", flush=True)
+    for packet in read_packets(sys.stdin.buffer):
+        updates = room.send(packet)
         print(json.dumps(updates, ensure_ascii=False, separators=(',', ':')), flush=True)
 
 

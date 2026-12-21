@@ -14,6 +14,22 @@ with patch.dict(sys.modules, {"ctranslate2": object(), "sentencepiece": object()
     spec.loader.exec_module(captions)
 
 
+score_spec = importlib.util.spec_from_file_location("score", Path(__file__).with_name("check-ru-speech.py"))
+score = importlib.util.module_from_spec(score_spec)
+score_spec.loader.exec_module(score)
+
+
+class RussianWordErrorTest(unittest.TestCase):
+    def test_normalization(self):
+        self.assertEqual(score.words("Отчёт, 12! Сло́во-проверка"), ["отчет", "12", "слово", "проверка"])
+
+    def test_edits(self):
+        self.assertEqual(score.errors(["один", "два"], []), (2, 0, 2, 0))
+        self.assertEqual(score.errors(["один"], ["два"]), (1, 1, 0, 0))
+        self.assertEqual(score.errors(["один"], ["один", "два"]), (1, 0, 0, 1))
+        self.assertEqual(score.errors(["один"], ["один"]), (0, 0, 0, 0))
+
+
 class ComputeTypeTest(unittest.TestCase):
     def test_allowed_modes(self):
         with patch.dict(os.environ, {}, clear=True):
