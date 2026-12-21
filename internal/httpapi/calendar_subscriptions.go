@@ -25,6 +25,7 @@ import (
 	"github.com/tayga/tms/internal/calutil"
 	"github.com/tayga/tms/internal/migrate"
 	"github.com/tayga/tms/internal/storage"
+	"golang.org/x/oauth2"
 )
 
 const subscriptionPrefix = "calendar.subscription."
@@ -37,17 +38,28 @@ type calendarSource struct {
 	Password   string `json:"password"`
 	Auth       string `json:"auth,omitempty"`
 	Collection string `json:"collection,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	bearer     string
+	sources    map[*ical.Calendar]remoteReference
+}
+type calendarConnection struct {
+	calendarSource
+	Token      *oauth2.Token              `json:"oauth_token,omitempty"`
+	Binding    string                     `json:"binding,omitempty"`
+	References map[string]remoteReference `json:"references,omitempty"`
 }
 type calendarSubscription struct {
-	ID      string           `json:"id"`
-	UserID  string           `json:"user_id"`
-	Name    string           `json:"display_name"`
-	Secret  string           `json:"secret,omitempty"`
-	Kind    string           `json:"kind"`
-	Updated time.Time        `json:"updated_at"`
-	Attempt time.Time        `json:"attempt_at"`
-	Error   string           `json:"error,omitempty"`
-	Events  []map[string]any `json:"events"`
+	ID        string           `json:"id"`
+	UserID    string           `json:"user_id"`
+	Name      string           `json:"display_name"`
+	Secret    string           `json:"secret,omitempty"`
+	Kind      string           `json:"kind"`
+	Updated   time.Time        `json:"updated_at"`
+	Attempt   time.Time        `json:"attempt_at"`
+	Error     string           `json:"error,omitempty"`
+	Events    []map[string]any `json:"events"`
+	Writable  bool             `json:"writable,omitempty"`
+	BusyUntil time.Time        `json:"busy_until,omitempty"`
 }
 
 // Credentials and private feed URLs are encrypted at rest, never returned by the API.
@@ -152,13 +164,20 @@ func validateCalendarSource(src *calendarSource) error {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return errors.New("specify an HTTPS calendar URL without embedded credentials")
 	}
-	if src.Auth != "" && src.Auth != "basic" && !(src.Kind == "exchange" && src.Auth == "ntlm") {
+	if src.Auth != "" && src.Auth != "basic" && src.Auth != "oauth2" && !(src.Kind == "exchange" && src.Auth == "ntlm") {
 		return errors.New("invalid calendar authentication method")
 	}
 	if len(src.Collection) > 4096 || strings.ContainsAny(src.Collection, "\r\n\x00") || strings.ContainsAny(src.Username, ":\r\n") || (src.Password != "" && src.Username == "") {
 		return errors.New("invalid calendar connection settings")
 	}
+	if src.Auth == "oauth2" && (src.Provider == "" || src.Kind == "ical" || src.Username != "" || src.Password != "") {
+		return errCalendarLogin
+	}
 	switch src.Kind {
+	case "graph":
+		if src.Auth != "oauth2" || src.URL != graphBase || !validGraphID(src.Collection) && src.Collection != "" {
+			return errCalendarLogin
+		}
 	case "ical":
 		if src.Collection != "" {
 			return errors.New("feed does not support collections")
@@ -175,7 +194,7 @@ func validateCalendarSource(src *calendarSource) error {
 		}
 		src.URL = u.String()
 	case "exchange":
-		if src.Username == "" || src.Password == "" {
+		if src.Auth != "oauth2" && (src.Username == "" || src.Password == "") {
 			return errors.New("Exchange requires a login and password")
 		}
 		if u.RawQuery != "" {
@@ -194,6 +213,9 @@ func subscriptionEvents(id string, calendars []*ical.Calendar) ([]map[string]any
 	return subscriptionEventsAt(id, calendars, time.Now().UTC())
 }
 func subscriptionEventsAt(id string, calendars []*ical.Calendar, now time.Time) ([]map[string]any, error) {
+	return mappedCalendarEvents(id, calendars, now, nil)
+}
+func mappedCalendarEvents(id string, calendars []*ical.Calendar, now time.Time, conn *calendarConnection) ([]map[string]any, error) {
 	overrides := map[string]bool{}
 	for _, calendar := range calendars {
 		if _, err := calutil.NormalizeSchedulingCalendar(calendar); err != nil {
@@ -255,7 +277,28 @@ func subscriptionEventsAt(id string, calendars []*ical.Calendar, now time.Time) 
 			add := func(key string, ev calutil.ParseResult) error {
 				hash := sha256.Sum256([]byte(key))
 				o := &storage.CalendarObject{ID: id + "-" + hex.EncodeToString(hash[:12]), CalendarID: id, UID: uid}
-				events = append(events, eventToJSON(o, ev))
+				item := eventToJSON(o, ev)
+				if conn != nil {
+					ref, ok := conn.sources[calendar]
+					if ok {
+						if conn.Kind == "caldav" && key != uid+"\x00" {
+							ref.Instance = strings.TrimPrefix(key, uid+"\x00")
+							if ev.AllDay {
+								ref.Instance = ref.Instance[:10]
+							}
+						}
+						if ref.Instance != "" {
+							item["remote_occurrence"] = true
+						}
+						ref.UID = uid
+						ref.Version = ref.validator(o.ID)
+						if ref.Version != "" && !ref.Locked {
+							item["etag"] = ref.Version
+							conn.References[o.ID] = ref
+						}
+					}
+				}
+				events = append(events, item)
 				if len(events) > 10000 {
 					return errors.New("calendar exceeds 10000 events")
 				}
@@ -306,6 +349,9 @@ func subscriptionEventsAt(id string, calendars []*ical.Calendar, now time.Time) 
 	return events, nil
 }
 func fetchSubscriptionCalendars(ctx context.Context, src calendarSource, client *http.Client) ([]*ical.Calendar, error) {
+	if src.Kind == "graph" {
+		return graphEvents(ctx, src, client, time.Now().UTC())
+	}
 	if src.Kind == "exchange" {
 		return (&exchangeReader{src: src, client: client}).events(ctx, time.Now())
 	}
@@ -359,76 +405,159 @@ func fetchSubscriptionCalendars(ctx context.Context, src calendarSource, client 
 				if total > subscriptionLimit {
 					return nil, errors.New("calendar exceeds 20 MiB")
 				}
+				if src.sources != nil {
+					ref := remoteReference{ID: o.Path, Tag: o.ETag}
+					if !davMember(path, o.Path) {
+						ref.Locked = true
+					}
+					for _, e := range o.Data.Events() {
+						if len(e.Props.Values("ATTENDEE")) > 0 || e.Props.Get("ORGANIZER") != nil {
+							ref.Locked = true
+						}
+					}
+					src.sources[o.Data] = ref
+				}
 				calendars = append(calendars, o.Data)
 			}
 		}
 	}
 	return calendars, nil
 }
-func (s *Server) syncSubscription(ctx context.Context, sub *calendarSubscription) {
-	sub.Attempt = time.Now().UTC()
-	err := func() error {
-		aead, err := s.subscriptionCipher()
-		if err != nil {
-			return err
-		}
-		sealed, err := base64.StdEncoding.DecodeString(sub.Secret)
-		if err != nil || len(sealed) < aead.NonceSize() {
-			return errors.New("invalid stored source")
-		}
-		plain, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte(sub.UserID))
-		if err != nil {
-			return err
-		}
-		var src calendarSource
-		if err = json.Unmarshal(plain, &src); err != nil {
-			return err
-		}
-		if err = validateCalendarSource(&src); err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		defer cancel()
-		client := s.newCalendarClient(src)
-		defer client.CloseIdleConnections()
-		calendars, err := fetchSubscriptionCalendars(ctx, src, client)
-		if err != nil {
-			return err
-		}
-		events, err := subscriptionEvents(sub.ID, calendars)
-		if err != nil {
-			return errors.New("cannot read external calendar events")
-		}
-		sub.Events = events
-		sub.Updated = time.Now().UTC()
-		return nil
-	}()
-	sub.Error = ""
+func (s *Server) sealConnection(sub *calendarSubscription, c calendarConnection) error {
+	aead, err := s.subscriptionCipher()
 	if err != nil {
+		return err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err = rand.Read(nonce); err != nil {
+		return err
+	}
+	plain, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	sub.Secret = base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, plain, []byte(sub.UserID)))
+	return nil
+}
+func (s *Server) openConnection(sub *calendarSubscription) (c calendarConnection, err error) {
+	invalid := errors.New("invalid calendar connection")
+	aead, err := s.subscriptionCipher()
+	if err != nil {
+		return c, invalid
+	}
+	sealed, err := base64.StdEncoding.DecodeString(sub.Secret)
+	if err != nil || len(sealed) < aead.NonceSize() {
+		return c, invalid
+	}
+	plain, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte(sub.UserID))
+	if err != nil || json.Unmarshal(plain, &c) != nil || c.Kind != sub.Kind || validateCalendarSource(&c.calendarSource) != nil {
+		return c, invalid
+	}
+	return c, nil
+}
+func (s *Server) syncSubscription(ctx context.Context, sub *calendarSubscription) {
+	sub.Error = ""
+	if err := s.transferCalendar(ctx, sub, nil); err != nil {
 		sub.Error = err.Error()
 	}
 }
+func (s *Server) transferCalendar(ctx context.Context, sub *calendarSubscription, change *calendarChange) error {
+	sub.Attempt = time.Now().UTC()
+	c, err := s.openConnection(sub)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	client := s.newCalendarClient(c.calendarSource)
+	defer client.CloseIdleConnections()
+	if err = s.refreshCalendarGrant(ctx, &c, client); err != nil {
+		return err
+	}
+	// Keep a rotated refresh token even if the subsequent fetch fails.
+	if c.Token != nil {
+		if err = s.sealConnection(sub, c); err != nil {
+			return errCalendarLogin
+		}
+	}
+	if change != nil {
+		if err = change.apply(ctx, c, client); err != nil {
+			return err
+		}
+		change.sent = true
+	}
+	c.sources = map[*ical.Calendar]remoteReference{}
+	calendars, err := fetchSubscriptionCalendars(ctx, c.calendarSource, client)
+	if err != nil {
+		return err
+	}
+	c.References = map[string]remoteReference{}
+	events, err := mappedCalendarEvents(sub.ID, calendars, time.Now().UTC(), &c)
+	if err != nil {
+		return errors.New("cannot read external calendar events")
+	}
+	if err = s.sealConnection(sub, c); err != nil {
+		return errors.New("cannot protect calendar settings")
+	}
+	sub.Events = events
+	sub.Updated = time.Now().UTC()
+	return nil
+}
 
-// Compare with the stored version across nodes, including a disconnect
-// or a second refresh on another node while this one waits for the server.
 func (s *Server) refreshSubscription(ctx context.Context, sub *calendarSubscription) (bool, error) {
+	return s.updateConnection(ctx, sub, nil)
+}
+
+// Acquire by conditional write before rotating credentials or mutating a
+// remote resource. A concurrent disconnect always wins over a late result.
+func (s *Server) updateConnection(ctx context.Context, sub *calendarSubscription, change *calendarChange) (bool, error) {
 	key := subscriptionPrefix + sub.ID
 	raw, ok, err := s.store.GetSetting(ctx, key)
-	if err != nil || !ok || raw == "" {
+	if !ok || err != nil || raw == "" {
 		return false, err
 	}
-	var head struct {
-		Attempt time.Time `json:"attempt_at"`
-	}
-	if json.Unmarshal([]byte(raw), &head) != nil || !head.Attempt.Equal(sub.Attempt) {
+	var head calendarSubscription
+	if json.Unmarshal([]byte(raw), &head) != nil || head.UserID != sub.UserID || head.BusyUntil.After(time.Now()) || !head.Attempt.Equal(sub.Attempt) {
 		return false, nil
 	}
-	s.syncSubscription(ctx, sub)
-	b, err := json.Marshal(sub)
+	if change != nil && change.Access == nil && (!head.Writable || head.Kind == "ical") {
+		return true, errCalendarReadOnly
+	}
+	head.BusyUntil = time.Now().UTC().Add(2 * time.Minute)
+	lease, err := json.Marshal(head)
 	if err != nil {
 		return false, err
 	}
-	return s.store.CompareAndSwapSetting(ctx, key, raw, string(b))
+	if ok, err = s.store.CompareAndSwapSetting(ctx, key, raw, string(lease)); err != nil || !ok {
+		return false, err
+	}
+	*sub = head
+	if change != nil && change.Access != nil {
+		sub.Writable = *change.Access
+		sub.Attempt = time.Now().UTC()
+	} else {
+		err = s.transferCalendar(ctx, sub, change)
+		if err == nil {
+			sub.Error = ""
+		} else if change == nil || change.sent || errors.Is(err, errCalendarLogin) {
+			sub.Error = err.Error()
+		}
+	}
+	sub.BusyUntil = time.Time{}
+	b, e := json.Marshal(sub)
+	if e != nil {
+		return false, e
+	}
+	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	ok, e = s.store.CompareAndSwapSetting(save, key, string(lease), string(b))
+	if e != nil || !ok {
+		return false, e
+	}
+	if change != nil && !change.sent {
+		return true, err
+	}
+	return true, nil
 }
 
 func (s *Server) runCalendarSubscriptions(ctx context.Context) {
@@ -470,9 +599,10 @@ func (s *Server) handleCalendarSubscriptions(w http.ResponseWriter, r *http.Requ
 		}
 		out := []map[string]any{}
 		for _, sub := range subs {
-			out = append(out, map[string]any{"id": sub.ID, "display_name": sub.Name, "name": sub.Name, "external": true, "writable": false, "owned": false, "color": "#3b82f6", "kind": sub.Kind, "updated_at": sub.Updated, "error": sub.Error, "events": sub.Events})
+			out = append(out, map[string]any{"id": sub.ID, "display_name": sub.Name, "name": sub.Name, "external": true, "writable": sub.Writable && sub.Kind != "ical", "owned": false, "color": "#3b82f6", "kind": sub.Kind, "updated_at": sub.Updated, "error": sub.Error, "events": sub.Events})
 		}
-		writeJSON(w, 200, map[string]any{"calendars": out})
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, map[string]any{"calendars": out, "oauth": s.calendarProviders()})
 		return
 	}
 	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
@@ -480,7 +610,7 @@ func (s *Server) handleCalendarSubscriptions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	action := r.URL.Query().Get("action")
-	if r.Method == http.MethodDelete || action == "refresh" {
+	if r.Method == http.MethodDelete || action == "refresh" || action == "access" {
 		id := r.URL.Query().Get("id")
 		raw, ok, err := s.store.GetSetting(r.Context(), subscriptionPrefix+id)
 		if err != nil {
@@ -498,7 +628,18 @@ func (s *Server) handleCalendarSubscriptions(w http.ResponseWriter, r *http.Requ
 				return
 			}
 		} else {
-			saved, err := s.refreshSubscription(r.Context(), &sub)
+			var change *calendarChange
+			if action == "access" {
+				var in struct {
+					Writable *bool `json:"writable"`
+				}
+				if sub.Kind == "ical" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in) != nil || in.Writable == nil {
+					w.WriteHeader(400)
+					return
+				}
+				change = &calendarChange{Access: in.Writable}
+			}
+			saved, err := s.updateConnection(r.Context(), &sub, change)
 			if err != nil {
 				w.WriteHeader(500)
 				return
@@ -507,7 +648,7 @@ func (s *Server) handleCalendarSubscriptions(w http.ResponseWriter, r *http.Requ
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
-			if sub.Error != "" {
+			if action == "refresh" && sub.Error != "" {
 				writeJSON(w, 502, map[string]string{"error": sub.Error})
 				return
 			}
@@ -521,10 +662,26 @@ func (s *Server) handleCalendarSubscriptions(w http.ResponseWriter, r *http.Requ
 	}
 	var req struct {
 		calendarSource
-		Name string `json:"display_name"`
+		Name     string `json:"display_name"`
+		Flow     string `json:"flow"`
+		Writable bool   `json:"writable"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	conn := calendarConnection{calendarSource: req.calendarSource}
+	if req.Auth == "oauth2" {
+		var err error
+		conn, err = s.grantCalendar(au.ID, req.Flow, req.calendarSource, action != "discover")
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		req.calendarSource = conn.calendarSource
+	}
+	if req.Writable && req.Kind == "ical" {
+		w.WriteHeader(400)
 		return
 	}
 	if err := validateCalendarSource(&req.calendarSource); err != nil {
@@ -555,18 +712,12 @@ func (s *Server) handleCalendarSubscriptions(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, 400, map[string]string{"error": "maximum 20 subscriptions"})
 		return
 	}
-	aead, err := s.subscriptionCipher()
-	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": "cannot protect subscription credentials"})
-		return
-	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err = rand.Read(nonce); err != nil {
+	conn.calendarSource = req.calendarSource
+	sub := calendarSubscription{ID: "external-" + storage.NewID(), UserID: au.ID, Kind: req.Kind, Name: req.Name, Writable: req.Writable}
+	if err := s.sealConnection(&sub, conn); err != nil {
 		w.WriteHeader(500)
 		return
 	}
-	plain, _ := json.Marshal(req.calendarSource)
-	sub := calendarSubscription{ID: "external-" + storage.NewID(), UserID: au.ID, Name: req.Name, Kind: req.Kind, Secret: base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, plain, []byte(au.ID)))}
 	s.syncSubscription(r.Context(), &sub)
 	if sub.Error != "" {
 		writeJSON(w, 400, map[string]string{"error": sub.Error})

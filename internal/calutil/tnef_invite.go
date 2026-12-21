@@ -208,7 +208,7 @@ func tnefInvitation(body io.Reader, h *msgmail.Header, from string) *IncomingMee
 		}
 	}
 	if recurring && original == nil && method == "REQUEST" {
-		if ev.Start == nil || !tnefRecurrence(props, p.binary(appointmentSet+0x8216), ev.Start.In(loc), ev.AllDay) {
+		if ev.Start == nil || !tnefRecurrence(cal, p.binary(appointmentSet+0x8216), ev.Start.In(loc), ev.AllDay, m.codepage) {
 			return nil
 		}
 	}

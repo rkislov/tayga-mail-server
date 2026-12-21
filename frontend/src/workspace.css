@@ -1485,7 +1485,9 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
   margin-top: 20px;
 }
 .calendar-connections label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
-.calendar-connections [hidden] { display: none; }
+.calendar-connections label.connection-opt-in { display:flex;align-items:center;gap:8px;cursor:pointer; }
+.calendar-connections .connection-opt-in input { flex:none;width:16px;height:16px;accent-color:var(--work-primary); }
+.calendar-connections [hidden],.calendar-connections label.connection-opt-in[hidden] { display: none; }
 .calendar-connections .field-input { width: 100%; min-width: 0; }
 .calendar-connections .connection-wide { grid-column: 1 / -1; }
 .calendar-connections .meta { font-size: 13px; line-height: 1.45; color: var(--work-muted); }

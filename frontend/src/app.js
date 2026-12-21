@@ -4545,8 +4545,14 @@ function renderCalDay() {
   }
 }
 
-function startNewCalEvent(day = calState.selectedDay || calDayKey(new Date()), hour = 10) {
+function startNewCalEvent(day = calState.selectedDay || calDayKey(new Date()), hour = 10, localCopy = false) {
   if($('form-cal-event')?.dataset.saving==='true')return;
+  const selected=calState.calendars.find(c=>c.id===calState.calendarID);
+  if(selected?.external && !localCopy){
+    if(!selected.writable){setMsg($('cal-load-msg'),t('cal_readonly'),'err');return}
+    clearTimeout(calState.dayClickTimer);
+    return openRemoteCalendarEvent(selected,null,day,hour);
+  }
   if(calState.defaultCalendarID)calState.calendarID=calState.defaultCalendarID;
   if (calState.calendars.find(c=>c.id===calState.calendarID)?.writable===false) {setMsg($("cal-msg"),t("cal_readonly"),"err");return;}
   clearTimeout(calState.dayClickTimer);
@@ -4844,19 +4850,19 @@ function showCalReader(ev) {
   }
   renderCalReadAttachments(ev.attachments || []);
   const recurring = !!ev.recurrence_id;
-  const canEdit = calendar?.writable !== false && !ev.busy_only && (!recurring || ev.occurrence_organizer);
+  const canEdit = calendar?.external ? canEditCalendarEvent(ev) : calendar?.writable !== false && !ev.busy_only && (!recurring || ev.occurrence_organizer);
   $('btn-cal-edit')?.classList.toggle('hidden',!canEditCalendarEvent(ev));
-  $('btn-cal-recurrence')?.classList.toggle('hidden',!canEdit || !ev.recurrence_organizer);
+  $('btn-cal-recurrence')?.classList.toggle('hidden',calendar?.external || !canEdit || !ev.recurrence_organizer);
   $('btn-cal-instance-edit')?.classList.toggle('hidden',!recurring || !canEdit);
   $('btn-cal-series-delete')?.classList.toggle('hidden',!recurring || !canEdit);
   if($('btn-cal-delete')) {
     $('btn-cal-delete').disabled = !canEdit;
-    const title = recurring ? mailImageText('Отменить повторение','Cancel occurrence') : t('delete');
+    const title = recurring || ev.remote_occurrence ? mailImageText('Отменить повторение','Cancel occurrence') : t('delete');
     $('btn-cal-delete').title=title;
     $('btn-cal-delete').setAttribute('aria-label',title);
   }
-  $('cal-attach-upload')?.classList.toggle('hidden', !canEdit || recurring);
-  $('cal-read-attachments')?.querySelectorAll('[data-att-del]').forEach(button=>button.disabled=!canEdit || recurring);
+  $('cal-attach-upload')?.classList.toggle('hidden', calendar?.external || !canEdit || recurring);
+  $('cal-read-attachments')?.querySelectorAll('[data-att-del]').forEach(button=>button.disabled=calendar?.external || !canEdit || recurring);
 
 }
 
@@ -4929,11 +4935,18 @@ async function deleteCalEvent(series) {
   if(!ev || calOccurrenceBusy) return;
   const userID=state.me?.id;
   const occurrence=!!ev.recurrence_id && !series;
-  const message=occurrence ? mailImageText('Отменить только это повторение встречи? Остальные встречи сохранятся. Участники получат уведомление.','Cancel only this occurrence? Other meetings remain. Attendees will be notified.') : ev.recurrence_id ? mailImageText('Удалить всю серию, включая остальные повторения? Участникам будет отправлена отмена серии.','Delete the entire series, including all other occurrences? Attendees will receive a series cancellation.') : t('delete_confirm');
+  const remote=calState.calendars.find(c=>c.id===ev.calendar_id && c.external);
+  if(remote && (series || !canEditCalendarEvent(ev)))return;
+  const message=remote ? (ev.remote_occurrence ? mailImageText('Удалить только это повторение на внешнем сервере?','Delete only this occurrence on the remote server?') : mailImageText('Удалить событие на внешнем сервере?','Delete this event on the remote server?')) : occurrence ? mailImageText('Отменить только это повторение встречи? Остальные встречи сохранятся. Участники получат уведомление.','Cancel only this occurrence? Other meetings remain. Attendees will be notified.') : ev.recurrence_id ? mailImageText('Удалить всю серию, включая остальные повторения? Участникам будет отправлена отмена серии.','Delete the entire series, including all other occurrences? Attendees will receive a series cancellation.') : t('delete_confirm');
   calOccurrenceBusy=true;
   try {
     if(!await askConfirm(message+'\n'+(ev.summary || '')+' · '+fmtCalWhen(ev.start),{danger:true})) return;
     if(state.me?.id!==userID) return;
+    if(remote){
+      const result=await writeRemoteEvent(remote,ev,null,userID);
+      await finishRemoteChange(result,userID);
+      return;
+    }
     const path='/api/v1/calendar/events/'+encodeURIComponent(ev.object_id || ev.id);
     if(occurrence) await api(path+'/occurrences',{method:'POST',body:JSON.stringify({action:'cancel',etag:ev.etag,recurrence_id:ev.recurrence_id})});
     else await api(path,{method:'DELETE',headers:{'If-Match':ev.etag}});
@@ -4953,7 +4966,6 @@ async function openCalEvent(id) {
     if (day) calState.selectedDay = day;
     showCalReader(cached);
     const owner=calState.calendars.find(c=>c.id===cached.calendar_id);
-    if($('btn-cal-delete')) $('btn-cal-delete').disabled=owner?.writable===false;
     if(owner?.external) return;
   }
   document.querySelectorAll(".cal-item").forEach((el) => {

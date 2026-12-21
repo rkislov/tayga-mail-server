@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/emersion/go-ical"
 )
 
 func tnefAttr(level byte, tag uint32, data []byte) []byte {
@@ -101,12 +99,13 @@ func TestTNEFRecurrenceAndNativeID(t *testing.T) {
 		b = binary.LittleEndian.AppendUint32(b, v)
 	}
 	b = append(b, 0, 0)
-	props := ical.Props{}
-	if !tnefRecurrence(props, b, first, false) || props.Get("RRULE").Value != "FREQ=WEEKLY;INTERVAL=1;BYDAY=TH;WKST=MO;COUNT=4" || props.Get("EXDATE").Value != "20261231T070000Z" {
+	cal, _ := buildCalendar("REQUEST", Event{UID: "series", Start: &first})
+	props := MasterEvent(cal).Props
+	if !tnefRecurrence(cal, b, first, false, 0) || props.Get("RRULE").Value != "FREQ=WEEKLY;INTERVAL=1;BYDAY=TH;WKST=MO;COUNT=4" || props.Get("EXDATE").Value != "20261231T070000Z" {
 		t.Fatal(props)
 	}
 	b[len(b)-2] = 1
-	if tnefRecurrence(ical.Props{}, b, first, false) {
+	if tnefRecurrence(cal, b, first, false, 0) {
 		t.Fatal("unsupported modified series flattened")
 	}
 }

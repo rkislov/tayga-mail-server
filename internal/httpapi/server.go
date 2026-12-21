@@ -71,6 +71,7 @@ type Server struct {
 	officeSessions          map[string]officeSession
 	fileComparisons         map[string]fileCompareSession
 	calendarSubscriptionsMu sync.Mutex
+	calendarFlows           calendarOAuthFlows
 	calendarHTTPClient      func() *http.Client
 	flowDiagnostics         flowsync.Diagnostics
 	flowSubmit              flowsync.SubmitFunc
@@ -173,6 +174,8 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	mux.HandleFunc("/api/v1/calendar/subscriptions", s.handleCalendarSubscriptions)
+	mux.HandleFunc("/api/v1/calendar/subscriptions/", s.handleCalendarWrite)
+	mux.HandleFunc(calendarOAuthPath, s.handleCalendarOAuth)
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/readyz", s.handleReadyz)
 	mux.HandleFunc("/.well-known/mta-sts.txt", s.handleMTASTSPolicy)

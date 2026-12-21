@@ -48,41 +48,42 @@ type VKSConfig struct {
 
 // Config is the top-level server configuration loaded from YAML.
 type Config struct {
-	Reliability           ReliabilityConfig           `yaml:"reliability"`
-	SIP                   SIPConfig                   `yaml:"sip"`
-	VKS                   VKSConfig                   `yaml:"vks"`
-	Meetings              MeetingsConfig              `yaml:"meetings"`
-	Mattermost            MattermostConfig            `yaml:"mattermost"`
-	Server                ServerConfig                `yaml:"server"`
-	Storage               StorageConfig               `yaml:"storage"`
-	Mailstore             MailstoreConfig             `yaml:"mailstore"`
-	SMTP                  SMTPConfig                  `yaml:"smtp"`
-	IMAP                  IMAPConfig                  `yaml:"imap"`
-	POP3                  POP3Config                  `yaml:"pop3"`
-	ManageSieve           ManageSieveConfig           `yaml:"managesieve"`
-	Corporate             map[string]CorporateDomain  `yaml:"corporate"`
-	LDAP                  LDAPConfig                  `yaml:"ldap"`
-	OIDC                  OIDCConfig                  `yaml:"oidc"`
-	MFA                   MFAConfig                   `yaml:"mfa"`
-	FlowSync              FlowSyncConfig              `yaml:"flowsync"`
-	TLS                   TLSConfig                   `yaml:"tls"`
-	HTTP                  HTTPConfig                  `yaml:"http"`
-	ClientCertificateAuth ClientCertificateAuthConfig `yaml:"client_certificate_auth,omitempty"`
-	Files                 FilesConfig                 `yaml:"files"`
-	Seed                  SeedConfig                  `yaml:"seed"`
-	HA                    HAConfig                    `yaml:"ha"`
-	Cluster               ClusterConfig               `yaml:"cluster"`
-	Scan                  ScanConfig                  `yaml:"scan"`
-	Spam                  SpamConfig                  `yaml:"spam"`
-	SIEM                  SIEMConfig                  `yaml:"siem"`
-	DKIMVerify            DKIMVerifyConfig            `yaml:"dkim_verify"`
-	SPF                   SPFConfig                   `yaml:"spf"`
-	IPRev                 IPRevConfig                 `yaml:"iprev"`
-	Helo                  HeloConfig                  `yaml:"helo"`
-	Greylist              GreylistConfig              `yaml:"greylist"`
-	DMARC                 DMARCConfig                 `yaml:"dmarc"`
-	ARC                   ARCConfig                   `yaml:"arc"`
-	Log                   LogConfig                   `yaml:"log"`
+	Reliability           ReliabilityConfig                `yaml:"reliability"`
+	SIP                   SIPConfig                        `yaml:"sip"`
+	VKS                   VKSConfig                        `yaml:"vks"`
+	Meetings              MeetingsConfig                   `yaml:"meetings"`
+	Mattermost            MattermostConfig                 `yaml:"mattermost"`
+	Server                ServerConfig                     `yaml:"server"`
+	Storage               StorageConfig                    `yaml:"storage"`
+	Mailstore             MailstoreConfig                  `yaml:"mailstore"`
+	SMTP                  SMTPConfig                       `yaml:"smtp"`
+	IMAP                  IMAPConfig                       `yaml:"imap"`
+	POP3                  POP3Config                       `yaml:"pop3"`
+	ManageSieve           ManageSieveConfig                `yaml:"managesieve"`
+	Corporate             map[string]CorporateDomain       `yaml:"corporate"`
+	LDAP                  LDAPConfig                       `yaml:"ldap"`
+	CalendarOAuth         map[string]CalendarOAuthProvider `yaml:"calendar_oauth,omitempty"`
+	OIDC                  OIDCConfig                       `yaml:"oidc"`
+	MFA                   MFAConfig                        `yaml:"mfa"`
+	FlowSync              FlowSyncConfig                   `yaml:"flowsync"`
+	TLS                   TLSConfig                        `yaml:"tls"`
+	HTTP                  HTTPConfig                       `yaml:"http"`
+	ClientCertificateAuth ClientCertificateAuthConfig      `yaml:"client_certificate_auth,omitempty"`
+	Files                 FilesConfig                      `yaml:"files"`
+	Seed                  SeedConfig                       `yaml:"seed"`
+	HA                    HAConfig                         `yaml:"ha"`
+	Cluster               ClusterConfig                    `yaml:"cluster"`
+	Scan                  ScanConfig                       `yaml:"scan"`
+	Spam                  SpamConfig                       `yaml:"spam"`
+	SIEM                  SIEMConfig                       `yaml:"siem"`
+	DKIMVerify            DKIMVerifyConfig                 `yaml:"dkim_verify"`
+	SPF                   SPFConfig                        `yaml:"spf"`
+	IPRev                 IPRevConfig                      `yaml:"iprev"`
+	Helo                  HeloConfig                       `yaml:"helo"`
+	Greylist              GreylistConfig                   `yaml:"greylist"`
+	DMARC                 DMARCConfig                      `yaml:"dmarc"`
+	ARC                   ARCConfig                        `yaml:"arc"`
+	Log                   LogConfig                        `yaml:"log"`
 }
 
 // FilesConfig integrates an administrator-operated office service.
@@ -1341,4 +1342,17 @@ func (c *Config) MattermostAttachmentsPath() string {
 		root = filepath.Dir(c.Storage.SQLite.Path)
 	}
 	return filepath.Join(root, ".mattermost-attachments")
+}
+
+// CalendarOAuthProvider is an administrator-defined binding. A calendar
+// user cannot choose where authorization codes or bearer tokens are sent.
+type CalendarOAuthProvider struct {
+	Kind            string   `yaml:"kind"`
+	ClientID        string   `yaml:"client_id"`
+	ClientSecretEnv string   `yaml:"client_secret_env"`
+	Tenant          string   `yaml:"tenant"`
+	URL             string   `yaml:"url"`
+	AuthorizeURL    string   `yaml:"authorize_url"`
+	TokenURL        string   `yaml:"token_url"`
+	Scopes          []string `yaml:"scopes"`
 }

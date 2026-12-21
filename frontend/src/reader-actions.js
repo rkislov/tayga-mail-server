@@ -36,17 +36,19 @@ function mountCalendarEditor() {
 }
 function syncEventCalendarChoice() {
   const select=$('event-calendar-choice');if(!select)return;
-  select.replaceChildren();for(const calendar of calState.calendars.filter(calendar=>calendar.writable!==false)){const option=document.createElement('option');option.value=calendar.id;option.textContent=calendarDisplayLabel(calendar);select.append(option)}
+  select.replaceChildren();for(const calendar of calState.calendars.filter(calendar=>calendar.writable!==false && !calendar.external)){const option=document.createElement('option');option.value=calendar.id;option.textContent=calendarDisplayLabel(calendar);select.append(option)}
   select.value=calState.calendarID;
 }
 
 function canEditCalendarEvent(record) {
   return !!record && !record.busy_only && record.recurrence_organizer !== false &&
-    calState.calendars.some(calendar=>calendar.id===record.calendar_id && calendar.writable!==false && !calendar.external);
+    calState.calendars.some(calendar=>calendar.id===record.calendar_id && calendar.writable!==false && (!calendar.external || (calendar.writable && !!record.etag)));
 }
 
 async function editCalendarRecord(selected) {
   if(!canEditCalendarEvent(selected) || $('form-cal-event')?.dataset.saving==='true')return;
+  const source=calState.calendars.find(c=>c.id===selected.calendar_id);
+  if(source?.external)return openRemoteCalendarEvent(source,selected);
   const userID=state.me?.id;
   try {
     const record=await api('/api/v1/calendar/events/'+encodeURIComponent(selected.object_id || selected.id));
@@ -86,7 +88,8 @@ async function openEntityModal(kind,id) {
   try{
     const cached=kind==='calendar'?calState.events.find(event=>event.id===id):null;
     const query=cached?.recurrence_id?'?'+new URLSearchParams({recurrence_id:cached.recurrence_id}):'';
-    const record=await api((kind==='calendar'?'/api/v1/calendar/events/':'/api/v1/contacts/cards/')+encodeURIComponent(cached?.object_id || id)+query);
+    const remote=cached && calState.calendars.find(c=>c.id===cached.calendar_id && c.external);
+    const record=remote?cached:await api((kind==='calendar'?'/api/v1/calendar/events/':'/api/v1/contacts/cards/')+encodeURIComponent(cached?.object_id || id)+query);
     if(!dialog.open||dialog.dataset.entity!==id)return;
     if(kind==='calendar'){calState.eventID=id;showCalReader(record)}else{contactState.cardID=id;showContactReader(record)}
     const reader=$(kind==='calendar'?'cal-reader':'contact-reader');
@@ -97,7 +100,7 @@ async function openEntityModal(kind,id) {
       const edit=addButton(mailImageText('Редактировать','Edit'),()=>{dialog.close();editContactRecord(record)});edit.disabled=!!record.readonly;
     }else{
       const edit=addButton(mailImageText('Редактировать','Edit'),()=>{dialog.close();editCalendarRecord(record)});edit.disabled=!canEditCalendarEvent(record);
-      addButton(mailImageText('Создать похожее событие','Create similar event'),()=>{dialog.close();startNewCalEvent(calEventDayKey(record));$('cal-summary').value=record.summary||'';$('cal-location').value=record.location||'';$('cal-location').dataset.geo=record.geo||'';$('cal-description').value=record.description||''});
+      addButton(mailImageText('Создать похожее событие','Create similar event'),()=>{dialog.close();startNewCalEvent(calEventDayKey(record),10,true);$('cal-summary').value=record.summary||'';$('cal-location').value=record.location||'';$('cal-location').dataset.geo=record.geo||'';$('cal-description').value=record.description||''});
     }
     const remove=addButton(mailImageText('Удалить','Delete'),async()=>{
       dialog.close();if(!await askConfirm(t('delete_confirm'),{danger:true})){dialog.showModal();return}

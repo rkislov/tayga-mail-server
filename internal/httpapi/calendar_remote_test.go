@@ -278,6 +278,29 @@ func TestRemoteCalendarTaygaPeer(t *testing.T) {
 			if err != nil || len(events) != 1 || events[0]["summary"] != "Планёрка" || events[0]["start"] != start.Format(time.RFC3339) {
 				t.Fatal(events, err)
 			}
+			if kind == "caldav" {
+				f.s.cfg.Server.SecretsKey = "only-test-peer"
+				sub := calendarSubscription{ID: "external-" + storage.NewID(), UserID: f.users[0], Kind: kind, Writable: true}
+				if err := f.s.sealConnection(&sub, calendarConnection{calendarSource: src}); err != nil {
+					t.Fatal(err)
+				}
+				f.s.syncSubscription(ctx, &sub)
+				if sub.Error != "" || f.s.saveSubscription(ctx, sub) != nil {
+					t.Fatal("sync", sub.Error)
+				}
+				target, version := remoteVersion(t, f, sub.ID)
+				f.call(0, "PUT", target, sampleChange, 200, "If-Match", version)
+				if !strings.Contains(f.call(0, "GET", subPath, "", 200).Body.String(), `Тест \u0026 зал`) {
+					t.Fatal("missing updated event")
+				}
+				target, next := remoteVersion(t, f, sub.ID)
+				if version == next {
+					t.Fatal("unchanged ETag")
+				}
+				f.call(0, "DELETE", target, "", 200, "If-Match", next)
+				f.call(0, "POST", subPath+"/"+sub.ID+"/events", sampleChange, 200)
+				remoteVersion(t, f, sub.ID)
+			}
 		})
 	}
 }

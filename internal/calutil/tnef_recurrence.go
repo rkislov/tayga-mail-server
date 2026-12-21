@@ -3,16 +3,18 @@ package calutil
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/emersion/go-ical"
 )
 
-// MS-OXOCAL 2.2.1.44. Translate Gregorian patterns and deleted dates.
-// An inline modified occurrence requires ExceptionInfo and is never silently
-// flattened into a normal occurrence. Such series need the iCalendar part.
-func tnefRecurrence(props ical.Props, data []byte, start time.Time, allDay bool) bool {
+// MS-OXOCAL 2.2.1.44. The deleted array includes original dates of
+// moved instances. Only the remaining entries are actual deletions.
+func tnefRecurrence(cal *ical.Calendar, data []byte, start time.Time, allDay bool, cp int) bool {
+	props := MasterEvent(cal).Props
 	r := tnefReader{data: data}
 	if r.u16() != 0x3004 || r.u16() != 0x3004 {
 		return false
@@ -106,21 +108,25 @@ func tnefRecurrence(props ical.Props, data []byte, start time.Time, allDay bool)
 	if deleted < 0 || deleted > 4096 {
 		return false
 	}
+	deletedDates := make(map[int]bool)
 	for i := 0; i < deleted; i++ {
 		v := r.u32()
-		if v%1440 != 0 {
+		if v < 0 || v%1440 != 0 || deletedDates[v] {
 			return false
 		}
-		p := ical.NewProp("EXDATE")
-		if allDay {
-			p.SetDate(date(v))
-		} else {
-			p.SetDateTime(date(v))
-		}
-		props.Add(p)
+		deletedDates[v] = true
 	}
-	if r.u32() != 0 { // ModifiedInstanceCount
+	countChanged := r.u32()
+	if countChanged < 0 || countChanged > deleted || countChanged > 512 {
 		return false
+	}
+	changed := make(map[int]int)
+	for i := 0; i < countChanged; i++ {
+		day := r.u32()
+		if day < 0 || day%1440 != 0 {
+			return false
+		}
+		changed[day]++
 	}
 	firstDate, lastDate := r.u32(), r.u32()
 	if r.bad || date(firstDate).Format("20060102") != start.Format("20060102") {
@@ -146,13 +152,31 @@ func tnefRecurrence(props ical.Props, data []byte, start time.Time, allDay bool)
 	default:
 		return false
 	}
-	if r.u32() != 0x3006 || r.u32() < 0x3006 {
+	if r.u32() != 0x3006 {
 		return false
 	}
-	r.take(8) // start/end offsets
-	if r.u16() != 0 || r.bad {
+	version := r.u32()
+	if version < 0x3006 || version > 0x3009 {
+		return false
+	}
+	r.take(8)
+	if r.u16() != countChanged || r.bad {
 		return false
 	}
 	props.Set(&ical.Prop{Name: "RRULE", Value: rule})
+	if countChanged > 0 || len(r.data) > 0 {
+		if !decodeTNEFExceptions(&r, version, cp, cal, start, allDay, countChanged, deletedDates, changed) {
+			return false
+		}
+	}
+	for _, day := range slices.Sorted(maps.Keys(deletedDates)) {
+		p := ical.NewProp("EXDATE")
+		if allDay {
+			p.SetDate(date(day))
+		} else {
+			p.SetDateTime(date(day))
+		}
+		props.Add(p)
+	}
 	return true
 }

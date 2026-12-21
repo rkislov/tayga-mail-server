@@ -6040,8 +6040,14 @@ function renderCalDay() {
   }
 }
 
-function startNewCalEvent(day = calState.selectedDay || calDayKey(new Date()), hour = 10) {
+function startNewCalEvent(day = calState.selectedDay || calDayKey(new Date()), hour = 10, localCopy = false) {
   if($('form-cal-event')?.dataset.saving==='true')return;
+  const selected=calState.calendars.find(c=>c.id===calState.calendarID);
+  if(selected?.external && !localCopy){
+    if(!selected.writable){setMsg($('cal-load-msg'),t('cal_readonly'),'err');return}
+    clearTimeout(calState.dayClickTimer);
+    return openRemoteCalendarEvent(selected,null,day,hour);
+  }
   if(calState.defaultCalendarID)calState.calendarID=calState.defaultCalendarID;
   if (calState.calendars.find(c=>c.id===calState.calendarID)?.writable===false) {setMsg($("cal-msg"),t("cal_readonly"),"err");return;}
   clearTimeout(calState.dayClickTimer);
@@ -6339,19 +6345,19 @@ function showCalReader(ev) {
   }
   renderCalReadAttachments(ev.attachments || []);
   const recurring = !!ev.recurrence_id;
-  const canEdit = calendar?.writable !== false && !ev.busy_only && (!recurring || ev.occurrence_organizer);
+  const canEdit = calendar?.external ? canEditCalendarEvent(ev) : calendar?.writable !== false && !ev.busy_only && (!recurring || ev.occurrence_organizer);
   $('btn-cal-edit')?.classList.toggle('hidden',!canEditCalendarEvent(ev));
-  $('btn-cal-recurrence')?.classList.toggle('hidden',!canEdit || !ev.recurrence_organizer);
+  $('btn-cal-recurrence')?.classList.toggle('hidden',calendar?.external || !canEdit || !ev.recurrence_organizer);
   $('btn-cal-instance-edit')?.classList.toggle('hidden',!recurring || !canEdit);
   $('btn-cal-series-delete')?.classList.toggle('hidden',!recurring || !canEdit);
   if($('btn-cal-delete')) {
     $('btn-cal-delete').disabled = !canEdit;
-    const title = recurring ? mailImageText('Отменить повторение','Cancel occurrence') : t('delete');
+    const title = recurring || ev.remote_occurrence ? mailImageText('Отменить повторение','Cancel occurrence') : t('delete');
     $('btn-cal-delete').title=title;
     $('btn-cal-delete').setAttribute('aria-label',title);
   }
-  $('cal-attach-upload')?.classList.toggle('hidden', !canEdit || recurring);
-  $('cal-read-attachments')?.querySelectorAll('[data-att-del]').forEach(button=>button.disabled=!canEdit || recurring);
+  $('cal-attach-upload')?.classList.toggle('hidden', calendar?.external || !canEdit || recurring);
+  $('cal-read-attachments')?.querySelectorAll('[data-att-del]').forEach(button=>button.disabled=calendar?.external || !canEdit || recurring);
 
 }
 
@@ -6424,11 +6430,18 @@ async function deleteCalEvent(series) {
   if(!ev || calOccurrenceBusy) return;
   const userID=state.me?.id;
   const occurrence=!!ev.recurrence_id && !series;
-  const message=occurrence ? mailImageText('Отменить только это повторение встречи? Остальные встречи сохранятся. Участники получат уведомление.','Cancel only this occurrence? Other meetings remain. Attendees will be notified.') : ev.recurrence_id ? mailImageText('Удалить всю серию, включая остальные повторения? Участникам будет отправлена отмена серии.','Delete the entire series, including all other occurrences? Attendees will receive a series cancellation.') : t('delete_confirm');
+  const remote=calState.calendars.find(c=>c.id===ev.calendar_id && c.external);
+  if(remote && (series || !canEditCalendarEvent(ev)))return;
+  const message=remote ? (ev.remote_occurrence ? mailImageText('Удалить только это повторение на внешнем сервере?','Delete only this occurrence on the remote server?') : mailImageText('Удалить событие на внешнем сервере?','Delete this event on the remote server?')) : occurrence ? mailImageText('Отменить только это повторение встречи? Остальные встречи сохранятся. Участники получат уведомление.','Cancel only this occurrence? Other meetings remain. Attendees will be notified.') : ev.recurrence_id ? mailImageText('Удалить всю серию, включая остальные повторения? Участникам будет отправлена отмена серии.','Delete the entire series, including all other occurrences? Attendees will receive a series cancellation.') : t('delete_confirm');
   calOccurrenceBusy=true;
   try {
     if(!await askConfirm(message+'\n'+(ev.summary || '')+' · '+fmtCalWhen(ev.start),{danger:true})) return;
     if(state.me?.id!==userID) return;
+    if(remote){
+      const result=await writeRemoteEvent(remote,ev,null,userID);
+      await finishRemoteChange(result,userID);
+      return;
+    }
     const path='/api/v1/calendar/events/'+encodeURIComponent(ev.object_id || ev.id);
     if(occurrence) await api(path+'/occurrences',{method:'POST',body:JSON.stringify({action:'cancel',etag:ev.etag,recurrence_id:ev.recurrence_id})});
     else await api(path,{method:'DELETE',headers:{'If-Match':ev.etag}});
@@ -6448,7 +6461,6 @@ async function openCalEvent(id) {
     if (day) calState.selectedDay = day;
     showCalReader(cached);
     const owner=calState.calendars.find(c=>c.id===cached.calendar_id);
-    if($('btn-cal-delete')) $('btn-cal-delete').disabled=owner?.writable===false;
     if(owner?.external) return;
   }
   document.querySelectorAll(".cal-item").forEach((el) => {
@@ -15642,17 +15654,19 @@ function mountCalendarEditor() {
 }
 function syncEventCalendarChoice() {
   const select=$('event-calendar-choice');if(!select)return;
-  select.replaceChildren();for(const calendar of calState.calendars.filter(calendar=>calendar.writable!==false)){const option=document.createElement('option');option.value=calendar.id;option.textContent=calendarDisplayLabel(calendar);select.append(option)}
+  select.replaceChildren();for(const calendar of calState.calendars.filter(calendar=>calendar.writable!==false && !calendar.external)){const option=document.createElement('option');option.value=calendar.id;option.textContent=calendarDisplayLabel(calendar);select.append(option)}
   select.value=calState.calendarID;
 }
 
 function canEditCalendarEvent(record) {
   return !!record && !record.busy_only && record.recurrence_organizer !== false &&
-    calState.calendars.some(calendar=>calendar.id===record.calendar_id && calendar.writable!==false && !calendar.external);
+    calState.calendars.some(calendar=>calendar.id===record.calendar_id && calendar.writable!==false && (!calendar.external || (calendar.writable && !!record.etag)));
 }
 
 async function editCalendarRecord(selected) {
   if(!canEditCalendarEvent(selected) || $('form-cal-event')?.dataset.saving==='true')return;
+  const source=calState.calendars.find(c=>c.id===selected.calendar_id);
+  if(source?.external)return openRemoteCalendarEvent(source,selected);
   const userID=state.me?.id;
   try {
     const record=await api('/api/v1/calendar/events/'+encodeURIComponent(selected.object_id || selected.id));
@@ -15692,7 +15706,8 @@ async function openEntityModal(kind,id) {
   try{
     const cached=kind==='calendar'?calState.events.find(event=>event.id===id):null;
     const query=cached?.recurrence_id?'?'+new URLSearchParams({recurrence_id:cached.recurrence_id}):'';
-    const record=await api((kind==='calendar'?'/api/v1/calendar/events/':'/api/v1/contacts/cards/')+encodeURIComponent(cached?.object_id || id)+query);
+    const remote=cached && calState.calendars.find(c=>c.id===cached.calendar_id && c.external);
+    const record=remote?cached:await api((kind==='calendar'?'/api/v1/calendar/events/':'/api/v1/contacts/cards/')+encodeURIComponent(cached?.object_id || id)+query);
     if(!dialog.open||dialog.dataset.entity!==id)return;
     if(kind==='calendar'){calState.eventID=id;showCalReader(record)}else{contactState.cardID=id;showContactReader(record)}
     const reader=$(kind==='calendar'?'cal-reader':'contact-reader');
@@ -15703,7 +15718,7 @@ async function openEntityModal(kind,id) {
       const edit=addButton(mailImageText('Редактировать','Edit'),()=>{dialog.close();editContactRecord(record)});edit.disabled=!!record.readonly;
     }else{
       const edit=addButton(mailImageText('Редактировать','Edit'),()=>{dialog.close();editCalendarRecord(record)});edit.disabled=!canEditCalendarEvent(record);
-      addButton(mailImageText('Создать похожее событие','Create similar event'),()=>{dialog.close();startNewCalEvent(calEventDayKey(record));$('cal-summary').value=record.summary||'';$('cal-location').value=record.location||'';$('cal-location').dataset.geo=record.geo||'';$('cal-description').value=record.description||''});
+      addButton(mailImageText('Создать похожее событие','Create similar event'),()=>{dialog.close();startNewCalEvent(calEventDayKey(record),10,true);$('cal-summary').value=record.summary||'';$('cal-location').value=record.location||'';$('cal-location').dataset.geo=record.geo||'';$('cal-description').value=record.description||''});
     }
     const remove=addButton(mailImageText('Удалить','Delete'),async()=>{
       dialog.close();if(!await askConfirm(t('delete_confirm'),{danger:true})){dialog.showModal();return}
@@ -16860,7 +16875,7 @@ async function openCalendarSubscriptions() {
  title.id='calendar-connections-title';dialog.setAttribute('aria-labelledby',title.id);
  const close=button('×','btn-secondary action-icon');
  close.setAttribute('aria-label',t('close'));close.onclick=()=>dialog.close();header.append(title,close);
- const hint=make('p','meta',words('Только чтение. «Тайга» проверяет изменения каждые 15 минут, даже если браузер закрыт.','Read only. Tayga checks for changes every 15 minutes, even with your browser closed.'));
+ const hint=make('p','meta',words('Обновление каждые 15 минут. Если разрешить изменения, правки личных событий сразу отправляются на внешний сервер.','Updates every 15 minutes. Enable editing to send changes to personal events immediately.'));
  const list=make('div','connection-list'),form=make('form'),status=make('p','connection-status');
  status.setAttribute('role','status');
  const fields={};
@@ -16871,9 +16886,10 @@ async function openCalendarSubscriptions() {
   el.name=key;wrap.append(el);form.append(wrap);fields[key]=el;return el;
  }
  const kind=field('kind',words('Источник','Source'),'select');
- kind.append(new Option('Exchange (EWS)','exchange'),new Option('CalDAV','caldav'),new Option('iCalendar (.ics)','ical'));
+ kind.append(new Option('Exchange (EWS)','exchange'),new Option('Microsoft Graph','graph'),new Option('CalDAV','caldav'),new Option('iCalendar (.ics)','ical'));
  const auth=field('auth',words('Способ входа','Authentication'),'select');
- auth.append(new Option('Basic · HTTPS','basic'),new Option('Windows · NTLM','ntlm'));
+ let providers={},flow='';
+ const signIn=button(words('Войти через OAuth 2.0','Sign in with OAuth 2.0'),'btn-secondary connection-wide');form.append(signIn);
  const url=field('url',words('Адрес сервера или календаря','Server or calendar URL'),'url',true);
  url.required=true;url.autocomplete='off';
  const instructions=make('p','connection-wide meta');form.append(instructions);
@@ -16884,18 +16900,43 @@ async function openCalendarSubscriptions() {
  form.insertBefore(discover,collection.parentElement);
  const name=field('display_name',words('Название в «Тайге»','Name in Tayga'),'text',true);
  name.required=true;name.maxLength=200;name.autocomplete='off';
+ const editLabel=make('label','connection-wide connection-opt-in');
+ const writable=make('input');writable.type='checkbox';writable.name='writable';
+ editLabel.append(writable,words('Разрешить изменение личных событий на сервере','Allow changes to personal events on the server'));form.append(editLabel);
  const submit=button(words('Подключить','Connect'),'btn connection-wide');submit.type='submit';form.append(submit);
  function resetChoices() {
   collection.replaceChildren();
   collection.parentElement.hidden=true;
   status.textContent='';
  }
+ function useOAuth(){return auth.value.startsWith('oauth:')}
  function sourceChanged(){
+  auth.replaceChildren();
+  if(kind.value!=='graph')auth.append(new Option('Basic · HTTPS','basic'));
+  if(kind.value==='exchange')auth.append(new Option('Windows · NTLM','ntlm'));
+  for(const [provider,type] of Object.entries(providers)){
+   if(type===kind.value)auth.append(new Option('OAuth 2.0 · '+provider,'oauth:'+provider));
+  }
+  writable.checked=false;
+  methodChanged();
+ }
+ function methodChanged(){
+  flow='';
+  user.value=password.value=url.value='';
+  signIn.textContent=words('Войти через OAuth 2.0','Sign in with OAuth 2.0');
   resetChoices();
   const exchange=kind.value==='exchange',ics=kind.value==='ical';
-  auth.parentElement.hidden=!exchange;
-  user.required=password.required=exchange;
-  discover.hidden=ics;
+  const oauth=useOAuth(),missing=kind.value==='graph'&&!oauth;
+  auth.parentElement.hidden=auth.options.length<2 && !oauth;
+  user.required=password.required=exchange && !oauth;
+  url.required=!oauth && !missing;
+  user.parentElement.hidden=password.parentElement.hidden=url.parentElement.hidden=oauth||missing;
+  signIn.hidden=!oauth;
+  editLabel.hidden=ics || missing;
+  discover.hidden=ics || oauth || missing;
+  submit.hidden=oauth || missing;
+  if(missing){instructions.textContent=words('Администратору нужно настроить OAuth 2.0 для Microsoft Graph.','Ask your administrator to configure Microsoft Graph OAuth 2.0.');return}
+  if(oauth){instructions.textContent=words('Войдите в открывшемся окне, затем выберите календарь.','Sign in in the new window, then select your calendar.');return}
   url.placeholder=exchange?'https://mail.example.org/EWS/Exchange.asmx':ics?'https://example.org/calendar.ics':'https://example.org/dav/';
   instructions.textContent=exchange
    ?words('Укажите HTTPS-адрес Exchange. По умолчанию откроется основной календарь. Для выбора другого нажмите «Найти календари».','Enter your Exchange HTTPS URL. The default calendar opens automatically. Choose “Find calendars” to select another.')
@@ -16903,11 +16944,18 @@ async function openCalendarSubscriptions() {
    :words('Укажите адрес CalDAV и нажмите «Найти календари» или сразу вставьте адрес конкретного календаря. Для открытого календаря вход не нужен.','Enter a CalDAV endpoint and choose “Find calendars”, or paste a calendar collection URL. Public calendars require no login.');
  }
  kind.onchange=()=>{user.value=password.value=url.value='';sourceChanged()};
- for(const el of [auth,url,user,password]) el.addEventListener('input',resetChoices);
+ auth.onchange=methodChanged;
+ for(const el of [url,user,password]) el.addEventListener('input',resetChoices);
  sourceChanged();
  function payload(){
   const data=Object.fromEntries(Object.entries(fields).map(([k,el])=>[k,el.value]));
-  if(kind.value!=='exchange') delete data.auth;
+  if(useOAuth()){
+   if(!flow)throw new Error(words('Сначала войдите через OAuth 2.0','Sign in with OAuth 2.0 first'));
+   delete data.username;delete data.password;delete data.url;
+   Object.assign(data,{flow,auth:'oauth2',provider:auth.value.slice(6)});
+  }else if(kind.value!=='exchange')delete data.auth;
+  if(kind.value==='graph' && !flow)throw new Error(words('Требуется OAuth 2.0','OAuth 2.0 required'));
+  data.writable=writable.checked && kind.value!=='ical';
   if(collection.parentElement.hidden) delete data.collection;
   return JSON.stringify(data);
  }
@@ -16925,9 +16973,38 @@ async function openCalendarSubscriptions() {
   catch(e){status.textContent=e.message;status.classList.add('err')}
   finally {busy=false;for(const el of controls)el.disabled=false}
  }
+ signIn.onclick=()=>{
+  if(busy)return;
+  const popup=window.open('about:blank','_blank','popup,width=560,height=760');
+  if(!popup){status.textContent=words('Разрешите всплывающие окна для входа','Allow pop-ups to sign in');return}
+  popup.opener=null;
+  run(words('Ожидаем входа…','Waiting for sign-in…'),async()=>{
+   const oauth=(action,data)=>api('/api/v1/calendar/oauth/'+action,{method:'POST',body:JSON.stringify(data),_guard:guard});
+   try{
+    const grant=await oauth('start',{provider:auth.value.slice(6)});
+    guard();
+    if(new URL(grant.url).protocol!=='https:')throw new Error('HTTPS required');
+    popup.location.replace(grant.url);
+    for(let i=0;i<300;i++){
+     await new Promise(resolve=>setTimeout(resolve,2000));
+     guard();
+     const result=await oauth('status',{flow:grant.flow});
+     if(result.failed)break;
+     if(!result.ready)continue;
+     guard();flow=grant.flow;
+     discover.hidden=submit.hidden=false;signIn.hidden=true;
+     instructions.textContent=words('Вход выполнен. Выберите календарь.','Signed in. Select your calendar.');
+     await findCalendars();return;
+    }
+    throw new Error(words('Вход не завершён. Повторите попытку.','Sign-in incomplete. Try again.'));
+   }finally{popup.close()}
+  });
+ };
  discover.onclick=()=>{
   if(![url,user,password].every(el=>el.reportValidity()))return;
-  run(words('Ищем календари…','Finding calendars…'),async()=>{
+  run(words('Ищем календари…','Finding calendars…'),findCalendars);
+ };
+ async function findCalendars(){
    const data=await request('?action=discover',{method:'POST',body:payload()});
    guard();resetChoices();
    for(const cal of data.calendars||[]) collection.append(new Option(cal.name||cal.id,cal.id));
@@ -16937,11 +17014,13 @@ async function openCalendarSubscriptions() {
    }
    collection.parentElement.hidden=false;
    status.textContent=words('Выберите календарь и укажите название.','Select a calendar and enter a name.');
-  });
- };
- const labels={exchange:'Exchange',caldav:'CalDAV',ical:'iCalendar'};
+ }
+ const labels={graph:'Microsoft Graph',exchange:'Exchange',caldav:'CalDAV',ical:'iCalendar'};
  async function render(){
   const data=await request();guard();list.replaceChildren();
+  if(JSON.stringify(data.oauth||{})!==JSON.stringify(providers)){
+   providers=data.oauth||{};sourceChanged();
+  }
   for(const cal of data.calendars||[]){
    const row=make('div','connection-row'),info=make('div'),actions=make('div','connection-actions');
    const updated=new Date(cal.updated_at).toLocaleString();
@@ -16953,25 +17032,36 @@ async function openCalendarSubscriptions() {
     finally {await render();await refreshCalendar()}
     status.textContent=words('Календарь обновлён','Calendar updated');
    });
+   const buttons=[refresh,remove];
+   if(cal.kind!=='ical'){
+    const access=button(cal.writable?words('Только чтение','Make read-only'):words('Разрешить изменения','Enable editing'),'btn-secondary btn-sm');
+    info.append(make('p','meta',cal.writable?words('Двусторонняя синхронизация','Two-way sync'):words('Только чтение','Read only')));
+    access.onclick=()=>run(words('Сохраняем…','Saving…'),async()=>{
+     await request('?action=access&id='+encodeURIComponent(cal.id),{method:'POST',body:JSON.stringify({writable:!cal.writable})});
+     await render();await refreshCalendar();status.textContent=words('Настройки обновлены','Settings updated');
+    });
+    buttons.unshift(access);
+   }
    remove.onclick=()=>{
     const prompt=make('p','meta',words('Отключить в «Тайге»? На сервере события сохранятся.','Disconnect from Tayga? Remote events will be kept.'));
     const cancel=button(words('Отмена','Cancel'),'btn-secondary btn-sm');
     const confirm=button(words('Отключить','Disconnect'),'btn btn-sm');
-    cancel.onclick=()=>{prompt.remove();actions.replaceChildren(refresh,remove);remove.focus()};
+    cancel.onclick=()=>{prompt.remove();actions.replaceChildren(...buttons);remove.focus()};
     confirm.onclick=()=>run(words('Отключаем…','Disconnecting…'),async()=>{
      await request('?id='+encodeURIComponent(cal.id),{method:'DELETE'});
      await render();await refreshCalendar();status.textContent=words('Календарь отключён','Calendar disconnected');
     });
     info.append(prompt);actions.replaceChildren(cancel,confirm);cancel.focus();
    };
-   actions.append(refresh,remove);row.append(info,actions);list.append(row);
+   actions.append(...buttons);row.append(info,actions);list.append(row);
   }
  }
  form.onsubmit=event=>{
   event.preventDefault();
   run(words('Загружаем календарь…','Loading calendar…'),async()=>{
-   await request('',{method:'POST',body:payload()});
-   guard();password.value=user.value=name.value=url.value='';resetChoices();
+   try{await request('',{method:'POST',body:payload()})}
+   finally{if(useOAuth())methodChanged()}
+   guard();password.value=user.value=name.value=url.value='';writable.checked=false;resetChoices();
    await render();await refreshCalendar();
    status.textContent=words('Календарь подключён','Calendar connected');
   });
@@ -16980,6 +17070,99 @@ async function openCalendarSubscriptions() {
  dialog.addEventListener('close',()=>{password.value=user.value=url.value='';dialog.remove()},{once:true});
  dialog.showModal();
  await run('',render);
+}
+
+async function writeRemoteEvent(calendar,event,fields,owner){
+ const guard=()=>{
+  if(!owner || state.me?.id!==owner)throw new Error(t('session_expired'));
+  const current=calState.calendars.find(c=>c.id===calendar.id);
+  if(!current?.external || !current.writable || (event && (!event.etag || event.calendar_id!==current.id)))throw new Error(t('cal_readonly'));
+ };
+ guard();
+ const path='/api/v1/calendar/subscriptions/'+encodeURIComponent(calendar.id)+'/events'+(event?'/'+encodeURIComponent(event.id):'');
+ try{
+  return await api(path,{method:event?(fields?'PUT':'DELETE'):'POST',headers:event?{'If-Match':event.etag}:{},body:fields?JSON.stringify(fields):undefined,_guard:guard});
+ }catch(err){
+  if(err.status===412)throw new Error(mailImageText('Событие изменилось. Нажмите «Обновить» во внешних календарях и откройте его заново.','Event changed. Refresh the external calendar and reopen the event.'));
+  throw err;
+ }
+}
+
+async function finishRemoteChange(result,owner){
+ if(state.me?.id!==owner)return;
+ calState.eventID='';
+ await refreshCalendar();
+ if(result?.refresh_pending && state.me?.id===owner)setMsg($('cal-load-msg'),mailImageText('Изменение принято. Обновите календарь позже, повторять сохранение не нужно.','Saved remotely. Refresh later without saving again.'),'err');
+}
+
+function openRemoteCalendarEvent(calendar,event,day,hour){
+ const owner=state.me?.id,words=mailImageText;
+ const dialog=document.createElement('dialog');dialog.className='calendar-connections';
+ const form=document.createElement('form'),status=document.createElement('p');
+ status.setAttribute('role','status');status.className='connection-status err';
+ const heading=document.createElement('h2');
+ heading.textContent=event?.remote_occurrence?words('Изменить одно повторение','Edit one occurrence'):event?words('Изменить событие','Edit event'):words('Новое событие','New event');
+ dialog.setAttribute('aria-label',heading.textContent);
+ const hint=document.createElement('p');hint.className='meta';
+ hint.textContent=words('Изменения будут отправлены во внешний календарь «','Changes will be sent to “')+calendar.display_name+words('».','”.');
+ const field=(key,label,type='text',value='',wide=true)=>{
+  const wrap=document.createElement('label');wrap.textContent=label;
+  if(wide)wrap.className='connection-wide';
+  const input=document.createElement('input');input.name=key;input.type=type;
+  if(type==='checkbox')wrap.classList.add('connection-opt-in');
+  else{input.className='field-input';input.value=value;input.autocomplete='off'}
+  wrap.append(input);form.append(wrap);return input;
+ };
+ const summary=field('summary',words('Название','Title'),'text',event?.summary||'');summary.required=true;
+ const location=field('location',words('Место','Location'),'text',event?.location||'');
+ const description=(!event || calendar.kind==='caldav')?field('description',words('Описание','Description'),'text',event?.description||''):null;
+ const all=field('all_day',words('Весь день','All day'),'checkbox');all.checked=!!event?.all_day;
+ const start=field('start',words('Начало','Start'),'datetime-local','',false);
+ const end=field('end',words('Окончание','End'),'datetime-local','',false);
+ start.required=end.required=true;
+ const seed=event?.start||day+'T'+String(hour).padStart(2,'0')+':00';
+ const initialEnd=event?.end||new Date(new Date(seed).getTime()+3600000).toISOString();
+ function dates(from,to){
+  start.type=end.type=all.checked?'date':'datetime-local';
+  if(all.checked){
+   start.value=from.slice(0,10);end.value=to.slice(0,10);
+   if(end.value<=start.value)end.value=new Date(Date.parse(start.value)+86400000).toISOString().slice(0,10);
+  }else{
+   start.value=calendarLocalInput(from);end.value=calendarLocalInput(to);
+  }
+  end.parentNode.firstChild.textContent=all.checked?words('Окончание (не включительно)','End (exclusive)'):words('Окончание','End');
+ }
+ dates(seed,initialEnd);
+ all.onchange=()=>{
+  if(!start.value || !end.value){dates(seed,initialEnd);return}
+  if(all.checked)dates(start.value,end.value);
+  else dates(start.value+'T10:00',end.value+'T10:00');
+ };
+ const cancel=document.createElement('button'),save=document.createElement('button');
+ cancel.type='button';cancel.textContent=words('Отмена','Cancel');cancel.className='btn-secondary';cancel.onclick=()=>dialog.close();
+ save.type='submit';save.className='btn';save.textContent=words('Сохранить на сервере','Save on server');
+ form.append(cancel,save);dialog.append(heading,hint,form,status);document.body.append(dialog);
+ dialog.oncancel=e=>{if(save.disabled)e.preventDefault()};
+ dialog.onclose=()=>dialog.remove();
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if(save.disabled)return;
+  const from=new Date(start.value),to=new Date(end.value);
+  if(!summary.value.trim() || !(to>from)){status.textContent=words('Проверьте название и время события','Check the event title and time');return}
+  const fields={summary:summary.value.trim(),location:location.value,start:from.toISOString(),end:to.toISOString(),all_day:all.checked};
+  if(description && (!event || description.value!==event.description))fields.description=description.value;
+  for(const el of form.elements)el.disabled=true;
+  status.textContent='';
+  try{
+   const result=await writeRemoteEvent(calendar,event,fields,owner);
+   dialog.close();
+   await finishRemoteChange(result,owner);
+  }catch(err){
+   status.textContent=err.message;
+   for(const el of form.elements)el.disabled=false;
+  }
+ };
+ dialog.showModal();summary.focus();
 }
 // File library UI: all mutations use the same versioned server storage as DAV/WOPI.
 function fileLibraryDialog(title, wide=false) {

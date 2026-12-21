@@ -6,7 +6,7 @@ const {JSDOM} = require('jsdom');
 const source = fs.readFileSync(path.join(__dirname,'../src/design-pack.js'),'utf8');
 const settle = () => new Promise(resolve=>setImmediate(resolve));
 
-async function setup(t) {
+async function setup(t,oauth={}) {
  const dom=new JSDOM('<body></body>',{runScripts:'outside-only'});
  const w=dom.window;
  t.after(()=>dom.window.close());
@@ -22,11 +22,15 @@ async function setup(t) {
   opts._guard();
   const data=opts.body?JSON.parse(opts.body):null;
   const method=opts.method||'GET';
-  calls.push({path,method,data});
+  calls.push({path,method,data,headers:opts.headers});
+  if(path.endsWith('/oauth/start'))return {flow:'once',url:'https://login.example.test/auth'};
+  if(path.endsWith('/oauth/status'))return {ready:true};
+  if(path.includes('action=access')){calendars[0].writable=data.writable;return}
+
   if(path.endsWith('action=discover'))return {calendars:[{id:'work&42',name:'<b>Work</b>'}]};
   if(method==='DELETE')calendars=[];
   if(method==='POST' && data)calendars=[{kind:data.kind,id:'example',display_name:data.display_name,updated_at:new Date().toISOString()}];
-  return {calendars};
+  return {calendars,oauth};
  };
  w.eval(source.slice(source.indexOf('async function openCalendarSubscriptions()')));
  await w.openCalendarSubscriptions();
@@ -75,4 +79,49 @@ test('changing source or account discards stale choices and prevents submitting 
  form.requestSubmit();await settle();
  assert.equal(calls.length,2);
  assert.equal(find('[role=status]').textContent,'session_expired');
+});
+
+test('Graph uses the registered OAuth provider and exposes no password fields',async t=>{
+ const {w,fields,form,calls,change,click,find}=await setup(t,{Office:'graph'});
+ let location='',closed=false;
+ w.open=()=>({location:{replace:u=>location=u},close:()=>{closed=true}});
+ w.setTimeout=fn=>setImmediate(fn);
+ change('kind','graph');
+ for(const el of [fields.url,fields.username,fields.password]){
+  assert.equal(el.required,false);
+  assert.equal(el.parentElement.hidden,true);
+ }
+ assert.equal(fields.writable.checked,false);
+ click('Войти через OAuth 2.0');await settle();await settle();
+ assert.equal(location,'https://login.example.test/auth');
+ assert.equal(closed,true);
+ assert.equal(fields.collection.value,'work&42');
+ fields.display_name.value='Office';
+ form.requestSubmit();await settle();
+ assert.deepEqual(calls[4].data,{kind:'graph',auth:'oauth2',provider:'Office',flow:'once',collection:'work&42',display_name:'Office',writable:false});
+ click('Разрешить изменения');await settle();
+ assert.match(calls[6].path,/action=access&id=example/);
+ assert.equal(calls[6].data.writable,true);
+ assert.match(find('.connection-row').textContent,/Двусторонняя/);
+});
+
+test('one remote occurrence carries its opaque version and edits cannot cross accounts',async t=>{
+ const {w,find,calls}=await setup(t);
+ const calendar={id:'external-test',kind:'exchange',external:true,display_name:'Test',writable:true};
+ w.calState={calendars:[calendar]};
+ const event={id:'instance',calendar_id:calendar.id,etag:'"opaque"',summary:'Тема',all_day:true,remote_occurrence:true,start:'2026-12-25T00:00:00Z',end:'2026-12-26T00:00:00Z'};
+ w.openRemoteCalendarEvent(calendar,event);
+ const form=find('dialog:last-child form');
+ assert.equal(form.elements.start.value,'2026-12-25');
+ form.elements.summary.value='Новое';
+ form.requestSubmit();await settle();
+ assert.equal(calls[1].method,'PUT');
+ assert.equal(calls[1].path,'/api/v1/calendar/subscriptions/external-test/events/instance');
+ assert.equal(calls[1].headers['If-Match'],'"opaque"');
+ assert.equal(calls[1].data.start,'2026-12-25T00:00:00.000Z');
+ assert.equal(calls[1].data.summary,'Новое');
+ assert.ok(!('description' in calls[1].data));
+ w.state.me.id='different';
+ await assert.rejects(w.writeRemoteEvent(calendar,event,null,'local'),/session_expired/);
+ assert.equal(calls.length,2);
 });

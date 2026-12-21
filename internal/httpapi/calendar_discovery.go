@@ -38,6 +38,9 @@ func (s *Server) discoverCalendars(ctx context.Context, src calendarSource) ([]r
 	defer cancel()
 	client := s.newCalendarClient(src)
 	defer client.CloseIdleConnections()
+	if src.Kind == "graph" {
+		return graphCalendars(ctx, src, client)
+	}
 	if src.Kind == "exchange" {
 		return (&exchangeReader{src: src, client: client}).calendars(ctx)
 	}
@@ -105,6 +108,10 @@ func (c *calendarDAVClient) Do(req *http.Request) (*http.Response, error) {
 	// Preserve a trailing slash so DAV servers need not issue a redirect.
 	if req.Method == "PROPFIND" && req.URL.Path+"/" == c.base.Path {
 		req.URL.Path = c.base.Path
+	}
+	if c.src.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.src.bearer)
+		return c.client.Do(req)
 	}
 	if c.src.Username != "" {
 		return webdav.HTTPClientWithBasicAuth(c.client, c.src.Username, c.src.Password).Do(req)
