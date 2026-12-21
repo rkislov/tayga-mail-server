@@ -4,7 +4,7 @@
 set -eu
 umask 077
 : "${TAYGA_TEST_CAPTIONS:?absolute executable path required}"
-: "${TAYGA_TEST_SPEECH_MODEL:?absolute Vosk model path required}"
+: "${TAYGA_TEST_SPEECH_MODEL:?absolute GigaAM-v4 model path required}"
 : "${TAYGA_TEST_SPEECH_FIXTURES:?synthetic fixtures directory required}"
 : "${TAYGA_TEST_TRANSLATIONS:?local translation models directory required}"
 : "${TAYGA_TEST_CAPTION_VIEWER:?path to the desktop test executable required}"

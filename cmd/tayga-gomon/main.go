@@ -35,11 +35,16 @@ func run() error {
 	recordReplicaSite := flag.String("record-replica-site", "", "expected remote archive site ID")
 	recordReplicaURL := flag.String("record-replica-url", "", "HTTPS control origin of the media node at the remote site")
 	restoreLive := flag.String("record-restore-live", "", "queue recovery of a confirmed part by UUID after isolating its source, then exit")
+	summaryModel := flag.String("summary-model", "", "installed local Ollama model for meeting summaries (empty uses extractive summaries)")
 	captionEngine := flag.String("caption-engine", "", "local streaming caption executable (empty disables captions)")
 	captionModel := flag.String("caption-model", "", "absolute directory of the offline speech model")
 	captionTranslations := flag.String("caption-translations", "", "absolute directory of offline translation models")
-	captionSource := flag.String("caption-source", "ru", "language spoken on the main floor: ru, en, zh, ar")
+	captionSource := flag.String("caption-source", "ru", "GigaAM-v4 input language: ru or en")
 	captionRooms := flag.Int("caption-rooms", 4, "maximum simultaneous caption workers per SFU")
+	captionNodes := flag.String("caption-nodes", "", "comma separated unix:///absolute/socket or tls://host:port speech nodes")
+	captionNodeCA := flag.String("caption-node-ca", "", "dedicated speech service CA PEM")
+	captionNodeCert := flag.String("caption-node-cert", "", "speech service client certificate PEM")
+	captionNodeKey := flag.String("caption-node-key", "", "speech service client key PEM")
 	captionWarm := flag.Int("caption-warm", 0, "preload up to 8 unused caption workers within the caption-rooms limit")
 	recordLive := flag.Bool("record-live-replica", false, "transfer in-progress capture checkpoints to the paired site")
 	recordSpeech := flag.String("record-speech", "", "absolute path to the local offline recognizer")
@@ -79,7 +84,8 @@ func run() error {
 	node, err := mediaserver.Start(ctx, mediaserver.Options{Gomon: gomon,
 		Listen: *listen, PublicIP: *public, Token: token, CAFile: *ca, Capacity: *capacity,
 		RecordSite: *recordSite, RecordReplicaSite: *recordReplicaSite, RecordReplicaURL: *recordReplicaURL,
-		CaptionEngine: *captionEngine, CaptionModel: *captionModel, CaptionTranslations: *captionTranslations, CaptionSource: *captionSource, CaptionRooms: *captionRooms, CaptionWarm: *captionWarm,
+		SummaryModel: *summaryModel, CaptionEngine: *captionEngine, CaptionModel: *captionModel, CaptionTranslations: *captionTranslations, CaptionSource: *captionSource, CaptionRooms: *captionRooms, CaptionWarm: *captionWarm,
+		CaptionNodes: *captionNodes, CaptionNodeCA: *captionNodeCA, CaptionNodeCert: *captionNodeCert, CaptionNodeKey: *captionNodeKey,
 		RecordLiveReplica: *recordLive, RecordSpeech: *recordSpeech, RecordSpeechModel: *recordSpeechModel,
 		RecordAudio: *recordAudio,
 		RecordDir:   *recordDir, RecordFFmpeg: *recordFFmpeg, RecordHeight: *recordHeight, RecordKbps: *recordKbps, RecordLimit: *recordLimit, RecordRetention: *recordRetention,

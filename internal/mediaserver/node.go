@@ -24,8 +24,10 @@ import (
 const peerLease = 45 * time.Second
 
 type Options struct {
+	SummaryModel                                                    string
 	Gomon                                                           *Gomon
 	CaptionEngine, CaptionModel, CaptionTranslations, CaptionSource string
+	CaptionNodes, CaptionNodeCA, CaptionNodeCert, CaptionNodeKey    string
 	CaptionRooms, CaptionWarm                                       int
 	RecordSpeech, RecordSpeechModel                                 string
 	RecordLiveReplica                                               bool
@@ -82,6 +84,7 @@ type conference struct {
 }
 
 type peer struct {
+	name           string
 	link           *gomonPeer
 	ready          atomic.Bool
 	captionsClosed atomic.Bool
@@ -523,7 +526,7 @@ func (n *Node) connectPeer(ctx context.Context, roomID, id string, offer meeting
 			return "", meetingmedia.ErrConflict
 		}
 	}
-	p := &peer{id: id, slot: offer.Slot, windows: offer.VideoWindows, expires: time.Now().Add(peerLease)}
+	p := &peer{id: id, name: speakerLabel(offer.SpeakerName), slot: offer.Slot, windows: offer.VideoWindows, expires: time.Now().Add(peerLease)}
 	p.channels.Store(offer.Audio)
 	room.peers[id] = p
 	if bridges != nil {

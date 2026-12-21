@@ -13,11 +13,12 @@ import (
 // A worker is either waiting for its first listener, or bound to exactly
 // one room. No recognizer, pending translation or PCM is ever reused.
 type captionWorker struct {
-	cancel context.CancelFunc
-	stdin  io.WriteCloser
-	stdout *os.File
-	scan   *bufio.Scanner
-	done   chan struct{}
+	observe func(time.Duration)
+	cancel  context.CancelFunc
+	stdin   io.WriteCloser
+	stdout  *os.File
+	scan    *bufio.Scanner
+	done    chan struct{}
 }
 
 func (w *captionWorker) close() {
@@ -57,7 +58,8 @@ func (p *captionPool) launch(parent context.Context) *captionWorker {
 		return nil
 	}
 	w := &captionWorker{cancel: cancel, stdin: in, stdout: out, scan: bufio.NewScanner(out), done: make(chan struct{})}
-	w.scan.Buffer(make([]byte, 4096), 32768)
+	// Batches can include multiple simultaneous phrases and temporary voice vectors.
+	w.scan.Buffer(make([]byte, 4096), 512<<10)
 	context.AfterFunc(ctx, func() { _ = out.Close() })
 	go func() {
 		_ = cmd.Wait()
@@ -107,6 +109,9 @@ func (p *captionPool) reserve(ctx context.Context) {
 }
 
 func (p *captionPool) acquire(ctx context.Context) (*captionWorker, func()) {
+	if p.cluster != nil {
+		return p.cluster.acquire(ctx)
+	}
 	select {
 	case w := <-p.warm:
 		return w, w.close

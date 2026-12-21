@@ -176,3 +176,42 @@ func TestCaptionRenderClock(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveTranscriptAttribution(t *testing.T) {
+	c := liveCaptions{send: func(string) error { return nil }}
+	now := time.Now()
+	for _, message := range []string{
+		`{"state":"ready","lang":"ru"}`,
+		`{"lang":"ru","text":"промежуточный текст"}`,
+		`{"lang":"ru","name":"Зал","text":"готово","voice":2,"ms":7000,"final":true}`,
+		`{"lang":"ru","summary":"Результаты"}`,
+	} {
+		c.receive([]byte(message), now)
+	}
+	if len(c.history) != 1 || c.history[0] != "00:00:07  Зал · Голос 2 · готово" || c.summary != "Результаты" {
+		t.Fatal(c.history, c.summary)
+	}
+	c.receive([]byte(`{"state":"denied"}`), now)
+	if len(c.history) != 0 || c.summary != "" {
+		t.Fatal("history retained after revocation")
+	}
+}
+
+func TestLiveTranscriptGap(t *testing.T) {
+	c := liveCaptions{send: func(string) error { return nil }}
+	now := time.Now()
+	for _, message := range []string{
+		`{"state":"ready","lang":"ru"}`,
+		`{"lang":"ru","text":"готово","ms":4000,"final":true}`,
+		`{"lang":"ru","text":"черновик"}`,
+		`{"lang":"ru","text":"[Пропуск в стенограмме из-за перегрузки]","gap_ms":1700,"ms":5000,"final":true}`,
+		`{"lang":"ru","text":"после","ms":6700,"final":true}`,
+	} {
+		c.receive([]byte(message), now)
+	}
+	if len(c.history) != 3 || c.history[0] != "00:00:04  готово" ||
+		c.history[1] != "00:00:05  [Пропуск в стенограмме из-за перегрузки]" ||
+		c.history[2] != "00:00:06  после" {
+		t.Fatal(c.history)
+	}
+}

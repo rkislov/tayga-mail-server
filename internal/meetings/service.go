@@ -459,7 +459,7 @@ func (s *Service) NegotiateWindows(ctx context.Context, account Account, id, ses
 	}
 	origin := p.node
 	mediaClient := origin.client.WithAudio(p.channels)
-	request := meetingmedia.Offer{SDP: offer, Slot: p.slot, StageSize: r.mediaSlots, Upstream: upstream, VideoWindows: windows}
+	request := meetingmedia.Offer{SpeakerName: p.name, SDP: offer, Slot: p.slot, StageSize: r.mediaSlots, Upstream: upstream, VideoWindows: windows}
 	if b := r.bridges(origin); b != nil {
 		request.BridgeOrigin, request.Bridges = b.BridgeOrigin, b.Bridges
 	}

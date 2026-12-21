@@ -123,6 +123,9 @@ const I18N = {
     meetings_record_consent:"Я предупредил участников о записи встречи и отдельных дорожек микрофонов. Запись сохранится на медиасервере.",
     meetings_record_processing:"Запись обрабатывается", meetings_record_ready:"Запись готова", meetings_record_error:"Ошибка записи",
     meetings_record_unavailable:"Хранилище записи недоступно", meetings_record_unknown:"Не удалось подтвердить команду. Проверяем состояние записи.",
+    meetings_live_summary:"Итоги · по-русски", meetings_hide_transcript:"Скрыть стенограмму", meetings_live_mic:"Микрофон", meetings_live_voice:"Голос",
+    meetings_summary_pending:"Итоги появятся через пять минут, если была речь.",
+    meetings_live_hint:"Последние 500 реплик. При отключении субтитров или выходе список очистится.",
     meetings_captions:"Субтитры", meetings_captions_off:"Выкл.", meetings_captions_live:"Идёт распознавание общего канала",
     meetings_captions_loading:"Запуск распознавания…", meetings_captions_busy:"Нет свободного обработчика. Повторите позже.",
     meetings_captions_error:"Обработка прервана. Выберите язык ещё раз.", meetings_captions_denied:"Нет доступа к общему звуку.",
@@ -839,6 +842,9 @@ contacts_search: "Поиск контактов…",
     meetings_record_consent:"I have notified participants that the meeting and individual microphones will be recorded and stored on the media server.",
     meetings_record_processing:"Processing recording", meetings_record_ready:"Recording ready", meetings_record_error:"Recording error",
     meetings_record_unavailable:"Recording storage unavailable", meetings_record_unknown:"Could not confirm the command. Checking recording status.",
+    meetings_live_summary:"Summary · in Russian", meetings_hide_transcript:"Hide transcript", meetings_live_mic:"Microphone", meetings_live_voice:"Voice",
+    meetings_summary_pending:"If someone spoke, a summary will appear after five minutes.",
+    meetings_live_hint:"Last 500 phrases. Turning off captions or leaving clears the list.",
     meetings_captions:"Captions", meetings_captions_off:"Off", meetings_captions_live:"Main audio is being transcribed",
     meetings_captions_loading:"Starting captions…", meetings_captions_busy:"Caption service busy. Try again later.",
     meetings_captions_error:"Captions interrupted. Select a language to retry.", meetings_captions_denied:"Main audio is unavailable.",
@@ -11542,9 +11548,55 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksGom
     line.hidden = true;
     line.setAttribute('aria-live','polite');
     line.setAttribute('aria-atomic','true');
-    root.append(caption,select,status);
+    const toggle = archiveElement('button','meeting-transcript-toggle',t('meetings_transcript'));
+    toggle.type = 'button';
+    const panel = archiveElement('aside','meeting-live-transcript');
+    panel.id = 'meeting-live-transcript';
+    panel.setAttribute('aria-label',t('meetings_transcript'));
+    toggle.setAttribute('aria-controls',panel.id);
+    const heading = archiveElement('header');
+    const close = archiveElement('button','', '×');
+    close.type = 'button';
+    close.setAttribute('aria-label',t('meetings_hide_transcript'));
+    heading.append(archiveElement('strong','',t('meetings_transcript')),close);
+    const summary = archiveElement('section','meeting-live-summary');
+    const recap = archiveElement('p');
+    summary.append(archiveElement('strong','',t('meetings_live_summary')),recap);
+    const history = archiveElement('ol','meeting-live-lines');
+    const hint = archiveElement('small','',t('meetings_live_hint'));
+    panel.append(heading,summary,history,hint);
+    const show = open => {
+      panel.hidden = !open;
+      toggle.setAttribute('aria-expanded',String(open));
+      if (open) history.scrollTop = history.scrollHeight;
+    };
+    const reset = () => {
+      history.replaceChildren();
+      recap.textContent = t('meetings_summary_pending');
+    };
+    reset();
+    show(false);
+    close.onclick = () => {show(false); toggle.focus();};
+    toggle.onclick = () => {
+      if (dc.readyState !== 'open') return;
+      if (panel.hidden && select.value === 'off') {
+        select.value = 'ru';
+        select.onchange();
+      }
+      show(panel.hidden);
+    };
+    const stamp = ms => new Date(Math.min(86399999,Math.max(0,Number(ms)||0))).toISOString().slice(11,19);
+    const speaker = id => {
+      if (!id) return '';
+      const name = current.participants.find(p => p.id === id)?.name;
+      if (name) return name;
+      // Relayed stage slots may change owners. Never assign a current name to an old slot.
+      if (/^slot-\d+$/.test(id)) return t('meetings_live_mic') + ' ' + (Number(id.slice(5))+1);
+      return t('meetings_live_mic') + ' ' + id.slice(0,6);
+    };
+    root.append(caption,select,toggle,status);
     $('meeting-tools').append(root);
-    roomPanel.querySelector('.meeting-stage').append(line);
+    roomPanel.querySelector('.meeting-stage').append(line,panel);
     let timer, initial = true;
     const clear = () => {
       clearTimeout(timer);
@@ -11554,6 +11606,8 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksGom
     const cleanup = () => {
       clear();
       root.remove();
+      reset();
+      panel.remove();
       line.remove();
       select.onchange = dc.onmessage = dc.onclose = null;
       if (dc.readyState === 'open') dc.close();
@@ -11564,6 +11618,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksGom
     select.onchange = () => {
       if (connection !== current || current.pc !== pc || dc.readyState !== 'open') return;
       clear();
+      if (select.value === 'off') { reset(); show(false); }
       current.captionLang = select.value;
       status.textContent = '';
       try { dc.send(select.value); } catch { cleanup(); }
@@ -11579,6 +11634,7 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksGom
         initial = false;
         const lang = Object.hasOwn(labels,e.lang) ? e.lang : 'off';
         if (lang !== select.value) clear();
+        if (lang === 'off') { reset(); show(false); }
         select.value = lang;
         current.captionLang = lang;
         if (['busy','error','denied','loading'].includes(e.state)) {
@@ -11592,9 +11648,27 @@ $('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksGom
         }
         return;
       }
-      if (select.value === 'off' || e.lang !== select.value || typeof e.text !== 'string' || !e.text.trim()) return;
+      if (select.value === 'off' || e.lang !== select.value) return;
+      if (typeof e.summary === 'string') {
+        recap.textContent = e.summary.slice(0,3000);
+        return;
+      }
+      if (typeof e.text !== 'string' || !e.text.trim()) return;
+      const mic = typeof e.name === 'string' && e.name ? e.name.slice(0,96) : speaker(typeof e.speaker === 'string' ? e.speaker : '');
+      const name = Number.isInteger(e.voice) && e.voice > 0 ? mic + ' · ' + t('meetings_live_voice') + ' ' + e.voice : mic;
       clear();
-      line.textContent = e.text.slice(-640);
+      line.textContent = (name ? name + ' · ' : '') + e.text.slice(-640);
+      if (e.final) {
+        const follow = history.scrollHeight-history.scrollTop-history.clientHeight < 60;
+        const row = archiveElement('li');
+        const text = archiveElement('p','',e.text.slice(0,2048));
+        text.lang = e.lang;
+        text.dir = 'auto';
+        row.append(archiveElement('small','',stamp(e.ms) + (name ? ' · ' + name : '')),text);
+        history.append(row);
+        while (history.childElementCount > 500) history.firstChild.remove();
+        if (follow) history.scrollTop = history.scrollHeight;
+      }
       line.lang = e.lang;
       line.dir = e.lang === 'ar' ? 'rtl' : 'ltr';
       line.hidden = false;

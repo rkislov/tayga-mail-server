@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,13 @@ const captionLabel = "tayga-captions-v1"
 
 var captionLanguages = [...]string{"ru", "en", "zh", "ar"}
 
+var captionGapWarning = map[string]string{
+	"ru": "[Пропуск в стенограмме из-за перегрузки]",
+	"en": "[Transcript gap due to overload]",
+	"zh": "[过载导致转录缺失]",
+	"ar": "[فجوة في النص بسبب الحمل الزائد]",
+}
+
 func languageBit(code string) uint32 {
 	for i, c := range captionLanguages {
 		if c == code {
@@ -31,6 +40,9 @@ func languageBit(code string) uint32 {
 }
 
 type captionPool struct {
+	cluster                             *speechCluster
+	observeBatch                        func(*captionRun, time.Time, []captionResult) // optional local benchmark hook
+	summaryModel                        string
 	engine, model, translations, source string
 	slots                               chan struct{}
 	cold                                chan struct{}
@@ -40,7 +52,7 @@ type captionPool struct {
 }
 
 func newCaptionPool(o Options) (*captionPool, error) {
-	if o.CaptionEngine == "" && o.CaptionModel == "" && o.CaptionTranslations == "" && o.CaptionWarm == 0 {
+	if o.CaptionNodes == "" && o.CaptionEngine == "" && o.CaptionModel == "" && o.CaptionTranslations == "" && o.CaptionWarm == 0 {
 		return nil, nil
 	}
 	if o.CaptionRooms == 0 {
@@ -49,13 +61,23 @@ func newCaptionPool(o Options) (*captionPool, error) {
 	if o.CaptionSource == "" {
 		o.CaptionSource = "ru"
 	}
+	if o.CaptionNodes != "" {
+		if o.CaptionWarm != 0 || o.CaptionEngine != "" || o.CaptionTranslations != "" || o.CaptionModel != "" || (o.CaptionSource != "ru" && o.CaptionSource != "en") || o.CaptionRooms < 1 || o.CaptionRooms > 250 {
+			return nil, errors.New("caption nodes require a separate room limit and no local worker settings")
+		}
+		c, err := newSpeechCluster(o)
+		if err != nil {
+			return nil, err
+		}
+		return &captionPool{cluster: c, slots: make(chan struct{}, o.CaptionRooms), cold: make(chan struct{}, o.CaptionRooms), source: o.CaptionSource, summaryModel: o.SummaryModel}, nil
+	}
 	if o.CaptionWarm < 0 || o.CaptionWarm > min(8, o.CaptionRooms) {
 		return nil, errors.New("invalid live caption reserve")
 	}
-	if o.CaptionEngine == "" || languageBit(o.CaptionSource) == 0 || o.CaptionRooms < 1 || o.CaptionRooms > 250 || !filepath.IsAbs(o.CaptionTranslations) {
+	if o.CaptionEngine == "" || (o.CaptionSource != "ru" && o.CaptionSource != "en") || o.CaptionRooms < 1 || o.CaptionRooms > 250 || !filepath.IsAbs(o.CaptionTranslations) {
 		return nil, errors.New("invalid live caption settings")
 	}
-	if err := validateSpeech(o.CaptionEngine, o.CaptionModel); err != nil {
+	if err := validateGigaAM(o.CaptionEngine, o.CaptionModel); err != nil {
 		return nil, err
 	}
 	for _, lang := range captionLanguages {
@@ -73,7 +95,7 @@ func newCaptionPool(o Options) (*captionPool, error) {
 		}
 	}
 	return &captionPool{
-		engine: o.CaptionEngine, model: o.CaptionModel, translations: o.CaptionTranslations, source: o.CaptionSource,
+		summaryModel: o.SummaryModel, engine: o.CaptionEngine, model: o.CaptionModel, translations: o.CaptionTranslations, source: o.CaptionSource,
 		slots: make(chan struct{}, o.CaptionRooms),
 		cold:  make(chan struct{}, o.CaptionRooms-o.CaptionWarm),
 		warm:  make(chan *captionWorker),
@@ -92,19 +114,34 @@ type captionListener struct {
 	dc      *webrtc.DataChannel
 	lang    string
 	changed time.Time
+	since   time.Time
 }
 type captionRun struct {
+	started   time.Time
 	ctx       context.Context
 	cancel    context.CancelFunc
 	frames    chan captionFrame
+	queued    atomic.Int32
 	languages atomic.Uint32
 	ready     bool // under captionRoom.mu
 }
 type captionFrame struct {
-	at  time.Time
-	pcm voiceFrame
+	at     time.Time
+	tracks []captionTrack
+}
+type captionTrack struct {
+	name string
+	id   string
+	pcm  voiceFrame
 }
 type captionEvent struct {
+	GapMS   int64  `json:"gap_ms,omitempty"`
+	Voice   int    `json:"voice,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Speaker string `json:"speaker,omitempty"`
+	Millis  int64  `json:"ms,omitempty"`
+	Summary string `json:"summary,omitempty"`
+
 	State    string `json:"state,omitempty"`
 	Language string `json:"lang,omitempty"`
 	Text     string `json:"text,omitempty"`
@@ -169,6 +206,9 @@ func (h *captionRoom) bind(p *peer, dc *webrtc.DataChannel) {
 			return
 		}
 		sub.changed = time.Now()
+		if sub.lang == "" {
+			sub.since = sub.changed
+		}
 		sub.lang = lang
 		h.update(sub)
 	})
@@ -205,12 +245,19 @@ func (h *captionRoom) status(s *captionListener, code string) {
 	s.send(captionEvent{State: code, Language: s.lang, Active: h.running.Load() != nil})
 }
 func (s *captionListener) send(e captionEvent) {
-	if s.dc.ReadyState() != webrtc.DataChannelStateOpen || s.dc.BufferedAmount() > 16384 {
+	if s.dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	// Discard replaceable live revisions under pressure, but reserve space
+	// for transcript lines and control events. A stalled reader must see
+	// the channel close instead of continuing with silent transcript gaps.
+	queued := s.dc.BufferedAmount()
+	if queued > 16<<10 && e.Text != "" && !e.Final {
 		return
 	}
 	data, err := json.Marshal(e)
-	if err == nil {
-		_ = s.dc.SendText(string(data))
+	if err != nil || queued+uint64(len(data)) > 128<<10 || s.dc.SendText(string(data)) != nil {
+		_ = s.dc.Close()
 	}
 }
 
@@ -237,7 +284,7 @@ func (h *captionRoom) update(changed *captionListener) {
 			return
 		}
 		ctx, cancel := context.WithCancel(h.ctx)
-		r = &captionRun{ctx: ctx, cancel: cancel, frames: make(chan captionFrame, 75)}
+		r = &captionRun{started: time.Now(), ctx: ctx, cancel: cancel, frames: make(chan captionFrame, transcriptFrames)}
 		r.languages.Store(mask)
 		h.running.Store(r)
 		go h.work(r)
@@ -268,29 +315,88 @@ func (h *captionRoom) capture(now time.Time, stages []*peer) {
 			p.voice.take()
 		}
 	}
-	var sum voiceSum
+	// Keep independent streams. Select the loudest concurrent inputs under
+	// overload without routing any private channel into the recognizer.
+	var active [8]*peer
+	count := 0
 	for _, p := range stages {
 		if p == nil || p.voice.energy == 0 || p.voice.frame == nil || (p.voice.configured && p.voice.channels.Send&1 == 0) || p.channels.Load().Effective().Send&1 == 0 || p.captionsClosed.Load() {
 			continue
 		}
-		for i, s := range p.voice.frame {
-			sum[i] += int32(s)
+		i := count
+		for i > 0 && active[i-1].voice.energy < p.voice.energy {
+			if i < len(active) {
+				active[i] = active[i-1]
+			}
+			i--
+		}
+		if i < len(active) {
+			active[i] = p
+			count = min(len(active), count+1)
 		}
 	}
-	var f captionFrame
-	f.at = now
-	for i, x := range sum {
-		f.pcm[i] = int16(max(-32768, min(32767, x)))
+	f := captionFrame{at: now, tracks: make([]captionTrack, count)}
+	for i, p := range active[:count] {
+		id := p.id
+		if id == "" {
+			id = "slot-" + strconv.Itoa(p.slot)
+		}
+		f.tracks[i] = captionTrack{id: id, name: p.name, pcm: *p.voice.frame}
 	}
-	select {
-	case r.frames <- f:
-	default:
-	} // discard excess, never stall media
+	r.enqueue(f)
+}
+
+// Each tick contains up to 5 × 8 different sources. Silence pads the
+// unoccupied 20 ms frames, so a change of speaker never shifts the clock.
+type captionBatch struct {
+	first  time.Time
+	ticks  int
+	tracks map[string]int
+	data   []byte
+}
+
+func (b *captionBatch) push(f captionFrame, start time.Time, mask byte) []byte {
+	const stride = 36 + voiceSamples*2*5
+	if b.ticks == 0 {
+		b.first = f.at
+		b.tracks = make(map[string]int)
+		b.data = make([]byte, 6, 6+len(f.tracks)*stride)
+	}
+	for _, t := range f.tracks {
+		if len(t.id) > 36 || t.id == "" {
+			continue
+		}
+		offset, exists := b.tracks[t.id]
+		if !exists {
+			offset = len(b.data)
+			b.tracks[t.id] = offset
+			b.data = append(b.data, make([]byte, stride)...)
+			copy(b.data[offset:offset+36], t.id)
+		}
+		off := offset + 36 + b.ticks*voiceSamples*2
+		for i, x := range t.pcm {
+			binary.LittleEndian.PutUint16(b.data[off+2*i:], uint16(x))
+		}
+	}
+	b.ticks++
+	if b.ticks < 5 {
+		return nil
+	}
+	b.ticks = 0
+	b.data[0], b.data[1] = mask, byte(len(b.tracks))
+	binary.LittleEndian.PutUint32(b.data[2:], uint32(max(0, b.first.Sub(start).Milliseconds())))
+	return b.data
 }
 
 type captionResult struct {
-	Lines map[string]string `json:"lines"`
-	Final bool              `json:"final"`
+	GapMS   int64     `json:"gap_ms,omitempty"`
+	Vector  []float32 `json:"vector,omitempty"`
+	voice   int
+	name    string
+	Lines   map[string]string `json:"lines"`
+	Speaker string            `json:"speaker"`
+	Millis  int64             `json:"ms"`
+	Final   bool              `json:"final"`
 }
 
 func (h *captionRoom) publish(r *captionRun, result captionResult) {
@@ -303,11 +409,18 @@ func (h *captionRoom) publish(r *captionRun, result captionResult) {
 		if s.lang == "" || p.captionsClosed.Load() || p.channels.Load().Effective().Listen&1 == 0 {
 			continue
 		}
+		if s.since.After(r.started.Add(time.Duration(result.Millis) * time.Millisecond)) {
+			continue
+		}
+		if result.GapMS > 0 {
+			s.send(captionEvent{GapMS: result.GapMS, Millis: result.Millis, Language: s.lang, Text: captionGapWarning[s.lang], Final: true, Active: true})
+			continue
+		}
 		text := strings.TrimSpace(result.Lines[s.lang])
 		if text == "" || len(text) > 3072 || !utf8.ValidString(text) {
 			continue
 		}
-		s.send(captionEvent{Language: s.lang, Text: text, Final: result.Final, Active: true})
+		s.send(captionEvent{Speaker: result.Speaker, Voice: result.voice, Name: result.name, Millis: result.Millis, Language: s.lang, Text: text, Final: result.Final, Active: true})
 	}
 }
 func (h *captionRoom) work(r *captionRun) {
@@ -352,42 +465,88 @@ func (h *captionRoom) work(r *captionRun) {
 		}
 	}
 	h.mu.Unlock()
-	// Batches of 100 ms. Bound the total pending PCM to 1.5 s. A stalled or
-	// dead adapter cannot block routing, leave an open pipe or build a backlog.
-	var pcm [1 + voiceSamples*2*5]byte
-	pos := 1
+	// Queues share one recognition pass. Only live drafts may be coalesced.
+	delivery := newCaptionDelivery()
+	go delivery.deliver(r.ctx, func(line captionResult) { h.publish(r, line) })
+	var batch captionBatch
+	voices := microphoneVoices{}
+	type phraseKey struct {
+		speaker string
+		ms      int64
+	}
+	labels := make(map[phraseKey]int)
+	names := make(map[string]string)
+	var lines []speechLine
+	window := r.started
+	tick := time.NewTicker(5 * time.Minute)
+	defer tick.Stop()
 	for {
 		select {
 		case <-r.ctx.Done():
 			return
 		case <-worker.done:
 			return
+		case now := <-tick.C:
+			if len(lines) > 0 {
+				go h.summarize(r, window, lines, maps.Clone(names))
+			}
+			lines = nil
+			window = now
 		case f := <-r.frames:
-			if time.Since(f.at) > 1500*time.Millisecond {
-				pos = 1
+			r.queued.Add(-int32(len(f.tracks)))
+			for _, track := range f.tracks {
+				if track.name != "" && len(names) < 1024 {
+					names[track.id] = track.name
+				}
+			}
+			pcm := batch.push(f, r.started, byte(r.languages.Load()))
+			if pcm == nil {
 				continue
 			}
-			for _, sample := range f.pcm {
-				binary.LittleEndian.PutUint16(pcm[pos:], uint16(sample))
-				pos += 2
-			}
-			if pos != len(pcm) {
-				continue
-			}
-			pos = 1
-			pcm[0] = byte(r.languages.Load())
+			sent := time.Now()
 			deadline.Reset(6 * time.Second)
-			if _, err := in.Write(pcm[:]); err != nil || !scan.Scan() || !deadline.Stop() {
+			if _, err := in.Write(pcm); err != nil || !scan.Scan() || !deadline.Stop() {
 				return
 			}
-			if scan.Text() == "{}" {
-				continue
+			if worker.observe != nil {
+				worker.observe(time.Since(sent))
 			}
-			var reply captionResult
-			if json.Unmarshal(scan.Bytes(), &reply) != nil {
+			var replies []captionResult
+			if string(scan.Bytes()) != "[]" && (json.Unmarshal(scan.Bytes(), &replies) != nil || len(replies) > 128) {
 				return
 			}
-			h.publish(r, reply)
+			if h.pool.observeBatch != nil {
+				h.pool.observeBatch(r, f.at.Add(20*time.Millisecond), replies)
+			}
+			for _, reply := range replies {
+				if reply.Millis < 0 || reply.Millis > time.Since(r.started).Milliseconds()+200 || len(reply.Speaker) > 36 {
+					return
+				}
+				if reply.GapMS != 0 {
+					if reply.GapMS < 100 || reply.GapMS > 5000 || reply.GapMS%100 != 0 || len(replies) != 1 ||
+						!delivery.put(captionResult{Millis: reply.Millis, GapMS: reply.GapMS, Final: true}) {
+						return
+					}
+					continue
+				}
+				if reply.Speaker == "" {
+					return
+				}
+				key := phraseKey{reply.Speaker, reply.Millis}
+				if reply.Final && len(reply.Vector) > 0 {
+					if len(labels) >= 512 {
+						clear(labels)
+					}
+					labels[key] = voices.assign(reply.Speaker, reply.Vector)
+				}
+				reply.name, reply.voice = names[reply.Speaker], labels[key]
+				if !delivery.put(reply) {
+					return
+				}
+				if text := strings.TrimSpace(reply.Lines[h.pool.source]); reply.Final && text != "" && len(text) <= 3072 && len(lines) < 1500 {
+					lines = append(lines, speechLine{start: reply.Millis, speaker: voiceID(reply.Speaker, reply.voice), text: text})
+				}
+			}
 		}
 	}
 }

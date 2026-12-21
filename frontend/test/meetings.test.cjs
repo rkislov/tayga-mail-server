@@ -898,3 +898,29 @@ test('personal captions opt in, isolate languages, restore on SFU loss and clear
   assert.equal(next.readyState,'closed');
   assert.equal(el('caption-line'),null);
 });
+
+test('live transcript binds final phrases to participants, handles summaries and clears when the floor is revoked',async t=>{
+  const {pc,el}=await fixture(t,{captions:true});
+  const dc=pc.caption;
+  const receive = event=>dc.onmessage({data:JSON.stringify(event)});
+  receive({state:'off'});
+  const panel=el('live-transcript');
+  panel.ownerDocument.querySelector('.meeting-transcript-toggle').click();
+  assert.deepEqual(dc.sent,['ru']);
+  assert.ok(!panel.hidden);
+  receive({state:'ready',lang:'ru'});
+  receive({lang:'ru',speaker:'id1',ms:2000,text:'Проверяем'});
+  assert.equal(panel.querySelectorAll('li').length,0);
+  receive({lang:'ru',speaker:'id1',ms:2000,text:'Проверяем <script>',final:true});
+  receive({lang:'ru',speaker:'id3',ms:3500,text:'Согласовали.',final:true});
+  receive({lang:'en',speaker:'id3',text:'foreign',final:true});
+  receive({lang:'ru',summary:'Решение <img src=x>'});
+  assert.equal(panel.querySelectorAll('li').length,2);
+  assert.match(panel.querySelector('li').textContent,/00:00:02 · Member 1/);
+  assert.match(panel.textContent,/Member 3/);
+  assert.match(panel.textContent,/Решение/);
+  assert.equal(panel.querySelector('script,img'),null);
+  receive({state:'denied'});
+  assert.ok(panel.hidden);
+  assert.doesNotMatch(panel.textContent,/Решение|Согласовали/);
+});

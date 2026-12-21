@@ -3,11 +3,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 	"github.com/pion/webrtc/v4"
 )
@@ -16,11 +18,14 @@ var captionCodes = [...]string{"off", "ru", "en", "zh", "ar"}
 var captionNames = []string{"Выкл.", "Русский", "Английский", "Китайский", "Арабский"}
 
 type captionView struct {
+	revision          uint64
 	visible, active   bool
 	lang, state, text string
 	until             time.Time
 }
 type liveCaptions struct {
+	history   []string
+	summary   string
 	mu        sync.Mutex
 	view      captionView
 	preferred string
@@ -56,6 +61,7 @@ func (c *liveCaptions) closed() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.view = captionView{}
+	c.history, c.summary = nil, ""
 	c.send = nil
 	// Keep only the language for automatic media recovery.
 }
@@ -72,6 +78,10 @@ func (c *liveCaptions) choose(lang string) {
 	}
 	c.mu.Lock()
 	c.preferred = lang
+	if lang == "off" {
+		c.history, c.summary = nil, ""
+		c.view.revision++
+	}
 	c.view.text = ""
 	send := c.send
 	ready := c.view.visible
@@ -83,8 +93,9 @@ func (c *liveCaptions) choose(lang string) {
 
 func (c *liveCaptions) receive(data []byte, now time.Time) {
 	var ev struct {
-		State, Lang, Text string
-		Active, Final     bool
+		State, Lang, Text, Speaker, Name, Summary string
+		Voice, MS                                 int
+		Active, Final                             bool
 	}
 	if len(data) > 8192 || json.Unmarshal(data, &ev) != nil {
 		return
@@ -106,13 +117,41 @@ func (c *liveCaptions) receive(data []byte, now time.Time) {
 			}
 			lang = ev.Lang
 		}
-		c.view = captionView{visible: true, lang: lang, state: ev.State, active: ev.Active}
+		if lang == "off" {
+			c.history, c.summary = nil, ""
+		}
+		c.view = captionView{revision: c.view.revision + 1, visible: true, lang: lang, state: ev.State, active: ev.Active}
 		c.preferred = lang
 	case "":
-		if c.view.state == "ready" && ev.Lang == c.view.lang && strings.TrimSpace(ev.Text) != "" && len(ev.Text) <= 3072 {
+		if c.view.state != "ready" || ev.Lang != c.view.lang || c.preferred == "off" {
+			break
+		}
+		if ev.Summary != "" && len(ev.Summary) <= 4096 {
+			c.summary = ev.Summary
+			c.view.revision++
+			break
+		}
+		if strings.TrimSpace(ev.Text) != "" && len(ev.Text) <= 3072 {
+			name := strings.Join(strings.Fields(ev.Name), " ")
+			if name == "" && ev.Speaker != "" {
+				name = "Микрофон " + string([]rune(ev.Speaker)[:min(6, len([]rune(ev.Speaker)))])
+			}
+			if ev.Voice > 0 {
+				name += fmt.Sprintf(" · Голос %d", ev.Voice)
+			}
 			c.view.text = ev.Text
+			if name != "" {
+				c.view.text = name + " · " + ev.Text
+			}
 			c.view.until = now.Add(6500 * time.Millisecond)
 			if ev.Final {
+				sec := max(0, ev.MS/1000)
+				c.history = append(c.history, fmt.Sprintf("%02d:%02d:%02d  %s", sec/3600, sec/60%60, sec%60, c.view.text))
+				if len(c.history) > 500 {
+					c.history[0] = ""
+					c.history = c.history[1:]
+				}
+				c.view.revision++
 				c.view.until = now.Add(4500 * time.Millisecond)
 			}
 		}
@@ -143,13 +182,50 @@ func (c *liveCaptions) controls() (*fyne.Container, func()) {
 			c.choose(captionCodes[i])
 		}
 	}
-	bar := border(nil, nil, row(widget.NewLabel("Субтитры"), pick), nil, display)
+	history := wrap("")
+	panel := container.NewVScroll(history)
+	panel.SetMinSize(fyne.NewSize(220, 165))
+	panel.Hide()
+	var toggle *widget.Button
+	drawHistory := func() {
+		c.mu.Lock()
+		text := strings.Join(c.history, "\n")
+		summary := c.summary
+		c.mu.Unlock()
+		if summary != "" {
+			text += "\n\nИтоги встречи\n" + summary
+		}
+		if text == "" {
+			text = "Здесь появятся завершённые реплики. При выходе или отключении субтитров список очистится."
+		}
+		history.SetText(text)
+		panel.ScrollToBottom()
+	}
+	collapse := func() { panel.Hide(); history.SetText(""); toggle.SetText("Стенограмма") }
+	toggle = widget.NewButton("Стенограмма", func() {
+		if panel.Visible() {
+			collapse()
+			return
+		}
+		if captionIndex(c.language()) == 0 {
+			c.choose("ru")
+		}
+		toggle.SetText("Скрыть")
+		panel.Show()
+		drawHistory()
+	})
+	bar := col(border(nil, nil, row(widget.NewLabel("Субтитры"), pick), toggle, display), panel)
 	bar.Hide()
 	var last captionView
 	refresh := func() {
 		v := c.snapshot(time.Now())
 		if last == v {
 			return
+		}
+		if !v.visible || v.lang == "off" {
+			collapse()
+		} else if panel.Visible() && v.revision != last.revision {
+			drawHistory()
 		}
 		last = v
 		if !v.visible {

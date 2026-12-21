@@ -39,6 +39,7 @@ var (
 )
 
 type Offer struct {
+	SpeakerName  string         `json:"speaker_name,omitempty"` // Set by the meeting coordinator, never read from SDP.
 	BridgeOrigin string         `json:"bridge_origin,omitempty"`
 	Bridges      []string       `json:"bridges,omitempty"`
 	Audio        *AudioChannels `json:"-"` // only trusted coordinator headers may set this

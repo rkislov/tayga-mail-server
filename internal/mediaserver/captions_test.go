@@ -30,7 +30,7 @@ func TestCaptionFloor(t *testing.T) {
 		t.Fatal("language mask")
 	}
 	h := (&captionPool{}).room(t.Context(), false, 0)
-	run := &captionRun{frames: make(chan captionFrame, 1)}
+	run := &captionRun{frames: make(chan captionFrame, 1), cancel: func() {}}
 	h.running.Store(run)
 	private, public := &peer{}, &peer{}
 	private.channels.Store(&meetingmedia.AudioChannels{Send: 2, Listen: 2})
@@ -40,19 +40,19 @@ func TestCaptionFloor(t *testing.T) {
 	stages := []*peer{private, public}
 	h.capture(time.Now(), stages)
 	h.capture(time.Now(), stages)
-	if (<-run.frames).pcm[0] != 456 {
+	if (<-run.frames).tracks[0].pcm[0] != 456 {
 		t.Fatal("leaked private channel")
 	}
 	public.voice.configured = true
 	public.voice.channels.Send = 2
 	h.capture(time.Now(), stages)
-	if (<-run.frames).pcm[0] != 0 {
+	if len((<-run.frames).tracks) != 0 {
 		t.Fatal("previous frame from a private channel crossed a reassignment")
 	}
 	public.voice.channels.Send = 1
 	public.captionsClosed.Store(true)
 	h.capture(time.Now(), stages)
-	if (<-run.frames).pcm[0] != 0 {
+	if len((<-run.frames).tracks) != 0 {
 		t.Fatal("leaked detached speaker")
 	}
 }
@@ -157,7 +157,11 @@ func TestCaptionLanguages(t *testing.T) {
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	timeout := time.Minute
+	if os.Getenv("TAYGA_TEST_LIVE_SUMMARY") != "" {
+		timeout = 7 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	must := func(err error) {
 		t.Helper()
@@ -172,7 +176,7 @@ func TestCaptionLanguages(t *testing.T) {
 	startup := time.Now()
 	n, err := Start(ctx, Options{
 		Listen: "127.0.0.1:0", Token: strings.Repeat("x", 32), Capacity: rooms * 5,
-		CaptionEngine: base, CaptionSource: "ru", CaptionModel: os.Getenv("TAYGA_TEST_SPEECH_MODEL"),
+		SummaryModel: os.Getenv("TAYGA_TEST_LIVE_SUMMARY"), CaptionEngine: base, CaptionSource: "ru", CaptionModel: os.Getenv("TAYGA_TEST_SPEECH_MODEL"),
 		CaptionTranslations: os.Getenv("TAYGA_TEST_TRANSLATIONS"), CaptionRooms: rooms, CaptionWarm: warm,
 	})
 	must(err)
@@ -237,7 +241,7 @@ func testCaptionRoom(t *testing.T, ctx context.Context, n *Node, client meetingm
 	var ids [5]string
 	for i := range channels {
 		ids[i] = uuid.NewString()
-		tracks, _ := connectMeetingLayout(t, ctx, n, room, ids[i], meetingmedia.Offer{Slot: i, StageSize: 5}, func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		tracks, _ := connectMeetingLayout(t, ctx, n, room, ids[i], meetingmedia.Offer{Slot: i, StageSize: 5, SpeakerName: "Тестовый участник"}, func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 			for {
 				if _, _, err := tr.ReadRTP(); err != nil {
 					return
@@ -336,6 +340,9 @@ func testCaptionRoom(t *testing.T, ctx context.Context, n *Node, client meetingm
 			if ev.who >= 4 || msg.Language != captionLanguages[ev.who] {
 				t.Fatal("crossed languages or channels", ev.who, msg.Language)
 			}
+			if msg.Speaker != ids[0] || msg.Name != "Тестовый участник" {
+				t.Fatal("wrong caption speaker")
+			}
 			if render != nil {
 				must(render.Encode(struct {
 					Start int64
@@ -362,6 +369,31 @@ func testCaptionRoom(t *testing.T, ctx context.Context, n *Node, client meetingm
 		if !strings.Contains(strings.ToLower(txt), check.words[i]) || first[i] <= 0 || first[i] > 3*time.Second || finalized[i] > 3*time.Second {
 			t.Errorf("wrong, missing or delayed %s caption for %s", captionLanguages[i], check.name)
 		}
+	}
+	if primary && os.Getenv("TAYGA_TEST_LIVE_SUMMARY") != "" {
+		keep := time.NewTicker(15 * time.Second)
+		defer keep.Stop()
+		got := map[int]bool{}
+		for len(got) < 4 {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("missing five minute summaries %v", got)
+			case <-keep.C:
+				for _, id := range ids[:4] {
+					_, err := client.Refresh(ctx, room, id, nil)
+					must(err)
+				}
+			case ev := <-events:
+				if ev.event.Summary == "" {
+					continue
+				}
+				if ev.who >= 4 || !strings.Contains(ev.event.Summary, "Сводка ИИ") || !strings.Contains(strings.ToLower(ev.event.Summary), check.words[0]) {
+					t.Fatal("invalid recap or unauthorized recipient", ev.who)
+				}
+				got[ev.who] = true
+			}
+		}
+		t.Log("verified local AI summary for four permitted listeners after", time.Since(started))
 	}
 	_, err = client.WithAudio(&meetingmedia.AudioChannels{Send: 1, Listen: 2}).Refresh(ctx, room, ids[0], nil)
 	must(err)

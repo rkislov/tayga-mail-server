@@ -24,6 +24,7 @@ const maxRecordSources = 500
 const maxRecordFrame = 4 << 20
 
 type recordAudio struct {
+	name              string
 	previousArrival   int64
 	previousTimestamp uint32
 	file              *os.File
@@ -231,7 +232,7 @@ func (w *archiveWriter) write(f recordFrame) error {
 			if err != nil {
 				return err
 			}
-			a = &recordAudio{file: file}
+			a = &recordAudio{file: file, name: f.name}
 			w.microphones[f.id] = a
 		}
 		return a.write(f)
