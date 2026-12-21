@@ -203,6 +203,12 @@ func (b *calBackend) PutCalendarObject(ctx context.Context, p string, cal *ical.
 	}
 
 	var buf bytes.Buffer
+	var normalized bool
+	if compType == "VEVENT" {
+		if normalized, err = calutil.NormalizeSchedulingCalendar(cal); err != nil {
+			return nil, webdav.NewHTTPError(http.StatusBadRequest, err)
+		}
+	}
 	if err := ical.NewEncoder(&buf).Encode(cal); err != nil {
 		return nil, webdav.NewHTTPError(http.StatusBadRequest, err)
 	}
@@ -235,7 +241,7 @@ func (b *calBackend) PutCalendarObject(ctx context.Context, p string, cal *ical.
 	}
 	recordScheduleMetadata(ctx, p, saved)
 	result, err := toCalDAVObject(u.Email, calName, saved)
-	if err == nil && saved.Data != buf.String() {
+	if err == nil && (normalized || saved.Data != buf.String()) {
 		// RFC 4791 §5.3.4: the client must GET server-modified data before
 		// using its validator for another conditional write.
 		result.ETag = ""

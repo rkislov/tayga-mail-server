@@ -41,13 +41,15 @@ func TestExternalInviteDelivered(t *testing.T) {
 		if with {
 			b.sieve = sieve.New(st, ms, nil)
 		}
-		s := &session{backend: b}
-		raw, e := os.ReadFile("../calutil/testdata/external-request.eml")
-		check(e)
-		raw = bytes.ReplaceAll(raw, []byte("\n"), []byte("\r\n"))
-		check(s.Mail("organizer@outside.example", &gosmtp.MailOptions{}))
-		check(s.Rcpt(u.Email, nil))
-		check(s.Data(bytes.NewReader(raw)))
+		for _, fixture := range []string{"external-request.eml", "external-exchange.eml"} {
+			s := &session{backend: b}
+			raw, e := os.ReadFile("../calutil/testdata/" + fixture)
+			check(e)
+			raw = bytes.ReplaceAll(raw, []byte("\n"), []byte("\r\n"))
+			check(s.Mail("organizer@outside.example", &gosmtp.MailOptions{}))
+			check(s.Rcpt(u.Email, nil))
+			check(s.Data(bytes.NewReader(raw)))
+		}
 		box, e := st.GetMailbox(ctx, u.ID, "INBOX")
 		check(e)
 		msgs, e := st.ListMessages(ctx, box.ID)
@@ -59,8 +61,10 @@ func TestExternalInviteDelivered(t *testing.T) {
 		invs, e := st.ListCalendarInvitesForUser(ctx, u.ID, false)
 		check(e)
 		t.Logf("sieve=%v letters=%d events=%d invites=%d", with, len(msgs), len(events), len(invs))
-		if len(msgs) != 1 || len(invs) != 1 || len(events) != 1 {
-			t.Fatal("expected exactly one message, event and invitation")
+		inbox, e := st.ListCalendarSchedulingInbox(ctx, u.ID)
+		check(e)
+		if len(msgs) != 2 || len(invs) != 2 || len(events) != 2 || len(inbox) != 2 {
+			t.Fatal("expected one message, event, invitation and CalDAV notice per provider")
 		}
 	}
 }

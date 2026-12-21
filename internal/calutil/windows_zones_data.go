@@ -1,6 +1,6 @@
 // Code generated from Unicode CLDR release-46 windowsZones.xml; DO NOT EDIT.
-// Copyright Unicode, Inc. Unicode-3.0 license: UNICODE-LICENSE.txt.
-package flowsync
+// Copyright Unicode, Inc. Unicode-3.0 license: ../flowsync/UNICODE-LICENSE.txt.
+package calutil
 
 var windowsZones = map[string]string{
 	"AUS Central Standard Time":       "Australia/Darwin",

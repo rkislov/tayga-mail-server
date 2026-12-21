@@ -1,6 +1,7 @@
 package flowsync
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -15,11 +16,14 @@ import (
 // MS-ASEMAIL 2.2.2.48 requires the Email/MeetingRequest envelope for the native inbox.
 func easMeetingMail(ctx context.Context, content messageContent, viewer string) string {
 	for _, attachment := range content.Attachments {
-		if !strings.EqualFold(attachment.ContentType, "text/calendar") && attachment.ContentType != "application/ics" && attachment.ContentType != "application/icalendar" {
+		if !calutil.IsSchedulingPart(attachment.ContentType, attachment.Name) {
 			continue
 		}
-		data := string(attachment.Data)
-		p, err := calutil.ParseICS(data)
+		part, err := calutil.ReadSchedulingPart(bytes.NewReader(attachment.Data), attachment.ContentType, attachment.CalendarCharset)
+		if err != nil {
+			continue
+		}
+		data, p, err := calutil.ParseSchedulingPart(part)
 		if err != nil || p.UID == "" || p.Start == nil || p.End == nil {
 			continue
 		}

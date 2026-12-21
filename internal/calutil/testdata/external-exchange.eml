@@ -1,0 +1,49 @@
+From: Organizer <organizer@outside.example>
+To: Alice <alice@example.com>
+Subject: Exchange meeting
+Content-Class: urn:content-classes:calendarmessage
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="exchange-local"
+
+--exchange-local
+Content-Type: text/plain; charset=UTF-8
+
+Test meeting
+--exchange-local
+Content-Type: text/calendar; charset="utf-8"; method=REQUEST
+Content-Transfer-Encoding: quoted-printable
+
+BEGIN:VCALENDAR
+METHOD:REQUEST
+PRODID:Microsoft Exchange Server 2010
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Russian Standard Time
+BEGIN:STANDARD
+DTSTART:16010101T000000
+TZOFFSETFROM:+0300
+TZOFFSETTO:+0300
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+ORGANIZER;CN=3DOrganizer:MAILTO:organizer@outside.example
+ATTENDEE;ROLE=3DREQ-PARTICIPANT;PARTSTAT=3DNEEDS-ACTION;RSVP=3DTRUE;
+ CN=3DAlice:MAILTO:alice@example.com
+SUMMARY:Exchange meeting
+UID:040000008200E00074C5B7101A82E00800000000ACF1234500000000000000000000
+ 000010000000AAAA1111BBBB2222CCCC3333DDDD4444
+DTSTART;TZID=3D"Russian Standard Time":20261224T100000
+DTEND;TZID=3D"Russian Standard Time":20261224T110000
+DTSTAMP:20261221T150000Z
+SEQUENCE:3
+STATUS:CONFIRMED
+X-MICROSOFT-CDO-BUSYSTATUS:BUSY
+ATTACH:https://files.example.test/meeting
+BEGIN:VALARM
+TRIGGER:-PT15M
+ACTION:DISPLAY
+DESCRIPTION:Reminder
+END:VALARM
+END:VEVENT
+END:VCALENDAR
+--exchange-local--

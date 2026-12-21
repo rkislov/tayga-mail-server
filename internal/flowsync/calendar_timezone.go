@@ -6,20 +6,19 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 	_ "time/tzdata"
 	"unicode/utf16"
+
+	"github.com/tayga/tms/internal/calutil"
 )
 
 func calendarZone(id string) (string, error) {
 	if id == "" {
 		return "UTC", nil
 	}
-	if zone := windowsZones[id]; zone != "" {
-		id = zone
-	}
+	id = calutil.IANAZoneID(id)
 	if id == "Etc/UTC" || id == "Etc/GMT" {
 		id = "UTC"
 	}
@@ -135,12 +134,7 @@ func decodeCalendarTimezone(value, preferred string, year int) (string, error) {
 		}
 	}
 	candidates := []string{preferred, zoneName(data[4:68]), zoneName(data[88:152]), "UTC"}
-	var rest []string
-	for _, zone := range windowsZones {
-		rest = append(rest, zone)
-	}
-	sort.Strings(rest)
-	candidates = append(candidates, rest...)
+	candidates = append(candidates, calutil.WindowsZoneLocations()...)
 	seen := map[string]bool{}
 	for _, id := range candidates {
 		if id == "" || seen[id] {

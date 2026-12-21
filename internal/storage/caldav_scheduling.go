@@ -19,6 +19,12 @@ type CalendarSchedulingMessage struct {
 	CreatedAt      time.Time
 }
 
+func (s *Store) addSchedulingMessageTx(ctx context.Context, tx *sql.Tx, id, userID, data string, now time.Time) error {
+	_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO calendar_scheduling_inbox(id,user_id,data,etag,created_at) VALUES(?,?,?,?,?)`),
+		id, userID, data, ContentETag(data), now)
+	return err
+}
+
 func (s *Store) ListCalendarSchedulingInbox(ctx context.Context, userID string) ([]CalendarSchedulingMessage, error) {
 	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id,data,etag,created_at FROM calendar_scheduling_inbox WHERE user_id=? ORDER BY created_at,id`), userID)
 	if err != nil {

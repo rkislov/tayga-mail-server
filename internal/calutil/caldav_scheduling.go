@@ -51,7 +51,7 @@ func MergeScheduleResponses(input, current string, owners ...string) (string, er
 		for i, a := range c.Props["ATTENDEE"] {
 			owned := false
 			for _, owner := range owners {
-				if strings.EqualFold(strings.TrimPrefix(a.Value, "mailto:"), owner) {
+				if strings.EqualFold(a.Value, "mailto:"+owner) {
 					owned = true
 					break
 				}

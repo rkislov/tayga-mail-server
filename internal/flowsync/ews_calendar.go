@@ -148,9 +148,7 @@ func (h *ewsHandler) calendarItemXML(ctx context.Context, u *storage.User, o *st
 	if zone == "" || zone == "floating" {
 		zone = "UTC"
 	}
-	if windows := ianaWindowsZones[zone]; windows != "" {
-		zone = windows
-	}
+	zone = calutil.WindowsZoneID(zone)
 	// Mac Outlook unconditionally decodes both Id and Name; missing Name
 	// crashes its CTimeZoneDefinition constructor while parsing the response.
 	fmt.Fprintf(&b, `<t:StartTimeZone Id="%s" Name="%s"/><t:EndTimeZone Id="%s" Name="%s"/>`, xmlEscape(zone), xmlEscape(zone), xmlEscape(zone), xmlEscape(zone))

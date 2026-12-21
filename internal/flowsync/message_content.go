@@ -23,13 +23,13 @@ type messageContent struct {
 	SMIME                                              bool
 }
 type messageAttachment struct {
-	EWSItemXML                   string
-	EWSItemType                  string
-	Name, ContentType, ContentID string
-	CalendarMethod               string
-	ContentLocation              string
-	Inline                       bool
-	Data                         []byte
+	EWSItemXML                      string
+	EWSItemType                     string
+	Name, ContentType, ContentID    string
+	CalendarMethod, CalendarCharset string
+	ContentLocation                 string
+	Inline                          bool
+	Data                            []byte
 }
 
 // NativeBodyType describes the stored body, not a requested plain-text preview.
@@ -102,24 +102,25 @@ func readMessageContent(source io.Reader, raw []byte, metadataOnly bool) (messag
 		switch h := p.Header.(type) {
 		case *msgmail.InlineHeader:
 			media, params, _ := h.ContentType()
-			if media == "text/plain" && out.Text == "" {
+			_, disposition, _ := h.ContentDisposition()
+			name := disposition["filename"]
+			if name == "" {
+				name = params["name"]
+			}
+			plainCalendar := media == "text/plain" && strings.HasSuffix(strings.ToLower(name), ".ics")
+			if media == "text/plain" && !plainCalendar && out.Text == "" {
 				out.Text = string(data)
 			}
 			if media == "text/html" && out.HTML == "" {
 				out.HTML = string(data)
 			}
-			if media != "text/plain" && media != "text/html" {
-				_, disposition, _ := h.ContentDisposition()
-				name := disposition["filename"]
-				if name == "" {
-					name = params["name"]
-				}
-				out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, CalendarMethod: strings.ToUpper(params["method"]), ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Inline: true, Data: data})
+			if plainCalendar || media != "text/plain" && media != "text/html" {
+				out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, CalendarMethod: strings.ToUpper(params["method"]), CalendarCharset: params["charset"], ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Inline: true, Data: data})
 			}
 		case *msgmail.AttachmentHeader:
 			name, _ := h.Filename()
 			media, params, _ := h.ContentType()
-			out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, CalendarMethod: strings.ToUpper(params["method"]), ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Data: data})
+			out.Attachments = append(out.Attachments, messageAttachment{Name: name, ContentType: media, CalendarMethod: strings.ToUpper(params["method"]), CalendarCharset: params["charset"], ContentID: strings.Trim(h.Get("Content-ID"), " <>"), ContentLocation: h.Get("Content-Location"), Data: data})
 		}
 		// Metadata only needs to know whether any attachment exists. Do not
 		// drain its payload or subsequent parts once the answer is known.

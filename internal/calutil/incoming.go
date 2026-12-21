@@ -3,6 +3,7 @@ package calutil
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"mime"
 	"net/mail"
@@ -13,7 +14,7 @@ import (
 
 	"github.com/emersion/go-ical"
 	"github.com/emersion/go-message"
-	_ "github.com/emersion/go-message/charset"
+	"github.com/emersion/go-message/charset"
 	msgmail "github.com/emersion/go-message/mail"
 )
 
@@ -24,8 +25,29 @@ const MaxInvitationMail = 32 << 20
 type IncomingMeeting struct {
 	ParseResult
 	Data         string
+	InboxData    string // sanitized scheduling message with METHOD, never the personal copy
 	Stamp        int64
 	RecurrenceID string
+}
+
+// ReadSchedulingPart bounds the decoded text. go-message already converts
+// text/* but not application/ics attachments declaring a legacy charset.
+func ReadSchedulingPart(body io.Reader, media, cs string) (string, error) {
+	if cs != "" && !strings.HasPrefix(media, "text/") {
+		reader, err := charset.Reader(cs, body)
+		if err != nil {
+			return "", err
+		}
+		body = reader
+	}
+	data, err := io.ReadAll(io.LimitReader(body, (1<<20)+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > 1<<20 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return "", errors.New("invalid or oversized calendar part")
+	}
+	return string(data), nil
 }
 
 func IncomingInvitation(raw []byte) *IncomingMeeting {
@@ -48,34 +70,42 @@ func IncomingInvitation(raw []byte) *IncomingMeeting {
 	for i := 0; i < 128; i++ {
 		part, err := r.NextPart()
 		if err == io.EOF {
+			// A plain calendar export can accompany an explicit iTIP part.
+			// It must never by itself initiate scheduling.
+			if result != nil && result.Method == "" {
+				return nil
+			}
 			return result
 		}
 		if err != nil && !message.IsUnknownCharset(err) || part == nil {
 			return nil
 		}
 		typ, params, e := mime.ParseMediaType(part.Header.Get("Content-Type"))
-		if e != nil {
+		if e != nil && part.Header.Get("Content-Type") != "" {
 			continue
 		}
 		_, disposition, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-		if typ != "text/calendar" && typ != "application/ics" && typ != "application/icalendar" &&
-			!(typ == "application/octet-stream" && (strings.HasSuffix(strings.ToLower(params["name"]), ".ics") || strings.HasSuffix(strings.ToLower(disposition["filename"]), ".ics"))) {
+		if !IsSchedulingPart(typ, params["name"]) && !IsSchedulingPart(typ, disposition["filename"]) {
 			continue
 		}
-		data, e := io.ReadAll(io.LimitReader(part.Body, (1<<20)+1))
-		if e != nil || len(data) > 1<<20 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		data, e := ReadSchedulingPart(part.Body, typ, params["charset"])
+		if e != nil {
 			return nil
 		}
-		invite := incomingPart(strings.TrimPrefix(string(data), "\uFEFF"), strings.ToUpper(params["method"]), from[0].Address)
+		invite := incomingPart(data, strings.ToUpper(strings.TrimSpace(params["method"])), from[0].Address)
 		// Never reinterpret a REPLY with an attached copy of the original
 		// REQUEST. A provider can send both inline and attachment alternatives.
 		if invite == nil {
 			return nil
 		}
 		if result != nil {
-			if result.UID != invite.UID || result.Method != invite.Method || result.Sequence != invite.Sequence ||
+			conflictingMethods := result.Method != "" && invite.Method != "" && result.Method != invite.Method
+			if conflictingMethods || result.UID != invite.UID || result.Sequence != invite.Sequence ||
 				result.RecurrenceID != invite.RecurrenceID || !sameTime(result.Start, invite.Start) || !sameTime(result.End, invite.End) {
 				return nil
+			}
+			if result.Method == "" {
+				result = invite
 			}
 			continue
 		}
@@ -85,22 +115,55 @@ func IncomingInvitation(raw []byte) *IncomingMeeting {
 }
 
 func incomingPart(data, method, from string) *IncomingMeeting {
-	cal, p, err := DecodeICS(data)
-	if err != nil || p.UID == "" || len(p.UID) > 512 || strings.ContainsAny(p.UID, "\r\n") || len(p.Attendees) > 512 ||
+	cal, err := decodeSchedulingICS(data)
+	if err != nil {
+		return nil
+	}
+	p := parseDecodedICS(cal, "")
+	if !strings.EqualFold(p.Organizer.Email, from) {
+		return nil
+	}
+	return incomingCalendar(cal, p, method)
+}
+
+// CalDAVInvitation recognizes an attendee's own copy, explicitly saved by
+// their authenticated client. It is not a way to deliver mail to other users.
+func CalDAVInvitation(data string) *IncomingMeeting {
+	if len(data) > 1<<20 {
+		return nil
+	}
+	cal, err := decodeSchedulingICS(data)
+	if err != nil || cal.Props.Get("METHOD") != nil {
+		return nil
+	}
+	p := parseDecodedICS(cal, "")
+	if p.Organizer.Email == "" || len(p.Attendees) == 0 ||
+		p.Organizer.ScheduleAgent != "" && !strings.EqualFold(p.Organizer.ScheduleAgent, "SERVER") {
+		return nil
+	}
+	m := incomingCalendar(cal, p, "")
+	if m == nil || m.RecurrenceID != "" {
+		return nil
+	}
+	return m
+}
+
+func incomingCalendar(cal *ical.Calendar, p ParseResult, method string) *IncomingMeeting {
+	if p.UID == "" || len(p.UID) > 512 || strings.ContainsAny(p.UID, "\r\n") || len(p.Attendees) > 512 ||
 		len(cal.Props.Values("METHOD")) > 1 {
 		return nil
 	}
-	if p.Method == "" {
+	if p.Method == "" && cal.Props.Get("METHOD") == nil {
 		p.Method = method
 	}
-	if (method != "" && p.Method != method) || (p.Method != "REQUEST" && p.Method != "CANCEL") {
+	if method != "" && p.Method != method || p.Method != "" && p.Method != "REQUEST" && p.Method != "CANCEL" {
 		return nil
 	}
-	if p.Method == "REQUEST" && (p.Start == nil || p.End == nil || !p.End.After(*p.Start) || strings.EqualFold(p.Status, "CANCELLED")) {
+	if p.Method != "CANCEL" && (p.Start == nil || p.Start.IsZero() || p.End == nil || !p.End.After(*p.Start) || strings.EqualFold(p.Status, "CANCELLED")) {
 		return nil
 	}
 	addr, err := mail.ParseAddress(p.Organizer.Email)
-	if err != nil || addr.Address != p.Organizer.Email || !strings.EqualFold(addr.Address, from) {
+	if err != nil || addr.Address != p.Organizer.Email {
 		return nil
 	}
 	_, master, err := validateRecurrenceCalendar(cal)
@@ -149,12 +212,36 @@ func incomingPart(data, method, from string) *IncomingMeeting {
 	if err != nil || out.RecurrenceID != "" && len(cal.Events()) != 1 {
 		return nil
 	}
+	if p.Method == "" {
+		// Only metadata is needed for a CalDAV object or a MIME alternative.
+		return out
+	}
+	cal.Props.SetText("METHOD", p.Method)
+	out.InboxData, err = encode(cal)
+	if err != nil {
+		return nil
+	}
 	delete(cal.Props, "METHOD")
 	out.Data, err = encode(cal)
 	if err != nil {
 		return nil
 	}
+	out.source = out.Data
 	return out
+}
+
+// SameRequest ignores timestamps, personal alarms and attendee responses.
+// Some servers regenerate DTSTAMP when retrying the same scheduling mail.
+func (m *IncomingMeeting) SameRequest(previous string) bool {
+	if m.Method != "REQUEST" || m.RecurrenceID != "" || previous == "" {
+		return false
+	}
+	before, err := ical.NewDecoder(strings.NewReader(previous)).Decode()
+	if err != nil {
+		return false
+	}
+	after, err := ical.NewDecoder(strings.NewReader(m.Data)).Decode()
+	return err == nil && schedulingFingerprint(before.Component) == schedulingFingerprint(after.Component)
 }
 
 // Compare the organizer's revision, never the transport delivery date.

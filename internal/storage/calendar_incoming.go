@@ -192,6 +192,14 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
 	if obj != nil {
 		previous = obj.Data
 	}
+	if existing && !cancelled && oldAddr == addr && seq == m.Sequence && m.SameRequest(previous) {
+		// Advance the ordering watermark without reopening the attendee's
+		// reply, changing their ETag or notifying the CalDAV Inbox again.
+		if _, err = tx.ExecContext(ctx, s.rebind("UPDATE external_calendar_invites SET event_stamp=? WHERE id=?"), m.Stamp, id); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
+	}
 	status := "NEEDS-ACTION"
 	if m.Method == "CANCEL" {
 		status = "CANCELLED"
@@ -232,6 +240,14 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
   event_sequence=excluded.event_sequence,event_stamp=excluded.event_stamp,cancelled=excluded.cancelled,updated_at=excluded.updated_at`),
 			id, userID, addr, org, m.UID, objectID, summary, status, m.Sequence, m.Stamp, m.Method == "CANCEL", now, now)
 		if err != nil {
+			return false, err
+		}
+	}
+	// Deliver only applied revisions to the scheduling Inbox. A tombstone
+	// without a matching event is for deduplication only. Never re-send this
+	// mail or expose the participant's private alarms in the scheduling data.
+	if objectID.Valid {
+		if err = s.addSchedulingMessageTx(ctx, tx, NewID(), userID, m.InboxData, now); err != nil {
 			return false, err
 		}
 	}

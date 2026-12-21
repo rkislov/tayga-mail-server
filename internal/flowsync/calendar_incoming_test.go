@@ -5,10 +5,42 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tayga/tms/internal/storage"
 )
+
+func TestExternalExchangeMeetingResponse(t *testing.T) {
+	ctx, st, u, h, _, _ := syncFixture(t)
+	raw, err := os.ReadFile("../calutil/testdata/external-exchange.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.ImportCalendarMail(ctx, u.ID, raw); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	content, err := parseMessageContent(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := easMeetingMail(ctx, content, u.Email)
+	if !strings.Contains(xml, "IPM.Schedule.Meeting.Request") || !strings.Contains(xml, "2026-12-24T07:00:00.000Z") {
+		t.Fatal(xml)
+	}
+	msg := composeSource(t, ctx, h, u, raw)
+	inv, obj, err := h.meetingResponseTarget(ctx, u, msg.MailboxID, msg.ID, "16.1")
+	if err != nil || inv == nil || obj == nil || inv.CalendarObjectID != obj.ID || obj.DTStart.UTC().Hour() != 7 {
+		t.Fatal("unexpected response target", err)
+	}
+	if _, err := st.RespondCalendarInvite(ctx, u.ID, inv.ID, "TENTATIVE", obj.ETag, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.ClaimCalendarDelivery(ctx)
+	if err != nil || job.Recipient != "organizer@outside.example" || !bytes.Contains(job.Data, []byte("method=REPLY")) {
+		t.Fatal("reply not queued for external organizer", err)
+	}
+}
 
 func TestExternalInviteMeetingResponse(t *testing.T) {
 	ctx, st, u, h, _, _ := syncFixture(t)

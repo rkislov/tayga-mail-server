@@ -391,6 +391,7 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 		}
 	}
 	bookResources := true
+	var calDAVRecipient string
 	if clientWrite {
 		email, _, e := s.calendarWriterTx(ctx, tx, actorID, o.CalendarID)
 		if e != nil {
@@ -456,6 +457,9 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 				}
 			}
 			if !schedule {
+				if _, ok := ctx.Value(calDAVSchedulingKey{}).(calDAVSchedulingOptions); ok && old == "" {
+					calDAVRecipient = actorID
+				}
 				actorID = ""
 				// Personal/recipient changes never schedule on behalf of another
 				// organizer, even when that organizer has an ACL on this calendar.
@@ -472,6 +476,11 @@ func (s *Store) saveCalendarObject(ctx context.Context, o *CalendarObject, mails
 	}
 	if err = s.saveCalendarObjectTx(ctx, tx, o); err != nil {
 		return nil, err
+	}
+	if calDAVRecipient != "" {
+		if err = s.linkCalDAVInvitationTx(ctx, tx, calDAVRecipient, o); err != nil {
+			return nil, err
+		}
 	}
 	if o.VideoMeeting != nil {
 		if actorID == "" || clientWrite {

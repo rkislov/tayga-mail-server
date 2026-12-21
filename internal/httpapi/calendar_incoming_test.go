@@ -14,6 +14,12 @@ import (
 )
 
 func TestExternalInviteMailImport(t *testing.T) {
+	for _, source := range []string{"external-request.eml", "external-exchange.eml"} {
+		t.Run(source, func(t *testing.T) { testInviteMailImport(t, source) })
+	}
+}
+
+func testInviteMailImport(t *testing.T, source string) {
 	f := newFileFixture(t)
 	ctx := context.Background()
 	check := func(err error) {
@@ -22,7 +28,7 @@ func TestExternalInviteMailImport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sample, err := os.ReadFile("../calutil/testdata/external-request.eml")
+	sample, err := os.ReadFile("../calutil/testdata/" + source)
 	check(err)
 	original := strings.ReplaceAll(string(sample), "alice@example.com", "owner@example.com")
 	add := func(folder, text string) {
@@ -41,7 +47,7 @@ func TestExternalInviteMailImport(t *testing.T) {
 		add("INBOX", "Subject: ordinary\r\n\r\nHello")
 	}
 	add("INBOX", original)
-	add("Junk", strings.ReplaceAll(original, "ya-local-check", "unwanted"))
+	add("Junk", strings.ReplaceAll(original, "UID:", "UID:unwanted-"))
 	const endpoint = "/api/v1/calendar/invites/import"
 	f.call(-1, "POST", endpoint, "", 401)
 	read := func(user int, after string, checked, changed int) string {
@@ -68,6 +74,11 @@ func TestExternalInviteMailImport(t *testing.T) {
 	check(err)
 	if len(inv) != 1 {
 		t.Fatalf("got %d invitations", len(inv))
+	}
+	inbox, err := f.s.store.ListCalendarSchedulingInbox(ctx, f.users[0])
+	check(err)
+	if len(inbox) != 1 || !strings.Contains(inbox[0].Data, "METHOD:REQUEST") {
+		t.Fatal("expected a single CalDAV scheduling notification")
 	}
 	w := f.call(0, "GET", "/api/v1/calendar/invites", "", 200)
 	if !strings.Contains(w.Body.String(), `"external":true`) {

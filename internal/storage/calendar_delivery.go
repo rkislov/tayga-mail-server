@@ -132,7 +132,7 @@ func (s *Store) queueCalendarMail(ctx context.Context, tx *sql.Tx, mails []Calen
 		}
 		id, now := NewID(), time.Now().UTC()
 		if userID != "" && (m.Method == "REQUEST" || m.Method == "CANCEL" || m.Method == "REPLY") {
-			if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO calendar_scheduling_inbox(id,user_id,data,etag,created_at) VALUES(?,?,?,?,?)`), id, userID, m.ICS, ContentETag(m.ICS), now); err != nil {
+			if err = s.addSchedulingMessageTx(ctx, tx, id, userID, m.ICS, now); err != nil {
 				return err
 			}
 		}
@@ -404,7 +404,7 @@ func (s *Store) deleteCalendarObject(ctx context.Context, o *CalendarObject, mai
 		if e != nil {
 			return e
 		}
-		if parsed.Organizer.Email != "" && !strings.EqualFold(parsed.Organizer.Email, actorEmail) && (parsed.Organizer.ScheduleAgent == "" || strings.EqualFold(parsed.Organizer.ScheduleAgent, "SERVER")) {
+		if !strings.EqualFold(parsed.Status, "CANCELLED") && parsed.Organizer.Email != "" && !strings.EqualFold(parsed.Organizer.Email, actorEmail) && (parsed.Organizer.ScheduleAgent == "" || strings.EqualFold(parsed.Organizer.ScheduleAgent, "SERVER")) {
 			invites, e := s.calDAVInvitesTx(ctx, tx, actorID, o.ID)
 			if e != nil {
 				return e

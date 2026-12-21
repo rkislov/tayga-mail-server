@@ -286,17 +286,21 @@ func ParseICS(data string) (ParseResult, error) {
 // decoder error the ParseResult retains ParseICS's tolerant line fallback,
 // while callers requiring a structured calendar must handle the error.
 func DecodeICS(data string) (*ical.Calendar, ParseResult, error) {
-	var out ParseResult
 	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
 	if err != nil {
 		return nil, parseSimple(data), err
 	}
+	return cal, parseDecodedICS(cal, data), nil
+}
+
+func parseDecodedICS(cal *ical.Calendar, data string) ParseResult {
+	var out ParseResult
 	if m, err := cal.Props.Text(ical.PropMethod); err == nil {
 		out.Method = strings.ToUpper(m)
 	}
 	master := MasterEvent(cal)
 	if master == nil {
-		return cal, out, nil
+		return out
 	}
 	for _, event := range []ical.Event{{Component: master}} {
 		out.source = data
@@ -361,7 +365,7 @@ func DecodeICS(data string) (*ical.Calendar, ParseResult, error) {
 		}
 		break
 	}
-	return cal, out, nil
+	return out
 }
 
 func attendeeFromProp(prop ical.Prop) Attendee {

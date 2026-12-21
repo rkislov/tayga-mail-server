@@ -79,7 +79,9 @@ func TestExternalInviteLifecycle(t *testing.T) {
 		if !strings.Contains(string(job.Data), "method=REPLY") || strings.Contains(string(job.Data), "other@outside.example") {
 			t.Fatal("unexpected reply envelope")
 		}
-		if err := s.CommitCalendarDelivery(ctx, job, nil); err != nil {t.Fatal(err)}
+		if err := s.CommitCalendarDelivery(ctx, job, nil); err != nil {
+			t.Fatal(err)
+		}
 		if err := s.CompleteCalendarDelivery(ctx, job); err != nil {
 			t.Fatal(err)
 		}
@@ -111,6 +113,49 @@ func TestExternalInviteLifecycle(t *testing.T) {
 	}
 	if busy, e := s.FreeBusyForUser(ctx, u.ID, o.DTStart.Add(-time.Hour), o.DTEnd.Add(time.Hour)); e != nil || len(busy) > 0 {
 		t.Fatal(busy, e)
+	}
+}
+
+func TestExternalInviteInboxAtomicityAndRetransmission(t *testing.T) {
+	f := newBookingFixture(t)
+	ctx, s, u := t.Context(), f.s, f.user
+	raw := externalRequest("REQUEST", 1, "20261022T120000Z", "")
+	remove := failCalendarWrite(t, s, "calendar_scheduling_inbox", "INSERT", "")
+	if ok, err := s.ImportCalendarMail(ctx, u.ID, raw); ok || err == nil {
+		t.Fatal("inbox error ignored")
+	}
+	remove()
+	if list, err := s.ListCalendarObjects(ctx, f.cal.ID); err != nil || len(list) != 0 {
+		t.Fatal("partially saved event", err)
+	}
+	if ok, err := s.ImportCalendarMail(ctx, u.ID, raw); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	invites, err := s.ListCalendarInvitesForUser(ctx, u.ID, false)
+	if err != nil || len(invites) != 1 {
+		t.Fatal("unexpected invitations", err)
+	}
+	if _, err := s.RespondCalendarInvite(ctx, u.ID, invites[0].ID, "ACCEPTED", "", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.GetCalendarObjectByID(ctx, invites[0].CalendarObjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resent := strings.Replace(string(raw), "T120000Z\r\nSEQUENCE", "T150000Z\r\nSEQUENCE", 1)
+	stale := strings.Replace(string(raw), "T120000Z\r\nSEQUENCE", "T130000Z\r\nSEQUENCE", 1)
+	stale = strings.Replace(stale, "DTSTART:20261022T120000Z", "DTSTART:20261022T130000Z", 1)
+	for _, mail := range []string{resent, stale} {
+		if ok, err := s.ImportCalendarMail(ctx, u.ID, []byte(mail)); ok || err != nil {
+			t.Fatal("changed on replay", ok, err)
+		}
+	}
+	after, err := s.GetCalendarObjectByID(ctx, before.ID)
+	if err != nil || after.ETag != before.ETag || !strings.Contains(after.Data, "PARTSTAT=ACCEPTED") {
+		t.Fatal("lost prior response", err)
+	}
+	if inbox, err := s.ListCalendarSchedulingInbox(ctx, u.ID); err != nil || len(inbox) != 1 {
+		t.Fatal("duplicate response", err)
 	}
 }
 
