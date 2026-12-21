@@ -237,18 +237,112 @@ function avatarFallback(image,email='') {
  fallback.textContent=accountInitials(name,email||state.email);fallback.setAttribute('aria-label',name||email||state.email||'');
  image.hidden=true;fallback.hidden=false;
 }
-async function loadAccountAvatar(image,email=''){
- const request=String(Number(image.dataset.request||0)+1);image.dataset.request=request;avatarFallback(image,email);
- try{const response=await fetch('/api/v1/me/avatar'+(email?'?email='+encodeURIComponent(email):''),{headers:{Authorization:'Bearer '+state.tokens?.access_token}});
- if(image.dataset.request!==request)return;if(!response.ok)return;
- const blob=await response.blob();if(image.dataset.request!==request)return;
- if(image.dataset.blobURL)URL.revokeObjectURL(image.dataset.blobURL);
- image.dataset.blobURL=URL.createObjectURL(blob);image.onload=()=>{if(image.dataset.request===request){image.hidden=false;image._initials.hidden=true}};image.onerror=()=>{if(image.dataset.request===request)avatarFallback(image,email)};image.src=image.dataset.blobURL;
- }catch{if(image.dataset.request===request)avatarFallback(image,email)}
+function clearAvatarImage(image) {
+  image._avatarRequest = null;
+  image.hidden = true;
+  image.removeAttribute('src');
+  if (image.dataset.blobURL) URL.revokeObjectURL(image.dataset.blobURL);
+  delete image.dataset.blobURL;
+}
+async function loadAccountAvatar(image, email = '') {
+  const login = state.login;
+  const request = image._avatarRequest = Symbol();
+  const current = () => state.login === login && image._avatarRequest === request;
+  if (!image.dataset.blobURL) avatarFallback(image, email);
+  let url;
+  try {
+    const response = await fetch('/api/v1/me/avatar' + (email ? '?email=' + encodeURIComponent(email) : ''),
+      {headers: {Authorization: 'Bearer ' + state.tokens.access_token}});
+    if (!current()) return;
+    if (!response.ok) throw Error(response.statusText);
+    const blob = await response.blob();
+    if (!current()) return;
+    // Keep the existing photo visible while validating the replacement.
+    const preview = new Image();
+    preview.src = url = URL.createObjectURL(blob);
+    await preview.decode();
+    if (!current()) return;
+    if (image.dataset.blobURL) URL.revokeObjectURL(image.dataset.blobURL);
+    image.src = image.dataset.blobURL = url;
+    url = null;
+    image.hidden = false;
+    image._initials.hidden = true;
+  } catch {
+    if (!current()) return;
+    clearAvatarImage(image);
+    avatarFallback(image, email);
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+  if (!email) renderAccountBadges(state.me?.display_name, state.email);
 }
 function renderSenderAvatar(from){const email=String(from||'').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0];const host=$('mail-from');if(!host||!email)return;const image=document.createElement('img');image.className='account-avatar';image.alt='';image.hidden=true;image.dataset.displayName=String(from||'').replace(email,'');host.prepend(image);loadAccountAvatar(image,email);}
-function mountProfileAvatar(){const host=$('profile-form');if(!host)return;const row=document.createElement('div');row.className='profile-avatar-controls';const image=document.createElement('img');image.className='account-avatar profile-avatar';image.alt=mailImageText('Аватар','Avatar');const input=document.createElement('input');input.type='file';input.accept='image/png,image/jpeg';const label=document.createElement('label');label.textContent=mailImageText('Фото профиля','Profile photo');label.append(input);const remove=document.createElement('button');remove.type='button';remove.className='btn-secondary btn-sm';remove.textContent=mailImageText('Удалить своё фото','Remove custom photo');const status=document.createElement('p');status.setAttribute('role','status');row.append(image,label,remove,status);host.before(row);
- input.onchange=async()=>{const file=input.files?.[0];if(!file)return;input.disabled=true;try{const response=await fetch('/api/v1/me/avatar',{method:'PUT',headers:{Authorization:'Bearer '+state.tokens?.access_token},body:file});if(!response.ok)throw Error((await response.json()).error);await loadAccountAvatar(image);status.textContent=mailImageText('Аватар сохранён','Avatar saved');}catch(e){status.textContent=e.message}finally{input.disabled=false;input.value=''}};remove.onclick=async()=>{try{await api('/api/v1/me/avatar',{method:'DELETE'});await loadAccountAvatar(image);status.textContent=mailImageText('Свой аватар удалён','Custom avatar removed');}catch(e){status.textContent=e.message}};const observer=new MutationObserver(()=>{if(!$('app-profile').classList.contains('hidden'))loadAccountAvatar(image)});observer.observe($('app-profile'),{attributes:true,attributeFilter:['class']});}
+function mountProfileAvatar() {
+  const host = $('profile-form');
+  if (!host) return;
+  const row = document.createElement('div');
+  row.className = 'profile-avatar-controls';
+  const image = document.createElement('img');
+  image.id = 'profile-avatar';
+  image.className = 'account-avatar profile-avatar';
+  image.alt = mailImageText('Аватар', 'Avatar');
+  image.hidden = true;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/png,image/jpeg';
+  const label = document.createElement('label');
+  label.textContent = mailImageText('Фото профиля', 'Profile photo');
+  label.append(input);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'btn-secondary btn-sm';
+  remove.textContent = mailImageText('Удалить своё фото', 'Remove custom photo');
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  row.append(image, label, remove, status);
+  host.before(row);
+
+  function reset() {
+    clearAvatarImage(image);
+    if (image._initials) image._initials.hidden = true;
+    renderAccountBadges('', state.email);
+    status.textContent = input.value = '';
+    input.disabled = remove.disabled = false;
+  }
+  window.addEventListener('tms-products-session-ended', reset);
+  window.addEventListener('tms-session-started', () => {
+    reset();
+    void loadAccountAvatar(image);
+  });
+  $('btn-refresh-me')?.addEventListener('click', () => loadAccountAvatar(image));
+
+  async function changePhoto(file) {
+    const login = state.login;
+    const guard = () => { if (state.login !== login) throw Error('Account changed'); };
+    input.disabled = remove.disabled = true;
+    status.textContent = '';
+    try {
+      await api('/api/v1/me/avatar', file
+        ? {method: 'PUT', headers: {'Content-Type': file.type}, body: file, _guard: guard}
+        : {method: 'DELETE', _guard: guard});
+      guard();
+      // The server normalizes uploads and may return a directory photo after deletion.
+      await loadAccountAvatar(image);
+      guard();
+      status.textContent = file ? mailImageText('Аватар сохранён', 'Avatar saved')
+        : mailImageText('Свой аватар удалён', 'Custom avatar removed');
+    } catch (error) {
+      if (state.login === login) status.textContent = error.message;
+    } finally {
+      if (state.login === login) {
+        input.disabled = remove.disabled = false;
+        input.value = '';
+      }
+    }
+  }
+  input.onchange = () => { if (input.files?.[0]) return changePhoto(input.files[0]); };
+  remove.onclick = () => changePhoto(null);
+}
 mountProfileAvatar();
 
 // Shared, accessible browser for administrative connection records.

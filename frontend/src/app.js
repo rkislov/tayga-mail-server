@@ -374,12 +374,32 @@ function accountInitials(name, email='') {
   const words=(clean&&!clean.includes('@')?clean:String(email||clean).split('@')[0]).split(/[\s._-]+/u).filter(Boolean);
   return (words.length>1 ? Array.from(words[0])[0]+Array.from(words[words.length-1])[0] : Array.from(words[0]||'?').slice(0,2).join('')).toLocaleUpperCase();
 }
+// The profile owns the authenticated image URL. Navigation can be redrawn
+// without downloading a second copy or replacing an already visible photo.
+function renderAccountBadges(name, email) {
+  const photo = $("profile-avatar");
+  const src = photo && !photo.hidden && photo.getAttribute("src");
+  if (photo?._initials && !photo._initials.hidden) {
+    photo._initials.textContent = accountInitials(name, email);
+    photo._initials.setAttribute("aria-label", name || email || "");
+  }
+  for (const badge of [$("nav-avatar"), $("workspace-profile")?.firstElementChild]) {
+    if (!badge) continue;
+    if (!src) {
+      badge.textContent = accountInitials(name, email);
+    } else if (badge.firstElementChild?.getAttribute("src") !== src) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.src = src;
+      badge.replaceChildren(image);
+    }
+  }
+}
 function updateNavUser(email, isAdmin) {
   const mail = email || state.email || localStorage.getItem("tayga.email") || "";
-  const avatar = $("nav-avatar");
   const emailEl = $("nav-user-email");
   const roleEl = $("nav-user-role");
-  if (avatar) avatar.textContent = accountInitials(state.me?.email===mail ? state.me.display_name : "", mail);
+  renderAccountBadges(state.me?.email === mail ? state.me.display_name : "", mail);
   if (emailEl) { const name = String(state.me?.email === mail ? state.me.display_name || "" : "").trim() || mail || "—"; emailEl.textContent = document.documentElement.classList.contains("workspace-v1") && !name.includes("@") ? name.split(" ")[0] : name; emailEl.title = mail; }
   if (roleEl) {
     const key = isAdmin ? "role_admin" : "role_user";
@@ -557,7 +577,8 @@ function showApp(name) {
   if (app === "server") refreshSettings();
   if (app === "cos") refreshCoS();
   if (app === "security") refreshPasskeys();
-  if (app === "profile") loadMe();
+  // The account may have been updated on another device since sign-in.
+  if (app === "profile" && $("profile-avatar")) void loadAccountAvatar($("profile-avatar"));
   setMobilePane("list");
   if (mobileWorkspace) document.dispatchEvent(new CustomEvent("tayga:workspace-section", {detail: app}));
 }
@@ -607,7 +628,9 @@ function clearSession() {
   resetComposeSMIME();
   mailState.messageID = "";
   showMailReader(null);
-  disableWebPush().catch(() => {});
+  pushRequest++;
+  pushStatus = 'checking';
+  disableWebPush(true).catch(() => {});
   if (typeof mmChat !== "undefined") mmChat.stop();
   window.TaygaPhone?.disconnect();
   $("sip-supervisor-open")?.classList.add("hidden");
@@ -2636,6 +2659,7 @@ function enterAccount(tokens, email) {
   state.me = null;
   state.tokens = tokens;
   state.email = email || state.email;
+  window.dispatchEvent(new Event("tms-session-started"));
   // Consume the URL now, but defer the lookup until we know the signed-in user.
   if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
@@ -2742,7 +2766,9 @@ function showToast(ev) {
   host.appendChild(el);
   setTimeout(() => el.remove(), 8000);
 
-  if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden && !webPushEnabled) {
+  // Only legacy browsers need the native fallback. In a Web Push browser
+  // permission can stay granted after the user switches the bell off.
+  if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden && !supportsWebPush()) {
     try {
       const n = new Notification(ev.title || t("notify_mail"), {
         body: ev.body || "",
@@ -2789,10 +2815,6 @@ function openNotifyHref(href) {
 }
 
 function startNotifyLive() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration('/').then(async registration => {
-    webPushEnabled = !!(await registration?.pushManager.getSubscription());
-    updatePushButton();
-  }).catch(() => {});
   const notificationRoute = new URL(location.href).searchParams.get('notification');
   if (['mail','calendar','chat','tasks','files'].includes(notificationRoute) || videoInviteRoom(notificationRoute)) {
     const url = new URL(location.href); url.searchParams.delete('notification'); history.replaceState(null,'',url);
@@ -2845,41 +2867,127 @@ function startNotifyLive() {
   };
 }
 
-let webPushEnabled = false;
-function updatePushButton() {
- const button = $('btn-notify-perm');
- if (button) { button.setAttribute('aria-pressed', String(webPushEnabled)); button.title = webPushEnabled ? 'Отключить фоновые уведомления' : 'Включить фоновые уведомления'; }
+let pushStatus = 'checking';
+let pushRequest = 0;
+function supportsWebPush() {
+  return 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
 }
-async function enableWebPush() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Web Push недоступен в этом браузере. На iOS откройте сайт с домашнего экрана.');
+function updatePushButton() {
+  const button = $('btn-notify-perm');
+  if (!button) return;
+  const on = pushStatus === 'active';
+  const busy = pushStatus === 'checking' || pushStatus === 'changing';
+  const title = busy ? 'notify_busy' : 'notify_' + pushStatus;
+  const label = busy ? 'notify_pending' : pushStatus === 'retry' ? 'notify_unknown' : on ? 'notify_on' : 'notify_off';
+  button.disabled = busy;
+  button.setAttribute('aria-busy', String(busy));
+  if (busy || pushStatus === 'retry') button.removeAttribute('aria-pressed');
+  else button.setAttribute('aria-pressed', String(on));
+  button.dataset.i18nTitle = title;
+  button.title = t(title);
+  button.setAttribute('aria-label', button.title);
+  button.innerHTML = workspaceIcon(on || busy ? 'bell' : 'bellOff') + '<span aria-hidden="true"></span>';
+  button.lastElementChild.dataset.i18n = label;
+  button.lastElementChild.textContent = t(label);
+}
+async function browserSubscription() {
+  const registration = await navigator.serviceWorker.getRegistration('/');
+  return registration?.pushManager?.getSubscription();
+}
+async function refreshPushStatus() {
+  if (!state.login || pushStatus === 'changing') return;
+  const request = ++pushRequest;
+  if (pushStatus === 'retry') pushStatus = 'checking';
+  if (pushStatus === 'checking') updatePushButton();
+  let next = 'inactive';
+  if (!supportsWebPush()) next = 'unavailable';
+  else if (Notification.permission === 'denied') next = 'perm_denied';
+  else if (Notification.permission === 'granted') {
+    try {
+      const subscription = await browserSubscription();
+      if (subscription && request === pushRequest) {
+        // A browser subscription can outlive its registration for this login.
+        const status = await api('/api/v1/push/status', {
+          method:'POST', body:JSON.stringify({endpoint: subscription.endpoint}),
+          signal:AbortSignal.timeout(5000),
+          _guard: () => { if (request !== pushRequest) throw Error('Stale status'); }
+        });
+        if (typeof status?.active !== 'boolean') throw Error('Unknown status');
+        if (status.active) next = 'active';
+      }
+    }
+    catch { next = 'retry'; }
+  }
+  if (request !== pushRequest) return;
+  pushStatus = next;
+  updatePushButton();
+}
+window.addEventListener('focus', refreshPushStatus);
+window.addEventListener('tms-session-started', () => {
+  pushStatus = 'checking';
+  void refreshPushStatus();
+});
+async function enableWebPush(guard) {
+  if (!supportsWebPush()) throw Error(t('notify_unavailable'));
   const permission = await Notification.requestPermission();
-  if (permission !== 'granted') throw new Error(t('notify_perm_denied'));
-  const config = await api('/api/v1/push');
+  guard();
+  if (permission !== 'granted') throw Error(t('notify_perm_denied'));
+  const config = await api('/api/v1/push', {_guard: guard});
   await navigator.serviceWorker.register('/sw.js');
   const registration = await navigator.serviceWorker.ready;
-  let subscription = await registration.pushManager.getSubscription();
-  if (!subscription) subscription = await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64urlToBuf(config.public_key)});
-  await api('/api/v1/push', {method:'POST',body:JSON.stringify(subscription)});
-  webPushEnabled = true;
-  updatePushButton();
+  const existing = await registration.pushManager.getSubscription();
+  guard();
+  const subscription = existing || await registration.pushManager.subscribe({
+    userVisibleOnly: true, applicationServerKey: b64urlToBuf(config.public_key)
+  });
+  try {
+    await api('/api/v1/push', {method:'POST', body:JSON.stringify(subscription), _guard:guard});
+  } catch (error) {
+    // A browser-only subscription would otherwise look enabled on reload.
+    if (!existing) await subscription.unsubscribe().catch(() => {});
+    throw error;
+  }
 }
-async function disableWebPush() {
-  const token = state.tokens?.access_token;
-  webPushEnabled = false;
-  updatePushButton();
+async function disableWebPush(signingOut = false) {
   if (!('serviceWorker' in navigator)) return;
-  const registration = await navigator.serviceWorker.getRegistration('/');
-  const subscription = await registration?.pushManager.getSubscription();
+  const token = state.tokens?.access_token;
+  const login = state.login;
+  const subscription = await browserSubscription();
   if (!subscription) return;
-  // Capture credentials before clearSession clears state.
-  if (token) await fetch('/api/v1/push', {method:'DELETE',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(subscription),signal:AbortSignal.timeout(5000)}).catch(() => {});
-  await subscription.unsubscribe();
+  const body = JSON.stringify(subscription);
+  if (signingOut) {
+    // Logout clears state before the asynchronous cleanup completes.
+    if (token) await fetch('/api/v1/push', {method:'DELETE', headers:{Authorization:'Bearer '+token,
+      'Content-Type':'application/json'}, body, signal:AbortSignal.timeout(5000)}).catch(() => {});
+  } else {
+    await api('/api/v1/push', {method:'DELETE', body, _guard: () => {
+      if (state.login !== login) throw Error('Account changed');
+    }});
+  }
+  if (!state.login || state.login === login) await subscription.unsubscribe();
 }
 $('btn-notify-perm')?.addEventListener('click', async () => {
+  if (!state.login || pushStatus === 'changing' || pushStatus === 'checking') return;
+  if (pushStatus === 'retry') return refreshPushStatus();
+  const login = state.login;
+  const guard = () => { if (state.login !== login) throw Error('Account changed'); };
+  const disabling = pushStatus === 'active';
+  pushRequest++;
+  pushStatus = 'changing';
+  updatePushButton();
   try {
-    if (webPushEnabled) { await disableWebPush(); showToast({kind:'system',title:'Фоновые уведомления отключены'}); }
-    else { await enableWebPush(); showToast({kind:'system',title:t('notify_perm_ok')}); }
-  } catch (error) { showToast({kind:'system',title:'Уведомления',body:error.message}); }
+    if (disabling) await disableWebPush();
+    else await enableWebPush(guard);
+    guard();
+    pushStatus = disabling ? 'inactive' : 'active';
+    updatePushButton();
+    showToast({kind:'system', title:t(disabling ? 'notify_disabled' : 'notify_perm_ok')});
+  } catch (error) {
+    if (state.login !== login) return;
+    pushStatus = 'checking';
+    await refreshPushStatus();
+    if (state.login === login) showToast({kind:'system', title:t('notify_enable'), body:error.message});
+  }
 });
 navigator.serviceWorker?.addEventListener('message', event => {
   if (event.data?.type === 'tayga-notification' && state.tokens?.access_token) openNotifyHref(event.data.href);
@@ -6003,7 +6111,7 @@ $("lang-select")?.addEventListener("change", (e) => {
   applyLang(e.target.value);
   if (state.email) refreshMail();
   renderThemeGallery(normalizeThemeKey(localStorage.getItem("tayga.theme") || "random"));
-  updateNavUser(state.email, !$("nav-admin")?.classList.contains("hidden"));
+  updateNavUser(state.email, !!state.me?.is_admin);
 });
 applyLang(lang);
 renderThemeGallery(normalizeThemeKey(localStorage.getItem("tayga.theme") || "random"));

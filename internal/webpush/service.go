@@ -116,6 +116,16 @@ func (s *Service) Subscribe(ctx context.Context, user string, sub push.Subscript
 	}
 	return tx.Commit()
 }
+
+// IsSubscribed checks only this account's registration for the current browser.
+func (s *Service) IsSubscribed(ctx context.Context, user, endpoint string) (bool, error) {
+	var active bool
+	err := s.db.QueryRowContext(ctx, s.query(
+		"SELECT EXISTS(SELECT 1 FROM webpush_subscriptions WHERE user_id=? AND endpoint=?)",
+	), user, endpoint).Scan(&active)
+	return active, err
+}
+
 func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error {
 	s.subscriptionsMu.Lock()
 	defer s.subscriptionsMu.Unlock()

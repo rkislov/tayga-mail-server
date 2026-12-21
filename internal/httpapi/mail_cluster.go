@@ -12,6 +12,7 @@ func (s *Server) MailHandler() http.Handler {
 	mux.HandleFunc("/api/v1/notifications", s.handleNotifications)
 	mux.HandleFunc("/api/v1/notifications/", s.handleNotifications)
 	mux.HandleFunc("/api/v1/push", s.handleWebPush)
+	mux.HandleFunc(pushStatusPath, s.handleWebPush)
 	mux.HandleFunc("/api/v1/sieve/scripts", s.handleSieveScripts)
 	mux.HandleFunc("/api/v1/sieve/scripts/", s.handleSieveScripts)
 	mux.HandleFunc("/api/v1/travel", s.handleTravel)

@@ -3,6 +3,7 @@ function workspaceWords(ru,en){const pair={ru,en};workspaceLexicon.set(ru,pair);
 /* The personal-space shell is constructed from the approved navigation model.
    Application controllers continue to own their data and actions. */
 function workspaceIcon(name){
+ if(name==='bellOff')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M6.3 6.3C6 7 6 8 6 9c0 5-3 6-3 8h14M9.3 2.7A6 6 0 0 1 18 8c0 3 .6 4.7 1.4 6M10 21h4"/></svg>';
  if(name==='phone')return designIcon('phone');
  if(name==='video')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>';
  if(name==='tree')return '<svg viewBox="0 0 32 40" fill="none" aria-hidden="true"><use href="/assets/tayga-tree.svg?v=1.0.0#tayga-tree"/></svg>';
@@ -39,7 +40,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const phone=oldHeader.querySelector('#sip-phone-open'),supervisor=oldHeader.querySelector('#sip-supervisor-open');
  if(supervisor)headerActions.append(supervisor);
  oldHeader.replaceWith(header);oldNav.replaceWith(nav);
- notify.className='workspace-notify';notify.innerHTML=workspaceIcon('bell');headerActions.append(notify);
+ notify.className='workspace-notify';headerActions.append(notify);updatePushButton();
  const menu=document.createElement('details');menu.className='workspace-profile-dropdown';menu.innerHTML='<summary id="workspace-profile" aria-label="'+words('Меню пользователя','User menu')+'"><span></span><i>⌄</i></summary><div class="workspace-profile-menu"></div>';header.querySelector('.workspace-header-actions').append(menu);
  for(const row of [['profile','Профиль','Profile','contacts'],['vks','Видеоконференции','Video meetings','chat'],['migration','Перенос данных','Import data','migration']]){const b=button(menu.lastElementChild,...row);b.addEventListener('click',()=>menu.open=false)}
  if(phone){
@@ -50,13 +51,29 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
   menu.lastElementChild.querySelector('[data-app="vks"]').after(phone);
  }
  menu.lastElementChild.append(logout);
+ // Keep the account photo and notification status in view on narrow screens.
+ if(!mobileWorkspace){
+  const narrow=matchMedia('(max-width:580px)');
+  function fitHeader(){
+   if(narrow.matches){
+    if(supervisor)logout.before(supervisor);
+    if(theme)logout.before(theme);
+   }else{
+    if(theme)headerActions.prepend(theme);
+    if(supervisor)notify.before(supervisor);
+   }
+  }
+  supervisor?.addEventListener('click',()=>menu.open=false);
+  narrow.addEventListener('change',fitHeader);
+  fitHeader();
+ }
  header.querySelector('form').onsubmit=e=>{e.preventDefault();const query=$('workspace-search').value.trim();showApp('mail');$('mail-search').value=query;mailState.searchQ=query;mailState.offset=0;refreshMailMessages()};
  let collapsed=false;try{collapsed=localStorage.getItem('tayga.sidebarCollapsed')==='true'}catch{}
  const settingsApps=new Set(['profile','security','appearance','filters','language']);const adminApps=new Set(['monitor','backups','sessions','devices','tenants','outbound','antispam','maillog','migration','tls','mattermost','telephony','sfu','server','cos']);
  function hideTip(){tooltip.hidden=true;nav.querySelectorAll('[aria-describedby]').forEach(b=>b.removeAttribute('aria-describedby'))}
  function sync(){
   const active=document.querySelector('.app-page:not(.hidden)')?.id.replace('app-','')||'mail';const isAdmin=!!state.me?.is_admin;const area=isAdmin&&adminApps.has(active)?'admin':'apps';shell.dataset.workspaceArea=area;shell.dataset.workspaceApp=active;shell.classList.toggle('sidebar-collapsed',collapsed);apps.hidden=area==='admin';admins.hidden=area!=='admin';if(admins.classList.contains('hidden'))admins.classList.remove('hidden');adminEntry.hidden=!isAdmin;settings.classList.toggle('is-active',settingsApps.has(active));if(folders)folders.hidden=active!=='mail';
-  const name=state.me?.display_name||state.me?.email||state.email||'Tayga';$('nav-user-email').textContent=name.includes('@')?name:name.split(' ')[0];$('nav-user-email').title=name;$('nav-avatar').textContent=accountInitials(name);$('workspace-profile').firstElementChild.textContent=accountInitials(name);$('nav-user-role').textContent=words('Администратор','Administrator');
+  updateNavUser(state.me?.email || state.email, isAdmin);
   collapse.setAttribute('aria-expanded',String(!collapsed));collapse.lastElementChild.textContent=collapsed?words('Развернуть','Expand'):words('Свернуть','Collapse');
   nav.inert=!desktop.matches&&!shell.classList.contains('nav-open');nav.setAttribute('aria-hidden',String(nav.inert));if(desktop.matches){if(shell.classList.contains('nav-open'))shell.classList.remove('nav-open');$('nav-backdrop').hidden=true}
   nav.querySelectorAll('.nav-btn').forEach(b=>{b.setAttribute('aria-label',(b.lastElementChild?.textContent||b.textContent).trim());b.title=b.getAttribute('aria-label');if(b.classList.contains('is-active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});

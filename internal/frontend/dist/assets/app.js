@@ -522,8 +522,18 @@ const I18N = {
     notify_enable: "Уведомления браузера",
     notify_mail: "Новое письмо",
     notify_cal: "Событие скоро",
-    notify_perm_ok: "Уведомления разрешены",
-    notify_perm_denied: "Уведомления запрещены браузером",
+    notify_on: "Вкл.",
+    notify_off: "Выкл.",
+    notify_pending: "…",
+    notify_unknown: "?",
+    notify_busy: "Обновляем статус фоновых уведомлений",
+    notify_active: "Фоновые уведомления включены. Нажмите, чтобы выключить.",
+    notify_inactive: "Фоновые уведомления выключены. Нажмите, чтобы включить.",
+    notify_perm_ok: "Фоновые уведомления включены",
+    notify_disabled: "Фоновые уведомления выключены",
+    notify_perm_denied: "Уведомления выключены. Разрешите их в настройках сайта в браузере.",
+    notify_unavailable: "Браузер не поддерживает фоновые уведомления. На iOS откройте сайт с домашнего экрана.",
+    notify_retry: "Не удалось проверить подписку. Нажмите, чтобы повторить.",
     ca_title: "Сертификаты",
     ca_lede: "Каталог сертификатов: самоподписанные, коммерческие PEM и Let’s Encrypt (ACME).",
     ca_list: "Сертификаты",
@@ -1241,8 +1251,18 @@ contacts_search: "Поиск контактов…",
     notify_enable: "Browser notifications",
     notify_mail: "New mail",
     notify_cal: "Upcoming event",
-    notify_perm_ok: "Notifications allowed",
-    notify_perm_denied: "Notifications blocked by the browser",
+    notify_on: "On",
+    notify_off: "Off",
+    notify_pending: "…",
+    notify_unknown: "?",
+    notify_busy: "Updating background notification status",
+    notify_active: "Background notifications are on. Click to turn off.",
+    notify_inactive: "Background notifications are off. Click to turn on.",
+    notify_perm_ok: "Background notifications are on",
+    notify_disabled: "Background notifications are off",
+    notify_perm_denied: "Notifications are off. Allow them in your browser’s site settings.",
+    notify_unavailable: "This browser does not support background notifications. On iOS, open the site from your Home Screen.",
+    notify_retry: "Could not check the subscription. Click to retry.",
     ca_title: "Certificate authority",
     ca_lede: "Certificate catalog: self-signed, commercial PEM, and Let’s Encrypt (ACME).",
     ca_list: "Certificates",
@@ -1849,12 +1869,32 @@ function accountInitials(name, email='') {
   const words=(clean&&!clean.includes('@')?clean:String(email||clean).split('@')[0]).split(/[\s._-]+/u).filter(Boolean);
   return (words.length>1 ? Array.from(words[0])[0]+Array.from(words[words.length-1])[0] : Array.from(words[0]||'?').slice(0,2).join('')).toLocaleUpperCase();
 }
+// The profile owns the authenticated image URL. Navigation can be redrawn
+// without downloading a second copy or replacing an already visible photo.
+function renderAccountBadges(name, email) {
+  const photo = $("profile-avatar");
+  const src = photo && !photo.hidden && photo.getAttribute("src");
+  if (photo?._initials && !photo._initials.hidden) {
+    photo._initials.textContent = accountInitials(name, email);
+    photo._initials.setAttribute("aria-label", name || email || "");
+  }
+  for (const badge of [$("nav-avatar"), $("workspace-profile")?.firstElementChild]) {
+    if (!badge) continue;
+    if (!src) {
+      badge.textContent = accountInitials(name, email);
+    } else if (badge.firstElementChild?.getAttribute("src") !== src) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.src = src;
+      badge.replaceChildren(image);
+    }
+  }
+}
 function updateNavUser(email, isAdmin) {
   const mail = email || state.email || localStorage.getItem("tayga.email") || "";
-  const avatar = $("nav-avatar");
   const emailEl = $("nav-user-email");
   const roleEl = $("nav-user-role");
-  if (avatar) avatar.textContent = accountInitials(state.me?.email===mail ? state.me.display_name : "", mail);
+  renderAccountBadges(state.me?.email === mail ? state.me.display_name : "", mail);
   if (emailEl) { const name = String(state.me?.email === mail ? state.me.display_name || "" : "").trim() || mail || "—"; emailEl.textContent = document.documentElement.classList.contains("workspace-v1") && !name.includes("@") ? name.split(" ")[0] : name; emailEl.title = mail; }
   if (roleEl) {
     const key = isAdmin ? "role_admin" : "role_user";
@@ -2032,7 +2072,8 @@ function showApp(name) {
   if (app === "server") refreshSettings();
   if (app === "cos") refreshCoS();
   if (app === "security") refreshPasskeys();
-  if (app === "profile") loadMe();
+  // The account may have been updated on another device since sign-in.
+  if (app === "profile" && $("profile-avatar")) void loadAccountAvatar($("profile-avatar"));
   setMobilePane("list");
   if (mobileWorkspace) document.dispatchEvent(new CustomEvent("tayga:workspace-section", {detail: app}));
 }
@@ -2082,7 +2123,9 @@ function clearSession() {
   resetComposeSMIME();
   mailState.messageID = "";
   showMailReader(null);
-  disableWebPush().catch(() => {});
+  pushRequest++;
+  pushStatus = 'checking';
+  disableWebPush(true).catch(() => {});
   if (typeof mmChat !== "undefined") mmChat.stop();
   window.TaygaPhone?.disconnect();
   $("sip-supervisor-open")?.classList.add("hidden");
@@ -4111,6 +4154,7 @@ function enterAccount(tokens, email) {
   state.me = null;
   state.tokens = tokens;
   state.email = email || state.email;
+  window.dispatchEvent(new Event("tms-session-started"));
   // Consume the URL now, but defer the lookup until we know the signed-in user.
   if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
@@ -4217,7 +4261,9 @@ function showToast(ev) {
   host.appendChild(el);
   setTimeout(() => el.remove(), 8000);
 
-  if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden && !webPushEnabled) {
+  // Only legacy browsers need the native fallback. In a Web Push browser
+  // permission can stay granted after the user switches the bell off.
+  if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden && !supportsWebPush()) {
     try {
       const n = new Notification(ev.title || t("notify_mail"), {
         body: ev.body || "",
@@ -4264,10 +4310,6 @@ function openNotifyHref(href) {
 }
 
 function startNotifyLive() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration('/').then(async registration => {
-    webPushEnabled = !!(await registration?.pushManager.getSubscription());
-    updatePushButton();
-  }).catch(() => {});
   const notificationRoute = new URL(location.href).searchParams.get('notification');
   if (['mail','calendar','chat','tasks','files'].includes(notificationRoute) || videoInviteRoom(notificationRoute)) {
     const url = new URL(location.href); url.searchParams.delete('notification'); history.replaceState(null,'',url);
@@ -4320,41 +4362,127 @@ function startNotifyLive() {
   };
 }
 
-let webPushEnabled = false;
-function updatePushButton() {
- const button = $('btn-notify-perm');
- if (button) { button.setAttribute('aria-pressed', String(webPushEnabled)); button.title = webPushEnabled ? 'Отключить фоновые уведомления' : 'Включить фоновые уведомления'; }
+let pushStatus = 'checking';
+let pushRequest = 0;
+function supportsWebPush() {
+  return 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
 }
-async function enableWebPush() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Web Push недоступен в этом браузере. На iOS откройте сайт с домашнего экрана.');
+function updatePushButton() {
+  const button = $('btn-notify-perm');
+  if (!button) return;
+  const on = pushStatus === 'active';
+  const busy = pushStatus === 'checking' || pushStatus === 'changing';
+  const title = busy ? 'notify_busy' : 'notify_' + pushStatus;
+  const label = busy ? 'notify_pending' : pushStatus === 'retry' ? 'notify_unknown' : on ? 'notify_on' : 'notify_off';
+  button.disabled = busy;
+  button.setAttribute('aria-busy', String(busy));
+  if (busy || pushStatus === 'retry') button.removeAttribute('aria-pressed');
+  else button.setAttribute('aria-pressed', String(on));
+  button.dataset.i18nTitle = title;
+  button.title = t(title);
+  button.setAttribute('aria-label', button.title);
+  button.innerHTML = workspaceIcon(on || busy ? 'bell' : 'bellOff') + '<span aria-hidden="true"></span>';
+  button.lastElementChild.dataset.i18n = label;
+  button.lastElementChild.textContent = t(label);
+}
+async function browserSubscription() {
+  const registration = await navigator.serviceWorker.getRegistration('/');
+  return registration?.pushManager?.getSubscription();
+}
+async function refreshPushStatus() {
+  if (!state.login || pushStatus === 'changing') return;
+  const request = ++pushRequest;
+  if (pushStatus === 'retry') pushStatus = 'checking';
+  if (pushStatus === 'checking') updatePushButton();
+  let next = 'inactive';
+  if (!supportsWebPush()) next = 'unavailable';
+  else if (Notification.permission === 'denied') next = 'perm_denied';
+  else if (Notification.permission === 'granted') {
+    try {
+      const subscription = await browserSubscription();
+      if (subscription && request === pushRequest) {
+        // A browser subscription can outlive its registration for this login.
+        const status = await api('/api/v1/push/status', {
+          method:'POST', body:JSON.stringify({endpoint: subscription.endpoint}),
+          signal:AbortSignal.timeout(5000),
+          _guard: () => { if (request !== pushRequest) throw Error('Stale status'); }
+        });
+        if (typeof status?.active !== 'boolean') throw Error('Unknown status');
+        if (status.active) next = 'active';
+      }
+    }
+    catch { next = 'retry'; }
+  }
+  if (request !== pushRequest) return;
+  pushStatus = next;
+  updatePushButton();
+}
+window.addEventListener('focus', refreshPushStatus);
+window.addEventListener('tms-session-started', () => {
+  pushStatus = 'checking';
+  void refreshPushStatus();
+});
+async function enableWebPush(guard) {
+  if (!supportsWebPush()) throw Error(t('notify_unavailable'));
   const permission = await Notification.requestPermission();
-  if (permission !== 'granted') throw new Error(t('notify_perm_denied'));
-  const config = await api('/api/v1/push');
+  guard();
+  if (permission !== 'granted') throw Error(t('notify_perm_denied'));
+  const config = await api('/api/v1/push', {_guard: guard});
   await navigator.serviceWorker.register('/sw.js');
   const registration = await navigator.serviceWorker.ready;
-  let subscription = await registration.pushManager.getSubscription();
-  if (!subscription) subscription = await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64urlToBuf(config.public_key)});
-  await api('/api/v1/push', {method:'POST',body:JSON.stringify(subscription)});
-  webPushEnabled = true;
-  updatePushButton();
+  const existing = await registration.pushManager.getSubscription();
+  guard();
+  const subscription = existing || await registration.pushManager.subscribe({
+    userVisibleOnly: true, applicationServerKey: b64urlToBuf(config.public_key)
+  });
+  try {
+    await api('/api/v1/push', {method:'POST', body:JSON.stringify(subscription), _guard:guard});
+  } catch (error) {
+    // A browser-only subscription would otherwise look enabled on reload.
+    if (!existing) await subscription.unsubscribe().catch(() => {});
+    throw error;
+  }
 }
-async function disableWebPush() {
-  const token = state.tokens?.access_token;
-  webPushEnabled = false;
-  updatePushButton();
+async function disableWebPush(signingOut = false) {
   if (!('serviceWorker' in navigator)) return;
-  const registration = await navigator.serviceWorker.getRegistration('/');
-  const subscription = await registration?.pushManager.getSubscription();
+  const token = state.tokens?.access_token;
+  const login = state.login;
+  const subscription = await browserSubscription();
   if (!subscription) return;
-  // Capture credentials before clearSession clears state.
-  if (token) await fetch('/api/v1/push', {method:'DELETE',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(subscription),signal:AbortSignal.timeout(5000)}).catch(() => {});
-  await subscription.unsubscribe();
+  const body = JSON.stringify(subscription);
+  if (signingOut) {
+    // Logout clears state before the asynchronous cleanup completes.
+    if (token) await fetch('/api/v1/push', {method:'DELETE', headers:{Authorization:'Bearer '+token,
+      'Content-Type':'application/json'}, body, signal:AbortSignal.timeout(5000)}).catch(() => {});
+  } else {
+    await api('/api/v1/push', {method:'DELETE', body, _guard: () => {
+      if (state.login !== login) throw Error('Account changed');
+    }});
+  }
+  if (!state.login || state.login === login) await subscription.unsubscribe();
 }
 $('btn-notify-perm')?.addEventListener('click', async () => {
+  if (!state.login || pushStatus === 'changing' || pushStatus === 'checking') return;
+  if (pushStatus === 'retry') return refreshPushStatus();
+  const login = state.login;
+  const guard = () => { if (state.login !== login) throw Error('Account changed'); };
+  const disabling = pushStatus === 'active';
+  pushRequest++;
+  pushStatus = 'changing';
+  updatePushButton();
   try {
-    if (webPushEnabled) { await disableWebPush(); showToast({kind:'system',title:'Фоновые уведомления отключены'}); }
-    else { await enableWebPush(); showToast({kind:'system',title:t('notify_perm_ok')}); }
-  } catch (error) { showToast({kind:'system',title:'Уведомления',body:error.message}); }
+    if (disabling) await disableWebPush();
+    else await enableWebPush(guard);
+    guard();
+    pushStatus = disabling ? 'inactive' : 'active';
+    updatePushButton();
+    showToast({kind:'system', title:t(disabling ? 'notify_disabled' : 'notify_perm_ok')});
+  } catch (error) {
+    if (state.login !== login) return;
+    pushStatus = 'checking';
+    await refreshPushStatus();
+    if (state.login === login) showToast({kind:'system', title:t('notify_enable'), body:error.message});
+  }
 });
 navigator.serviceWorker?.addEventListener('message', event => {
   if (event.data?.type === 'tayga-notification' && state.tokens?.access_token) openNotifyHref(event.data.href);
@@ -7478,7 +7606,7 @@ $("lang-select")?.addEventListener("change", (e) => {
   applyLang(e.target.value);
   if (state.email) refreshMail();
   renderThemeGallery(normalizeThemeKey(localStorage.getItem("tayga.theme") || "random"));
-  updateNavUser(state.email, !$("nav-admin")?.classList.contains("hidden"));
+  updateNavUser(state.email, !!state.me?.is_admin);
 });
 applyLang(lang);
 renderThemeGallery(normalizeThemeKey(localStorage.getItem("tayga.theme") || "random"));
@@ -16338,18 +16466,112 @@ function avatarFallback(image,email='') {
  fallback.textContent=accountInitials(name,email||state.email);fallback.setAttribute('aria-label',name||email||state.email||'');
  image.hidden=true;fallback.hidden=false;
 }
-async function loadAccountAvatar(image,email=''){
- const request=String(Number(image.dataset.request||0)+1);image.dataset.request=request;avatarFallback(image,email);
- try{const response=await fetch('/api/v1/me/avatar'+(email?'?email='+encodeURIComponent(email):''),{headers:{Authorization:'Bearer '+state.tokens?.access_token}});
- if(image.dataset.request!==request)return;if(!response.ok)return;
- const blob=await response.blob();if(image.dataset.request!==request)return;
- if(image.dataset.blobURL)URL.revokeObjectURL(image.dataset.blobURL);
- image.dataset.blobURL=URL.createObjectURL(blob);image.onload=()=>{if(image.dataset.request===request){image.hidden=false;image._initials.hidden=true}};image.onerror=()=>{if(image.dataset.request===request)avatarFallback(image,email)};image.src=image.dataset.blobURL;
- }catch{if(image.dataset.request===request)avatarFallback(image,email)}
+function clearAvatarImage(image) {
+  image._avatarRequest = null;
+  image.hidden = true;
+  image.removeAttribute('src');
+  if (image.dataset.blobURL) URL.revokeObjectURL(image.dataset.blobURL);
+  delete image.dataset.blobURL;
+}
+async function loadAccountAvatar(image, email = '') {
+  const login = state.login;
+  const request = image._avatarRequest = Symbol();
+  const current = () => state.login === login && image._avatarRequest === request;
+  if (!image.dataset.blobURL) avatarFallback(image, email);
+  let url;
+  try {
+    const response = await fetch('/api/v1/me/avatar' + (email ? '?email=' + encodeURIComponent(email) : ''),
+      {headers: {Authorization: 'Bearer ' + state.tokens.access_token}});
+    if (!current()) return;
+    if (!response.ok) throw Error(response.statusText);
+    const blob = await response.blob();
+    if (!current()) return;
+    // Keep the existing photo visible while validating the replacement.
+    const preview = new Image();
+    preview.src = url = URL.createObjectURL(blob);
+    await preview.decode();
+    if (!current()) return;
+    if (image.dataset.blobURL) URL.revokeObjectURL(image.dataset.blobURL);
+    image.src = image.dataset.blobURL = url;
+    url = null;
+    image.hidden = false;
+    image._initials.hidden = true;
+  } catch {
+    if (!current()) return;
+    clearAvatarImage(image);
+    avatarFallback(image, email);
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+  if (!email) renderAccountBadges(state.me?.display_name, state.email);
 }
 function renderSenderAvatar(from){const email=String(from||'').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0];const host=$('mail-from');if(!host||!email)return;const image=document.createElement('img');image.className='account-avatar';image.alt='';image.hidden=true;image.dataset.displayName=String(from||'').replace(email,'');host.prepend(image);loadAccountAvatar(image,email);}
-function mountProfileAvatar(){const host=$('profile-form');if(!host)return;const row=document.createElement('div');row.className='profile-avatar-controls';const image=document.createElement('img');image.className='account-avatar profile-avatar';image.alt=mailImageText('Аватар','Avatar');const input=document.createElement('input');input.type='file';input.accept='image/png,image/jpeg';const label=document.createElement('label');label.textContent=mailImageText('Фото профиля','Profile photo');label.append(input);const remove=document.createElement('button');remove.type='button';remove.className='btn-secondary btn-sm';remove.textContent=mailImageText('Удалить своё фото','Remove custom photo');const status=document.createElement('p');status.setAttribute('role','status');row.append(image,label,remove,status);host.before(row);
- input.onchange=async()=>{const file=input.files?.[0];if(!file)return;input.disabled=true;try{const response=await fetch('/api/v1/me/avatar',{method:'PUT',headers:{Authorization:'Bearer '+state.tokens?.access_token},body:file});if(!response.ok)throw Error((await response.json()).error);await loadAccountAvatar(image);status.textContent=mailImageText('Аватар сохранён','Avatar saved');}catch(e){status.textContent=e.message}finally{input.disabled=false;input.value=''}};remove.onclick=async()=>{try{await api('/api/v1/me/avatar',{method:'DELETE'});await loadAccountAvatar(image);status.textContent=mailImageText('Свой аватар удалён','Custom avatar removed');}catch(e){status.textContent=e.message}};const observer=new MutationObserver(()=>{if(!$('app-profile').classList.contains('hidden'))loadAccountAvatar(image)});observer.observe($('app-profile'),{attributes:true,attributeFilter:['class']});}
+function mountProfileAvatar() {
+  const host = $('profile-form');
+  if (!host) return;
+  const row = document.createElement('div');
+  row.className = 'profile-avatar-controls';
+  const image = document.createElement('img');
+  image.id = 'profile-avatar';
+  image.className = 'account-avatar profile-avatar';
+  image.alt = mailImageText('Аватар', 'Avatar');
+  image.hidden = true;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/png,image/jpeg';
+  const label = document.createElement('label');
+  label.textContent = mailImageText('Фото профиля', 'Profile photo');
+  label.append(input);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'btn-secondary btn-sm';
+  remove.textContent = mailImageText('Удалить своё фото', 'Remove custom photo');
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  row.append(image, label, remove, status);
+  host.before(row);
+
+  function reset() {
+    clearAvatarImage(image);
+    if (image._initials) image._initials.hidden = true;
+    renderAccountBadges('', state.email);
+    status.textContent = input.value = '';
+    input.disabled = remove.disabled = false;
+  }
+  window.addEventListener('tms-products-session-ended', reset);
+  window.addEventListener('tms-session-started', () => {
+    reset();
+    void loadAccountAvatar(image);
+  });
+  $('btn-refresh-me')?.addEventListener('click', () => loadAccountAvatar(image));
+
+  async function changePhoto(file) {
+    const login = state.login;
+    const guard = () => { if (state.login !== login) throw Error('Account changed'); };
+    input.disabled = remove.disabled = true;
+    status.textContent = '';
+    try {
+      await api('/api/v1/me/avatar', file
+        ? {method: 'PUT', headers: {'Content-Type': file.type}, body: file, _guard: guard}
+        : {method: 'DELETE', _guard: guard});
+      guard();
+      // The server normalizes uploads and may return a directory photo after deletion.
+      await loadAccountAvatar(image);
+      guard();
+      status.textContent = file ? mailImageText('Аватар сохранён', 'Avatar saved')
+        : mailImageText('Свой аватар удалён', 'Custom avatar removed');
+    } catch (error) {
+      if (state.login === login) status.textContent = error.message;
+    } finally {
+      if (state.login === login) {
+        input.disabled = remove.disabled = false;
+        input.value = '';
+      }
+    }
+  }
+  input.onchange = () => { if (input.files?.[0]) return changePhoto(input.files[0]); };
+  remove.onclick = () => changePhoto(null);
+}
 mountProfileAvatar();
 
 // Shared, accessible browser for administrative connection records.
@@ -19208,6 +19430,7 @@ function workspaceWords(ru,en){const pair={ru,en};workspaceLexicon.set(ru,pair);
 /* The personal-space shell is constructed from the approved navigation model.
    Application controllers continue to own their data and actions. */
 function workspaceIcon(name){
+ if(name==='bellOff')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M6.3 6.3C6 7 6 8 6 9c0 5-3 6-3 8h14M9.3 2.7A6 6 0 0 1 18 8c0 3 .6 4.7 1.4 6M10 21h4"/></svg>';
  if(name==='phone')return designIcon('phone');
  if(name==='video')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>';
  if(name==='tree')return '<svg viewBox="0 0 32 40" fill="none" aria-hidden="true"><use href="/assets/tayga-tree.svg?v=1.0.0#tayga-tree"/></svg>';
@@ -19244,7 +19467,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const phone=oldHeader.querySelector('#sip-phone-open'),supervisor=oldHeader.querySelector('#sip-supervisor-open');
  if(supervisor)headerActions.append(supervisor);
  oldHeader.replaceWith(header);oldNav.replaceWith(nav);
- notify.className='workspace-notify';notify.innerHTML=workspaceIcon('bell');headerActions.append(notify);
+ notify.className='workspace-notify';headerActions.append(notify);updatePushButton();
  const menu=document.createElement('details');menu.className='workspace-profile-dropdown';menu.innerHTML='<summary id="workspace-profile" aria-label="'+words('Меню пользователя','User menu')+'"><span></span><i>⌄</i></summary><div class="workspace-profile-menu"></div>';header.querySelector('.workspace-header-actions').append(menu);
  for(const row of [['profile','Профиль','Profile','contacts'],['vks','Видеоконференции','Video meetings','chat'],['migration','Перенос данных','Import data','migration']]){const b=button(menu.lastElementChild,...row);b.addEventListener('click',()=>menu.open=false)}
  if(phone){
@@ -19255,13 +19478,29 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
   menu.lastElementChild.querySelector('[data-app="vks"]').after(phone);
  }
  menu.lastElementChild.append(logout);
+ // Keep the account photo and notification status in view on narrow screens.
+ if(!mobileWorkspace){
+  const narrow=matchMedia('(max-width:580px)');
+  function fitHeader(){
+   if(narrow.matches){
+    if(supervisor)logout.before(supervisor);
+    if(theme)logout.before(theme);
+   }else{
+    if(theme)headerActions.prepend(theme);
+    if(supervisor)notify.before(supervisor);
+   }
+  }
+  supervisor?.addEventListener('click',()=>menu.open=false);
+  narrow.addEventListener('change',fitHeader);
+  fitHeader();
+ }
  header.querySelector('form').onsubmit=e=>{e.preventDefault();const query=$('workspace-search').value.trim();showApp('mail');$('mail-search').value=query;mailState.searchQ=query;mailState.offset=0;refreshMailMessages()};
  let collapsed=false;try{collapsed=localStorage.getItem('tayga.sidebarCollapsed')==='true'}catch{}
  const settingsApps=new Set(['profile','security','appearance','filters','language']);const adminApps=new Set(['monitor','backups','sessions','devices','tenants','outbound','antispam','maillog','migration','tls','mattermost','telephony','sfu','server','cos']);
  function hideTip(){tooltip.hidden=true;nav.querySelectorAll('[aria-describedby]').forEach(b=>b.removeAttribute('aria-describedby'))}
  function sync(){
   const active=document.querySelector('.app-page:not(.hidden)')?.id.replace('app-','')||'mail';const isAdmin=!!state.me?.is_admin;const area=isAdmin&&adminApps.has(active)?'admin':'apps';shell.dataset.workspaceArea=area;shell.dataset.workspaceApp=active;shell.classList.toggle('sidebar-collapsed',collapsed);apps.hidden=area==='admin';admins.hidden=area!=='admin';if(admins.classList.contains('hidden'))admins.classList.remove('hidden');adminEntry.hidden=!isAdmin;settings.classList.toggle('is-active',settingsApps.has(active));if(folders)folders.hidden=active!=='mail';
-  const name=state.me?.display_name||state.me?.email||state.email||'Tayga';$('nav-user-email').textContent=name.includes('@')?name:name.split(' ')[0];$('nav-user-email').title=name;$('nav-avatar').textContent=accountInitials(name);$('workspace-profile').firstElementChild.textContent=accountInitials(name);$('nav-user-role').textContent=words('Администратор','Administrator');
+  updateNavUser(state.me?.email || state.email, isAdmin);
   collapse.setAttribute('aria-expanded',String(!collapsed));collapse.lastElementChild.textContent=collapsed?words('Развернуть','Expand'):words('Свернуть','Collapse');
   nav.inert=!desktop.matches&&!shell.classList.contains('nav-open');nav.setAttribute('aria-hidden',String(nav.inert));if(desktop.matches){if(shell.classList.contains('nav-open'))shell.classList.remove('nav-open');$('nav-backdrop').hidden=true}
   nav.querySelectorAll('.nav-btn').forEach(b=>{b.setAttribute('aria-label',(b.lastElementChild?.textContent||b.textContent).trim());b.title=b.getAttribute('aria-label');if(b.classList.contains('is-active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});

@@ -60,4 +60,32 @@ func TestPushRequiresBearerAndHidesPrivateKey(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), push.PublicKey()) || strings.Contains(w.Body.String(), "private") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	for _, h := range []http.Handler{handler, server.MailHandler()} {
+		const path = "/api/v1/push/status"
+		const valid = `{"endpoint":"https://fcm.googleapis.com/fcm/send/test"}`
+		for _, tc := range []struct {
+			method, body  string
+			authenticated bool
+			want          int
+		}{
+			{http.MethodGet, "", true, 405},
+			{http.MethodDelete, valid, true, 405},
+			{http.MethodPost, "{}", true, 400},
+			{http.MethodPost, valid, false, 401},
+			{http.MethodPost, valid, true, 200},
+		} {
+			req := httptest.NewRequest(tc.method, path, strings.NewReader(tc.body))
+			if tc.authenticated {
+				req.Header.Set("Authorization", "Bearer "+login.Tokens.AccessToken)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("status %s returned %d, want %d", tc.method, w.Code, tc.want)
+			}
+			if tc.want == 200 && (strings.TrimSpace(w.Body.String()) != `{"active":false}` || w.Header().Get("Cache-Control") != "no-store") {
+				t.Fatalf("unexpected status response %s", w.Body.String())
+			}
+		}
+	}
 }

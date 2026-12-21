@@ -40,6 +40,29 @@ func subscription(t *testing.T) push.Subscription {
 	}
 	return push.Subscription{Endpoint: "https://fcm.googleapis.com/fcm/send/test", Keys: push.Keys{Auth: base64.RawURLEncoding.EncodeToString(make([]byte, 16)), P256dh: base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())}}
 }
+func TestSubscriptionStatusRequiresOwnerAndCurrentEndpoint(t *testing.T) {
+	s := testService(t)
+	ctx := context.Background()
+	sub := subscription(t)
+	check := func(user, endpoint string, want bool) {
+		t.Helper()
+		if got, err := s.IsSubscribed(ctx, user, endpoint); err != nil || got != want {
+			t.Fatalf("subscription status = %t, %v, want %t", got, err, want)
+		}
+	}
+	check("alice", sub.Endpoint, false)
+	if err := s.Subscribe(ctx, "alice", sub); err != nil {
+		t.Fatal(err)
+	}
+	check("alice", sub.Endpoint, true)
+	check("bob", sub.Endpoint, false)
+	check("alice", sub.Endpoint+"2", false)
+	if err := s.Unsubscribe(ctx, "alice", sub.Endpoint); err != nil {
+		t.Fatal(err)
+	}
+	check("alice", sub.Endpoint, false)
+}
+
 func TestOwnershipQueueAndPersistentKeys(t *testing.T) {
 	s := testService(t)
 	ctx := context.Background()
