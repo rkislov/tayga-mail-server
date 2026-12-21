@@ -12,8 +12,13 @@ import (
 )
 
 func TestExternalExchangeMeetingResponse(t *testing.T) {
+	for _, fixture := range []string{"external-exchange.eml", "external-tnef.eml"} {
+		t.Run(fixture, func(t *testing.T) { checkExternalExchangeResponse(t, fixture) })
+	}
+}
+func checkExternalExchangeResponse(t *testing.T, fixture string) {
 	ctx, st, u, h, _, _ := syncFixture(t)
-	raw, err := os.ReadFile("../calutil/testdata/external-exchange.eml")
+	raw, err := os.ReadFile("../calutil/testdata/" + fixture)
 	if err != nil {
 		t.Fatal(err)
 	}

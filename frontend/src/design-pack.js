@@ -566,7 +566,7 @@ function mountSectionSettings(app,title,items){
 }
 mountSectionSettings('calendar',mailImageText('Настройки календаря','Calendar settings'),[
  {label:mailImageText('Добавить календарь','Add calendar'),run:()=>$('btn-cal-add')?.click()},
- {label:mailImageText('Подписки iCalendar / CalDAV','iCalendar / CalDAV subscriptions'),run:()=>openCalendarSubscriptions()},
+ {label:mailImageText('Внешние календари','External calendars'),run:()=>openCalendarSubscriptions()},
  {label:mailImageText('Приглашения','Invitations'),run:()=>$('btn-cal-invites')?.click()},
  {label:mailImageText('Обновить календари','Refresh calendars'),run:()=>$('btn-cal-refresh')?.click()}
 ]);
@@ -619,20 +619,136 @@ async function openRolesDirectory(){
 const rolesNav=document.createElement('button');rolesNav.type='button';rolesNav.className='nav-btn';rolesNav.textContent='Роли и права';rolesNav.onclick=()=>{setNavOpen(false);openRolesDirectory()};$('nav-admin')?.append(rolesNav);
 
 async function openCalendarSubscriptions() {
- const dialog=document.createElement('dialog'); dialog.className='document-preview calendar-subscriptions';
- const header=document.createElement('header'),title=document.createElement('strong'),close=document.createElement('button');
- title.textContent=mailImageText('Подписки на календари','Calendar subscriptions');close.type='button';close.className='btn-secondary action-icon';close.textContent='×';close.setAttribute('aria-label',t('close'));close.onclick=()=>dialog.close();header.append(title,close);
- const body=document.createElement('div');body.className='document-preview-content';
- const hint=document.createElement('p');hint.className='meta';hint.textContent=mailImageText('Календари только для чтения. Сервер обновляет их каждые 15 минут, даже когда браузер закрыт. Для CalDAV укажите адрес конкретного календаря, для iCalendar — ссылку .ics. Поддерживаются публичные HTTPS-серверы. Повторы отображаются за последний год и на два года вперёд.','Read-only calendars refreshed by the server every 15 minutes, even with the browser closed. Use a calendar collection URL for CalDAV or an .ics feed for iCalendar. Public HTTPS servers are supported. Recurrences cover the past year and the next two years.');
- const list=document.createElement('div'),form=document.createElement('form'),status=document.createElement('p');status.setAttribute('role','status');
+ const words=mailImageText, endpoint='/api/v1/calendar/subscriptions', owner=state.me?.id;
+ const make=(tag,cls='',text='')=>{
+  const el=document.createElement(tag);el.className=cls;el.textContent=text;return el;
+ };
+ const button=(label,cls='btn-secondary')=>{
+  const b=make('button',cls,label);b.type='button';return b;
+ };
+ const dialog=make('dialog','calendar-connections');
+ const header=make('header'), title=make('h2','',words('Внешние календари','External calendars'));
+ title.id='calendar-connections-title';dialog.setAttribute('aria-labelledby',title.id);
+ const close=button('×','btn-secondary action-icon');
+ close.setAttribute('aria-label',t('close'));close.onclick=()=>dialog.close();header.append(title,close);
+ const hint=make('p','meta',words('Только чтение. «Тайга» проверяет изменения каждые 15 минут, даже если браузер закрыт.','Read only. Tayga checks for changes every 15 minutes, even with your browser closed.'));
+ const list=make('div','connection-list'),form=make('form'),status=make('p','connection-status');
+ status.setAttribute('role','status');
  const fields={};
- function field(name,label,type='text'){const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement('input');input.type=type;input.name=name;input.className='field-input';wrap.append(input);form.append(wrap);fields[name]=input;return input}
- field('display_name',mailImageText('Название','Name')).required=true;
- const kindLabel=document.createElement('label');kindLabel.textContent=mailImageText('Тип подписки','Subscription type');const kind=document.createElement('select');kind.className='field-input';kind.append(new Option('iCalendar (.ics)','ical'),new Option('CalDAV','caldav'));kindLabel.append(kind);form.append(kindLabel);
- field('url',mailImageText('Адрес календаря (HTTPS или webcal)','Calendar URL (HTTPS or webcal)'),'url').required=true;
- field('username',mailImageText('Логин (если нужен)','Username (if required)')).autocomplete='off';field('password',mailImageText('Пароль приложения (если нужен)','App password (if required)'),'password').autocomplete='new-password';
- const submit=document.createElement('button');submit.type='submit';submit.className='btn';submit.textContent=mailImageText('Подписаться','Subscribe');form.append(submit);
- const render=async()=>{const data=await api('/api/v1/calendar/subscriptions');list.replaceChildren();for(const cal of data.calendars||[]){const row=document.createElement('div');row.className='subscription-row';const info=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('p'),remove=document.createElement('button');name.textContent=cal.display_name;detail.className='meta';detail.textContent=cal.error||mailImageText('Обновлено: ','Updated: ')+new Date(cal.updated_at).toLocaleString();info.append(name,detail);remove.type='button';remove.className='btn-secondary';remove.textContent=mailImageText('Отписаться','Unsubscribe');remove.onclick=async()=>{if(!await askConfirm(mailImageText('Удалить эту подписку?','Remove this subscription?')))return;remove.disabled=true;try{await api('/api/v1/calendar/subscriptions?id='+encodeURIComponent(cal.id),{method:'DELETE'});await render();await refreshCalendar()}catch(e){status.textContent=e.message;remove.disabled=false}};row.append(info,remove);list.append(row)}};
- form.onsubmit=async event=>{event.preventDefault();submit.disabled=true;status.textContent=mailImageText('Загружаем календарь…','Loading calendar…');try{const payload={kind:kind.value};for(const [key,input]of Object.entries(fields))payload[key]=input.value;await api('/api/v1/calendar/subscriptions',{method:'POST',body:JSON.stringify(payload)});fields.password.value='';status.textContent=mailImageText('Подписка добавлена','Subscription added');await render();await refreshCalendar()}catch(e){status.textContent=e.message}finally{submit.disabled=false}};
- body.append(hint,list,form,status);dialog.append(header,body);document.body.append(dialog);dialog.addEventListener('close',()=>{fields.password.value='';dialog.remove()},{once:true});dialog.showModal();try{await render()}catch(e){status.textContent=e.message}
+ function field(key,label,type='text',full=false) {
+  const wrap=make('label',full?'connection-wide':'',label);
+  const el=make(type==='select'?'select':'input','field-input');
+  if(type!=='select') el.type=type;
+  el.name=key;wrap.append(el);form.append(wrap);fields[key]=el;return el;
+ }
+ const kind=field('kind',words('Источник','Source'),'select');
+ kind.append(new Option('Exchange (EWS)','exchange'),new Option('CalDAV','caldav'),new Option('iCalendar (.ics)','ical'));
+ const auth=field('auth',words('Способ входа','Authentication'),'select');
+ auth.append(new Option('Basic · HTTPS','basic'),new Option('Windows · NTLM','ntlm'));
+ const url=field('url',words('Адрес сервера или календаря','Server or calendar URL'),'url',true);
+ url.required=true;url.autocomplete='off';
+ const instructions=make('p','connection-wide meta');form.append(instructions);
+ const user=field('username',words('Логин','Username')),password=field('password',words('Пароль или пароль приложения','Password or app password'),'password');
+ user.autocomplete='off';password.autocomplete='new-password';
+ const discover=button(words('Найти календари','Find calendars'));
+ const collection=field('collection',words('Календарь на сервере','Remote calendar'),'select');
+ form.insertBefore(discover,collection.parentElement);
+ const name=field('display_name',words('Название в «Тайге»','Name in Tayga'),'text',true);
+ name.required=true;name.maxLength=200;name.autocomplete='off';
+ const submit=button(words('Подключить','Connect'),'btn connection-wide');submit.type='submit';form.append(submit);
+ function resetChoices() {
+  collection.replaceChildren();
+  collection.parentElement.hidden=true;
+  status.textContent='';
+ }
+ function sourceChanged(){
+  resetChoices();
+  const exchange=kind.value==='exchange',ics=kind.value==='ical';
+  auth.parentElement.hidden=!exchange;
+  user.required=password.required=exchange;
+  discover.hidden=ics;
+  url.placeholder=exchange?'https://mail.example.org/EWS/Exchange.asmx':ics?'https://example.org/calendar.ics':'https://example.org/dav/';
+  instructions.textContent=exchange
+   ?words('Укажите HTTPS-адрес Exchange. По умолчанию откроется основной календарь. Для выбора другого нажмите «Найти календари».','Enter your Exchange HTTPS URL. The default calendar opens automatically. Choose “Find calendars” to select another.')
+   :ics?words('Укажите ссылку HTTPS или webcal на файл .ics. Для открытой ссылки оставьте логин и пароль пустыми.','Enter an HTTPS or webcal link to an .ics file. Leave credentials blank for a public feed.')
+   :words('Укажите адрес CalDAV и нажмите «Найти календари» или сразу вставьте адрес конкретного календаря. Для открытого календаря вход не нужен.','Enter a CalDAV endpoint and choose “Find calendars”, or paste a calendar collection URL. Public calendars require no login.');
+ }
+ kind.onchange=()=>{user.value=password.value=url.value='';sourceChanged()};
+ for(const el of [auth,url,user,password]) el.addEventListener('input',resetChoices);
+ sourceChanged();
+ function payload(){
+  const data=Object.fromEntries(Object.entries(fields).map(([k,el])=>[k,el.value]));
+  if(kind.value!=='exchange') delete data.auth;
+  if(collection.parentElement.hidden) delete data.collection;
+  return JSON.stringify(data);
+ }
+ function guard(){
+  if(!dialog.open || state.me?.id!==owner) throw new Error(t('session_expired'));
+ }
+ const request=(suffix='',opts={})=>api(endpoint+suffix,{...opts,_guard:guard});
+ let busy=false;
+ async function run(label,fn){
+  if(busy)return;
+  busy=true;status.textContent=label;status.classList.remove('err');
+  const controls=[...form.elements,...list.querySelectorAll('button')];
+  for(const el of controls)el.disabled=true;
+  try {guard();await fn()}
+  catch(e){status.textContent=e.message;status.classList.add('err')}
+  finally {busy=false;for(const el of controls)el.disabled=false}
+ }
+ discover.onclick=()=>{
+  if(![url,user,password].every(el=>el.reportValidity()))return;
+  run(words('Ищем календари…','Finding calendars…'),async()=>{
+   const data=await request('?action=discover',{method:'POST',body:payload()});
+   guard();resetChoices();
+   for(const cal of data.calendars||[]) collection.append(new Option(cal.name||cal.id,cal.id));
+   if(!collection.options.length){
+    status.textContent=words('Календари не найдены. Проверьте адрес и права доступа.','No calendars found. Check the URL and permissions.');
+    return;
+   }
+   collection.parentElement.hidden=false;
+   status.textContent=words('Выберите календарь и укажите название.','Select a calendar and enter a name.');
+  });
+ };
+ const labels={exchange:'Exchange',caldav:'CalDAV',ical:'iCalendar'};
+ async function render(){
+  const data=await request();guard();list.replaceChildren();
+  for(const cal of data.calendars||[]){
+   const row=make('div','connection-row'),info=make('div'),actions=make('div','connection-actions');
+   const updated=new Date(cal.updated_at).toLocaleString();
+   info.append(make('strong','',cal.display_name),make('p','meta',(labels[cal.kind]||cal.kind)+' · '+words('Обновлено ','Updated ')+updated));
+   if(cal.error)info.append(make('p','err',words('Показана последняя копия. ','Showing last snapshot. ')+cal.error));
+   const refresh=button(words('Обновить','Refresh'),'btn-secondary btn-sm'),remove=button(words('Отключить','Disconnect'),'btn-secondary btn-sm');
+   refresh.onclick=()=>run(words('Обновляем…','Refreshing…'),async()=>{
+    try {await request('?action=refresh&id='+encodeURIComponent(cal.id),{method:'POST'})}
+    finally {await render();await refreshCalendar()}
+    status.textContent=words('Календарь обновлён','Calendar updated');
+   });
+   remove.onclick=()=>{
+    const prompt=make('p','meta',words('Отключить в «Тайге»? На сервере события сохранятся.','Disconnect from Tayga? Remote events will be kept.'));
+    const cancel=button(words('Отмена','Cancel'),'btn-secondary btn-sm');
+    const confirm=button(words('Отключить','Disconnect'),'btn btn-sm');
+    cancel.onclick=()=>{prompt.remove();actions.replaceChildren(refresh,remove);remove.focus()};
+    confirm.onclick=()=>run(words('Отключаем…','Disconnecting…'),async()=>{
+     await request('?id='+encodeURIComponent(cal.id),{method:'DELETE'});
+     await render();await refreshCalendar();status.textContent=words('Календарь отключён','Calendar disconnected');
+    });
+    info.append(prompt);actions.replaceChildren(cancel,confirm);cancel.focus();
+   };
+   actions.append(refresh,remove);row.append(info,actions);list.append(row);
+  }
+ }
+ form.onsubmit=event=>{
+  event.preventDefault();
+  run(words('Загружаем календарь…','Loading calendar…'),async()=>{
+   await request('',{method:'POST',body:payload()});
+   guard();password.value=user.value=name.value=url.value='';resetChoices();
+   await render();await refreshCalendar();
+   status.textContent=words('Календарь подключён','Calendar connected');
+  });
+ };
+ dialog.append(header,hint,list,form,status);document.body.append(dialog);
+ dialog.addEventListener('close',()=>{password.value=user.value=url.value='';dialog.remove()},{once:true});
+ dialog.showModal();
+ await run('',render);
 }

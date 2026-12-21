@@ -71,6 +71,7 @@ type Server struct {
 	officeSessions          map[string]officeSession
 	fileComparisons         map[string]fileCompareSession
 	calendarSubscriptionsMu sync.Mutex
+	calendarHTTPClient      func() *http.Client
 	flowDiagnostics         flowsync.Diagnostics
 	flowSubmit              flowsync.SubmitFunc
 	log                     *slog.Logger

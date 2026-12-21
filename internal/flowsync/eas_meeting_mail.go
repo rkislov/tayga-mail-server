@@ -15,6 +15,18 @@ import (
 // A MIME calendar attachment alone is not an ActiveSync meeting request.
 // MS-ASEMAIL 2.2.2.48 requires the Email/MeetingRequest envelope for the native inbox.
 func easMeetingMail(ctx context.Context, content messageContent, viewer string) string {
+	// TNEF recipients and sender come from the full envelope. Reuse the
+	// delivery parser so the device sees exactly the same event and UID.
+	for _, a := range content.Attachments {
+		if calutil.IsTNEFPart(a.ContentType, a.Name) {
+			invite := calutil.IncomingInvitation(content.MIME)
+			if invite == nil {
+				return ""
+			}
+			content.Attachments = []messageAttachment{{ContentType: "text/calendar", Data: []byte(invite.InboxData)}}
+			break
+		}
+	}
 	for _, attachment := range content.Attachments {
 		if !calutil.IsSchedulingPart(attachment.ContentType, attachment.Name) {
 			continue

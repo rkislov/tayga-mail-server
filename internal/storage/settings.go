@@ -73,3 +73,14 @@ func (s *Store) PutSettingIfAbsent(ctx context.Context, key, value string) (bool
 	count, err := result.RowsAffected()
 	return count == 1, err
 }
+
+// CompareAndSwapSetting updates an existing setting only while it still
+// matches the version read before a potentially long-running operation.
+func (s *Store) CompareAndSwapSetting(ctx context.Context, key, previous, value string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, s.rebind(`UPDATE settings SET value=?,updated_at=? WHERE key=? AND value=?`), value, time.Now().UTC(), key, previous)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows == 1, err
+}

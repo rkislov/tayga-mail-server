@@ -502,6 +502,7 @@ type Driver interface {
 	ListSettings(ctx context.Context) (map[string]string, error)
 	PutSetting(ctx context.Context, key, value string) error
 	PutSettingIfAbsent(ctx context.Context, key, value string) (bool, error)
+	CompareAndSwapSetting(ctx context.Context, key, previous, value string) (bool, error)
 
 	// TryAcquireUserWriter grabs or renews a per-user maildir writer lease for nodeID.
 	// acquired=false means another live node holds it (holder is that node_id).

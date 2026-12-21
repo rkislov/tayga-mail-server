@@ -1475,6 +1475,36 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
   background:var(--work-raised)
 }
 /* Calendar. */
+.calendar-connect { margin: 4px 10px 8px; flex-shrink: 0; white-space: normal; }
+.calendar-connections { width: min(660px, 94vw); }
+.calendar-connections form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+  margin-top: 20px;
+}
+.calendar-connections label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
+.calendar-connections [hidden] { display: none; }
+.calendar-connections .field-input { width: 100%; min-width: 0; }
+.calendar-connections .connection-wide { grid-column: 1 / -1; }
+.calendar-connections .meta { font-size: 13px; line-height: 1.45; color: var(--work-muted); }
+.calendar-connections .connection-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--work-line);
+  overflow-wrap: anywhere;
+}
+.calendar-connections .connection-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.calendar-connections .connection-status { margin-top: 12px; font-size: 14px; }
+.calendar-connections .connection-status:empty { display: none; }
+@media (max-width: 560px) {
+  .calendar-connections form { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
 .cal-layout {
   grid-template-columns:174px minmax(0,1fr) 245px
 }

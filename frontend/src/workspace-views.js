@@ -24,6 +24,9 @@
  const calendar=$('app-calendar'),calGroups=calendar.querySelector('.mail-folders'),calList=calendar.querySelector('.cal-main-pane'),calReader=calendar.querySelector('.mail-read'),calNav=calendar.querySelector('.cal-month-nav');
  const calHeader=document.createElement('header');calHeader.className='workspace-section-header workspace-calendar-header';calHeader.innerHTML='<h2>'+words('Календарь','Calendar')+'</h2>';const event=labelControl('btn-cal-new',words('Событие','Event'),'plus');calHeader.append(calNav,event);calendar.replaceChildren(calHeader,calGroups,calList,calReader);calendar.classList.add('workspace-with-header');calList.querySelector('.cal-month-toolbar').hidden=true;
  const groupHead=calGroups.querySelector('.pane-head'),mini=calGroups.querySelector('.workspace-mini-calendar');groupHead.querySelector('strong').textContent=words('Мои календари','My calendars');groupHead.querySelector('strong').removeAttribute('data-i18n');if(mini)calGroups.prepend(mini);const miniTitle=document.createElement('strong');miniTitle.className='workspace-mini-month';if(mini)mini.prepend(miniTitle);
+ const connectCalendar=action(words('Подключить календарь','Connect calendar'),'plus',openCalendarSubscriptions);
+ connectCalendar.classList.add('calendar-connect','btn-sm');
+ groupHead.after(connectCalendar);
  const originalMonth=renderCalMonth;renderCalMonth=function(){originalMonth();miniTitle.textContent=calState.month.toLocaleDateString(calLocale(),{month:'long',year:'numeric'})};
  // FILES: navigation is separate from the file table, and details stay on the right.
  const files=$('app-files'),filesList=files.querySelector('.files-list-pane'),filesReader=files.querySelector('.mail-read'),fileToolbar=filesList.querySelector('.files-toolbar');

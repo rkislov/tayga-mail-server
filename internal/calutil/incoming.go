@@ -85,14 +85,19 @@ func IncomingInvitation(raw []byte) *IncomingMeeting {
 			continue
 		}
 		_, disposition, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-		if !IsSchedulingPart(typ, params["name"]) && !IsSchedulingPart(typ, disposition["filename"]) {
-			continue
+		var invite *IncomingMeeting
+		if IsTNEFPart(typ, params["name"]) || IsTNEFPart(typ, disposition["filename"]) {
+			invite = tnefInvitation(part.Body, &r.Header, from[0].Address)
+		} else {
+			if !IsSchedulingPart(typ, params["name"]) && !IsSchedulingPart(typ, disposition["filename"]) {
+				continue
+			}
+			data, e := ReadSchedulingPart(part.Body, typ, params["charset"])
+			if e != nil {
+				return nil
+			}
+			invite = incomingPart(data, strings.ToUpper(strings.TrimSpace(params["method"])), from[0].Address)
 		}
-		data, e := ReadSchedulingPart(part.Body, typ, params["charset"])
-		if e != nil {
-			return nil
-		}
-		invite := incomingPart(data, strings.ToUpper(strings.TrimSpace(params["method"])), from[0].Address)
 		// Never reinterpret a REPLY with an attached copy of the original
 		// REQUEST. A provider can send both inline and attachment alternatives.
 		if invite == nil {

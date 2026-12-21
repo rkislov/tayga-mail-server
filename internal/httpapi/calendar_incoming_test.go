@@ -14,7 +14,7 @@ import (
 )
 
 func TestExternalInviteMailImport(t *testing.T) {
-	for _, source := range []string{"external-request.eml", "external-exchange.eml"} {
+	for _, source := range []string{"external-request.eml", "external-exchange.eml", "external-tnef.eml"} {
 		t.Run(source, func(t *testing.T) { testInviteMailImport(t, source) })
 	}
 }

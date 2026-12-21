@@ -41,7 +41,7 @@ func TestExternalInviteDelivered(t *testing.T) {
 		if with {
 			b.sieve = sieve.New(st, ms, nil)
 		}
-		for _, fixture := range []string{"external-request.eml", "external-exchange.eml"} {
+		for _, fixture := range []string{"external-request.eml", "external-exchange.eml", "external-tnef.eml"} {
 			s := &session{backend: b}
 			raw, e := os.ReadFile("../calutil/testdata/" + fixture)
 			check(e)
@@ -63,7 +63,7 @@ func TestExternalInviteDelivered(t *testing.T) {
 		t.Logf("sieve=%v letters=%d events=%d invites=%d", with, len(msgs), len(events), len(invs))
 		inbox, e := st.ListCalendarSchedulingInbox(ctx, u.ID)
 		check(e)
-		if len(msgs) != 2 || len(invs) != 2 || len(events) != 2 || len(inbox) != 2 {
+		if len(msgs) != 3 || len(invs) != 3 || len(events) != 3 || len(inbox) != 3 {
 			t.Fatal("expected one message, event, invitation and CalDAV notice per provider")
 		}
 	}
