@@ -185,7 +185,7 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					items = append(items, m)
 				}
 			}
-			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot, "gomon_capacity": cfg.Gomon.Capacity(), "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
+			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "gomon_available": pilot, "gomon_default_for_web": pilot && cfg.Gomon.DefaultForWeb, "gomon_capacity": cfg.Gomon.Capacity(), "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
 			return
 		}
 		if r.Method != http.MethodPost {

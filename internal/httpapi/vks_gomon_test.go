@@ -45,7 +45,24 @@ func TestGomonPilot(t *testing.T) {
 	g := &f.s.cfg.VKS.Gomon
 	*g = config.GomonConfig{AllowNew: true, TokenEnv: "TAYGA_GOMON_TEST", TenantID: owner.TenantID, DomainID: "other", PublicURL: "https://meet.example.test", APIOrigins: []string{fail.URL, api.URL}}
 	f.call(0, "POST", path, body, 403)
+	checkDefault := func(want bool) {
+		t.Helper()
+		var response struct {
+			Default *bool `json:"gomon_default_for_web"`
+		}
+		if err := json.Unmarshal(f.call(0, "GET", path, "", 200).Body.Bytes(), &response); err != nil || response.Default == nil || *response.Default != want {
+			t.Fatalf("Gomon web default, want %v", want)
+		}
+	}
+	g.DefaultForWeb = true
+	checkDefault(false)
 	g.DomainID = owner.DomainID
+	checkDefault(true)
+	g.AllowNew = false
+	checkDefault(false)
+	g.AllowNew = true
+	g.DefaultForWeb = false
+	checkDefault(false)
 	if !strings.Contains(f.call(0, "GET", path, "", 200).Body.String(), `"gomon_capacity":20`) {
 		t.Fatal("pilot capacity")
 	}

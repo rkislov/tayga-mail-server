@@ -721,6 +721,13 @@ test('Gomon is opt-in per meeting, separate from webinars and native archives',a
   await w.refreshVKS();
   const g=w.$('vks-gomon'), field=w.$('vks-gomon-field'), webinar=w.$('vks-webinar');
   assert.equal(field.classList.contains('hidden'),false);
+  assert.equal(g.checked,false);
+  model.list.gomon_default_for_web=true;
+  await w.refreshVKS();
+  assert.ok(g.checked);
+  g.click();
+  await w.refreshVKS();
+  assert.equal(g.checked,false,'keep opt-out on refresh');
   assert.equal(w.$('vks-meetings').querySelector('.meeting-archive'),null);
   g.click();
   webinar.click();
