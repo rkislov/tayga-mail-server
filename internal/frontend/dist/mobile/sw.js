@@ -1,8 +1,8 @@
 // Only public, versioned Workspace assets belong in Cache Storage.
 const prefix = 'tayga-workspace-shell-';
-const cacheName = prefix + 'da9e25143df772ecb079';
+const cacheName = prefix + '1cdadf363d3c49b388aa';
 const start = '/mobile/';
-const assets = ["/mobile/icon-180.png","/mobile/icon-192.png","/mobile/icon-512.png","/mobile/launch.js","/mobile/manifest.webmanifest","/mobile/offline.js?v=05cd6851fbe8567d","/mobile/workspace.css?v=203782734477a294","/mobile/workspace.js?v=5f9b21beee5e45e3","/assets/favicon.svg?v=1.0.5","/assets/app.css?v=1.4.6-web.3","/assets/ckeditor5/ckeditor5.css","/assets/markdown-it.js?v=15.0.3","/assets/app.js?v=1.4.6-web.3"];
+const assets = ["/mobile/icon-180.png","/mobile/icon-192.png","/mobile/icon-512.png","/mobile/launch.js","/mobile/manifest.webmanifest","/mobile/offline.js?v=05cd6851fbe8567d","/mobile/workspace.css?v=38d28859600f75dd","/mobile/workspace.js?v=ab4c6247327151b5","/assets/favicon.svg?v=1.0.5","/assets/app.css?v=1.4.6-web.3","/assets/ckeditor5/ckeditor5.css","/assets/markdown-it.js?v=15.0.3","/assets/app.js?v=1.4.6-web.3","/assets/dawn/day.webp","/assets/dawn/night.webp","/assets/dawn/onest-cyrillic.woff2","/assets/dawn/onest-latin.woff2"];
 const paths = new Set(assets);
 
 self.addEventListener('install', event => {

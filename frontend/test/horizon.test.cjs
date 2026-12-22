@@ -6,7 +6,7 @@ const {JSDOM} = require('jsdom');
 
 const source = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
-function fixture(t) {
+function fixture(t, mobileWorkspace = false) {
   const {window:w} = new JSDOM(`<header><div id="header-branding"></div>
     <input id="workspace-search"><button id="btn-notify-perm"></button></header>
     <button id="sip-phone-open" class="hidden"><span class="nav-ico"></span></button>
@@ -23,7 +23,7 @@ function fixture(t) {
     '/api/v1/calendar/calendars/a/events':{events:[{id:'event',calendar_id:'a',summary:'Meeting',start:new Date().toISOString()}]},
   };
   Object.assign(w,{
-    $:id=>w.document.getElementById(id),mobileWorkspace:false,videoGuestPage:false,lang:'ru',
+    $:id=>w.document.getElementById(id),mobileWorkspace,videoGuestPage:false,lang:'ru',
     state:{login:Symbol(),email:'a@example.test',me:{display_name:'Роман Тест',is_admin:false}},mailState:{searchQ:'last'},calState:{},
     workspaceWords:ru=>ru,workspaceIcon:()=>'<svg></svg>',t:key=>key,calendarVisibilityKey:()=> 'hidden',
     accountInitials:name=>name[0],calendarEventLabel:e=>e.summary,showMailReader:()=>{},
@@ -187,4 +187,18 @@ test('header and side phone buttons only open the dialer', async t=>{
   await settle();
   for(const selector of ['.dawn-call','.dawn-phone'])w.document.querySelector(selector).click();
   assert.deepEqual(opens,[[],[]]);
+});
+
+test('mobile Today shares the cards without desktop navigation and clears data on lock', async t => {
+  const {w, root, data} = fixture(t, true);
+  data['/api/v1/mail/mailboxes/m%201/messages'].messages = Array.from({length: 6}, (_, i) =>
+    ({id:String(i), subject:'Message '+i, from:'Alice'}));
+  w.TaygaHorizon.navigate('home');
+  await settle();
+  assert.equal(w.document.querySelector('.dawn-links'), null);
+  assert.equal(root.querySelectorAll('.h-letter').length, 3);
+  assert.equal(root.querySelectorAll('.h-event').length, 1);
+  assert.equal(root.querySelectorAll('.h-task').length, 2);
+  w.document.dispatchEvent(new w.CustomEvent('tayga:workspace-session', {detail:false}));
+  assert.equal(root.textContent, '');
 });

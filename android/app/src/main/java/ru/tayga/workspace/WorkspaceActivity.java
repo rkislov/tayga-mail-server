@@ -181,7 +181,7 @@ public final class WorkspaceActivity extends Activity {
 
     private void showLocked(String message) {
         if (ready()) {
-            var panel = screen("Тайга Workspace", message);
+            var panel = screen("Тайга — рабочее пространство", message);
             addButton(panel, "Разблокировать", () -> authenticate(this::openVault));
         }
     }
@@ -315,7 +315,7 @@ public final class WorkspaceActivity extends Activity {
             return;
         }
         if (nativeWorkspace == null) {
-            screen("Тайга Workspace", "Проверяем доступ к рабочему пространству.");
+            screen("Тайга — рабочее пространство", "Проверяем доступ к рабочему пространству.");
         }
         var candidate = enrollment;
         int request = generation;
@@ -469,7 +469,22 @@ public final class WorkspaceActivity extends Activity {
         var panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(24), dp(24), dp(24), dp(24));
-        panel.setBackgroundColor(Color.WHITE);
+        var surface = new android.graphics.drawable.GradientDrawable();
+        surface.setCornerRadius(dp(22));
+        surface.setColor(Color.WHITE);
+        panel.setBackground(surface);
+        var landscape = new android.widget.ImageView(this);
+        landscape.setImageResource(R.drawable.dawn_day);
+        landscape.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        landscape.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(16));
+            }
+        });
+        landscape.setClipToOutline(true);
+        var cover = new LinearLayout.LayoutParams(-1, dp(96));
+        cover.bottomMargin = dp(18);
+        panel.addView(landscape, cover);
         wrapper.addView(panel, new LinearLayout.LayoutParams(
                 Math.max(dp(180), Math.min(dp(440), getResources().getDisplayMetrics().widthPixels - dp(48))), -2));
         scroll.addView(wrapper);
@@ -487,6 +502,7 @@ public final class WorkspaceActivity extends Activity {
         description.setTextSize(16);
         description.setPadding(0, dp(12), 0, dp(14));
         panel.addView(description);
+        addButton(panel, getString(R.string.privacy_title), this::showPrivacy);
         return panel;
     }
 
@@ -506,7 +522,39 @@ public final class WorkspaceActivity extends Activity {
         button.setAllCaps(false);
         button.setText(text);
         button.setOnClickListener(view -> action.run());
-        panel.addView(button);
+        boolean privacy = text.equals(getString(R.string.privacy_title));
+        var surface = new android.graphics.drawable.GradientDrawable();
+        surface.setCornerRadius(dp(15));
+        surface.setColor(privacy ? 0xffe1f1ea : 0xff106955);
+        button.setTextColor(privacy ? 0xff095947 : Color.WHITE);
+        button.setBackground(surface);
+        button.setMinHeight(dp(48));
+        var layout = new LinearLayout.LayoutParams(-1, -2);
+        layout.topMargin = dp(8);
+        panel.addView(button, layout);
+    }
+
+    void showPrivacy() {
+        String url = getString(R.string.privacy_url);
+        String policy;
+        try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                getAssets().open("privacy.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
+            policy = reader.lines().collect(java.util.stream.Collectors.joining("\n"));
+        } catch (java.io.IOException | java.io.UncheckedIOException unavailable) {
+            policy = "Текст политики доступен по ссылке ниже.";
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.privacy_title)
+                .setMessage(policy + "\n\n" + url)
+                .setPositiveButton("Закрыть", null)
+                .setNeutralButton("Открыть на сайте", (dialog, which) -> {
+                    try {
+                        startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(url)));
+                    } catch (android.content.ActivityNotFoundException | SecurityException blocked) {
+                        message("Браузер недоступен в рабочем профиле.");
+                    }
+                }).show();
     }
 
     private void message(String text) {

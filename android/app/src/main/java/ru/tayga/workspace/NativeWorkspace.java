@@ -37,11 +37,11 @@ import org.json.JSONObject;
 
 final class NativeWorkspace {
     private static final int PAPER = 0xfff1f7f3;
-    private static final int INK = 0xff142e25;
-    private static final int MUTED = 0xff465e54;
-    private static final int GREEN = 0xff17664f;
-    private static final int SELECTED = 0xffd9eee3;
-    private static final int LINE = 0xffd7e3dc;
+    private static final int INK = 0xff172e2a;
+    private static final int MUTED = 0xff536963;
+    private static final int GREEN = 0xff106955;
+    private static final int SELECTED = 0xffe1f1ea;
+    private static final int LINE = 0xffe0eae6;
     private static final String API = "/api/v1/";
     private final WorkspaceActivity activity;
     private final FrameLayout root;
@@ -65,7 +65,7 @@ final class NativeWorkspace {
     private String dialNumber = "";
     private JSONObject profile;
     private Runnable current;
-    private Tab activeTab = Tab.MAIL;
+    private Tab activeTab = Tab.TODAY;
     private WorkspaceDrawer drawer;
     private String mailboxId = "";
     private Set<String> visibleCalendars;
@@ -155,7 +155,7 @@ final class NativeWorkspace {
     private void signedIn(JSONObject account) {
         profile = account;
         activity.updateScreenCapture();
-        selectTab(Tab.MAIL);
+        selectTab(Tab.TODAY);
         queueBadgeRefresh(0);
         syncPending(false);
     }
@@ -175,6 +175,7 @@ final class NativeWorkspace {
         screen("Войти в Тайгу", false);
         EditText email = field("Корпоративная почта", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         EditText password = field("Пароль", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        action(activity.getString(R.string.privacy_title), false, activity::showPrivacy);
         action("Войти", true, () -> {
             String address = email.getText().toString().trim();
             String secret = password.getText().toString();
@@ -206,6 +207,7 @@ final class NativeWorkspace {
         backStack.clear();
         activeTab = tab;
         current = switch (tab) {
+            case TODAY -> this::today;
             case MAIL -> this::mail;
             case CALENDAR -> this::calendar;
             case CHAT -> this::chat;
@@ -291,9 +293,234 @@ final class NativeWorkspace {
                 + view.kind().description + " — " + count : view.caption());
     }
 
+    private void today() {
+        var header = screen("Сегодня", false, true, null);
+        header.addView(toolbarButton("Обновить обзор", "refresh", () -> selectTab(Tab.TODAY)), toolbarButtonLayout());
+        var now = java.time.ZonedDateTime.now();
+        var hero = new FrameLayout(activity);
+        var sky = new android.widget.ImageView(activity);
+        // Do not let the landscape bitmap dictate the height of the greeting.
+        sky.setImageResource(R.drawable.dawn_day);
+        sky.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        hero.addView(sky, new FrameLayout.LayoutParams(-1, dp(150)));
+        hero.setBackground(clickableSurface(Color.WHITE, 22));
+        hero.setClipToOutline(true);
+        var welcome = new LinearLayout(activity);
+        welcome.setOrientation(LinearLayout.VERTICAL);
+        welcome.setMinimumHeight(dp(150));
+        welcome.setPadding(dp(18), dp(17), dp(16), dp(66));
+        welcome.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xcaffffff, 0x00ffffff}));
+        var date = java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM", java.util.Locale.forLanguageTag("ru"));
+        String day = now.format(date);
+        welcome.addView(text(Character.toUpperCase(day.charAt(0)) + day.substring(1), 14, INK));
+        int hour = now.getHour();
+        String hello = hour < 5 ? "Доброй ночи" : hour < 12 ? "Доброе утро" : hour < 18 ? "Добрый день" : "Добрый вечер";
+        String name = profile.optString("display_name").trim().split("\\s+")[0];
+        var greeting = text(hello + (name.isEmpty() ? "" : ", " + name) + "!", 24, INK);
+        greeting.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        welcome.addView(greeting);
+        hero.addView(welcome, new FrameLayout.LayoutParams(-1, -2));
+        body.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
+        var agenda = overviewCard("Встречи", null, "Календарь ↗", () -> {
+            calendarView.today();
+            selectTab(Tab.CALENDAR);
+        });
+        var inbox = overviewCard("Входящие ↗", () -> { mailboxId = ""; selectTab(Tab.MAIL); }, "Написать", () -> navigate(this::compose));
+        var tasks = overviewCard("Задачи ↗", () -> navigate(this::tasks), "Создать", () -> navigate(this::newTask));
+        loadOverview(agenda, () -> calendarDirectory(true), data -> {
+            var calendars = objects(data, "calendars");
+            initializeCalendarVisibility(data, calendars);
+            var enabled = new ArrayList<JSONObject>();
+            for (var c : calendars) if (visibleCalendars.contains(c.optString("id"))) enabled.add(c);
+            var dateToday = now.toLocalDate();
+            loadOverview(agenda, () -> calendarEvents(enabled, CalendarPeriod.Mode.DAY.range(dateToday), now.getZone()), result -> {
+                var clock = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+                for (var event : parseEvents(result)) {
+                    if (!event.time().on(dateToday, now.getZone())) continue;
+                    String time = event.time().allDay() ? "Весь день" : event.time().start().atZone(now.getZone()).format(clock);
+                    overviewRow(agenda, event.title(), time + " · " + event.calendar(), () -> openCalendarEvent(event));
+                    if (agenda.getChildCount() == 5) break;
+                }
+                if (result.optBoolean("incomplete")) overviewRow(agenda, "Часть встреч недоступна", "", this::today);
+                overviewEmpty(agenda, "Сегодня встреч нет");
+            });
+        });
+        overviewMail(inbox);
+        overviewTasks(tasks);
+    }
+
+    private void overviewMail(LinearLayout inbox) {
+        loadOverview(inbox, () -> {
+            for (var box : objects(client.get(API + "mail/mailboxes"), "mailboxes")) {
+                if (!box.optBoolean("shared") && "inbox".equalsIgnoreCase(box.optString("role"))) {
+                    return client.get(API + "mail/mailboxes/" + id(box) + "/messages?limit=30&offset=0");
+                }
+            }
+            return new JSONObject();
+        }, data -> {
+            for (var message : objects(data, "messages")) {
+                overviewRow(inbox, value(message, "from", "Отправитель"), value(message, "subject", "Без темы"),
+                        () -> navigate(() -> readMail(message)), true);
+                if (inbox.getChildCount() == 4) break;
+            }
+            overviewEmpty(inbox, "Нет входящих писем");
+        });
+    }
+
+    private void overviewTasks(LinearLayout tasks) {
+        loadOverview(tasks, () -> client.get(API + "tasks"), data -> {
+            for (var task : objects(data, "tasks")) {
+                if (task.optBoolean("completed")) continue;
+                boolean pending = task.optBoolean("pending");
+                overviewRow(tasks, task.optString("title"), pending ? "Ожидает синхронизации" :
+                        "В работе · " + task.optInt("percent_complete") + "%",
+                        pending ? null : () -> navigate(() -> taskDetail(task)));
+                if (tasks.getChildCount() == 5) break;
+            }
+            overviewEmpty(tasks, "Нет открытых задач");
+        });
+    }
+
+    private LinearLayout overviewCard(String title, Runnable open, String action, Runnable click) {
+        var card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(clickableSurface(Color.WHITE, 20));
+        card.setPadding(dp(15), dp(5), dp(12), dp(8));
+        var params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(13);
+        body.addView(card, params);
+        var row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        var heading = text(title, 19, INK);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setAccessibilityHeading(true);
+        if (open != null) {
+            heading.setMinHeight(dp(48));
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            heading.setOnClickListener(v -> open.run());
+        }
+        row.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        var link = text(action, 14, GREEN);
+        link.setGravity(Gravity.CENTER);
+        link.setMinHeight(dp(48));
+        link.setOnClickListener(v -> click.run());
+        row.addView(link);
+        card.addView(row);
+        return card;
+    }
+
+    private void overviewEmpty(LinearLayout card, String label) {
+        if (card.getChildCount() == 1) overviewRow(card, label, "", null);
+    }
+
+    private void overviewRow(LinearLayout card, String title, String subtitle, Runnable click) {
+        overviewRow(card, title, subtitle, click, false);
+    }
+
+    private void overviewRow(LinearLayout card, String title, String subtitle, Runnable click, boolean avatar) {
+        var row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setMinimumHeight(dp(46));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(7), dp(4), dp(7));
+        var name = text(title, 15, click == null ? MUTED : INK);
+        name.setSingleLine();
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(name);
+        if (!subtitle.isEmpty()) {
+            var detail = text(subtitle, 13, MUTED);
+            detail.setMaxLines(2);
+            detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(detail);
+        }
+        if (click != null) {
+            row.setBackground(clickableSurface(Color.WHITE, 10));
+            row.setOnClickListener(v -> click.run());
+        }
+        if (!avatar) {
+            card.addView(row);
+            return;
+        }
+        var line = new LinearLayout(activity);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        int[] colors = { SELECTED, 0xffe8e2fa, 0xffffe5bd };
+        String sender = title.trim();
+        var face = text(sender.isEmpty() ? "•" : sender.substring(0, sender.offsetByCodePoints(0, 1))
+                .toUpperCase(java.util.Locale.ROOT), 15, INK);
+        face.setGravity(Gravity.CENTER);
+        face.setBackground(clickableSurface(colors[(card.getChildCount() - 1) % colors.length], 20));
+        var icon = new LinearLayout.LayoutParams(dp(38), dp(38));
+        icon.setMarginEnd(dp(10));
+        line.addView(face, icon);
+        line.addView(row, new LinearLayout.LayoutParams(0, -2, 1));
+        face.setOnClickListener(v -> row.performClick());
+        card.addView(line);
+    }
+
+    private void loadOverview(LinearLayout card, DataRequest request, Consumer<JSONObject> render) {
+        int view = revision;
+        var progress = text("Загрузка…", 14, MUTED);
+        card.addView(progress);
+        worker.execute(() -> {
+            JSONObject data;
+            try {
+                data = request.get();
+            } catch (Exception error) {
+                activity.runOnUiThread(() -> {
+                    if (closed || view != revision) return;
+                    if (error instanceof WorkspaceServer.Rejected rejected && rejected.status == 401) {
+                        signIn();
+                        return;
+                    }
+                    progress.setMinHeight(dp(48));
+                    progress.setGravity(Gravity.CENTER_VERTICAL);
+                    progress.setText(offline ? "Нет сохранённых данных" : "Повторить загрузку");
+                    if (!offline) progress.setOnClickListener(v -> {
+                        card.removeView(progress);
+                        loadOverview(card, request, render);
+                    });
+                });
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                if (closed || view != revision) return;
+                card.removeView(progress);
+                render.accept(data);
+            });
+        });
+    }
+
     private void applications() {
-        screen("Приложения", false);
-        appGroup("Совместная работа", java.util.List.of(
+        screen("Меню", false);
+        var search = new EditText(activity);
+        search.setHint("Поиск в меню");
+        search.setSingleLine();
+        search.setSaveEnabled(false);
+        search.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        search.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_DONE);
+        search.setTextSize(16);
+        search.setPadding(dp(16), 0, dp(16), 0);
+        search.setBackground(clickableSurface(Color.WHITE, 17));
+        body.addView(search, new LinearLayout.LayoutParams(-1, dp(50)));
+        int first = body.getChildCount();
+        int badges = badgeViews.size();
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void afterTextChanged(android.text.Editable s) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (search.getParent() != body) return;
+                body.removeViews(first, body.getChildCount() - first);
+                badgeViews.subList(badges, badgeViews.size()).clear();
+                menuGroups(s.toString().trim().toLowerCase(java.util.Locale.ROOT), first);
+            }
+        });
+        menuGroups("", first);
+    }
+
+    private void menuGroups(String query, int first) {
+        appGroup(query, "Совместная работа", java.util.List.of(
                 new Module("Контакты", "contacts", this::contacts),
                 new Module("Задачи", "tasks", this::tasks),
                 new Module("Заметки", "notes", this::notes),
@@ -308,23 +535,31 @@ final class NativeWorkspace {
         if (features != null && features.optBoolean("sip")) {
             communications.add(new Module("Телефон", "phone", this::phone));
         }
-        if (!communications.isEmpty()) appGroup("Связь", communications);
-        appGroup("Аккаунт", java.util.List.of(new Module("Профиль", "profile", this::account),
+        if (!communications.isEmpty()) appGroup(query, "Связь", communications);
+        appGroup(query, "Аккаунт", java.util.List.of(new Module("Профиль", "profile", this::account),
                 new Module("Синхронизация", "send", this::synchronization),
                 new Module("Блокировка", "lock", activity::lockFromWorkspace)));
+        if (body.getChildCount() == first) paragraph("Ничего не найдено");
     }
 
-    private void appGroup(String title, java.util.List<Module> apps) {
+    private void appGroup(String query, String title, List<Module> modules) {
+        var apps = new ArrayList<Module>();
+        for (var module : modules) {
+            if (module.name().toLowerCase(java.util.Locale.ROOT).contains(query)) apps.add(module);
+        }
+        if (apps.isEmpty()) return;
         var heading = text(title, 15, MUTED);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setAccessibilityHeading(true);
         heading.setPadding(dp(6), dp(12), dp(6), dp(6));
         body.addView(heading);
+        int columns = activity.getResources().getConfiguration().screenWidthDp < 365 ||
+                activity.getResources().getConfiguration().fontScale > 1.15f ? 2 : 3;
         int rowHeight = dp(Math.max(94, Math.round(78 + 16 * activity.getResources().getConfiguration().fontScale)));
-        for (int first = 0; first < apps.size(); first += 3) {
+        for (int first = 0; first < apps.size(); first += columns) {
             var row = new LinearLayout(activity);
             body.addView(row, new LinearLayout.LayoutParams(-1, rowHeight));
-            for (int column = 0; column < 3; column++) {
+            for (int column = 0; column < columns; column++) {
                 int index = first + column;
                 var spacing = new LinearLayout.LayoutParams(0, -1, 1);
                 spacing.setMargins(dp(4), dp(4), dp(4), dp(4));
@@ -339,7 +574,13 @@ final class NativeWorkspace {
                 tile.setPadding(dp(6), dp(12), dp(6), dp(10));
                 tile.setMinimumHeight(dp(86));
                 tile.setText(app.name());
-                tile.setTextSize(15);
+                if ("send".equals(app.icon())) {
+                    tile.setMaxLines(1);
+                    tile.setPadding(dp(2), dp(12), dp(2), dp(10));
+                }
+                tile.setTextSize(14);
+                tile.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+                if (!"send".equals(app.icon())) tile.setMaxLines(2);
                 tile.setTextColor(INK);
                 tile.setStateListAnimator(null);
                 tile.setBackground(clickableSurface(Color.WHITE, 18));
@@ -624,47 +865,8 @@ final class NativeWorkspace {
     private void showCalendarEvents(List<JSONObject> calendars) {
         var range = calendarView.range();
         var zone = ZoneId.systemDefault();
-        String query = "?expand=true&from=" + Uri.encode(range.requestStart(zone).toString())
-                + "&to=" + Uri.encode(range.requestEnd(zone).toString());
-        run(() -> {
-            var events = new JSONArray();
-            boolean incomplete = false;
-            for (JSONObject calendar : calendars) {
-                JSONObject response;
-                try {
-                    response = client.get(API + "calendar/calendars/" + id(calendar) + "/events" + query);
-                } catch (WorkspaceServer.Rejected e) {
-                    if (e.status == 401) throw e;
-                    incomplete = true;
-                    continue;
-                } catch (java.io.IOException e) {
-                    incomplete = true;
-                    continue;
-                }
-                JSONArray warnings = response.optJSONArray("warnings");
-                if (warnings != null && warnings.length() > 0) incomplete = true;
-                String name = calendarName(calendar);
-                int color = WorkspaceCalendar.color(calendar.optString("color"), calendar.optString("id"));
-                for (JSONObject event : objects(response, "events")) {
-                    event.put("source_calendar", name).put("source_color", color);
-                    events.put(event);
-                }
-            }
-            return new JSONObject().put("events", events).put("incomplete", incomplete);
-        }, data -> {
-            var events = new ArrayList<WorkspaceCalendar.Event>();
-            for (JSONObject event : objects(data, "events")) {
-                try {
-                    Instant start = Instant.parse(event.optString("start"));
-                    Instant end = Instant.parse(value(event, "end", event.optString("start")));
-                    events.add(new WorkspaceCalendar.Event(event,
-                            new CalendarPeriod.EventTime(start, end, event.optBoolean("all_day")),
-                            event.optInt("source_color", GREEN), event.optString("source_calendar")));
-                } catch (DateTimeParseException ignored) {
-                    // A legacy event without a valid start has no position in the calendar.
-                }
-            }
-            events.sort(Comparator.comparing(event -> event.time().start()));
+        run(() -> calendarEvents(calendars, range, zone), data -> {
+            var events = parseEvents(data);
             if (data.optBoolean("incomplete")) notice("Часть событий не удалось загрузить.");
             calendarView.content(body, calendarBar, bodyScroll, events, this::calendar, this::openCalendarEvent,
                     allDay -> navigate(() -> {
@@ -672,6 +874,52 @@ final class NativeWorkspace {
                         for (var event : allDay) item(event.title(), event.calendar(), () -> openCalendarEvent(event));
                     }));
         });
+    }
+
+    private JSONObject calendarEvents(List<JSONObject> calendars, CalendarPeriod.Range range, ZoneId zone) throws Exception {
+        String query = "?expand=true&from=" + Uri.encode(range.requestStart(zone).toString())
+                + "&to=" + Uri.encode(range.requestEnd(zone).toString());
+        var events = new JSONArray();
+        boolean incomplete = false;
+        for (JSONObject calendar : calendars) {
+            JSONObject response;
+            try {
+                response = client.get(API + "calendar/calendars/" + id(calendar) + "/events" + query);
+            } catch (WorkspaceServer.Rejected e) {
+                if (e.status == 401) throw e;
+                incomplete = true;
+                continue;
+            } catch (java.io.IOException e) {
+                incomplete = true;
+                continue;
+            }
+            JSONArray warnings = response.optJSONArray("warnings");
+            if (warnings != null && warnings.length() > 0) incomplete = true;
+            String name = calendarName(calendar);
+            int color = WorkspaceCalendar.color(calendar.optString("color"), calendar.optString("id"));
+            for (JSONObject event : objects(response, "events")) {
+                event.put("source_calendar", name).put("source_color", color);
+                events.put(event);
+            }
+        }
+        return new JSONObject().put("events", events).put("incomplete", incomplete);
+    }
+
+    private List<WorkspaceCalendar.Event> parseEvents(JSONObject data) {
+        var events = new ArrayList<WorkspaceCalendar.Event>();
+        for (JSONObject event : objects(data, "events")) {
+            try {
+                Instant start = Instant.parse(event.optString("start"));
+                Instant end = Instant.parse(value(event, "end", event.optString("start")));
+                events.add(new WorkspaceCalendar.Event(event,
+                        new CalendarPeriod.EventTime(start, end, event.optBoolean("all_day")),
+                        event.optInt("source_color", GREEN), event.optString("source_calendar")));
+            } catch (DateTimeParseException ignored) {
+                // A legacy event without a valid start has no position in the calendar.
+            }
+        }
+        events.sort(Comparator.comparing(event -> event.time().start()));
+        return events;
     }
 
     private void openCalendarEvent(WorkspaceCalendar.Event event) {
@@ -1165,6 +1413,7 @@ final class NativeWorkspace {
         screen("Профиль", true);
         paragraph(profile.optString("display_name"));
         paragraph(profile.optString("email"));
+        action(activity.getString(R.string.privacy_title), false, activity::showPrivacy);
         action("Заблокировать Тайгу", false, activity::lockFromWorkspace);
         action("Изменить имя", false, () -> navigate(this::editDisplayName));
         action("Почтовые фильтры", false, () -> navigate(this::filters));
@@ -2316,7 +2565,7 @@ final class NativeWorkspace {
         column.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         var bar = new LinearLayout(activity);
         bar.setBackgroundColor(Color.WHITE);
-        bar.setPadding(dp(10), dp(5), dp(10), dp(6));
+        bar.setPadding(dp(4), dp(5), dp(4), dp(6));
         for (Tab tab : Tab.values()) {
             boolean selected = tab == activeTab;
             var button = new Button(activity);
@@ -2327,7 +2576,9 @@ final class NativeWorkspace {
             button.setMinimumWidth(0);
             button.setMinHeight(dp(54));
             button.setText(tab.caption);
-            button.setTextSize(13);
+            button.setTextSize(11);
+            button.setSingleLine();
+            button.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             button.setSelected(selected);
             button.setTextColor(selected ? GREEN : MUTED);
             if (selected) button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -2339,12 +2590,12 @@ final class NativeWorkspace {
                 if (tab != activeTab || !backStack.isEmpty()) selectTab(tab);
             });
             var params = new LinearLayout.LayoutParams(0, -1, 1);
-            params.setMargins(dp(3), 0, dp(3), 0);
+            params.setMargins(dp(1), 0, dp(1), 0);
             View tabView = switch (tab) {
                 case MAIL -> withBadge(button, tab.caption, Badge.MAIL);
                 case CALENDAR -> withBadge(button, tab.caption, Badge.CALENDAR);
                 case APPS -> withBadge(button, tab.caption, Badge.TASKS);
-                case CHAT -> button;
+                case TODAY, CHAT -> button;
             };
             bar.addView(tabView, params);
         }
@@ -2387,7 +2638,8 @@ final class NativeWorkspace {
         button.setMinHeight(dp(48));
         button.setText(name);
         button.setTextColor(primary ? Color.WHITE : GREEN);
-        button.setBackgroundTintList(ColorStateList.valueOf(primary ? GREEN : Color.WHITE));
+        button.setStateListAnimator(null);
+        button.setBackground(clickableSurface(primary ? GREEN : Color.WHITE, 16));
         button.setOnClickListener(v -> {
             if (v.isEnabled()) click.run();
         });
@@ -2594,8 +2846,8 @@ final class NativeWorkspace {
     }
 
     private enum Tab {
-        MAIL("Почта", "mail"), CALENDAR("Календарь", "calendar"),
-        CHAT("Чат", "chat"), APPS("Приложения", "apps");
+        TODAY("Сегодня", "home"), MAIL("Почта", "mail"), CALENDAR("Календарь", "calendar"),
+        CHAT("Чаты", "chat"), APPS("Меню", "apps");
 
         final String caption;
         final String icon;
