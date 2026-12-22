@@ -213,6 +213,9 @@ async function joinVKS(room, {direct = false} = {}){
   if(out.provider==='kontur_talk'||out.provider==='gomon'){
    const destination=new URL(out.join_url);
    if(destination.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
+   if(out.provider==='gomon' && ['light','dark'].includes(document.documentElement.dataset.colorMode)) {
+    destination.searchParams.set('theme',document.documentElement.dataset.colorMode);
+   }
    guard();vksMeetingAPI?.dispose();vksMeetingAPI=null;
    if(direct){
     if(challenge){

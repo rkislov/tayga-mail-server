@@ -1931,6 +1931,7 @@ const APPS = [
   "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
 if (mobileWorkspace) APPS.push("workspace", "travel");
+else APPS.push("home");
 
 const mailState = { mailboxID: "", messageID: "", mailboxes: [], order: [], searchQ: "", offset: 0, pageSize: 25, request: 0, sort: "date", sortOrder: "desc", filter: "all" };
 const calState = {
@@ -2021,6 +2022,7 @@ function showApp(name) {
   clearTimeout(calState.dayClickTimer);
   const app = APPS.includes(name) ? name : "mail";
   updateCreateButton(app);
+  window.TaygaHorizon?.navigate(app);
   APPS.forEach((a) => $(`app-${a}`)?.classList.toggle("hidden", a !== app));
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.app === app);
@@ -2045,7 +2047,7 @@ function showApp(name) {
     $("migration-target-row")?.classList.toggle("hidden",migrationPersonal || !state.me?.is_admin);
   }
   if (app === "mail") refreshMail();
-  if (app === "calendar") refreshCalendar();
+  if (app === "calendar") refreshCalendar(window.TaygaHorizon?.takeEvent());
   if (app === "contacts") refreshContacts();
   if (app === "notes") refreshNotes();
  if (app === "tasks") refreshTasks();
@@ -4168,6 +4170,7 @@ function enterAccount(tokens, email) {
   show("view-account");
   loadMe().then(() => {
     if (state.login !== login || !state.me) return;
+    window.TaygaHorizon?.greet();
     if (location.hash === '#organization') {
       void openOrganizationLink();
       return;
@@ -4189,7 +4192,12 @@ function enterAccount(tokens, email) {
     if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
     else showApp('vks');
   });
-  if (!openAndroidModule()) showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
+  if (!openAndroidModule()) {
+    // Deep links keep their original fallback until the destination and role are resolved.
+    const route = new URL(location.href);
+    const initial = route.searchParams.has("notification") || route.searchParams.has("app") || route.hash === "#organization" ? "mail" : "home";
+    showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : initial);
+  }
   applyLang(lang);
   startNotifyLive();
   window.TaygaPhone?.check();
@@ -4236,9 +4244,11 @@ function openAndroidModule() {
   return true;
 }
 
-const notifyState = { es: null, seen: new Set(), cursor: null };
+const notifyState = { es: null, seen: new Set(), cursor: null, retryTimer: null };
 
 function stopNotifyLive() {
+  clearTimeout(notifyState.retryTimer);
+  notifyState.retryTimer = null;
   try { notifyState.es?.close(); } catch (_) {}
   notifyState.es = null;
 }
@@ -4308,7 +4318,7 @@ function openNotifyHref(href) {
   }
 }
 
-function startNotifyLive() {
+function startNotifyLive(retryDelay = 1000) {
   const notificationRoute = new URL(location.href).searchParams.get('notification');
   if (['mail','calendar','chat','tasks','files'].includes(notificationRoute) || videoInviteRoom(notificationRoute)) {
     const url = new URL(location.href); url.searchParams.delete('notification'); history.replaceState(null,'',url);
@@ -4321,7 +4331,11 @@ function startNotifyLive() {
   if (notifyState.cursor != null) streamURL += "&last_event_id=" + encodeURIComponent(notifyState.cursor);
   const es = new EventSource(streamURL);
   notifyState.es = es;
-  es.addEventListener("ready", e => { if (notifyState.es === es && e.lastEventId) notifyState.cursor = e.lastEventId; });
+  es.addEventListener("ready", e => {
+    if (notifyState.es !== es) return;
+    retryDelay = 1000;
+    if (e.lastEventId) notifyState.cursor = e.lastEventId;
+  });
   es.addEventListener("notify", (e) => {
     if (notifyState.es !== es) return;
     try {
@@ -4331,6 +4345,7 @@ function startNotifyLive() {
       notifyState.seen.add(event.id);
       if (notifyState.seen.size > 200) notifyState.seen.delete(notifyState.seen.values().next().value);
       showToast(event);
+      window.TaygaHorizon?.notify();
       if(event.kind==='files'&&!$('app-files')?.classList.contains('hidden'))refreshFiles();
       if (event.kind === 'task' && !$('app-tasks')?.classList.contains('hidden')) refreshTasks();
     } catch (_) {}
@@ -4338,6 +4353,7 @@ function startNotifyLive() {
   es.addEventListener("reset", () => {
     if (notifyState.es !== es) return;
     // Resync the visible view when retained history cannot cover the cursor.
+    window.TaygaHorizon?.notify();
     if (!$('app-mail')?.classList.contains('hidden')) refreshMail();
     if (!$('app-calendar')?.classList.contains('hidden')) refreshCalendar();
     if (!$('app-files')?.classList.contains('hidden')) refreshFiles();
@@ -4345,7 +4361,7 @@ function startNotifyLive() {
   });
   let checkingAuth = false;
   es.onerror = async () => {
-    if (notifyState.es !== es || checkingAuth) return;
+    if (notifyState.es !== es || checkingAuth || notifyState.retryTimer !== null) return;
     checkingAuth = true;
     try {
       // A revoked/expired token terminates the authenticated stream. Probe
@@ -4354,7 +4370,16 @@ function startNotifyLive() {
       if (notifyState.es !== es || state.tokens?.access_token !== tok) return;
       if (response.status === 401) {
         if (!await refreshAccessToken() && notifyState.es === es) forceLogin(t('session_expired'));
-      } else if (response.ok && es.readyState === EventSource.CLOSED) startNotifyLive();
+      } else if (response.ok && es.readyState === EventSource.CLOSED) {
+        // A proxy can close the stream immediately even while the API is healthy.
+        // Leave CONNECTING streams to the browser's native retry mechanism.
+        notifyState.retryTimer = setTimeout(() => {
+          notifyState.retryTimer = null;
+          if (notifyState.es === es && state.tokens?.access_token === tok) {
+            startNotifyLive(Math.min(retryDelay * 2, 30000));
+          }
+        }, retryDelay);
+      }
     } catch (_) {
       // Keep native EventSource reconnection during transient network failure.
     } finally { checkingAuth = false; }
@@ -6175,7 +6200,8 @@ function renderCalEventLog() {
 
 function calendarVisibilityKey() { return 'calendar.hidden.' + (state.email || localStorage.getItem('tayga.email') || ''); }
 function calendarEventColor(ev) { const c=calState.calendars.find(c=>c.id===ev.calendar_id); return /^#[0-9a-fA-F]{6}$/.test(c?.color)?c.color:'#c77c35'; }
-async function refreshCalendar() {
+async function refreshCalendar(requestedEvent) {
+  const login = state.login;
   const folders = $("cal-folder-list");
   const list = $("cal-event-list");
   if (!folders || !list) return;
@@ -6221,6 +6247,10 @@ async function refreshCalendar() {
       if(cal?.external) openCalendarSubscriptions(); else openCalendarProperties(btn.dataset.calProperties);
     }));
     await loadCalEvents();
+    if (requestedEvent && state.login === login && !calState.eventID &&
+        !$("app-calendar").classList.contains("hidden") && calState.events.some(ev => ev.id === requestedEvent)) {
+      void openCalEvent(requestedEvent);
+    }
     await refreshCalInvites();
   } catch (err) {
     setMsg($("cal-msg"), err.message, "err");
@@ -7761,6 +7791,12 @@ let taskRows = [];
 let taskSession = 0, taskListRequest = 0;
 let editingTask = null;
 function taskStatus(task) { return task.status || (task.completed ? 'Completed' : 'NotStarted'); }
+function setTaskCompleted(task, completed) {
+  return api('/api/v1/tasks/' + encodeURIComponent(task.id), {method: 'PUT', body: JSON.stringify({
+    ...task, completed, status: completed ? 'Completed' : 'NotStarted', percent_complete: completed ? 100 : 0,
+  })});
+}
+
 async function refreshTasks() {
   const request = ++taskListRequest;
   try {
@@ -7781,7 +7817,7 @@ async function refreshTasks() {
       el.disabled = true;
       const task = taskRows.find(x => x.id === el.dataset.taskToggle);
       try {
-        await api('/api/v1/tasks/' + encodeURIComponent(task.id), {method: 'PUT', body: JSON.stringify({...task, completed: el.checked, status: el.checked ? 'Completed' : 'NotStarted', percent_complete: el.checked ? 100 : 0})});
+        await setTaskCompleted(task, el.checked);
         await refreshTasks();
       } catch (e) {
         el.checked = !el.checked;
@@ -8987,7 +9023,114 @@ const mmChat = (() => {
   }
   const errorText = error => error.data?.message || error.message;
   const visible = () => !document.hidden && !el('thread').closest('#app-chat').classList.contains('hidden') && (!isMobilePane() || $('view-account').classList.contains('pane-mode-read')) && document.hasFocus();
-  function connection(text) { el('connection').textContent = text; }
+  function connection(text) {
+    el('connection').textContent = text;
+    el('connection').dataset.connected = String(text === 'Подключено');
+  }
+  const dawnChat = document.documentElement.dataset.taygaWorkspace !== 'mobile';
+  let unreadOnly = false;
+  function fitMessage() {
+    if (!dawnChat) return;
+    const field = el('body');
+    field.style.height = 'auto';
+    if (field.value) field.style.height = Math.min(152,field.scrollHeight) + 'px';
+  }
+  function setupRoster() {
+    const pane = el('channels').closest('.chat-roster-pane');
+    const tools = pane.querySelector('.mm-chat-actions');
+    const search = document.createElement('label');
+    search.className = 'mm-find';
+    el('filter').before(search);
+    search.innerHTML = workspaceIcon('search');
+    search.append(el('filter'));
+    const tabs = document.createElement('div');
+    tabs.className = 'mm-scope';
+    const filters = [];
+    const setScope = unread => {
+      unreadOnly = unread;
+      filters.forEach((button,index) => button.setAttribute('aria-pressed',String(Boolean(index) === unread)));
+    };
+    for (const label of (lang==='en' ? ['All','Unread'] : ['Все','Непрочитанные'])) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = label;
+      filters.push(button);
+      button.onclick = () => { setScope(button === filters[1]); renderChannels(); };
+      tabs.append(button);
+    }
+    setScope(false);
+    window.addEventListener('tms-products-session-ended',()=>setScope(false));
+    search.after(tabs);
+    tabs.append(el('refresh'));
+    // Keep channel creation and discovery in reach without taking space from the conversation.
+    const action = el('new');
+    action.classList.remove('mm-icon-button');
+    action.append(document.createTextNode(lang==='en'?'New chat':'Новый диалог'));
+    const welcome = el('empty');
+    const heading = document.createElement('h2');
+    heading.textContent = lang==='en' ? 'Start a conversation' : 'Начните общение';
+    const choices = document.createElement('div');
+    for (const [id, glyph, ru, en] of [
+      ['new','compose','Написать коллеге','Message someone'],
+      ['browse','search','Найти канал','Find a channel'],
+    ]) {
+      const target = el(id);
+      if (!target) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = id === 'new' ? 'btn-spray' : 'btn-secondary';
+      button.innerHTML = workspaceIcon(glyph);
+      button.append(document.createTextNode(lang==='en' ? en : ru));
+      button.onclick = () => target.click();
+      choices.append(button);
+    }
+    welcome.innerHTML = workspaceIcon('chat');
+    welcome.append(heading, choices);
+    const more = document.createElement('details');
+    more.className = 'mm-create-menu';
+    const summary = document.createElement('summary');
+    summary.setAttribute('aria-label',lang==='en'?'More chat actions':'Другие действия в чатах');
+    summary.innerHTML = workspaceIcon('more');
+    const options = document.createElement('div');
+    for (const id of ['create','browse','reminders']) {
+      const item = el(id);
+      if (!item) continue;
+      item.classList.remove('mm-icon-button');
+      if (id!=='reminders') item.append(document.createTextNode(item.title));
+      else item.insertAdjacentHTML('afterbegin',workspaceIcon('bell'));
+      item.addEventListener('click',()=>more.open=false);
+      options.append(item);
+    }
+    more.append(summary,options);
+    tools.append(more);
+    pane.querySelector('.pane-head').append(tools);
+    pane.append(el('self').closest('.mm-chat-identity'));
+    document.addEventListener('click',e=>{ if (!more.contains(e.target)) more.open=false; });
+    document.addEventListener('keydown',e=>{ if (e.key==='Escape' && more.open) {more.open=false;summary.focus();} });
+    const topic = document.createElement('div');
+    topic.className = 'mm-topic';
+    el('title').before(topic);
+    const subtitle = document.createElement('span');
+    subtitle.id = 'mm-chat-subtitle';
+    topic.append(el('title'),subtitle);
+    const badge = document.createElement('div');
+    badge.id = 'mm-chat-symbol';
+    topic.before(badge);
+    el('body').rows = 1;
+    el('body').addEventListener('input',fitMessage);
+  }
+  function channelAvatar(channel) {
+    if (channel.type==='D') {
+      const peer = channel.name.split('__').find(id=>id!==me?.id) || me?.id;
+      return avatar(users.get(peer));
+    }
+    const node = document.createElement('span');
+    node.className = 'mm-avatar mm-channel-icon';
+    node.setAttribute('aria-hidden','true');
+    const path = channel.type==='P' ? 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3' : iconPaths.channel;
+    node.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+path+'"/></svg>';
+    if(channel.type==='P') node.classList.add('is-private');
+    return node;
+  }
   const iconPaths = {back:'M15 5l-7 7 7 7',refresh:'M20 7v5h-5 M4 17v-5h5 M6 7a7 7 0 0 1 12-1l2 3 M4 15l2 3a7 7 0 0 0 12-1',new:'M12 20H4V4h12 M15 5l4-4 4 4-4 4 M10 14l9-9',channel:'M8 3 6 21 M16 3l-2 18 M3 8h18 M2 16h18',browse:'M21 11a9 9 0 1 1-9-8 M16 3h5v5 M21 3l-9 9',members:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',call:'M15 8l6-4v16l-6-4 M3 5h12v14H3z',reply:'M9 10 4 5l5-4 M4 5h9a7 7 0 0 1 7 7v7',attach:'M21 11 12 20a6 6 0 0 1-9-9L13 1a4 4 0 0 1 6 6L9 17a2 2 0 0 1-3-3l9-9',close:'M6 6l12 12 M18 6 6 18',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5'};
   function iconButton(button, name, title) {
     button.classList.add('mm-icon-button'); button.title = title; button.setAttribute('aria-label',title);
@@ -9007,6 +9150,7 @@ const mmChat = (() => {
     const node = document.createElement('span'); node.className = 'mm-avatar'; node.setAttribute('aria-hidden','true');
     node.textContent = label(user).split(/\s+/).slice(0,2).map(part=>part[0]).join('').toLocaleUpperCase();
     if (!user?.id) return node;
+    if (dawnChat) node.dataset.tone = String(Array.from(user.id).reduce((n,c)=>(n+c.codePointAt(0))%4,0));
     if (!avatarCache.has(user.id) && avatarCache.size < 128) {
       const check = guard();
       avatarCache.set(user.id,(async()=>{try{const response=await binary('/users/'+encodeURIComponent(user.id)+'/image',{signal:mediaController.signal});const blob=await boundedPreviewBlob(response,2*1024*1024);check();const url=URL.createObjectURL(blob);return url}catch{return null}})());
@@ -9077,6 +9221,7 @@ const mmChat = (() => {
     el('send').addEventListener('drop',event=>{event.preventDefault();el('send').classList.remove('is-dragging');addFiles(event.dataTransfer.files)});
   }
   setupControls();
+  if (dawnChat) setupRoster();
   function fitMobileViewport() {
     const root=$('view-account'), viewport=window.visualViewport;
     if(viewport && isMobilePane() && Math.abs(viewport.scale-1)<0.05) root.style.height=viewport.height+'px';
@@ -9099,6 +9244,7 @@ const mmChat = (() => {
     pendingLink = null;
     setMsg(el('error'), ''); el('title').textContent = '';
     publishUnread();
+    el('subtitle')?.replaceChildren(); el('symbol')?.replaceChildren();
     el('posts').replaceChildren(); el('channels').replaceChildren(); el('people-list').replaceChildren(); el('body').value = ''; el('filter').value = ''; el('search').value = '';
     el('people').close(); el('create-dialog').close(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
     el('reply').classList.add('hidden'); el('self').textContent = ''; el('send').querySelector('[type=submit]').disabled = false;
@@ -9168,21 +9314,49 @@ const mmChat = (() => {
     const query = el('filter').value.trim().toLocaleLowerCase(), container = el('channels');
     container.replaceChildren();
     for (const [type, title] of [['channels','Каналы'],['direct','Личные сообщения']]) {
-      const list = channels.filter(channel => (channel.type === 'D') === (type === 'direct') && channelName(channel).toLocaleLowerCase().includes(query));
-      const heading = document.createElement('h3'); heading.className = 'meta mm-chat-group'; heading.textContent = title; container.append(heading);
+      const list = channels.filter(channel => (!unreadOnly || unreadCount(channel)>0) && (channel.type === 'D') === (type === 'direct') && channelName(channel).toLocaleLowerCase().includes(query));
+      if (dawnChat && !list.length && (query || unreadOnly)) continue;
+      const heading = document.createElement('h3'); heading.className = 'meta mm-chat-group'; heading.textContent = lang==='en' ? (type==='direct' ? 'Direct messages' : 'Channels') : title; container.append(heading);
       list.sort((a,b) => type === 'direct' ? b.last_post_at - a.last_post_at || channelName(a).localeCompare(channelName(b)) : channelName(a).localeCompare(channelName(b)));
       for (const channel of list) {
         const unread = unreadCount(channel);
         const button = document.createElement('button'); button.type = 'button'; button.className = 'msg-item mm-chat-channel'; button.classList.toggle('is-active', channel.id === selected);
         if (channel.id === selected) button.setAttribute('aria-current','true');
-        const name = document.createElement('span'); name.textContent = (channel.type === 'D' ? '' : channel.type === 'P' ? '🔒 ' : '# ') + channelName(channel); if(channel.type==='D')button.append(avatar(users.get(channel.name.split('__').find(id=>id!==me?.id)||me?.id)));button.append(name);
+        const name = document.createElement('span');
+        name.className = 'mm-channel-name';
+        name.textContent = channelName(channel);
+        if (dawnChat) {
+          button.append(channelAvatar(channel));
+          if (channel.type==='O') {
+            const prefix = document.createElement('span');
+            prefix.textContent = '# '; prefix.className = 'sr-only'; name.prepend(prefix);
+          }
+          if (channel.type==='P') name.setAttribute('aria-label',(lang==='en'?'Private channel ':'Закрытый канал ')+name.textContent);
+          button.classList.toggle('has-unread',unread>0);
+        } else if (channel.type==='D') button.append(channelAvatar(channel));
+        else name.prepend(channel.type==='P'?'🔒 ':'# ');
+        button.append(name);
         if (unread) { const badge = document.createElement('span'); badge.className = 'mm-chat-unread'; badge.textContent = String(unread); badge.setAttribute('aria-label',unread + ' непрочитанных'); button.append(badge); }
         button.onclick = () => open(channel.id).catch(report); container.append(button);
       }
       if (!list.length) { const hint = document.createElement('p'); hint.className = 'meta'; hint.textContent = type === 'direct' ? 'Начните новый диалог' : 'Нет каналов'; container.append(hint); }
     }
     const channel = channels.find(item => item.id === selected);
-    if (channel) el('title').textContent = channelName(channel);
+    if (!container.childElementCount) {
+      const empty = document.createElement('p'); empty.className='meta';
+      empty.textContent = query ? (lang==='en'?'Nothing found':'Ничего не найдено') :
+        (lang==='en'?'All caught up':'Все сообщения прочитаны');
+      container.append(empty);
+    }
+    if (channel) {
+      el('title').textContent = channelName(channel);
+      if (dawnChat) {
+        el('symbol').replaceChildren(channelAvatar(channel));
+        const kind = channel.type==='D' ? ['Личная переписка','Direct message'] :
+          channel.type==='P' ? ['Закрытый канал','Private channel'] : ['Канал','Channel'];
+        el('subtitle').textContent = channel.purpose || kind[lang==='en'?1:0];
+      }
+    }
   }
   async function refresh() {
     if (!await ensure()) return;
@@ -9192,6 +9366,7 @@ const mmChat = (() => {
     historyRevision++;
     selected = ''; posts.clear(); historyBusy = false;
     clearMedia(); el('posts').replaceChildren(); el('title').textContent = '';
+    el('subtitle')?.replaceChildren(); el('symbol')?.replaceChildren();
     el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
     peerError = ''; setMsg(el('error'), '');
   }
@@ -9205,6 +9380,7 @@ const mmChat = (() => {
     selected = id; posts = new Map(); page = 0; complete = historyBusy = false;
     el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
     el('posts').replaceChildren(); setMsg(el('send-error'),''); renderChannels(); setMobilePane('read');
+    fitMessage();
     await loadHistory();
   }
   async function loadHistory(resync = false) {
@@ -9235,7 +9411,19 @@ const mmChat = (() => {
     box.replaceChildren();
     if (!complete) { const older = document.createElement('button'); older.type = 'button'; older.className = 'btn-secondary btn-sm'; older.textContent = 'Загрузить более ранние'; older.onclick = () => loadHistory(); box.append(older); }
     const ordered = [...posts.values()].sort((a,b) => a.create_at - b.create_at || a.id.localeCompare(b.id));
+    let lastDay;
+    const today = new Date().toDateString();
+    const locale = lang === 'en' ? 'en-GB' : 'ru-RU';
+    const timeLabel = new Intl.DateTimeFormat(locale,{hour:'2-digit', minute:'2-digit'});
     for (const post of ordered) {
+      const stamp = new Date(post.create_at);
+      if (dawnChat && lastDay !== stamp.toDateString()) {
+        lastDay = stamp.toDateString();
+        const divider = document.createElement('div'); divider.className = 'mm-day';
+        divider.textContent = lastDay === today ? (lang==='en'?'Today':'Сегодня') :
+          stamp.toLocaleDateString(locale,{day:'numeric', month:'long',year:'numeric'});
+        box.append(divider);
+      }
       const article = document.createElement('article'); article.className = 'chat-bubble' + (post.user_id === me.id ? ' is-mine' : ''); article.dataset.postId = post.id;
       const author = document.createElement('strong'); author.textContent = label(users.get(post.user_id)); article.append(avatar(users.get(post.user_id)),author);
       if (post.root_id) { const root = posts.get(post.root_id), quote = document.createElement('div'); quote.className = 'mm-chat-quote'; quote.textContent = 'Ответ: ' + (root?.message?.slice(0,160) || 'сообщение в ветке'); article.append(quote); }
@@ -9273,7 +9461,10 @@ const mmChat = (() => {
         if(actions.childNodes.length)article.append(actions);
       }
       if(post.file_ids?.length){const files=document.createElement('div');files.className='mm-post-files';article.append(files);void renderFiles(post,files,epoch)}
-      const time = document.createElement('time'); time.dateTime = new Date(post.create_at).toISOString(); time.textContent = new Date(post.create_at).toLocaleString(lang === 'en' ? 'en-GB' : 'ru-RU'); article.append(time);
+      const time = document.createElement('time');
+      time.dateTime = stamp.toISOString(); time.title = stamp.toLocaleString(locale);
+      time.textContent = dawnChat ? timeLabel.format(stamp) : time.title;
+      article.append(time);
       const actions=document.createElement('div');actions.className='mm-message-actions';
       const discuss=()=>beginDiscussion(post);
       const answer=document.createElement('button');answer.type='button';answer.className='btn-secondary btn-sm mm-chat-answer';iconButton(answer,'reply',lang==='en'?'Reply':'Ответить');answer.onclick=discuss;
@@ -9319,7 +9510,7 @@ const mmChat = (() => {
       }
       setMobilePane('read');
       if(draft)el('body').value=[el('body').value.trimEnd(),draft].filter(Boolean).join('\n\n');
-      el('body').focus();
+      fitMessage(); el('body').focus();
     };
     direct.onclick=()=>{check();dialog.close();showApp('chat');void people('direct',putDraft);};
     controls.append(cancel,direct,submit);form.append(heading,label,controls);dialog.append(form);document.body.append(dialog);
@@ -9395,7 +9586,7 @@ const mmChat = (() => {
       if(selectedFiles.length && !submission.file_ids){setMsg(el('send-error'),'Загрузка файлов…');const data=new FormData();data.append('channel_id',id);selectedFiles.forEach(item=>data.append('files',item.file,item.file.name));const response=await binary('/files?channel_id='+encodeURIComponent(id),{method:'POST',body:data});const uploaded=await response.json();if(version!==generation||!current())return;submission.file_ids=uploaded.file_infos.map(info=>info.id)}
       setMsg(el('send-error'),'');
       const post = await request('/posts',{method:'POST',body:JSON.stringify(submission)});
-      if (selected === id) { posts.set(post.id,post); renderPosts(); el('posts').scrollTop = el('posts').scrollHeight; if (input.value.trim() === body) input.value = ''; reply = ''; el('reply').classList.add('hidden'); clearAttachments(); }
+      if (selected === id) { posts.set(post.id,post); renderPosts(); el('posts').scrollTop = el('posts').scrollHeight; if (input.value.trim() === body) { input.value = ''; fitMessage(); } reply = ''; el('reply').classList.add('hidden'); clearAttachments(); }
       if (pending === submission) pending = null; await syncChannels(); void markViewed();
     } catch (error) { if (generation === version) setMsg(el('send-error'),errorText(error),'err'); }
     finally { if (generation === version) { sending = false; button.disabled = false;renderAttachments(); } }
@@ -10332,6 +10523,9 @@ async function joinVKS(room, {direct = false} = {}){
   if(out.provider==='kontur_talk'||out.provider==='gomon'){
    const destination=new URL(out.join_url);
    if(destination.protocol!=='https:')throw new Error('Для ВКС требуется HTTPS');
+   if(out.provider==='gomon' && ['light','dark'].includes(document.documentElement.dataset.colorMode)) {
+    destination.searchParams.set('theme',document.documentElement.dataset.colorMode);
+   }
    guard();vksMeetingAPI?.dispose();vksMeetingAPI=null;
    if(direct){
     if(challenge){
@@ -19823,10 +20017,13 @@ function workspaceIcon(name){
  if(name==='phone')return designIcon('phone');
  if(name==='video')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>';
  if(name==='tree')return '<svg viewBox="0 0 32 40" fill="none" aria-hidden="true"><use href="/assets/tayga-tree.svg?v=1.0.0#tayga-tree"/></svg>';
- const paths={plus:'M12 4v16M4 12h16',save:'M4 3h13l3 3v15H4zM8 3v7h8V3M8 21v-7h8v7',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',upload:'M12 20V4m-6 6 6-6 6 6M3 17v5h18v-5',download:'M12 3v14m-6-6 6 6 6-6M3 17v5h18v-5',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',send:'m3 3 19 9-19 9 4-9zM7 12h15',reply:'m9 5-7 7 7 7M2 12h12a7 7 0 0 1 7 7',tree:'m12 1-6 7h4L3 16h6l-7 7h20l-7-7h6l-7-8h4zM12 23v3',mail:'M3 5h18v14H3zM3 6l9 7 9-7',calendar:'M4 5h16v16H4zM8 2v6m8-6v6M4 10h16',contacts:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-2a8 8 0 0 1 16 0v2',tasks:'M4 3h16v18H4zM8 12l3 3 5-6',notes:'M5 3h14v18H5zM8 7h8M8 11h8M8 15h5',files:'M3 5h6l2 3h10v13H3z',chat:'M3 4h18v14H9l-6 4z',settings:'m9 3 6 0 1 4 4 1v6l-4 1-1 4H9l-1-4-4-1V8l4-1zM9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0',admin:'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6zM9 12l2 2 4-5',compose:'m16 3 5 5-12 12H4v-5zM14 5l5 5',collapse:'m12 7-5 5 5 5m6-10-5 5 5 5',back:'m9 5-7 7 7 7M2 12h20',search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',more:'M12 4v.01M12 12v.01M12 20v.01',monitor:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',queue:'M4 3h16v18H4zM7 7h10M7 12h10M7 17h6',migration:'M3 7h16l-4-4m6 14H5l4 4',certificate:'M12 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14M7 14l-2 8 7-4 7 4-2-8',server:'M3 3h18v7H3zM3 14h18v7H3zM7 6h1m-1 11h1',cos:'m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',language:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',signature:'m15 3 6 6-12 12H3v-6zM3 21h18',security:'M6 10V7a6 6 0 0 1 12 0v3M4 10h16v12H4zM12 14v4',appearance:'M3 4h18v14H3zM8 22h8M12 18v4',filter:'M3 4h18l-7 8v8l-4-2v-6z',inbox:'M3 5h18v14H3zM3 12h5l2 3h4l2-3h5',sent:'m3 3 19 9-19 9 4-9zM7 12h15',drafts:'M6 3h8l4 4v14H6zM14 3v5h4',archive:'M3 3h18v5H3zM5 8v13h14V8M9 12h6',trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',junk:'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM12 8v5m0 3h.01'};
+ const paths={folder:'M3 5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Z',
+  device:'M4 4h16v12H4zM8 20h8M12 16v4',
+  clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 6v6l4 2',
+  plus:'M12 4v16M4 12h16',save:'M4 3h13l3 3v15H4zM8 3v7h8V3M8 21v-7h8v7',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',upload:'M12 20V4m-6 6 6-6 6 6M3 17v5h18v-5',download:'M12 3v14m-6-6 6 6 6-6M3 17v5h18v-5',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',send:'m3 3 19 9-19 9 4-9zM7 12h15',reply:'m9 5-7 7 7 7M2 12h12a7 7 0 0 1 7 7',tree:'m12 1-6 7h4L3 16h6l-7 7h20l-7-7h6l-7-8h4zM12 23v3',mail:'M3 5h18v14H3zM3 6l9 7 9-7',calendar:'M4 5h16v16H4zM8 2v6m8-6v6M4 10h16',contacts:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-2a8 8 0 0 1 16 0v2',tasks:'M4 3h16v18H4zM8 12l3 3 5-6',notes:'M5 3h14v18H5zM8 7h8M8 11h8M8 15h5',files:'M3 5h6l2 3h10v13H3z',chat:'M3 4h18v14H9l-6 4z',settings:'m9 3 6 0 1 4 4 1v6l-4 1-1 4H9l-1-4-4-1V8l4-1zM9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0',admin:'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6zM9 12l2 2 4-5',compose:'m16 3 5 5-12 12H4v-5zM14 5l5 5',collapse:'m12 7-5 5 5 5m6-10-5 5 5 5',back:'m9 5-7 7 7 7M2 12h20',search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',more:'M12 4v.01M12 12v.01M12 20v.01',monitor:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',queue:'M4 3h16v18H4zM7 7h10M7 12h10M7 17h6',migration:'M3 7h16l-4-4m6 14H5l4 4',certificate:'M12 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14M7 14l-2 8 7-4 7 4-2-8',server:'M3 3h18v7H3zM3 14h18v7H3zM7 6h1m-1 11h1',cos:'m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',language:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',signature:'m15 3 6 6-12 12H3v-6zM3 21h18',security:'M6 10V7a6 6 0 0 1 12 0v3M4 10h16v12H4zM12 14v4',appearance:'M3 4h18v14H3zM8 22h8M12 18v4',filter:'M3 4h18l-7 8v8l-4-2v-6z',inbox:'M3 5h18v14H3zM3 12h5l2 3h4l2-3h5',sent:'m3 3 19 9-19 9 4-9zM7 12h15',drafts:'M6 3h8l4 4v14H6zM14 3v5h4',archive:'M3 3h18v5H3zM5 8v13h14V8M9 12h6',trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',junk:'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM12 8v5m0 3h.01'};
  return '<svg viewBox="0 0 24 '+(name==='tree'?'27':'24')+'" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[name]||paths.settings)+'"/></svg>';
 }
-function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||folder.name||'').toLowerCase())}
+function workspaceFolderIcon(folder){const key=String(folder.role||folder.name||'').toLowerCase();return workspaceIcon(['inbox','sent','drafts','archive','trash','junk'].includes(key)?key:'folder')}
 (() => {
  const shell=$('view-account'),oldNav=$('app-nav'),oldHeader=document.querySelector('.app-topbar');if(!shell||!oldNav)return;
  const desktop=matchMedia('(min-width:901px)'),words=workspaceWords;
@@ -19840,10 +20037,12 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const apps=document.createElement('nav');apps.className='workspace-app-links';const admins=document.createElement('nav');admins.id='nav-admin';admins.className='hidden workspace-admin-links';nav.append(apps,admins);
  function button(parent,app,ru,en,icon){const b=document.createElement('button');b.type='button';b.className='nav-btn';if(app)b.dataset.app=app;b.innerHTML='<span class="nav-ico">'+workspaceIcon(icon)+'</span><span>'+words(ru,en)+'</span>';b.onclick=()=>{showApp(app);setNavOpen(false)};parent.append(b);return b}
  const compose=button(apps,'mail','Написать','Compose','compose');compose.id='workspace-compose';compose.classList.add('workspace-compose');compose.removeAttribute('data-app');compose.onclick=()=>{setNavOpen(false);openCompose()};
+ if(!mobileWorkspace)button(apps,'home','Главная','Home','tree');
  button(apps,'mail','Почта','Mail','mail');if(folders&&!mobileWorkspace){folders.className='workspace-mail-folders';apps.append(folders)}
  for(const row of [['calendar','Календарь','Calendar','calendar'],['contacts','Контакты','Contacts','contacts'],['tasks','Задачи','Tasks','tasks'],['notes','Заметки','Notes','notes'],['files','Файлы','Files','files'],['chat','Чат','Chat','chat']])button(apps,...row);
+ if(!mobileWorkspace)button(apps,'vks','Встречи','Meetings','video');
  const appFooter=document.createElement('div');appFooter.className='workspace-nav-footer';apps.append(appFooter);const settings=button(appFooter,'profile','Настройки','Settings','settings');settings.id='workspace-settings-entry';const adminEntry=button(appFooter,'monitor','Администрирование','Administration','admin');adminEntry.id='workspace-admin-entry';
- for(const row of [['monitor','Обзор','Overview','monitor'],['backups','Резервные копии','Backups','download'],['sessions','Сессии','Sessions','key'],['devices','Устройства','Devices','contacts'],['tenants','Домены и пользователи','Domains & users','contacts'],['telephony','Телефония','Telephony','phone'],['sfu','Gomon / LiveKit','Gomon / LiveKit','server'],['outbound','Очередь','Mail queue','queue'],['antispam','Антиспам','Antispam','admin'],['maillog','Лог писем','Mail log','notes'],['migration','Миграция','Migration','migration'],['tls','Сертификаты','Certificates','certificate'],['mattermost','Mattermost','Mattermost','chat'],['server','Сервер','Server','server'],['cos','CoS','CoS','cos']])button(admins,...row);
+ for(const row of [['monitor','Обзор','Overview','monitor'],['backups','Резервные копии','Backups','download'],['sessions','Сессии','Sessions','key'],['devices','Устройства','Devices','device'],['tenants','Домены и пользователи','Domains & users','contacts'],['telephony','Телефония','Telephony','phone'],['sfu','Gomon / LiveKit','Gomon / LiveKit','video'],['outbound','Очередь','Mail queue','queue'],['antispam','Антиспам','Antispam','admin'],['maillog','Лог писем','Mail log','notes'],['migration','Миграция','Migration','migration'],['tls','Сертификаты','Certificates','certificate'],['mattermost','Mattermost','Mattermost','chat'],['server','Сервер','Server','server'],['cos','CoS','CoS','cos']])button(admins,...row);
  if(extras.length){const more=document.createElement('details');more.className='workspace-admin-more';const title=document.createElement('summary');title.textContent=words('Дополнительно','More');more.append(title,...extras);admins.append(more)}
  const adminFooter=document.createElement('div');adminFooter.className='workspace-nav-footer';admins.append(adminFooter);const back=button(adminFooter,'mail','К приложениям','Back to apps','back');back.id='workspace-apps-entry';
  const collapse=button(nav,null,'Свернуть','Collapse','collapse');collapse.id='sidebar-collapse';
@@ -19869,14 +20068,13 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  menu.lastElementChild.append(logout);
  // Keep the account photo and notification status in view on narrow screens.
  if(!mobileWorkspace){
-  const narrow=matchMedia('(max-width:580px)');
+  const narrow=matchMedia('(max-width:740px)');
+  if(supervisor)logout.before(supervisor);
   function fitHeader(){
    if(narrow.matches){
-    if(supervisor)logout.before(supervisor);
     if(theme)logout.before(theme);
    }else{
     if(theme)headerActions.prepend(theme);
-    if(supervisor)notify.before(supervisor);
    }
   }
   supervisor?.addEventListener('click',()=>menu.open=false);
@@ -19903,6 +20101,306 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  // Place paging below the list; use the existing reader actions and controllers.
  const footer=document.createElement('div');footer.className='workspace-reader-footer';$('mail-reader').append(footer);
  sync();
+})();
+/* Desktop web navigation and the Horizon overview. No additional client storage. */
+(() => {
+  const root = $('app-home');
+  if (!root || mobileWorkspace || videoGuestPage) return;
+  const words = workspaceWords;
+  const txt = (ru, en) => lang === 'en' ? en : ru;
+  const html = escapeHtml;
+  const icon = workspaceIcon;
+  const brand = $('header-branding');
+  brand.setAttribute('role', 'button');
+  brand.tabIndex = 0;
+  brand.title = words('Главная', 'Home');
+  brand.onclick = () => showApp('home');
+  brand.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); brand.click(); }
+  };
+  const nav = document.createElement('nav');
+  nav.className = 'dawn-links';
+  nav.setAttribute('aria-label', words('Приложения', 'Apps'));
+  const link = (app, glyph, ru, en) =>
+    `<button type="button" data-dawn-link="${app}" title="${words(ru,en)}">${icon(glyph)}<span>${words(ru,en)}</span></button>`;
+  nav.innerHTML = link('mail','mail','Почта','Mail') + link('calendar','calendar','Календарь','Calendar') +
+    link('chat','chat','Чаты','Chats') + link('vks','video','Встречи','Meetings') +
+    `<details class="dawn-more"><summary aria-label="${words('Все приложения','All apps')}">${icon('more')}</summary>
+      <div>${link('home','tree','Главная','Home')}${link('contacts','contacts','Контакты','Contacts')}
+        ${link('tasks','tasks','Задачи','Tasks')}${link('notes','notes','Заметки','Notes')}
+        ${link('files','files','Файлы','Files')}${link('monitor','admin','Администрирование','Administration')}</div></details>`;
+  brand.after(nav);
+  const more = nav.querySelector('details');
+  const admin = nav.querySelector('[data-dawn-link="monitor"]');
+  const shortcut = document.createElement('kbd');
+  const search = $('workspace-search');
+  shortcut.textContent = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+  search.after(shortcut);
+  const unread = document.createElement('small');
+  unread.hidden = true;
+  nav.querySelector('[data-dawn-link="chat"]').append(unread);
+  document.addEventListener('tayga:workspace-chat', ({detail}) => {
+    unread.textContent = String(detail.unread);
+    unread.hidden = !(detail.unread > 0);
+  });
+  const scheduledMail = $('btn-mail-scheduled');
+  if (scheduledMail) {
+    scheduledMail.closest('.workspace-mail-folders')?.append(scheduledMail);
+    scheduledMail.insertAdjacentHTML('beforebegin','<span class="dawn-clock" aria-hidden="true">'+icon('clock')+'</span>');
+  }
+  const settings = document.createElement('button');
+  settings.className = 'dawn-settings';
+  settings.type = 'button';
+  settings.title = words('Настройки','Settings');
+  settings.setAttribute('aria-label', settings.title);
+  settings.innerHTML = icon('settings');
+  settings.onclick = () => showApp('profile');
+  $('btn-notify-perm').before(settings);
+  const phone = $('sip-phone-open');
+  if (phone) {
+    const dock = document.createElement('button');
+    dock.className = 'dawn-phone';
+    dock.type = 'button';
+    dock.innerHTML = icon('phone') + '<span>' + words('Телефония','Phone') + '</span>';
+    dock.onclick = () => { setNavOpen(false); phone.click(); };
+    $('sidebar-collapse').before(dock);
+    const syncPhone = () => { dock.hidden = phone.hidden || phone.classList.contains('hidden'); };
+    new MutationObserver(syncPhone).observe(phone,{attributes:true,attributeFilter:['class','hidden']});
+    syncPhone();
+  }
+  nav.onclick = e => {
+    const target = e.target.closest('[data-dawn-link]');
+    if (!target || target.hidden) return;
+    more.open = false;
+    showApp(target.dataset.dawnLink);
+  };
+  document.addEventListener('click', e => { if (!more.contains(e.target)) more.open = false; });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && more.open) { more.open = false; more.querySelector('summary').focus(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && search.getClientRects().length &&
+        !document.querySelector('dialog[open]') && !e.target.closest('input,textarea,[contenteditable=true]')) {
+      e.preventDefault(); search.focus(); search.select();
+    }
+  });
+  const syncRole = () => { admin.hidden = !state.me?.is_admin; };
+  new MutationObserver(syncRole).observe($('workspace-admin-entry'),{attributes:true,attributeFilter:['hidden']});
+  syncRole();
+
+  let visit, timer, scheduled, requestedEvent;
+  const clock = value => new Date(value).toLocaleTimeString(lang === 'en' ? 'en-GB' : 'ru-RU', {hour:'2-digit',minute:'2-digit'});
+  const dateLabel = value => new Date(value).toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU', {day:'numeric', month:'short'});
+  function greet() {
+    syncRole();
+    if (!visit) return;
+    const now = new Date();
+    const hour = now.getHours();
+    const name = (state.me?.display_name || '').trim().split(/\s+/)[0];
+    const greeting = hour < 5 ? txt('Доброй ночи','Good evening') : hour < 12 ? txt('Доброе утро','Good morning') :
+      hour < 18 ? txt('Добрый день','Good afternoon') : txt('Добрый вечер','Good evening');
+    $('horizon-title').textContent = greeting + (name ? ', ' + name : '') + '!';
+    const date = now.toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU', {weekday:'long', day:'numeric', month:'long'});
+    $('horizon-date').textContent = date[0].toUpperCase()+date.slice(1);
+  }
+  const count = n => Number(n) > 0 ? '<small>' + Number(n) + '</small>' : '';
+  const row = (tag, cls, markup, onClick) => {
+    const item = document.createElement(tag);
+    item.className = cls;
+    if (tag === 'button') item.type = 'button';
+    item.innerHTML = markup;
+    if (onClick) item.onclick = onClick;
+    return item;
+  };
+  const status = text => row('p','h-status', html(text));
+  function inbox(folder, message) {
+    if (folder) {
+      Object.assign(mailState,{mailboxID:folder.id, messageID:message?.id || '', offset:0, filter:'all', searchQ:'',sort:'date',sortOrder:'desc'});
+      search.value = $('mail-search').value = '';
+      showMailReader(null);
+    }
+    showApp('mail');
+  }
+  function calendar(event) {
+    calState.month = new Date();
+    calState.selectedDay = calDayKey(calState.month);
+    calState.eventID = '';
+    if (event) calState.calendarID = event.calendar_id;
+    requestedEvent = event?.id;
+    showApp('calendar');
+  }
+  async function mailCard(get) {
+    const data = await get('/api/v1/mail/mailboxes');
+    const folder = data.mailboxes?.find(f => f.name === 'INBOX' || f.role === 'inbox');
+    const result = folder ? await get('/api/v1/mail/mailboxes/' + encodeURIComponent(folder.id) +
+      '/messages?limit=12&offset=0&sort=date&order=desc&filter=all') : {};
+    const messages = result.messages || [];
+    return () => {
+      $('h-inbox').innerHTML = html(t('mail_folder_inbox')) + count(folder?.unread) + '<span aria-hidden="true">↗</span>';
+      $('h-inbox').onclick = () => inbox(folder);
+      const today = calDayKey(new Date());
+      const rows = messages.map(m => {
+        const name = mailFromDisplay(m.from);
+        const date = !m.internal_date ? '' : calDayKey(new Date(m.internal_date)) === today ? clock(m.internal_date) : dateLabel(m.internal_date);
+        const item = row('div','h-letter'+(m.seen?'':' is-unread'),'');
+        const open = row('button','h-open',`
+          <span class="h-face" aria-hidden="true">${html(accountInitials(name,m.from))}</span>
+          <strong>${html(name)}</strong>
+          <span class="h-content"><b>${html(m.subject || txt('Без темы','No subject'))}</b>
+            <span>${html(m.snippet || '')}</span></span>
+          <time>${html(date)}</time>`, () => inbox(folder,m));
+        const flag = row('button', 'h-flag','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/></svg>');
+        let flagged = String(m.flags || '').toLowerCase().split(/\s+/).includes('\\flagged');
+        flag.setAttribute('aria-label',txt('Отметить письмо','Star message'));
+        flag.setAttribute('aria-pressed',String(flagged));
+        flag.onclick = () => change(flag, 'h-mail', async () => {
+          await api('/api/v1/mail/messages/'+encodeURIComponent(m.id),{method:'PATCH',body:JSON.stringify({flagged:!flagged})});
+          flagged = !flagged;
+          flag.setAttribute('aria-pressed',String(flagged));
+        });
+        item.append(open,flag);
+        return item;
+      });
+      $('h-mail').replaceChildren(...(rows.length ? rows : [status(t('empty_mailbox'))]));
+    };
+  }
+  async function agendaCard(get) {
+    const from = new Date(); from.setHours(0,0,0,0);
+    const to = new Date(from); to.setDate(to.getDate()+1);
+    const day = calDayKey(from);
+    const query = new URLSearchParams({expand:'true',from:from.toISOString(),to:to.toISOString()});
+    let hidden = new Set();
+    try { hidden = new Set(JSON.parse(localStorage.getItem(calendarVisibilityKey()) || '[]')); } catch {}
+    const sources = await Promise.all([get('/api/v1/calendar/calendars'), get('/api/v1/calendar/subscriptions')]);
+    const calendars = sources.flatMap(s=>s.calendars || []).filter(c=>!hidden.has(c.id));
+    const results = await Promise.allSettled(calendars.map(c => c.external ? {events:c.events} :
+      get('/api/v1/calendar/calendars/'+encodeURIComponent(c.id)+'/events?'+query)));
+    const events = results.flatMap(r => r.value?.events || []).filter(e => calEventOccursOnDay(e,day))
+      .sort((a,b) => Number(!!b.all_day)-Number(!!a.all_day) || new Date(a.start)-new Date(b.start));
+    return () => {
+      const rows = events.map(e => row('button','h-event',`
+        <time>${e.all_day ? txt('Весь день','All day') : html(clock(e.start)) + (e.end ? '<span>'+html(clock(e.end))+'</span>' : '')}</time>
+        <span><b>${html(calendarEventLabel(e))}</b>${!e.busy_only && e.location ? '<span>'+html(e.location)+'</span>' : ''}</span>`,
+        () => calendar(e)));
+      if (results.some(r=>r.status==='rejected' || r.value?.warnings?.length))
+        rows.push(status(txt('Часть встреч не загружена','Some events could not be loaded')));
+      $('h-agenda').replaceChildren(...(rows.length ? rows : [status(txt('Сегодня встреч нет','No meetings today'))]));
+    };
+  }
+  async function tasksCard(get) {
+    const {tasks = []} = await get('/api/v1/tasks');
+    const pending = tasks.filter(task=>!task.completed);
+    return () => {
+      $('h-tasks-title').innerHTML = html(txt('Задачи','Tasks')) + count(pending.length);
+      const rows = [...pending,...tasks.filter(task=>task.completed)].slice(0,12).map(task => {
+        const item = row('div','h-task','');
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = !!task.completed;
+        check.disabled = task.recurring || task.can_update === false;
+        check.setAttribute('aria-label', t('task_completed') + ' ' + task.title);
+        check.onchange = () => change(check, 'h-tasks', async () => {
+          try { await setTaskCompleted(task,check.checked); }
+          catch (err) { check.checked = !check.checked; throw err; }
+          if (!check.isConnected) return;
+          task.completed = check.checked;
+          $('h-tasks-title').innerHTML = html(txt('Задачи','Tasks')) + count(tasks.filter(t=>!t.completed).length);
+        });
+        const date = !task.due ? '' : calDayKey(new Date(task.due)) === calDayKey(new Date()) ? clock(task.due) : dateLabel(task.due);
+        item.append(check,row('button','', '<span>'+html(task.title)+'</span><time>'+html(date)+'</time>', () => {
+          showApp('tasks'); editTask(task);
+        }));
+        return item;
+      });
+      $('h-tasks').replaceChildren(...(rows.length ? rows : [status(t('tasks_empty'))]));
+    };
+  }
+
+  const cards = {'h-mail':mailCard, 'h-agenda':agendaCard, 'h-tasks':tasksCard};
+  async function change(control,id,action) {
+    const current = visit;
+    control.disabled = true;
+    current.pending.add(control);
+    try { await action(); }
+    catch {
+      if (current === visit) {
+        $(id).querySelector('.h-status')?.remove();
+        $(id).prepend(status(txt('Не удалось сохранить изменение','Could not save change')));
+      }
+    } finally { current.pending.delete(control); control.disabled = false; }
+  }
+  async function load(id) {
+    const current = visit;
+    const container = $(id);
+    if (!current || current.pending.size || container.hasAttribute('aria-busy')) return;
+    container.setAttribute('aria-busy','true');
+    const guard = () => {
+      if (current !== visit || current.login !== state.login) throw new DOMException('Inactive view','AbortError');
+    };
+    try {
+      const render = await cards[id](path => api(path,{_guard:guard,signal:current.abort.signal}));
+      guard();
+      if (!current.pending.size && !container.contains(document.activeElement)) render();
+    } catch {
+      if (current === visit) container.replaceChildren(row('button','h-status',
+        txt('Не удалось загрузить. Повторить','Could not load. Retry'),() => { container.replaceChildren(); load(id); }));
+    } finally { container.removeAttribute('aria-busy'); }
+  }
+  function refresh() {
+    if (!visit || document.hidden) return;
+    greet();
+    for (const id of Object.keys(cards)) void load(id);
+  }
+  function notify() {
+    if (!visit || scheduled) return;
+    scheduled = setTimeout(()=>{scheduled = null; refresh();}, 1200);
+  }
+  function reset() {
+    clearInterval(timer); clearTimeout(scheduled); scheduled = null;
+    visit?.abort.abort();
+    visit = null;
+    root.replaceChildren();
+  }
+  function navigate(app) {
+    reset();
+    syncRole();
+    for (const button of nav.querySelectorAll('button')) {
+      if (button.dataset.dawnLink === app) button.setAttribute('aria-current','page');
+      else button.removeAttribute('aria-current');
+    }
+    if (app !== 'home') return;
+    visit = {login:state.login, abort:new AbortController(), pending:new Set()};
+    root.innerHTML = `
+      <div class="h-welcome"><p id="horizon-date"></p><h1 id="horizon-title"></h1></div>
+      <div class="h-desk">
+        <section class="h-inbox">
+          <header><h2><button id="h-inbox">${html(t('mail_folder_inbox'))}</button></h2>
+          <button type="button" class="btn-spray" id="h-write">${icon('compose')}${txt('Написать','Compose')}</button></header>
+          <div class="h-list" id="h-mail"></div>
+        </section>
+        <section>
+          <header><h2>${txt('Сегодня','Today')}</h2><button id="h-today">${txt('В календарь','Calendar')} ↗</button></header>
+          <div class="h-list" id="h-agenda"></div>
+        </section>
+        <section>
+          <header><h2><button id="h-tasks-title">${txt('Задачи','Tasks')}</button></h2>
+            <button id="h-add" aria-label="${txt('Создать задачу','New task')}">${icon('plus')}</button></header>
+          <div class="h-list" id="h-tasks"></div>
+        </section>
+      </div>`;
+    $('h-inbox').onclick = () => showApp('mail');
+    $('h-write').onclick = () => openCompose();
+    $('h-today').onclick = () => calendar();
+    $('h-add').onclick = () => { showApp('tasks'); editTask(); };
+    $('h-tasks-title').onclick = () => showApp('tasks');
+    for (const id of Object.keys(cards)) $(id).append(status(txt('Загрузка…','Loading…')));
+    refresh();
+    timer = setInterval(refresh, 60000);
+  }
+  window.addEventListener('tms-products-session-ended', () => { reset(); admin.hidden = true; more.open = false; });
+  document.addEventListener('visibilitychange', refresh);
+  new MutationObserver(() => { if (visit) navigate('home'); }).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+  window.TaygaHorizon = {navigate, greet, notify, takeEvent() {
+    const id = requestedEvent; requestedEvent = undefined; return id;
+  }};
 })();
 /* Layout composition for the approved personal-space screens. Uses the existing APIs and forms. */
 (() => {
@@ -20022,7 +20520,7 @@ function workspaceFolderIcon(folder){return workspaceIcon(String(folder.role||fo
  const preferencePanel=document.createElement('section');preferencePanel.className='workspace-display-preferences';preferencePanel.innerHTML='<div class="workspace-style-preview"><h3>'+words('Предпросмотр','Preview')+'</h3><div class="workspace-preview-list"><strong>'+words('Входящие','Inbox')+'</strong><div><span>А</span><b>'+words('Анна Смирнова','Anna Smirnova')+'</b><small>10:42</small></div><div><span>Т</span><b>'+words('Команда Tayga','Tayga team')+'</b><small>'+words('Вчера','Yesterday')+'</small></div></div></div><div class="workspace-display-options"><h3>'+words('Плотность списка','List density')+'</h3><div class="workspace-density-options"></div><h3>'+words('Акцентный цвет','Accent color')+'</h3><div class="workspace-accent-options"></div></div>';appearance.append(preferencePanel);
  function setDensity(value){document.documentElement.dataset.density=value;localStorage.setItem('tayga.density',value);preferencePanel.querySelectorAll('[data-density]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.density===value)))}
  for(const [value,ru,en]of [['comfortable','Комфортная','Comfortable'],['compact','Компактная','Compact']]){const b=action(words(ru,en),'notes',()=>setDensity(value));b.dataset.density=value;preferencePanel.querySelector('.workspace-density-options').append(b)}setDensity(localStorage.getItem('tayga.density')||'comfortable');
- const accents=[['pine','#4a7139','Сосна','Pine'],['sage','#798c65','Шалфей','Sage'],['amber','#b9873b','Янтарь','Amber'],['sand','#b2a16c','Песок','Sand'],['stone','#78857b','Камень','Stone']];function setAccent(key){const accent=accents.find(x=>x[0]===key)||accents[0];localStorage.setItem('tayga.accent',accent[0]);document.documentElement.style.setProperty('--user-accent',accent[1]);preferencePanel.querySelectorAll('[data-accent]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.accent===accent[0])))}
+ const accents=[['pine','#106955','Сосна','Pine'],['sage','#506b48','Шалфей','Sage'],['amber','#945819','Янтарь','Amber'],['sand','#80632d','Песок','Sand'],['stone','#50635b','Камень','Stone']];function setAccent(key){const accent=accents.find(x=>x[0]===key)||accents[0];localStorage.setItem('tayga.accent',accent[0]);document.documentElement.style.setProperty('--user-accent',accent[1]);preferencePanel.querySelectorAll('[data-accent]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.accent===accent[0])))}
  for(const [key,color,ru,en]of accents){const b=document.createElement('button');b.type='button';b.dataset.accent=key;b.style.background=color;b.setAttribute('aria-label',words(ru,en));b.title=words(ru,en);b.onclick=()=>setAccent(key);preferencePanel.querySelector('.workspace-accent-options').append(b)}setAccent(localStorage.getItem('tayga.accent')||'pine');
  // A selected file has a document cover and a bounded, authenticated thumbnail.
  const oldFileReader=showFileReader;let filePreviewSequence=0,filePreviewAbort=null;
