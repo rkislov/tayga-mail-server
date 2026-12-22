@@ -1,4 +1,4 @@
-/* Desktop web navigation and the Horizon overview. No additional client storage. */
+/* Desktop web navigation and the Horizon overview. Task visibility is shared with the full task list. */
 (() => {
   const root = $('app-home');
   if (!root || mobileWorkspace || videoGuestPage) return;
@@ -57,11 +57,43 @@
     const dock = document.createElement('button');
     dock.className = 'dawn-phone';
     dock.type = 'button';
-    dock.innerHTML = icon('phone') + '<span>' + words('Телефония','Phone') + '</span>';
+    dock.innerHTML = '<i></i><span>' + words('Телефония','Phone') + '</span>';
     dock.onclick = () => { setNavOpen(false); phone.click(); };
     $('sidebar-collapse').before(dock);
-    const syncPhone = () => { dock.hidden = phone.hidden || phone.classList.contains('hidden'); };
-    new MutationObserver(syncPhone).observe(phone,{attributes:true,attributeFilter:['class','hidden']});
+    const call = document.createElement('button');
+    call.className = 'dawn-call';
+    call.type = 'button';
+    call.title = words('Телефония','Phone');
+    call.setAttribute('aria-label', call.title);
+    call.innerHTML = '<i></i>';
+    call.onclick = dock.onclick;
+    settings.before(call);
+    for (const button of [phone, dock, call]) {
+      const badge = document.createElement('small');
+      badge.className = 'phone-state';
+      button.append(badge);
+    }
+    function syncPhone() {
+      call.hidden = dock.hidden = phone.hidden || phone.classList.contains('hidden');
+      const mode = phone.dataset.line || 'unknown';
+      const desk = phone.dataset.desk === 'true';
+      const text = {on:txt('Вкл.','On'), other:txt('Вкл.','On'), off:txt('Выкл.','Off'), waiting:'…', unknown:'?'}[mode];
+      for (const button of [phone, dock, call]) {
+        const glyph = button.querySelector('i,.nav-ico');
+        if (glyph.dataset.desk !== String(desk)) {
+          glyph.dataset.desk = String(desk);
+          glyph.innerHTML = icon(desk ? 'deskphone' : 'phone');
+        }
+        const badge = button.querySelector('.phone-state');
+        badge.dataset.mode = mode;
+        badge.textContent = desk ? txt('Веб ','Web ') + text : text;
+        if (button !== phone) {
+          button.title = phone.title || t('sip_phone');
+          button.setAttribute('aria-label', button.title);
+        }
+      }
+    }
+    new MutationObserver(syncPhone).observe(phone,{attributes:true,attributeFilter:['class','hidden','data-line','data-desk','title']});
     syncPhone();
   }
   nav.onclick = e => {
@@ -73,9 +105,11 @@
   document.addEventListener('click', e => { if (!more.contains(e.target)) more.open = false; });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && more.open) { more.open = false; more.querySelector('summary').focus(); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && search.getClientRects().length &&
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' &&
         !document.querySelector('dialog[open]') && !e.target.closest('input,textarea,[contenteditable=true]')) {
-      e.preventDefault(); search.focus(); search.select();
+      const field = [search, $('mm-chat-filter'), $('contact-search'), $('settings-search'), $('admin-user-search')]
+        .find(el => el?.getClientRects().length && !el.disabled);
+      if (field) { e.preventDefault(); field.focus(); field.select(); }
     }
   });
   const syncRole = () => { admin.hidden = !state.me?.is_admin; };
@@ -183,10 +217,12 @@
   }
   async function tasksCard(get) {
     const {tasks = []} = await get('/api/v1/tasks');
-    const pending = tasks.filter(task=>!task.completed);
     return () => {
-      $('h-tasks-title').innerHTML = html(txt('Задачи','Tasks')) + count(pending.length);
-      const rows = [...pending,...tasks.filter(task=>task.completed)].slice(0,12).map(task => {
+      const current = visit;
+      const toggle = $('h-show-completed');
+      const items = new Map();
+      function taskRow(task) {
+        if (items.has(task)) return items.get(task);
         const item = row('div','h-task','');
         const check = document.createElement('input');
         check.type = 'checkbox';
@@ -196,17 +232,34 @@
         check.onchange = () => change(check, 'h-tasks', async () => {
           try { await setTaskCompleted(task,check.checked); }
           catch (err) { check.checked = !check.checked; throw err; }
-          if (!check.isConnected) return;
+          if (current !== visit) return;
           task.completed = check.checked;
-          $('h-tasks-title').innerHTML = html(txt('Задачи','Tasks')) + count(tasks.filter(t=>!t.completed).length);
+          render();
         });
         const date = !task.due ? '' : calDayKey(new Date(task.due)) === calDayKey(new Date()) ? clock(task.due) : dateLabel(task.due);
         item.append(check,row('button','', '<span>'+html(task.title)+'</span><time>'+html(date)+'</time>', () => {
           showApp('tasks'); editTask(task);
         }));
+        items.set(task,item);
         return item;
-      });
-      $('h-tasks').replaceChildren(...(rows.length ? rows : [status(t('tasks_empty'))]));
+      }
+      function render() {
+        const pending = tasks.filter(task => !task.completed);
+        $('h-tasks-title').innerHTML = html(txt('Задачи','Tasks')) + count(pending.length);
+        const shown = pending.slice(0,12);
+        if (toggle.checked) shown.push(...tasks.filter(task => task.completed).slice(0,12));
+        const rows = shown.map(taskRow);
+        if (!rows.length) rows.push(status(taskEmptyMessage(tasks.length > 0 && !toggle.checked)));
+        if (shown.length < (toggle.checked ? tasks.length : pending.length))
+          rows.push(row('button','h-status',txt('Все задачи','All tasks'),() => showApp('tasks')));
+        $('h-tasks').replaceChildren(...rows);
+      }
+      toggle.onchange = () => {
+        rememberCompletedTasks(toggle.checked);
+        render();
+        $('h-tasks').scrollTop = 0;
+      };
+      render();
     };
   }
 
@@ -277,7 +330,11 @@
           <div class="h-list" id="h-agenda"></div>
         </section>
         <section>
-          <header><h2><button id="h-tasks-title">${txt('Задачи','Tasks')}</button></h2>
+          <header class="h-tasks-head"><h2><button id="h-tasks-title">${txt('Задачи','Tasks')}</button></h2>
+            <label class="task-visibility">
+              <input id="h-show-completed" type="checkbox" role="switch" aria-controls="h-tasks" aria-label="${html(t('tasks_completed'))}">
+              <span>${txt('Завершённые','Completed')}</span>
+            </label>
             <button id="h-add" aria-label="${txt('Создать задачу','New task')}">${icon('plus')}</button></header>
           <div class="h-list" id="h-tasks"></div>
         </section>
@@ -285,6 +342,9 @@
     $('h-inbox').onclick = () => showApp('mail');
     $('h-write').onclick = () => openCompose();
     $('h-today').onclick = () => calendar();
+    const filter = $('h-show-completed');
+    filter.checked = showCompletedTasks();
+    filter.onchange = () => rememberCompletedTasks(filter.checked);
     $('h-add').onclick = () => { showApp('tasks'); editTask(); };
     $('h-tasks-title').onclick = () => showApp('tasks');
     for (const id of Object.keys(cards)) $(id).append(status(txt('Загрузка…','Loading…')));

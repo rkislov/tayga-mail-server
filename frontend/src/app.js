@@ -6302,41 +6302,63 @@ function setTaskCompleted(task, completed) {
   })});
 }
 
+// The dashboard and task list share one preference for the current mailbox.
+function taskFilterKey() {
+  const account = state.email || state.me?.email || state.me?.id;
+  return account ? 'tayga.tasks.completed.' + account.toLowerCase() : '';
+}
+function showCompletedTasks() {
+  const key = taskFilterKey();
+  try { return !!key && localStorage.getItem(key) === 'true'; }
+  catch { return false; }
+}
+function rememberCompletedTasks(visible) {
+  const key = taskFilterKey();
+  try { if (key) localStorage.setItem(key, String(visible)); } catch {}
+}
+function taskEmptyMessage(hidden) {
+  return hidden ? (lang === 'en' ? 'No open tasks' : 'Нет открытых задач') : t('tasks_empty');
+}
+function renderTaskRows() {
+  const showDone = $('tasks-completed').checked;
+  $('tasks-list').innerHTML = taskRows.filter(x => showDone || !x.completed).map(x => `
+    <li class="list-row task-row ${x.completed ? 'task-row-completed' : ''}">
+      <input type="checkbox" data-task-toggle="${escapeHtml(x.id)}" ${x.completed ? 'checked' : ''} ${x.can_update === false || x.recurring ? 'disabled' : ''} aria-label="${escapeHtml(t('task_complete') + ': ' + x.title)}">
+      <button class="btn-secondary task-row-edit" data-task-edit="${escapeHtml(x.id)}">
+        <span class="task-row-title">${escapeHtml(x.title)}${x.source_message_id ? ' <span aria-label="Mail">✉</span>' : ''}</span>
+        <span class="meta task-row-detail">${escapeHtml(t('task_status_' + taskStatus(x)))} · ${Number(x.percent_complete ?? (x.completed ? 100 : 0))}%${x.due ? ' · ' + escapeHtml(new Date(x.due).toLocaleDateString()) : ''}</span><span class="meta task-row-detail">${escapeHtml(x.recurring ? t('task_recurring_hint') : taskPeople(x))}</span>
+      </button>
+      ${x.can_manage === false ? '' : `<button class="btn-secondary btn-ico task-row-delete" data-task-delete="${escapeHtml(x.id)}" title="${escapeHtml(t('delete'))}" aria-label="${escapeHtml(t('delete') + ': ' + x.title)}">×</button>`}
+    </li>`).join('') || `<li class="meta" style="padding:16px">${escapeHtml(taskEmptyMessage(taskRows.length > 0 && !showDone))}</li>`;
+  $('tasks-list').querySelectorAll('[data-task-toggle]').forEach(el => el.onchange = async () => {
+    el.disabled = true;
+    const task = taskRows.find(x => x.id === el.dataset.taskToggle);
+    try {
+      await setTaskCompleted(task, el.checked);
+      await refreshTasks();
+    } catch (e) {
+      el.checked = !el.checked;
+      setMsg($('tasks-msg'), e.message, 'err');
+    } finally { el.disabled = false; }
+  });
+  $('tasks-list').querySelectorAll('[data-task-edit]').forEach(el => el.onclick = () => editTask(taskRows.find(x => x.id === el.dataset.taskEdit)));
+  $('tasks-list').querySelectorAll('[data-task-delete]').forEach(el => el.onclick = async () => {
+    if (!confirm(t(taskRows.find(x => x.id === el.dataset.taskDelete)?.recurring ? 'task_series_delete_confirm' : 'task_delete_confirm'))) return;
+    try {
+      await api('/api/v1/tasks/' + encodeURIComponent(el.dataset.taskDelete), {method: 'DELETE'});
+      await refreshTasks();
+    } catch (e) { setMsg($('tasks-msg'), e.message, 'err'); }
+  });
+}
+
 async function refreshTasks() {
+  $('tasks-completed').checked = showCompletedTasks();
   const request = ++taskListRequest;
   try {
     const data = await api('/api/v1/tasks');
     if (request !== taskListRequest) return;
     taskRows = data.tasks || [];
-    const showDone = $('tasks-completed').checked;
-    $('tasks-list').innerHTML = taskRows.filter(x => showDone || !x.completed).map(x => `
-      <li class="list-row task-row ${x.completed ? 'task-row-completed' : ''}">
-        <input type="checkbox" data-task-toggle="${escapeHtml(x.id)}" ${x.completed ? 'checked' : ''} ${x.can_update === false || x.recurring ? 'disabled' : ''} aria-label="${escapeHtml(t('task_complete') + ': ' + x.title)}">
-        <button class="btn-secondary task-row-edit" data-task-edit="${escapeHtml(x.id)}">
-          <span class="task-row-title">${escapeHtml(x.title)}${x.source_message_id ? ' <span aria-label="Mail">✉</span>' : ''}</span>
-          <span class="meta task-row-detail">${escapeHtml(t('task_status_' + taskStatus(x)))} · ${Number(x.percent_complete ?? (x.completed ? 100 : 0))}%${x.due ? ' · ' + escapeHtml(new Date(x.due).toLocaleDateString()) : ''}</span><span class="meta task-row-detail">${escapeHtml(x.recurring ? t('task_recurring_hint') : taskPeople(x))}</span>
-        </button>
-        ${x.can_manage === false ? '' : `<button class="btn-secondary btn-ico task-row-delete" data-task-delete="${escapeHtml(x.id)}" title="${escapeHtml(t('delete'))}" aria-label="${escapeHtml(t('delete') + ': ' + x.title)}">×</button>`}
-      </li>`).join('') || `<li class="meta" style="padding:16px">${escapeHtml(t('tasks_empty'))}</li>`;
-    $('tasks-list').querySelectorAll('[data-task-toggle]').forEach(el => el.onchange = async () => {
-      el.disabled = true;
-      const task = taskRows.find(x => x.id === el.dataset.taskToggle);
-      try {
-        await setTaskCompleted(task, el.checked);
-        await refreshTasks();
-      } catch (e) {
-        el.checked = !el.checked;
-        setMsg($('tasks-msg'), e.message, 'err');
-      } finally { el.disabled = false; }
-    });
-    $('tasks-list').querySelectorAll('[data-task-edit]').forEach(el => el.onclick = () => editTask(taskRows.find(x => x.id === el.dataset.taskEdit)));
-    $('tasks-list').querySelectorAll('[data-task-delete]').forEach(el => el.onclick = async () => {
-      if (!confirm(t(taskRows.find(x => x.id === el.dataset.taskDelete)?.recurring ? 'task_series_delete_confirm' : 'task_delete_confirm'))) return;
-      try {
-        await api('/api/v1/tasks/' + encodeURIComponent(el.dataset.taskDelete), {method: 'DELETE'});
-        await refreshTasks();
-      } catch (e) { setMsg($('tasks-msg'), e.message, 'err'); }
-    });
+    renderTaskRows();
     setMsg($('tasks-msg'), '', '');
     await refreshTaskNotifications();
   } catch (e) { if (request === taskListRequest) setMsg($('tasks-msg'), e.message, 'err'); }
@@ -6373,7 +6395,10 @@ $('task-percent')?.addEventListener('input', () => {
 });
 $('tasks-new')?.addEventListener('click', () => editTask());
 $('tasks-refresh')?.addEventListener('click', refreshTasks);
-$('tasks-completed')?.addEventListener('change', refreshTasks);
+$('tasks-completed')?.addEventListener('change', e => {
+  rememberCompletedTasks(e.target.checked);
+  renderTaskRows();
+});
 $('task-cancel')?.addEventListener('click', () => $('task-dialog').close());
 $('task-form')?.addEventListener('submit', async e => {
   e.preventDefault();

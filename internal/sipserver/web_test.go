@@ -84,6 +84,9 @@ func testWebPhoneThroughNamedTrunks(t *testing.T, store storage.Driver) {
 		return result
 	}
 	session := web(WebRequest{Action: "start"}).Session
+	if status := web(WebRequest{Action: "status"}); !status.WebRegistered || status.SIPRegistered || status.Session != "" || status.Call != nil {
+		t.Fatal("web registration must be visible without sharing session data or implying a SIP device")
+	}
 	if session == "" {
 		t.Fatal("web phone did not start")
 	}
@@ -290,4 +293,38 @@ func assertWebAudio(t *testing.T, p *webTestPeer, carrier *phone, sdp []byte) {
 	case <-ctx.Done():
 		t.Fatal("browser did not receive SIP audio")
 	}
+}
+
+func TestUserPhoneRegistrationStatus(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, config.StorageConfig{Driver: "sqlite", SQLite: config.SQLiteConfig{Path: filepath.Join(t.TempDir(), "phones.db")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	s, tenant, domain := callbackTestServer(t, store)
+	_, user := callbackTestPhone(t, s, store, tenant, domain, "111")
+	_, other := callbackTestPhone(t, s, store, tenant, domain, "112")
+	status := func(u *storage.User, want bool) {
+		t.Helper()
+		st, err := s.WebPhone(ctx, u, WebRequest{Action: "status"})
+		if err != nil || st.SIPRegistered != want || st.WebRegistered || st.Available || st.Session != "" || st.Call != nil {
+			t.Fatalf("unexpected SIP status %+v %v", st, err)
+		}
+	}
+	status(user, true)
+	a, err := store.GetSIPExtension(ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	reg := s.registrations[a.CredentialID]
+	reg.expires = time.Now().Add(-time.Second)
+	s.registrations[a.CredentialID] = reg
+	s.mu.Unlock()
+	status(user, false)
+	status(other, true)
+	disabled := *other
+	disabled.Enabled = false
+	status(&disabled, false)
 }

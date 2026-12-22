@@ -2,7 +2,9 @@
 let brandingRevision = 0;
 function renderHeaderBranding(value) {
   const image = $('header-branding-image');
-  $('header-branding-name').textContent = value.name || 'Tayga Mail';
+  const name = $('header-branding-name');
+  name.dataset.customName = value.name || '';
+  name.textContent = value.name || (name.dataset.compact === 'true' ? 'Tayga' : 'Tayga Mail');
   if (value.image) image.src = value.image;
   else image.removeAttribute('src');
   image.classList.toggle('hidden', !value.image);

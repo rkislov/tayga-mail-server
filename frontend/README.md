@@ -12,7 +12,7 @@ App shell: mail / calendar / contacts / files + settings & admin. i18n ru|en
 тайга, космос, город, колязин, храм на Нерли, москва-сити (`tayga.theme`).
 Backdrop art © Алиса Кислова (except moscow) · Apache-2.0.
 
-`npm run build` builds the local editor and assets, compiles Tailwind and concatenates the application modules into the embedded bundle.
+`npm run build` builds the local editor and assets, minifies CSS via Tailwind and combines and minifies classic scripts with Terser. Top-level names stay available to the mobile shell and the editor.
 Edit `internal/frontend/dist/index.html` for markup (not copied by `npm run build`).
 
 ## Personal space 1.0.0
@@ -27,7 +27,10 @@ copied by `build-brand.cjs`. `workspace-views.js` composes user workspaces and
 controllers own data and actions. `workspace-locale.js` translates presentation
 labels without translating user content.
 
-Desktop navigation can collapse to a persistent 64px icon rail. At widths up to
+Mail and administration keep collapsible sidebars. Other applications use
+the full desktop width. The dashboard and task list share the per-account
+preference to show completed tasks in this browser. The phone control shows
+web availability separately from a registered SIP client. At widths up to
 900px it becomes a drawer, and list/reader panes are shown sequentially. The
 application supports light/dark/system modes, backgrounds, accents, and list
 density. The mail list defaults to 25 entries.
