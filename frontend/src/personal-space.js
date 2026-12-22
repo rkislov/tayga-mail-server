@@ -8,6 +8,9 @@ function workspaceIcon(name){
  if(name==='video')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>';
  if(name==='tree')return '<svg viewBox="0 0 32 40" fill="none" aria-hidden="true"><use href="/assets/tayga-tree.svg?v=1.0.0#tayga-tree"/></svg>';
  const paths={folder:'M3 5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Z',
+  addressCard:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM11 10a2.1 2.1 0 1 1-4.2 0 2.1 2.1 0 1 1 4.2 0ZM5.8 16c.4-3 5.8-3 6.2 0M15 10h3m-3 4h3',
+  directoryBuilding:'M2 21h20M4 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17m0-12h5v12M8 7h.5m3 0h.5M8 11h.5m3 0h.5m-4 10v-5h3v5',
+  orgChart:'M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4',
   device:'M4 4h16v12H4zM8 20h8M12 16v4',
   deskphone:'M9 5h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2M4 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM12 9h7m-7 4h.3m3.2 0h.3m3.2 0h.3M12 17h.3m3.2 0h.3m3.2 0h.3',
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 6v6l4 2',

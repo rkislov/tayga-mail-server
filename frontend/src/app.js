@@ -4384,14 +4384,27 @@ async function replyCalInvite(id, action) {
       }
     }
     if (!currentUser()) return;
-    await api("/api/v1/calendar/invites/" + encodeURIComponent(id) + "/reply", { method: "POST", body: JSON.stringify(body) });
+    setMsg($("cal-invite-msg"), mailImageText("Сохраняем ответ…", "Saving response…"));
+    const response = await api("/api/v1/calendar/invites/" + encodeURIComponent(id) + "/reply", { method: "POST", body: JSON.stringify(body) });
     if (!currentUser()) return;
     if (calState.highlightInvite === id) calState.highlightInvite = "";
     await refreshCalInvites();
     if (!currentUser()) return;
-    await loadCalEvents();
-    if (!currentUser()) return;
+    if (action !== "counter") {
+      const expected = {accept:"ACCEPTED", decline:"DECLINED", tentative:"TENTATIVE"}[action];
+      if (response?.partstat !== expected) {
+        setMsg($("cal-invite-msg"), mailImageText("Статус не изменился. Обновите список приглашений.", "Status unchanged. Refresh the invitation list."), "err");
+      } else {
+        const feedback = {
+          accept:mailImageText("Приглашение принято.", "Invitation accepted."),
+          decline:mailImageText("Приглашение отклонено.", "Invitation declined."),
+          tentative:mailImageText("Участие под вопросом.", "Participation marked as tentative.")
+        };
+        setMsg($("cal-invite-msg"), feedback[action], "ok");
+      }
+    }
     if (action === "counter") setMsg($("cal-invite-msg"), mailImageText("Предложение отправлено организатору. Время встречи пока не изменилось.", "Proposal sent to the organizer. The meeting time has not changed."), "ok");
+    await loadCalEvents();
   } catch (err) {
     if (currentUser()) setMsg($("cal-invite-msg"), err.message, "err");
   } finally {
@@ -5138,6 +5151,10 @@ $("form-cal-event")?.addEventListener("submit", async (e) => {
     renderCalAttendeeChips();
     delete form.dataset.saving;
     showCalCompose(false);
+    if ($("app-home") && !$("app-home").classList.contains("hidden")) {
+      window.TaygaHorizon?.notify();
+      return;
+    }
     await loadCalEvents();
     if (created?.id) openCalEvent(created.id);
   } catch (err) {
@@ -5186,15 +5203,23 @@ async function refreshContacts() {
     const data = await api("/api/v1/contacts/books");
     contactState.books = data.books || [];
     const orgButton=$("btn-org-structure");
-    if(orgButton){orgButton.classList.toggle("hidden",!contactState.books.some(b=>b.id==="gal"));orgButton.textContent=mailImageText("Оргструктура","Organization");}
+    if (orgButton) {
+      orgButton.classList.toggle("hidden", !contactState.books.some(b => b.id === "gal"));
+      const label = mailImageText("Оргструктура", "Organization");
+      orgButton.title = label;
+      orgButton.setAttribute("aria-label", label);
+      orgButton.innerHTML = workspaceIcon("orgChart") + "<span>" + escapeHtml(label) + "</span>";
+    }
     if (!contactState.bookID && contactState.books.length) {
       contactState.bookID = contactState.books[0].id;
     }
     folders.innerHTML = contactState.books.map((b) => {
       const label = b.display_name || b.name || b.id;
+      const title = b.id === "gal" ? mailImageText("Глобальная адресная книга", "Global address list") + " · " + label : label;
       return `<li>
-        <button type="button" class="folder-btn${b.id === contactState.bookID ? " is-active" : ""}" data-book="${escapeHtml(b.id)}">
-          <span>${escapeHtml(label)}</span>
+        <button type="button" class="folder-btn${b.id === contactState.bookID ? " is-active" : ""}" data-book="${escapeHtml(b.id)}"
+          aria-pressed="${b.id === contactState.bookID}" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}">
+          ${workspaceIcon(b.id === 'gal' ? 'directoryBuilding' : 'addressCard')}<span>${escapeHtml(label)}</span>
         </button>
       </li>`;
     }).join("") || `<li class="meta msg-empty">${escapeHtml(t("empty_contacts"))}</li>`;
@@ -5202,7 +5227,11 @@ async function refreshContacts() {
       btn.addEventListener("click", () => {
         contactState.bookID = btn.dataset.book;contactState.page=0;contactState.selected.clear();
         contactState.cardID = "";
-        folders.querySelectorAll(".folder-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.book === contactState.bookID));
+        folders.querySelectorAll("[data-book]").forEach(b => {
+          const selected = b.dataset.book === contactState.bookID;
+          b.classList.toggle("is-active", selected);
+          b.setAttribute("aria-pressed", String(selected));
+        });
         loadContactCards();
       });
     });
@@ -5253,7 +5282,7 @@ function renderContactCards(){
  const count=document.createElement('span');count.textContent=mailImageText('Выбрано: ','Selected: ')+contactState.selected.size;toolbar.append(select,count);
  for(const [action,label] of [['export',mailImageText('Экспорт vCard','Export vCard')],['delete',t('delete')]]){const button=document.createElement('button');button.type='button';button.className='btn-secondary btn-sm';button.innerHTML=designIcon(action==='export'?'download':'delete');button.title=label;button.setAttribute('aria-label',label);button.classList.add('contact-bulk-icon');button.disabled=!contactState.selected.size||(action==='delete'&&readonly);button.onclick=()=>contactBulkAction(action);toolbar.append(button)}
  const pages=document.createElement('div');pages.className='contact-pagination';const prev=document.createElement('button'),next=document.createElement('button'),range=document.createElement('span'),size=document.createElement('select');prev.textContent='‹';next.textContent='›';prev.title=mailImageText('Предыдущая страница','Previous page');next.title=mailImageText('Следующая страница','Next page');for(const button of [prev,next]){button.type='button';button.className='btn-secondary btn-sm';button.setAttribute('aria-label',button.title)}prev.disabled=!contactState.page;next.disabled=start+visible.length>=cards.length;prev.onclick=()=>{contactState.page--;renderContactCards()};next.onclick=()=>{contactState.page++;renderContactCards()};range.textContent=(visible.length?start+1:0)+'–'+(start+visible.length)+' / '+cards.length;size.className='field-input field-input-sm';size.setAttribute('aria-label',mailImageText('Контактов на странице','Contacts per page'));for(const n of [25,50,100]){const option=document.createElement('option');option.value=n;option.textContent=n+' '+mailImageText('на странице','per page');size.append(option)}size.value=contactState.pageSize;size.onchange=()=>{contactState.pageSize=Number(size.value);contactState.page=0;renderContactCards()};pages.append(prev,range,next,size);toolbar.append(pages);
- list.innerHTML=visible.map(c=>`<li class="contact-select-row"><input type="checkbox" data-select-card="${escapeHtml(c.id)}" aria-label="${escapeHtml(mailImageText('Выбрать: ','Select: ')+(contactDisplayName(c)||c.email||''))}" ${contactState.selected.has(c.id)?'checked':''}><button type="button" class="msg-item contact-item${c.id===contactState.cardID?' is-active':''}" data-card="${escapeHtml(c.id)}"><span class="workspace-contact-avatar" aria-hidden="true">${escapeHtml(accountInitials(contactDisplayName(c)||c.email||'?'))}</span><span class="msg-from">${escapeHtml(contactDisplayName(c)||'—')}</span><span class="msg-subject">${escapeHtml(c.email||'—')}</span><span class="msg-date">${escapeHtml(c.tel||'—')}</span></button></li>`).join('')||`<li class="meta msg-empty">${escapeHtml(t('empty_contacts'))}</li>`;
+ list.innerHTML=visible.map(c=>`<li class="contact-select-row"><input type="checkbox" data-select-card="${escapeHtml(c.id)}" aria-label="${escapeHtml(mailImageText('Выбрать: ','Select: ')+(contactDisplayName(c)||c.email||''))}" ${contactState.selected.has(c.id)?'checked':''}><button type="button" class="msg-item contact-item${c.id===contactState.cardID?' is-active':''}" data-card="${escapeHtml(c.id)}"><span class="workspace-contact-avatar" aria-hidden="true">${escapeHtml(accountInitials(contactDisplayName(c)||c.email||'?'))}</span><span class="msg-from">${escapeHtml(contactDisplayName(c)||'—')}</span><span class="msg-subject">${escapeHtml(c.email||c.tel||c.org||'')}</span><span class="msg-date">${escapeHtml(c.tel||'')}</span></button></li>`).join('')||`<li class="meta msg-empty">${escapeHtml(t('empty_contacts'))}</li>`;
  list.querySelectorAll('[data-card]').forEach(button=>button.onclick=()=>openContactCard(button.dataset.card));list.querySelectorAll('[data-select-card]').forEach(input=>input.onchange=()=>{input.checked?contactState.selected.add(input.dataset.selectCard):contactState.selected.delete(input.dataset.selectCard);renderContactCards()});
 }
 async function contactBulkAction(action){
@@ -6414,7 +6443,8 @@ $('task-form')?.addEventListener('submit', async e => {
     });
     if (session !== taskSession) return;
     $('task-dialog').close();
-    await refreshTasks();
+    if ($('app-home') && !$('app-home').classList.contains('hidden')) window.TaygaHorizon?.notify();
+    else await refreshTasks();
   } catch (err) { if(session === taskSession) setMsg($('task-edit-msg'), err.message, 'err'); }
   finally { if(session === taskSession) { taskAssignmentBusy = false; renderTaskPermissions(); } }
 });

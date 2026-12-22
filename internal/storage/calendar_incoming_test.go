@@ -223,3 +223,87 @@ func TestExternalInviteOccurrence(t *testing.T) {
 		t.Fatal("changed another day", e)
 	}
 }
+
+func TestExternalInviteAlreadyAnswered(t *testing.T) {
+	f := newBookingFixture(t)
+	ctx, s, u := t.Context(), f.s, f.user
+	raw := externalRequest("REQUEST", 1, "20261022T120000Z", "")
+	if ok, err := s.ImportCalendarMail(ctx, u.ID, raw); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	items, err := s.ListCalendarInvitesForUser(ctx, u.ID, true)
+	if err != nil || len(items) != 1 {
+		t.Fatal(len(items), err)
+	}
+	inv := items[0]
+	for _, answer := range []string{"ACCEPTED", "DECLINED", "TENTATIVE"} {
+		obj, err := s.GetCalendarObjectByID(ctx, inv.CalendarObjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj.Data, err = calutil.WithAttendeeStatus(obj.Data, inv.AttendeeEmail, answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.SaveCalendarObjectWithMail(ctx, obj, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.ExecContext(ctx, s.rebind("UPDATE external_calendar_invites SET partstat='NEEDS-ACTION' WHERE id=?"), inv.ID); err != nil {
+			t.Fatal(err)
+		}
+		obj, err = s.GetCalendarObjectByID(ctx, inv.CalendarObjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pending := range []bool{false, true} {
+			want := 1
+			if pending && answer != "TENTATIVE" {
+				want = 0
+			}
+			list, err := s.ListCalendarInvitesForUser(ctx, u.ID, pending)
+			if err != nil || len(list) != want || want > 0 && list[0].PartStat != answer {
+				t.Fatalf("answer=%s pending=%v count=%d err=%v", answer, pending, len(list), err)
+			}
+		}
+		before, err := s.GetCalendarInvite(ctx, inv.ID)
+		if err != nil || before.PartStat != "NEEDS-ACTION" {
+			t.Fatal("listing modified the invite", err)
+		}
+		if _, err = s.ReplyCalendarInvite(ctx, u.ID, inv.ID, answer, nil, nil, "stale"); !errors.Is(err, ErrCalendarConflict) {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			updated, err := s.ReplyCalendarInvite(ctx, u.ID, inv.ID, answer, nil, nil, obj.ETag)
+			if err != nil || updated.PartStat != answer {
+				t.Fatal("repeated reply", err)
+			}
+		}
+		after, err := s.GetCalendarInvite(ctx, inv.ID)
+		if err != nil || after.PartStat != answer || calendarJobCount(t, s) != 0 {
+			t.Fatal("status not repaired or duplicate mail queued", err)
+		}
+		saved, err := s.GetCalendarObjectByID(ctx, inv.CalendarObjectID)
+		if err != nil || saved.ETag != obj.ETag {
+			t.Fatal("event modified", err)
+		}
+	}
+}
+
+func TestExternalInviteIgnoresUnrelatedAnswers(t *testing.T) {
+	_, data, _ := strings.Cut(string(externalRequest("REQUEST", 1, "20261022T120000Z", "")), "\r\n\r\n")
+	data = strings.Replace(data, "NEEDS-ACTION", "ACCEPTED", 1)
+	for name, body := range map[string]string{
+		"organizer": strings.Replace(data, "guest@", "different@", 1),
+		"uid":       strings.Replace(data, "external-1", "external-2", 1),
+		"attendee":  strings.Replace(data, "owner@", "different@", 1),
+		"cancelled": strings.Replace(data, "SUMMARY:", "STATUS:CANCELLED\r\nSUMMARY:", 1),
+		"exception": strings.Replace(data, "SUMMARY:", "RECURRENCE-ID:20261022T120000Z\r\nSUMMARY:", 1),
+		"invalid":   "bad ics",
+	} {
+		inv := CalendarInvite{EventUID: "external-1", AttendeeEmail: "owner@example.com", PartStat: "NEEDS-ACTION"}
+		inv.readExternalResponse("guest@outside.example", body)
+		if inv.PartStat != "NEEDS-ACTION" {
+			t.Errorf("%s unexpectedly changed the response to %s", name, inv.PartStat)
+		}
+	}
+}

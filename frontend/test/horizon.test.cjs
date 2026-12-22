@@ -156,3 +156,35 @@ test('phone entry separates browser state from a registered SIP phone in every l
     }
   }
 });
+
+test('overview shortcuts create a task and an event without switching apps', async t=>{
+  const {w,data,opened}=fixture(t);
+  const requests=[];
+  w.editTask=()=>requests.push('task');
+  w.startNewCalEvent=()=>requests.push(w.calState.calendarID);
+  data['/api/v1/calendar/calendars']={calendars:[{id:'a',writable:false},{id:'b',writable:true}],default_calendar_id:'b'};
+  w.TaygaHorizon.navigate('home');
+  await settle();
+  w.$('h-add').click();
+  w.$('h-add-event').click();
+  await settle();
+  assert.deepEqual(requests,['task','b']);
+  assert.deepEqual(opened,[]);
+  data['/api/v1/calendar/calendars']={calendars:[{id:'a',writable:false}]};
+  w.$('h-add-event').click();
+  await settle();
+  assert.equal(w.document.querySelector('.h-create-error').textContent,'cal_readonly');
+  assert.equal(w.$('h-add-event').disabled,false);
+  assert.equal(requests.length,2);
+});
+
+test('header and side phone buttons directly activate the phone', async t=>{
+  const {w}=fixture(t);
+  const opens=[];
+  w.setNavOpen=()=>{};
+  w.TaygaPhone={open:(...args)=>opens.push(args)};
+  w.$('sip-phone-open').classList.remove('hidden');
+  await settle();
+  for(const selector of ['.dawn-call','.dawn-phone'])w.document.querySelector(selector).click();
+  assert.deepEqual(opens,[['',true],['',true]]);
+});

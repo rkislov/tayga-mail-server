@@ -58,7 +58,10 @@
     dock.className = 'dawn-phone';
     dock.type = 'button';
     dock.innerHTML = '<i></i><span>' + words('Телефония','Phone') + '</span>';
-    dock.onclick = () => { setNavOpen(false); phone.click(); };
+    dock.onclick = () => {
+      setNavOpen(false);
+      window.TaygaPhone.open("", true);
+    };
     $('sidebar-collapse').before(dock);
     const call = document.createElement('button');
     call.className = 'dawn-call';
@@ -77,7 +80,7 @@
       call.hidden = dock.hidden = phone.hidden || phone.classList.contains('hidden');
       const mode = phone.dataset.line || 'unknown';
       const desk = phone.dataset.desk === 'true';
-      const text = {on:txt('Вкл.','On'), other:txt('Вкл.','On'), off:txt('Выкл.','Off'), waiting:'…', unknown:'?'}[mode];
+      const text = {on:txt('Вкл.','On'), other:txt('Вкл.','On'), off:txt('Выкл.','Off'), waiting:'…', unknown:'?', error:txt('Сбой','Error')}[mode];
       for (const button of [phone, dock, call]) {
         const glyph = button.querySelector('i,.nav-ico');
         if (glyph.dataset.desk !== String(desk)) {
@@ -156,6 +159,34 @@
     if (event) calState.calendarID = event.calendar_id;
     requestedEvent = event?.id;
     showApp('calendar');
+  }
+  async function createEvent() {
+    const current = visit;
+    const button = $('h-add-event');
+    button.disabled = true;
+    try {
+      // The overview can be the first screen after sign-in. Do not rely on
+      // calState having been populated by a visit to Calendar.
+      const data = await api('/api/v1/calendar/calendars', {signal:current.abort.signal});
+      if (current !== visit || current.login !== state.login) return;
+      const calendars = (data.calendars || []).filter(c => !c.external && c.writable !== false);
+      const target = calendars.find(c => c.id === data.default_calendar_id) ||
+        calendars.find(c => c.is_default) || calendars[0];
+      if (!target) throw new Error(t('cal_readonly'));
+      calState.calendars = data.calendars;
+      calState.defaultCalendarID = data.default_calendar_id === target.id ? target.id : '';
+      calState.calendarID = target.id;
+      const start = new Date();
+      start.setHours(start.getHours() + 1, 0, 0, 0);
+      startNewCalEvent(calDayKey(start), start.getHours());
+    } catch (err) {
+      if (current !== visit) return;
+      $('h-agenda').querySelector('.h-create-error')?.remove();
+      const message = status(err.message || txt('Не удалось открыть календарь','Cannot open calendar'));
+      message.classList.add('h-create-error');
+      message.setAttribute('role','alert');
+      $('h-agenda').prepend(message);
+    } finally { button.disabled = false; }
   }
   async function mailCard(get) {
     const data = await get('/api/v1/mail/mailboxes');
@@ -326,7 +357,8 @@
           <div class="h-list" id="h-mail"></div>
         </section>
         <section>
-          <header><h2>${txt('Сегодня','Today')}</h2><button id="h-today">${txt('В календарь','Calendar')} ↗</button></header>
+          <header><h2><button type="button" id="h-today" title="${txt('В календарь','Open calendar')}">${txt('Сегодня','Today')} <span aria-hidden="true">↗</span></button></h2>
+            <button type="button" class="btn-spray h-create" id="h-add-event" aria-label="${txt('Создать событие','Create event')}">${icon('plus')}${txt('Создать','Create')}</button></header>
           <div class="h-list" id="h-agenda"></div>
         </section>
         <section>
@@ -335,7 +367,7 @@
               <input id="h-show-completed" type="checkbox" role="switch" aria-controls="h-tasks" aria-label="${html(t('tasks_completed'))}">
               <span>${txt('Завершённые','Completed')}</span>
             </label>
-            <button id="h-add" aria-label="${txt('Создать задачу','New task')}">${icon('plus')}</button></header>
+            <button type="button" class="btn-spray h-create" id="h-add" aria-label="${txt('Создать задачу','Create task')}">${icon('plus')}${txt('Создать','Create')}</button></header>
           <div class="h-list" id="h-tasks"></div>
         </section>
       </div>`;
@@ -345,7 +377,8 @@
     const filter = $('h-show-completed');
     filter.checked = showCompletedTasks();
     filter.onchange = () => rememberCompletedTasks(filter.checked);
-    $('h-add').onclick = () => { showApp('tasks'); editTask(); };
+    $('h-add').onclick = () => editTask();
+    $('h-add-event').onclick = createEvent;
     $('h-tasks-title').onclick = () => showApp('tasks');
     for (const id of Object.keys(cards)) $(id).append(status(txt('Загрузка…','Loading…')));
     refresh();

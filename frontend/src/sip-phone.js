@@ -142,7 +142,8 @@
 
   function renderLine() {
     const button = $("sip-phone-open");
-    const mode = !lineFresh ? "unknown" : session ? "on" : pending ? "waiting" : otherBrowser ? "other" : "off";
+    const mode = pending && !session ? "waiting" : !session && error ? "error" :
+      !lineFresh ? "unknown" : session ? "on" : otherBrowser ? "other" : "off";
     const desk = lineFresh && registered;
     const title = [t("sip_phone"), extension, t("sip_web_" + mode), desk && t("sip_device_registered")].filter(Boolean).join(" · ");
     if (button.dataset.line !== mode) button.dataset.line = mode;
@@ -152,8 +153,10 @@
       button.setAttribute("aria-label", title);
     }
     const device = $("sip-phone-device");
-    device.hidden = !desk;
-    device.textContent = desk ? t("sip_device_registered") : "";
+    if (device) {
+      device.hidden = !desk;
+      device.textContent = desk ? t("sip_device_registered") : "";
+    }
   }
 
   function render() {
@@ -166,6 +169,7 @@
     let status = t(session ? "sip_ready" : webAvailable ? (pending ? "sip_connecting" : "sip_offline")
       : phoneEnabled ? (browserSupportsWebRTC() ? "sip_extension_required" : "sip_browser_required") : "sip_offline");
     if (!session && otherBrowser && lineFresh) status = t("sip_web_other");
+    if (!session && pending) status = t("sip_connecting");
     if (call) {
       let label = call.state === "ended" ? "sip_ended" : call.state === "active" ? "sip_active"
         : call.state === "connecting" ? "sip_connecting" : call.direction === "inbound" ? "sip_incoming" : "sip_outgoing";
@@ -178,10 +182,11 @@
     }
     $("sip-phone-status").textContent = error || status;
     $("sip-phone-status").classList.toggle("is-warning", !!error || (call?.state === "ended" && call.sip_status >= 300));
-    $("sip-phone-status").classList.toggle("hidden", !webAvailable && !phoneEnabled);
+    $("sip-phone-status").classList.toggle("hidden", !webAvailable && !phoneEnabled && !error);
     $("sip-phone-open").classList.toggle("hidden", !webAvailable && !phoneEnabled && !queues.length && !registered);
     $("sip-phone-queues").classList.toggle("hidden", !queues.length);
-    $("sip-phone-enable").classList.toggle("hidden", !webAvailable || !!session);
+    const canStart = webAvailable || phoneEnabled && browserSupportsWebRTC();
+    $("sip-phone-enable").classList.toggle("hidden", !canStart || !!session);
     $("sip-phone-disable").classList.toggle("hidden", !session);
     const tones = call?.state === "active" && call.direction === "outbound";
     $("sip-phone-dial").classList.toggle("hidden", !webAvailable || (!!live && !tones));
@@ -208,8 +213,8 @@
     const otherEnd = $("sip-phone-other-end");
     otherEnd.dataset.i18n = otherCall?.state === "ringing" ? "sip_decline_call" : "sip_hangup";
     otherEnd.textContent = t(otherEnd.dataset.i18n);
-    dialog.querySelector(".sip-phone-layout").classList.toggle("is-tools-only", !session && !webAvailable);
-    const onlyTools = !session && !webAvailable;
+    const onlyTools = !session && !canStart;
+    layout.classList.toggle("is-tools-only", onlyTools);
     sections.querySelector('[data-phone-section="dial"]').hidden = onlyTools;
     if (onlyTools && layout.dataset.section === "dial") selectSection("tools");
     dialog.querySelectorAll("button:not(#sip-phone-close), input").forEach(control => {
@@ -233,6 +238,7 @@
     const ended = previous.some(item => !next.some(live => live.id === item.id));
     callStatusFresh = true;
     session = result.session || session;
+    webAvailable = true;
     readLine(result);
     extension = result.extension || extension;
     call = next.find(item => item.id === selectedID) || next[0] || result.call || null;
@@ -251,7 +257,7 @@
     return api(uri, { method: "POST", body: JSON.stringify({ action, session, ...fields }) });
   }
 
-  function disconnect() {
+  function disconnect(keepOpen = false) {
     let stopping;
     if (session && state.tokens?.access_token) {
       stopping = fetch(uri, {
@@ -293,7 +299,7 @@
     pending = false;
     for (const id of callMedia.keys()) closeCallMedia(id);
     syncAudio();
-    if (dialog.open) dialog.close();
+    if (dialog.open && !keepOpen) dialog.close();
     render();
     return stopping;
   }
@@ -307,7 +313,7 @@
   // the current extension, without activating the browser phone or microphone.
   async function checkLine() {
     clearTimeout(lineTimer);
-    if (session || !state.tokens?.access_token) return;
+    if (session || pending || !state.tokens?.access_token) return;
     const revision = ++lineRevision;
     try {
       const status = await api(uri);
@@ -352,8 +358,10 @@
       }
     } catch (failure) {
       if (ticket !== generation) return;
-      if (failure.status === 404) {
-        disconnect();
+      if (failure.status === 404 && revision === actionRevision && !pending) {
+        disconnect(true);
+        error = t("sip_web_lost");
+        render();
         check();
         return;
       }
@@ -390,8 +398,8 @@
     actionRevision++;
     pending = true;
     error = "";
-    render();
     try {
+      render();
       await work(ticket);
     } catch (failure) {
       if (ticket !== generation) return;
@@ -448,25 +456,56 @@
 
   function openPhone(number, activate = false) {
     if (!dialog.open) dialog.showModal();
-    if (webAvailable) {
+    if (webAvailable || session || state.me?.sip_web_enabled && browserSupportsWebRTC()) {
       selectSection("dial");
-      if (activate && !otherBrowser) startPhone();
+      if (activate) startPhone();
       if (!mobileWorkspace && !isMobilePane() && (!call || call.state === "ended")) {
         numberInput.focus({preventScroll:true});
       }
+    } else {
+      render();
     }
     if (number) setNumber(number);
   }
 
   function startPhone() {
-    if (!webAvailable) return;
+    if (pending || !browserSupportsWebRTC() || (!webAvailable && !state.me?.sip_web_enabled)) return;
     enableRingtone();
     if (session) return;
-    run(async ticket => {
-      const result = await command("start");
-      if (ticket !== generation) return;
-      apply(result);
-      if (session) poll(ticket);
+    // The idle GET is just an indicator. A click must work while it is in
+    // flight, or after a stale registration in another tab has expired.
+    clearTimeout(lineTimer);
+    ++lineRevision;
+    const login = state.login;
+    return run(async ticket => {
+      const current = () => ticket === generation && state.login === login;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      try {
+        const result = await api(uri, {
+          method: "POST", body: JSON.stringify({action:"start",session:""}),
+          signal: controller.signal,
+          _guard() { if (!current()) throw new DOMException("Inactive phone", "AbortError"); }
+        });
+        if (!current()) return;
+        if (!result?.available || !result.session) {
+          error = t(result?.available ? "sip_web_retry" : result?.extension ? "sip_web_disabled" : "sip_extension_required");
+          return;
+        }
+        apply(result);
+        selectSection("dial");
+        poll(ticket);
+      } catch (failure) {
+        if (!current()) return;
+        if (failure.status === 409) {
+          otherBrowser = lineFresh = true;
+        } else {
+          error = t(failure.status === 404 ? "sip_web_disabled" : "sip_web_retry");
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (current() && !session && !document.hidden) lineTimer = setTimeout(checkLine, 30000);
+      }
     });
   }
 
@@ -812,7 +851,7 @@
     $("sip-phone-queues").open = false;
     serviceCodes.open = false;
   });
-  window.addEventListener("pagehide", disconnect);
+  window.addEventListener("pagehide", () => disconnect());
   function inviteVideo(room) {
     invitedVideoRoom = room;
     render();

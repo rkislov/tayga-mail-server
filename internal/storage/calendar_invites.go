@@ -87,13 +87,21 @@ func (s *Store) GetCalendarInvite(ctx context.Context, id string) (*CalendarInvi
 }
 
 func (s *Store) ListCalendarInvitesForUser(ctx context.Context, userID string, pendingOnly bool) ([]*CalendarInvite, error) {
-	q := `SELECT id, organizer_user_id, attendee_email, attendee_user_id, event_uid, calendar_object_id,
-		summary, partstat, proposed_start, proposed_end, created_at, updated_at
-		FROM calendar_received_invites WHERE attendee_user_id = ?`
+	// Calendar clients may already have answered a received event while the
+	// inbox still has NEEDS-ACTION. Read the attendee's own master event in
+	// the same snapshot. Listing must never edit events or enqueue replies.
+	q := `SELECT i.id, i.organizer_user_id, i.attendee_email, i.attendee_user_id, i.event_uid, i.calendar_object_id,
+		i.summary, i.partstat, i.proposed_start, i.proposed_end, i.created_at, i.updated_at, x.organizer_email, o.data
+		FROM calendar_received_invites i
+		LEFT JOIN external_calendar_invites x ON i.organizer_user_id='' AND x.id=i.id AND x.cancelled=FALSE
+			AND UPPER(i.partstat) IN ('NEEDS-ACTION','TENTATIVE')
+		LEFT JOIN calendar_objects o ON o.id=x.calendar_object_id AND o.uid=i.event_uid
+			AND EXISTS (SELECT 1 FROM calendars c WHERE c.id=o.calendar_id AND c.user_id=i.attendee_user_id)
+		WHERE i.attendee_user_id = ?`
 	if pendingOnly {
-		q += ` AND UPPER(partstat) IN ('NEEDS-ACTION','TENTATIVE')`
+		q += ` AND UPPER(i.partstat) IN ('NEEDS-ACTION','TENTATIVE')`
 	}
-	q += ` ORDER BY created_at DESC`
+	q += ` ORDER BY i.created_at DESC`
 	rows, err := s.db.QueryContext(ctx, s.rebind(q), userID)
 	if err != nil {
 		return nil, err
@@ -101,13 +109,50 @@ func (s *Store) ListCalendarInvitesForUser(ctx context.Context, userID string, p
 	defer rows.Close()
 	var out []*CalendarInvite
 	for rows.Next() {
-		inv, err := s.scanCalendarInvite(rows)
+		var organizer, data sql.NullString
+		inv, err := s.scanCalendarInvite(rows, &organizer, &data)
 		if err != nil {
 			return nil, err
+		}
+		if organizer.Valid && data.Valid {
+			inv.readExternalResponse(organizer.String, data.String)
+			if pendingOnly && (inv.PartStat == "ACCEPTED" || inv.PartStat == "DECLINED") {
+				continue
+			}
 		}
 		out = append(out, inv)
 	}
 	return out, rows.Err()
+}
+
+func (inv *CalendarInvite) readExternalResponse(organizer, data string) {
+	cal, ev, err := calutil.DecodeICS(data)
+	if err != nil || ev.UID != inv.EventUID || organizer == "" || !strings.EqualFold(ev.Organizer.Email, organizer) ||
+		strings.EqualFold(ev.Status, "CANCELLED") || ev.Method == "CANCEL" {
+		return
+	}
+	// MasterEvent falls back to the first exception for a detached instance.
+	if master := calutil.MasterEvent(cal); master == nil || master.Props.Get("RECURRENCE-ID") != nil {
+		return
+	}
+	var answer string
+	for _, attendee := range ev.Attendees {
+		if !strings.EqualFold(attendee.Email, inv.AttendeeEmail) {
+			continue
+		}
+		switch status := strings.ToUpper(attendee.PartStat); status {
+		case "ACCEPTED", "DECLINED", "TENTATIVE":
+			if answer != "" && answer != status {
+				return
+			}
+			answer = status
+		default:
+			return
+		}
+	}
+	if answer != "" {
+		inv.PartStat = answer
+	}
 }
 
 func (s *Store) ListCalendarInvitesByEventUID(ctx context.Context, eventUID string) ([]*CalendarInvite, error) {
@@ -136,14 +181,15 @@ func (s *Store) UpdateCalendarInvitePartStat(ctx context.Context, id, partstat s
 	return err
 }
 
-func (s *Store) scanCalendarInvite(row interface{ Scan(dest ...any) error }) (*CalendarInvite, error) {
+func (s *Store) scanCalendarInvite(row interface{ Scan(dest ...any) error }, extra ...any) (*CalendarInvite, error) {
 	inv := &CalendarInvite{}
 	var attUID sql.NullString
 	var pStart, pEnd sql.NullTime
-	err := row.Scan(
+	fields := []any{
 		&inv.ID, &inv.OrganizerUserID, &inv.AttendeeEmail, &attUID, &inv.EventUID, &inv.CalendarObjectID,
 		&inv.Summary, &inv.PartStat, &pStart, &pEnd, &inv.CreatedAt, &inv.UpdatedAt,
-	)
+	}
+	err := row.Scan(append(fields, extra...)...)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}
