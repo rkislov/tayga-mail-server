@@ -1,0 +1,69 @@
+name: SIP callback audio
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/sip-callback.yml'
+      - 'internal/sipserver/callback_call*.go'
+      - 'internal/sipserver/queue_callbacks*.go'
+      - 'internal/sipserver/media.go'
+      - 'internal/sipserver/srtp.go'
+
+permissions:
+  contents: read
+
+jobs:
+  callback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: fixture_admin
+          POSTGRES_PASSWORD: fixture-admin-password
+          POSTGRES_DB: fixture_admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d fixture_admin"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: First RTP in both directions and rejected answers (100 runs)
+        run: go test -count=100 -timeout=5m -run '^TestSIPCallbackAnswer$' -v ./internal/sipserver
+      - name: Provision isolated callback database
+        env:
+          PGPASSWORD: fixture-admin-password
+        run: |
+          psql -h 127.0.0.1 -U fixture_admin -d fixture_admin -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE fixture_user LOGIN PASSWORD 'fixture-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE DATABASE callbacks OWNER fixture_user;
+          SQL
+      - name: Complete callback on SQLite and PostgreSQL (10 runs each)
+        env:
+          TAYGA_TEST_CLUSTER_POSTGRES_DSN: postgres://fixture_user:fixture-only-password@127.0.0.1:5432/callbacks?sslmode=disable
+        run: |
+          set -o pipefail
+          go test -count=10 -timeout=8m -run '^TestSIPQueueCallbackKeepsPosition(Postgres)?$' -v ./internal/sipserver | tee "$RUNNER_TEMP/callback.log"
+          for test in TestSIPQueueCallbackKeepsPosition TestSIPQueueCallbackKeepsPositionPostgres; do
+            test "$(grep -c "^--- PASS: $test " "$RUNNER_TEMP/callback.log")" = 10
+          done
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check callback signaling and RTP for data races
+        run: go test -race -count=3 -timeout=5m -run '^(TestSIPCallbackAnswer|TestSIPQueueCallbackKeepsPosition)$' -v ./internal/sipserver

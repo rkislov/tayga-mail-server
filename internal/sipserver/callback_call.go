@@ -313,16 +313,23 @@ func (s *Server) dialCallbackLeg(ctx context.Context, bridge *bridge, relay *med
 	pinned.AppendHeader(&sip.ContactHeader{Address: peer.uri})
 	out.InviteResponse = pinned
 	leg := &callbackLeg{out, s.attachCallbackLeg(out, peer, bridge)}
+	// Either phone can send its first RTP packet the moment it sees ACK.
+	// Install the validated destination before then, unless CANCEL won.
+	var audio sipAudio
+	var mediaErr error
+	if err == nil && ctx.Err() == nil {
+		audio, mediaErr = readSIPAudio(res.Body())
+		if mediaErr == nil && (formats == "0 8" || formats == strconv.Itoa(int(audio.payload))) {
+			_, mediaErr = relay.rewrite(side, res.Body())
+		} else {
+			mediaErr = errCallbackAudio
+		}
+	}
+	// A 2xx still needs ACK followed by BYE on cancellation or bad SDP.
 	if ackErr := out.Ack(s.ctx); ackErr != nil {
 		leg.detach()
 		out.Close()
 		return nil, 0, ringing, ackErr
-	}
-	audio, mediaErr := readSIPAudio(res.Body())
-	if mediaErr == nil && (formats == "0 8" || formats == strconv.Itoa(int(audio.payload))) {
-		_, mediaErr = relay.rewrite(side, res.Body())
-	} else {
-		mediaErr = errCallbackAudio
 	}
 	if err == nil {
 		err = ctx.Err()
