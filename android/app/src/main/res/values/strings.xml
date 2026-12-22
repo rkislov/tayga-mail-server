@@ -1,9 +1,11 @@
 <resources>
-    <string name="app_name">Тайга Workspace</string>
+    <string name="privacy_title">Политика конфиденциальности</string>
+    <string name="privacy_url" translatable="false">https://rkislov.github.io/tayga-mail-server/privacy/</string>
+    <string name="app_name">Тайга — рабочее пространство</string>
     <string name="managed_server">HTTPS-адрес сервера Тайги</string>
     <style name="WorkspaceTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#17664F</item>
+        <item name="android:colorAccent">#106955</item>
         <item name="android:windowBackground">#F1F7F3</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>

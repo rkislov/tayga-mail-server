@@ -1,92 +1,97 @@
-/* Desktop web navigation and the Horizon overview. No additional client storage. */
+/* Desktop navigation and shared Horizon overview. No additional client storage. */
 (() => {
   const root = $('app-home');
-  if (!root || mobileWorkspace || videoGuestPage) return;
+  if (!root || videoGuestPage) return;
   const words = workspaceWords;
   const txt = (ru, en) => lang === 'en' ? en : ru;
   const html = escapeHtml;
   const icon = workspaceIcon;
-  const brand = $('header-branding');
-  brand.setAttribute('role', 'button');
-  brand.tabIndex = 0;
-  brand.title = words('Главная', 'Home');
-  brand.onclick = () => showApp('home');
-  brand.onkeydown = e => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); brand.click(); }
-  };
-  const nav = document.createElement('nav');
-  nav.className = 'dawn-links';
-  nav.setAttribute('aria-label', words('Приложения', 'Apps'));
-  const link = (app, glyph, ru, en) =>
-    `<button type="button" data-dawn-link="${app}" title="${words(ru,en)}">${icon(glyph)}<span>${words(ru,en)}</span></button>`;
-  nav.innerHTML = link('mail','mail','Почта','Mail') + link('calendar','calendar','Календарь','Calendar') +
-    link('chat','chat','Чаты','Chats') + link('vks','video','Встречи','Meetings') +
-    `<details class="dawn-more"><summary aria-label="${words('Все приложения','All apps')}">${icon('more')}</summary>
-      <div>${link('home','tree','Главная','Home')}${link('contacts','contacts','Контакты','Contacts')}
-        ${link('tasks','tasks','Задачи','Tasks')}${link('notes','notes','Заметки','Notes')}
-        ${link('files','files','Файлы','Files')}${link('monitor','admin','Администрирование','Administration')}</div></details>`;
-  brand.after(nav);
-  const more = nav.querySelector('details');
-  const admin = nav.querySelector('[data-dawn-link="monitor"]');
-  const shortcut = document.createElement('kbd');
   const search = $('workspace-search');
-  shortcut.textContent = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
-  search.after(shortcut);
-  const unread = document.createElement('small');
-  unread.hidden = true;
-  nav.querySelector('[data-dawn-link="chat"]').append(unread);
-  document.addEventListener('tayga:workspace-chat', ({detail}) => {
-    unread.textContent = String(detail.unread);
-    unread.hidden = !(detail.unread > 0);
-  });
-  const scheduledMail = $('btn-mail-scheduled');
-  if (scheduledMail) {
-    scheduledMail.closest('.workspace-mail-folders')?.append(scheduledMail);
-    scheduledMail.insertAdjacentHTML('beforebegin','<span class="dawn-clock" aria-hidden="true">'+icon('clock')+'</span>');
-  }
-  const settings = document.createElement('button');
-  settings.className = 'dawn-settings';
-  settings.type = 'button';
-  settings.title = words('Настройки','Settings');
-  settings.setAttribute('aria-label', settings.title);
-  settings.innerHTML = icon('settings');
-  settings.onclick = () => showApp('profile');
-  $('btn-notify-perm').before(settings);
-  const phone = $('sip-phone-open');
-  if (phone) {
-    const dock = document.createElement('button');
-    dock.className = 'dawn-phone';
-    dock.type = 'button';
-    dock.innerHTML = icon('phone') + '<span>' + words('Телефония','Phone') + '</span>';
-    dock.onclick = () => { setNavOpen(false); phone.click(); };
-    $('sidebar-collapse').before(dock);
-    const syncPhone = () => { dock.hidden = phone.hidden || phone.classList.contains('hidden'); };
-    new MutationObserver(syncPhone).observe(phone,{attributes:true,attributeFilter:['class','hidden']});
-    syncPhone();
-  }
-  nav.onclick = e => {
-    const target = e.target.closest('[data-dawn-link]');
-    if (!target || target.hidden) return;
-    more.open = false;
-    showApp(target.dataset.dawnLink);
-  };
-  document.addEventListener('click', e => { if (!more.contains(e.target)) more.open = false; });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && more.open) { more.open = false; more.querySelector('summary').focus(); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && search.getClientRects().length &&
-        !document.querySelector('dialog[open]') && !e.target.closest('input,textarea,[contenteditable=true]')) {
-      e.preventDefault(); search.focus(); search.select();
+  const desktop = mobileWorkspace ? null : desktopNavigation();
+  function desktopNavigation() {
+    const brand = $('header-branding');
+    brand.setAttribute('role', 'button');
+    brand.tabIndex = 0;
+    brand.title = words('Главная', 'Home');
+    brand.onclick = () => showApp('home');
+    brand.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); brand.click(); }
+    };
+    const nav = document.createElement('nav');
+    nav.className = 'dawn-links';
+    nav.setAttribute('aria-label', words('Приложения', 'Apps'));
+    const link = (app, glyph, ru, en) =>
+      `<button type="button" data-dawn-link="${app}" title="${words(ru,en)}">${icon(glyph)}<span>${words(ru,en)}</span></button>`;
+    nav.innerHTML = link('mail','mail','Почта','Mail') + link('calendar','calendar','Календарь','Calendar') +
+      link('chat','chat','Чаты','Chats') + link('vks','video','Встречи','Meetings') +
+      `<details class="dawn-more"><summary aria-label="${words('Все приложения','All apps')}">${icon('more')}</summary>
+        <div>${link('home','tree','Главная','Home')}${link('contacts','contacts','Контакты','Contacts')}
+          ${link('tasks','tasks','Задачи','Tasks')}${link('notes','notes','Заметки','Notes')}
+          ${link('files','files','Файлы','Files')}${link('monitor','admin','Администрирование','Administration')}</div></details>`;
+    brand.after(nav);
+    const more = nav.querySelector('details');
+    const admin = nav.querySelector('[data-dawn-link="monitor"]');
+    const shortcut = document.createElement('kbd');
+    shortcut.textContent = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+    search.after(shortcut);
+    const unread = document.createElement('small');
+    unread.hidden = true;
+    nav.querySelector('[data-dawn-link="chat"]').append(unread);
+    document.addEventListener('tayga:workspace-chat', ({detail}) => {
+      unread.textContent = String(detail.unread);
+      unread.hidden = !(detail.unread > 0);
+    });
+    const scheduledMail = $('btn-mail-scheduled');
+    if (scheduledMail) {
+      scheduledMail.closest('.workspace-mail-folders')?.append(scheduledMail);
+      scheduledMail.insertAdjacentHTML('beforebegin','<span class="dawn-clock" aria-hidden="true">'+icon('clock')+'</span>');
     }
-  });
-  const syncRole = () => { admin.hidden = !state.me?.is_admin; };
-  new MutationObserver(syncRole).observe($('workspace-admin-entry'),{attributes:true,attributeFilter:['hidden']});
-  syncRole();
+    const settings = document.createElement('button');
+    settings.className = 'dawn-settings';
+    settings.type = 'button';
+    settings.title = words('Настройки','Settings');
+    settings.setAttribute('aria-label', settings.title);
+    settings.innerHTML = icon('settings');
+    settings.onclick = () => showApp('profile');
+    $('btn-notify-perm').before(settings);
+    const phone = $('sip-phone-open');
+    if (phone) {
+      const dock = document.createElement('button');
+      dock.className = 'dawn-phone';
+      dock.type = 'button';
+      dock.innerHTML = icon('phone') + '<span>' + words('Телефония','Phone') + '</span>';
+      dock.onclick = () => { setNavOpen(false); phone.click(); };
+      $('sidebar-collapse').before(dock);
+      const syncPhone = () => { dock.hidden = phone.hidden || phone.classList.contains('hidden'); };
+      new MutationObserver(syncPhone).observe(phone,{attributes:true,attributeFilter:['class','hidden']});
+      syncPhone();
+    }
+    nav.onclick = e => {
+      const target = e.target.closest('[data-dawn-link]');
+      if (!target || target.hidden) return;
+      more.open = false;
+      showApp(target.dataset.dawnLink);
+    };
+    document.addEventListener('click', e => { if (!more.contains(e.target)) more.open = false; });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && more.open) { more.open = false; more.querySelector('summary').focus(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && search.getClientRects().length &&
+          !document.querySelector('dialog[open]') && !e.target.closest('input,textarea,[contenteditable=true]')) {
+        e.preventDefault(); search.focus(); search.select();
+      }
+    });
+    const syncRole = () => { admin.hidden = !state.me?.is_admin; };
+    new MutationObserver(syncRole).observe($('workspace-admin-entry'),{attributes:true,attributeFilter:['hidden']});
+    syncRole();
+
+    return {nav, admin, more, syncRole};
+  }
 
   let visit, timer, scheduled, requestedEvent;
   const clock = value => new Date(value).toLocaleTimeString(lang === 'en' ? 'en-GB' : 'ru-RU', {hour:'2-digit',minute:'2-digit'});
   const dateLabel = value => new Date(value).toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU', {day:'numeric', month:'short'});
   function greet() {
-    syncRole();
+    desktop?.syncRole();
     if (!visit) return;
     const now = new Date();
     const hour = now.getHours();
@@ -133,7 +138,7 @@
       $('h-inbox').innerHTML = html(t('mail_folder_inbox')) + count(folder?.unread) + '<span aria-hidden="true">↗</span>';
       $('h-inbox').onclick = () => inbox(folder);
       const today = calDayKey(new Date());
-      const rows = messages.map(m => {
+      const rows = messages.slice(0, mobileWorkspace ? 3 : 12).map(m => {
         const name = mailFromDisplay(m.from);
         const date = !m.internal_date ? '' : calDayKey(new Date(m.internal_date)) === today ? clock(m.internal_date) : dateLabel(m.internal_date);
         const item = row('div','h-letter'+(m.seen?'':' is-unread'),'');
@@ -172,7 +177,7 @@
     const events = results.flatMap(r => r.value?.events || []).filter(e => calEventOccursOnDay(e,day))
       .sort((a,b) => Number(!!b.all_day)-Number(!!a.all_day) || new Date(a.start)-new Date(b.start));
     return () => {
-      const rows = events.map(e => row('button','h-event',`
+      const rows = events.slice(0, mobileWorkspace ? 4 : events.length).map(e => row('button','h-event',`
         <time>${e.all_day ? txt('Весь день','All day') : html(clock(e.start)) + (e.end ? '<span>'+html(clock(e.end))+'</span>' : '')}</time>
         <span><b>${html(calendarEventLabel(e))}</b>${!e.busy_only && e.location ? '<span>'+html(e.location)+'</span>' : ''}</span>`,
         () => calendar(e)));
@@ -186,7 +191,7 @@
     const pending = tasks.filter(task=>!task.completed);
     return () => {
       $('h-tasks-title').innerHTML = html(txt('Задачи','Tasks')) + count(pending.length);
-      const rows = [...pending,...tasks.filter(task=>task.completed)].slice(0,12).map(task => {
+      const rows = [...pending,...tasks.filter(task=>task.completed)].slice(0,mobileWorkspace ? 4 : 12).map(task => {
         const item = row('div','h-task','');
         const check = document.createElement('input');
         check.type = 'checkbox';
@@ -257,8 +262,8 @@
   }
   function navigate(app) {
     reset();
-    syncRole();
-    for (const button of nav.querySelectorAll('button')) {
+    desktop?.syncRole();
+    for (const button of desktop?.nav.querySelectorAll('button') || []) {
       if (button.dataset.dawnLink === app) button.setAttribute('aria-current','page');
       else button.removeAttribute('aria-current');
     }
@@ -291,7 +296,11 @@
     refresh();
     timer = setInterval(refresh, 60000);
   }
-  window.addEventListener('tms-products-session-ended', () => { reset(); admin.hidden = true; more.open = false; });
+  window.addEventListener('tms-products-session-ended', () => { reset(); if (desktop) { desktop.admin.hidden = true; desktop.more.open = false; } });
+  if (mobileWorkspace) {
+    document.addEventListener('tayga:workspace-session', e => { if (!e.detail) reset(); });
+    window.addEventListener('online', refresh);
+  }
   document.addEventListener('visibilitychange', refresh);
   new MutationObserver(() => { if (visit) navigate('home'); }).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
   window.TaygaHorizon = {navigate, greet, notify, takeEvent() {

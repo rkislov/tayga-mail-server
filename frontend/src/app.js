@@ -436,7 +436,7 @@ const APPS = [
   "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
 if (mobileWorkspace) APPS.push("workspace", "travel");
-else APPS.push("home");
+APPS.push("home");
 
 const mailState = { mailboxID: "", messageID: "", mailboxes: [], order: [], searchQ: "", offset: 0, pageSize: 25, request: 0, sort: "date", sortOrder: "desc", filter: "all" };
 const calState = {
@@ -2661,6 +2661,7 @@ function enterAccount(tokens, email) {
   state.tokens = tokens;
   state.email = email || state.email;
   window.dispatchEvent(new Event("tms-session-started"));
+  const mobileChatLink = mobileWorkspace && location.hash.startsWith("#chat?");
   // Consume the URL now, but defer the lookup until we know the signed-in user.
   if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
@@ -2701,7 +2702,8 @@ function enterAccount(tokens, email) {
     // Deep links keep their original fallback until the destination and role are resolved.
     const route = new URL(location.href);
     const initial = route.searchParams.has("notification") || route.searchParams.has("app") || route.hash === "#organization" ? "mail" : "home";
-    showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : initial);
+    const desktopChat = !mobileWorkspace && /Mattermost/i.test(navigator.userAgent);
+    showApp(mobileChatLink ? "workspace" : desktopChat ? "chat" : initial);
   }
   applyLang(lang);
   startNotifyLive();
