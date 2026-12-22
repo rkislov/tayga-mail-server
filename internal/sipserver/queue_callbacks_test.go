@@ -52,6 +52,10 @@ func testSIPQueueCallbackKeepsPosition(t *testing.T, store storage.Driver) {
 	first, firstAnswer := dial(caller)
 	other, otherAnswer := dial(newer)
 	callbackDTMF(t, caller, first, firstAnswer, "1")
+	// The handset reuses its RTP socket for the callback. Consume the original
+	// call's announcement as it plays so it can't fill the UDP receive queue.
+	confirmation := s.routing.active.Load().voice[tenant.ID].announcement("", promptCallbackSuccess)
+	expectServiceAudio(t, caller, confirmation, true)
 	caller.send(reply(caller.requestWithin(sip.BYE, 10*time.Second), 200, "OK", "", ""))
 	job := waitCallbackState(t, store, tenant.ID, storage.SIPCallbackWaiting)
 	overview, err := s.QueueOverview(ctx, tenant.ID)
