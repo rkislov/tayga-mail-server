@@ -346,3 +346,52 @@ test('saved messages remain available as a Mattermost self-DM',async t=>{
  assert.match(f.el('posts').textContent,/Личная заметка/);
  assert.ok(f.requests.every(request=>request.route.startsWith('/api/v4/')));
 });
+
+test('unread-only list composes with search, keeps a total and opens the correct direct thread',async t=>{
+ const f=fixture(t), doc=f.w.document;
+ f.model.direct.total_msg_count=2;
+ f.model.channels[0].total_msg_count=0;
+ await f.w.chat.refresh();
+ const scope=doc.querySelectorAll('.mm-scope button');
+ scope[1].click();
+ assert.equal(scope[1].getAttribute('aria-pressed'),'true');
+ assert.equal(f.el('channels').querySelectorAll('button').length,1);
+ assert.match(f.el('channels').textContent,/Боб/);
+ f.el('filter').value='town';
+ f.el('filter').dispatchEvent(new f.w.Event('input'));
+ assert.equal(f.el('channels').querySelectorAll('button').length,0);
+ scope[0].click();
+ assert.equal(f.el('channels').querySelectorAll('button').length,1);
+ f.el('filter').value='';
+ f.el('filter').dispatchEvent(new f.w.Event('input'));
+ scope[1].click();
+ f.el('channels').querySelector('button').click();
+ await settle();
+ assert.equal(f.el('title').textContent,'Боб');
+ assert.ok(f.el('symbol').querySelector('.mm-avatar'));
+ assert.equal(f.el('channels').querySelectorAll('button').length,0);
+ f.w.dispatchEvent(new f.w.Event('tms-products-session-ended'));
+ assert.equal(scope[0].getAttribute('aria-pressed'),'true');
+});
+
+test('message timestamps are grouped by day and retain full date details',async t=>{
+ const f=fixture(t);
+ f.model.history.push({...f.model.history[0],id:'second',create_at:150});
+ await selectTown(f);
+ assert.equal(f.el('posts').querySelectorAll('.mm-day').length,1);
+ const clock=f.el('posts').querySelector('time');
+ assert.match(clock.textContent,/^\d\d:\d\d$/);
+ assert.match(clock.title,/1970|1969/);
+});
+
+test('chat welcome shortcuts reuse the existing direct message and channel actions', async t=>{
+  const f=fixture(t);
+  const calls=[];
+  for(const id of ['new','browse']) {
+    f.el(id).addEventListener('click',e=>{ e.stopImmediatePropagation(); calls.push(id); },true);
+  }
+  for(const button of f.el('empty').querySelectorAll('button'))button.click();
+  assert.deepEqual(calls,['new','browse']);
+  await selectTown(f);
+  assert.ok(f.el('empty').classList.contains('hidden'));
+});

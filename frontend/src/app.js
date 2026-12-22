@@ -436,6 +436,7 @@ const APPS = [
   "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
 if (mobileWorkspace) APPS.push("workspace", "travel");
+else APPS.push("home");
 
 const mailState = { mailboxID: "", messageID: "", mailboxes: [], order: [], searchQ: "", offset: 0, pageSize: 25, request: 0, sort: "date", sortOrder: "desc", filter: "all" };
 const calState = {
@@ -526,6 +527,7 @@ function showApp(name) {
   clearTimeout(calState.dayClickTimer);
   const app = APPS.includes(name) ? name : "mail";
   updateCreateButton(app);
+  window.TaygaHorizon?.navigate(app);
   APPS.forEach((a) => $(`app-${a}`)?.classList.toggle("hidden", a !== app));
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.app === app);
@@ -550,7 +552,7 @@ function showApp(name) {
     $("migration-target-row")?.classList.toggle("hidden",migrationPersonal || !state.me?.is_admin);
   }
   if (app === "mail") refreshMail();
-  if (app === "calendar") refreshCalendar();
+  if (app === "calendar") refreshCalendar(window.TaygaHorizon?.takeEvent());
   if (app === "contacts") refreshContacts();
   if (app === "notes") refreshNotes();
  if (app === "tasks") refreshTasks();
@@ -2673,6 +2675,7 @@ function enterAccount(tokens, email) {
   show("view-account");
   loadMe().then(() => {
     if (state.login !== login || !state.me) return;
+    window.TaygaHorizon?.greet();
     if (location.hash === '#organization') {
       void openOrganizationLink();
       return;
@@ -2694,7 +2697,12 @@ function enterAccount(tokens, email) {
     if (params.get('join') === '1' && /^tms-[a-f0-9]{32}$/.test(room || '')) void joinVKS(room, {direct:true});
     else showApp('vks');
   });
-  if (!openAndroidModule()) showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : "mail");
+  if (!openAndroidModule()) {
+    // Deep links keep their original fallback until the destination and role are resolved.
+    const route = new URL(location.href);
+    const initial = route.searchParams.has("notification") || route.searchParams.has("app") || route.hash === "#organization" ? "mail" : "home";
+    showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : initial);
+  }
   applyLang(lang);
   startNotifyLive();
   window.TaygaPhone?.check();
@@ -2741,9 +2749,11 @@ function openAndroidModule() {
   return true;
 }
 
-const notifyState = { es: null, seen: new Set(), cursor: null };
+const notifyState = { es: null, seen: new Set(), cursor: null, retryTimer: null };
 
 function stopNotifyLive() {
+  clearTimeout(notifyState.retryTimer);
+  notifyState.retryTimer = null;
   try { notifyState.es?.close(); } catch (_) {}
   notifyState.es = null;
 }
@@ -2813,7 +2823,7 @@ function openNotifyHref(href) {
   }
 }
 
-function startNotifyLive() {
+function startNotifyLive(retryDelay = 1000) {
   const notificationRoute = new URL(location.href).searchParams.get('notification');
   if (['mail','calendar','chat','tasks','files'].includes(notificationRoute) || videoInviteRoom(notificationRoute)) {
     const url = new URL(location.href); url.searchParams.delete('notification'); history.replaceState(null,'',url);
@@ -2826,7 +2836,11 @@ function startNotifyLive() {
   if (notifyState.cursor != null) streamURL += "&last_event_id=" + encodeURIComponent(notifyState.cursor);
   const es = new EventSource(streamURL);
   notifyState.es = es;
-  es.addEventListener("ready", e => { if (notifyState.es === es && e.lastEventId) notifyState.cursor = e.lastEventId; });
+  es.addEventListener("ready", e => {
+    if (notifyState.es !== es) return;
+    retryDelay = 1000;
+    if (e.lastEventId) notifyState.cursor = e.lastEventId;
+  });
   es.addEventListener("notify", (e) => {
     if (notifyState.es !== es) return;
     try {
@@ -2836,6 +2850,7 @@ function startNotifyLive() {
       notifyState.seen.add(event.id);
       if (notifyState.seen.size > 200) notifyState.seen.delete(notifyState.seen.values().next().value);
       showToast(event);
+      window.TaygaHorizon?.notify();
       if(event.kind==='files'&&!$('app-files')?.classList.contains('hidden'))refreshFiles();
       if (event.kind === 'task' && !$('app-tasks')?.classList.contains('hidden')) refreshTasks();
     } catch (_) {}
@@ -2843,6 +2858,7 @@ function startNotifyLive() {
   es.addEventListener("reset", () => {
     if (notifyState.es !== es) return;
     // Resync the visible view when retained history cannot cover the cursor.
+    window.TaygaHorizon?.notify();
     if (!$('app-mail')?.classList.contains('hidden')) refreshMail();
     if (!$('app-calendar')?.classList.contains('hidden')) refreshCalendar();
     if (!$('app-files')?.classList.contains('hidden')) refreshFiles();
@@ -2850,7 +2866,7 @@ function startNotifyLive() {
   });
   let checkingAuth = false;
   es.onerror = async () => {
-    if (notifyState.es !== es || checkingAuth) return;
+    if (notifyState.es !== es || checkingAuth || notifyState.retryTimer !== null) return;
     checkingAuth = true;
     try {
       // A revoked/expired token terminates the authenticated stream. Probe
@@ -2859,7 +2875,16 @@ function startNotifyLive() {
       if (notifyState.es !== es || state.tokens?.access_token !== tok) return;
       if (response.status === 401) {
         if (!await refreshAccessToken() && notifyState.es === es) forceLogin(t('session_expired'));
-      } else if (response.ok && es.readyState === EventSource.CLOSED) startNotifyLive();
+      } else if (response.ok && es.readyState === EventSource.CLOSED) {
+        // A proxy can close the stream immediately even while the API is healthy.
+        // Leave CONNECTING streams to the browser's native retry mechanism.
+        notifyState.retryTimer = setTimeout(() => {
+          notifyState.retryTimer = null;
+          if (notifyState.es === es && state.tokens?.access_token === tok) {
+            startNotifyLive(Math.min(retryDelay * 2, 30000));
+          }
+        }, retryDelay);
+      }
     } catch (_) {
       // Keep native EventSource reconnection during transient network failure.
     } finally { checkingAuth = false; }
@@ -4680,7 +4705,8 @@ function renderCalEventLog() {
 
 function calendarVisibilityKey() { return 'calendar.hidden.' + (state.email || localStorage.getItem('tayga.email') || ''); }
 function calendarEventColor(ev) { const c=calState.calendars.find(c=>c.id===ev.calendar_id); return /^#[0-9a-fA-F]{6}$/.test(c?.color)?c.color:'#c77c35'; }
-async function refreshCalendar() {
+async function refreshCalendar(requestedEvent) {
+  const login = state.login;
   const folders = $("cal-folder-list");
   const list = $("cal-event-list");
   if (!folders || !list) return;
@@ -4726,6 +4752,10 @@ async function refreshCalendar() {
       if(cal?.external) openCalendarSubscriptions(); else openCalendarProperties(btn.dataset.calProperties);
     }));
     await loadCalEvents();
+    if (requestedEvent && state.login === login && !calState.eventID &&
+        !$("app-calendar").classList.contains("hidden") && calState.events.some(ev => ev.id === requestedEvent)) {
+      void openCalEvent(requestedEvent);
+    }
     await refreshCalInvites();
   } catch (err) {
     setMsg($("cal-msg"), err.message, "err");
@@ -6266,6 +6296,12 @@ let taskRows = [];
 let taskSession = 0, taskListRequest = 0;
 let editingTask = null;
 function taskStatus(task) { return task.status || (task.completed ? 'Completed' : 'NotStarted'); }
+function setTaskCompleted(task, completed) {
+  return api('/api/v1/tasks/' + encodeURIComponent(task.id), {method: 'PUT', body: JSON.stringify({
+    ...task, completed, status: completed ? 'Completed' : 'NotStarted', percent_complete: completed ? 100 : 0,
+  })});
+}
+
 async function refreshTasks() {
   const request = ++taskListRequest;
   try {
@@ -6286,7 +6322,7 @@ async function refreshTasks() {
       el.disabled = true;
       const task = taskRows.find(x => x.id === el.dataset.taskToggle);
       try {
-        await api('/api/v1/tasks/' + encodeURIComponent(task.id), {method: 'PUT', body: JSON.stringify({...task, completed: el.checked, status: el.checked ? 'Completed' : 'NotStarted', percent_complete: el.checked ? 100 : 0})});
+        await setTaskCompleted(task, el.checked);
         await refreshTasks();
       } catch (e) {
         el.checked = !el.checked;

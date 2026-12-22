@@ -750,6 +750,12 @@ test('Gomon is opt-in per meeting, separate from webinars and native archives',a
   const a=w.$('vks-conference').querySelector('a');
   assert.equal(a.href,link);
   assert.equal(a.rel,'noopener noreferrer');
+  w.api=async()=>({provider:'gomon',join_url:link+'?lang=ru#ticket=example'});
+  for(const mode of ['light','dark']){
+    w.document.documentElement.dataset.colorMode=mode;
+    await w.joinVKS(roomID);
+    assert.equal(w.$('vks-conference').querySelector('a').href,link+'?lang=ru&theme='+mode+'#ticket=example');
+  }
 });
 
 test('recordings after leaving are lazy, scoped to native owned rooms and webinars and reset on logout',async t=>{

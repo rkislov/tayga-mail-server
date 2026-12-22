@@ -20,7 +20,114 @@ const mmChat = (() => {
   }
   const errorText = error => error.data?.message || error.message;
   const visible = () => !document.hidden && !el('thread').closest('#app-chat').classList.contains('hidden') && (!isMobilePane() || $('view-account').classList.contains('pane-mode-read')) && document.hasFocus();
-  function connection(text) { el('connection').textContent = text; }
+  function connection(text) {
+    el('connection').textContent = text;
+    el('connection').dataset.connected = String(text === 'Подключено');
+  }
+  const dawnChat = document.documentElement.dataset.taygaWorkspace !== 'mobile';
+  let unreadOnly = false;
+  function fitMessage() {
+    if (!dawnChat) return;
+    const field = el('body');
+    field.style.height = 'auto';
+    if (field.value) field.style.height = Math.min(152,field.scrollHeight) + 'px';
+  }
+  function setupRoster() {
+    const pane = el('channels').closest('.chat-roster-pane');
+    const tools = pane.querySelector('.mm-chat-actions');
+    const search = document.createElement('label');
+    search.className = 'mm-find';
+    el('filter').before(search);
+    search.innerHTML = workspaceIcon('search');
+    search.append(el('filter'));
+    const tabs = document.createElement('div');
+    tabs.className = 'mm-scope';
+    const filters = [];
+    const setScope = unread => {
+      unreadOnly = unread;
+      filters.forEach((button,index) => button.setAttribute('aria-pressed',String(Boolean(index) === unread)));
+    };
+    for (const label of (lang==='en' ? ['All','Unread'] : ['Все','Непрочитанные'])) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = label;
+      filters.push(button);
+      button.onclick = () => { setScope(button === filters[1]); renderChannels(); };
+      tabs.append(button);
+    }
+    setScope(false);
+    window.addEventListener('tms-products-session-ended',()=>setScope(false));
+    search.after(tabs);
+    tabs.append(el('refresh'));
+    // Keep channel creation and discovery in reach without taking space from the conversation.
+    const action = el('new');
+    action.classList.remove('mm-icon-button');
+    action.append(document.createTextNode(lang==='en'?'New chat':'Новый диалог'));
+    const welcome = el('empty');
+    const heading = document.createElement('h2');
+    heading.textContent = lang==='en' ? 'Start a conversation' : 'Начните общение';
+    const choices = document.createElement('div');
+    for (const [id, glyph, ru, en] of [
+      ['new','compose','Написать коллеге','Message someone'],
+      ['browse','search','Найти канал','Find a channel'],
+    ]) {
+      const target = el(id);
+      if (!target) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = id === 'new' ? 'btn-spray' : 'btn-secondary';
+      button.innerHTML = workspaceIcon(glyph);
+      button.append(document.createTextNode(lang==='en' ? en : ru));
+      button.onclick = () => target.click();
+      choices.append(button);
+    }
+    welcome.innerHTML = workspaceIcon('chat');
+    welcome.append(heading, choices);
+    const more = document.createElement('details');
+    more.className = 'mm-create-menu';
+    const summary = document.createElement('summary');
+    summary.setAttribute('aria-label',lang==='en'?'More chat actions':'Другие действия в чатах');
+    summary.innerHTML = workspaceIcon('more');
+    const options = document.createElement('div');
+    for (const id of ['create','browse','reminders']) {
+      const item = el(id);
+      if (!item) continue;
+      item.classList.remove('mm-icon-button');
+      if (id!=='reminders') item.append(document.createTextNode(item.title));
+      else item.insertAdjacentHTML('afterbegin',workspaceIcon('bell'));
+      item.addEventListener('click',()=>more.open=false);
+      options.append(item);
+    }
+    more.append(summary,options);
+    tools.append(more);
+    pane.querySelector('.pane-head').append(tools);
+    pane.append(el('self').closest('.mm-chat-identity'));
+    document.addEventListener('click',e=>{ if (!more.contains(e.target)) more.open=false; });
+    document.addEventListener('keydown',e=>{ if (e.key==='Escape' && more.open) {more.open=false;summary.focus();} });
+    const topic = document.createElement('div');
+    topic.className = 'mm-topic';
+    el('title').before(topic);
+    const subtitle = document.createElement('span');
+    subtitle.id = 'mm-chat-subtitle';
+    topic.append(el('title'),subtitle);
+    const badge = document.createElement('div');
+    badge.id = 'mm-chat-symbol';
+    topic.before(badge);
+    el('body').rows = 1;
+    el('body').addEventListener('input',fitMessage);
+  }
+  function channelAvatar(channel) {
+    if (channel.type==='D') {
+      const peer = channel.name.split('__').find(id=>id!==me?.id) || me?.id;
+      return avatar(users.get(peer));
+    }
+    const node = document.createElement('span');
+    node.className = 'mm-avatar mm-channel-icon';
+    node.setAttribute('aria-hidden','true');
+    const path = channel.type==='P' ? 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3' : iconPaths.channel;
+    node.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+path+'"/></svg>';
+    if(channel.type==='P') node.classList.add('is-private');
+    return node;
+  }
   const iconPaths = {back:'M15 5l-7 7 7 7',refresh:'M20 7v5h-5 M4 17v-5h5 M6 7a7 7 0 0 1 12-1l2 3 M4 15l2 3a7 7 0 0 0 12-1',new:'M12 20H4V4h12 M15 5l4-4 4 4-4 4 M10 14l9-9',channel:'M8 3 6 21 M16 3l-2 18 M3 8h18 M2 16h18',browse:'M21 11a9 9 0 1 1-9-8 M16 3h5v5 M21 3l-9 9',members:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',call:'M15 8l6-4v16l-6-4 M3 5h12v14H3z',reply:'M9 10 4 5l5-4 M4 5h9a7 7 0 0 1 7 7v7',attach:'M21 11 12 20a6 6 0 0 1-9-9L13 1a4 4 0 0 1 6 6L9 17a2 2 0 0 1-3-3l9-9',close:'M6 6l12 12 M18 6 6 18',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5'};
   function iconButton(button, name, title) {
     button.classList.add('mm-icon-button'); button.title = title; button.setAttribute('aria-label',title);
@@ -40,6 +147,7 @@ const mmChat = (() => {
     const node = document.createElement('span'); node.className = 'mm-avatar'; node.setAttribute('aria-hidden','true');
     node.textContent = label(user).split(/\s+/).slice(0,2).map(part=>part[0]).join('').toLocaleUpperCase();
     if (!user?.id) return node;
+    if (dawnChat) node.dataset.tone = String(Array.from(user.id).reduce((n,c)=>(n+c.codePointAt(0))%4,0));
     if (!avatarCache.has(user.id) && avatarCache.size < 128) {
       const check = guard();
       avatarCache.set(user.id,(async()=>{try{const response=await binary('/users/'+encodeURIComponent(user.id)+'/image',{signal:mediaController.signal});const blob=await boundedPreviewBlob(response,2*1024*1024);check();const url=URL.createObjectURL(blob);return url}catch{return null}})());
@@ -110,6 +218,7 @@ const mmChat = (() => {
     el('send').addEventListener('drop',event=>{event.preventDefault();el('send').classList.remove('is-dragging');addFiles(event.dataTransfer.files)});
   }
   setupControls();
+  if (dawnChat) setupRoster();
   function fitMobileViewport() {
     const root=$('view-account'), viewport=window.visualViewport;
     if(viewport && isMobilePane() && Math.abs(viewport.scale-1)<0.05) root.style.height=viewport.height+'px';
@@ -132,6 +241,7 @@ const mmChat = (() => {
     pendingLink = null;
     setMsg(el('error'), ''); el('title').textContent = '';
     publishUnread();
+    el('subtitle')?.replaceChildren(); el('symbol')?.replaceChildren();
     el('posts').replaceChildren(); el('channels').replaceChildren(); el('people-list').replaceChildren(); el('body').value = ''; el('filter').value = ''; el('search').value = '';
     el('people').close(); el('create-dialog').close(); el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
     el('reply').classList.add('hidden'); el('self').textContent = ''; el('send').querySelector('[type=submit]').disabled = false;
@@ -201,21 +311,49 @@ const mmChat = (() => {
     const query = el('filter').value.trim().toLocaleLowerCase(), container = el('channels');
     container.replaceChildren();
     for (const [type, title] of [['channels','Каналы'],['direct','Личные сообщения']]) {
-      const list = channels.filter(channel => (channel.type === 'D') === (type === 'direct') && channelName(channel).toLocaleLowerCase().includes(query));
-      const heading = document.createElement('h3'); heading.className = 'meta mm-chat-group'; heading.textContent = title; container.append(heading);
+      const list = channels.filter(channel => (!unreadOnly || unreadCount(channel)>0) && (channel.type === 'D') === (type === 'direct') && channelName(channel).toLocaleLowerCase().includes(query));
+      if (dawnChat && !list.length && (query || unreadOnly)) continue;
+      const heading = document.createElement('h3'); heading.className = 'meta mm-chat-group'; heading.textContent = lang==='en' ? (type==='direct' ? 'Direct messages' : 'Channels') : title; container.append(heading);
       list.sort((a,b) => type === 'direct' ? b.last_post_at - a.last_post_at || channelName(a).localeCompare(channelName(b)) : channelName(a).localeCompare(channelName(b)));
       for (const channel of list) {
         const unread = unreadCount(channel);
         const button = document.createElement('button'); button.type = 'button'; button.className = 'msg-item mm-chat-channel'; button.classList.toggle('is-active', channel.id === selected);
         if (channel.id === selected) button.setAttribute('aria-current','true');
-        const name = document.createElement('span'); name.textContent = (channel.type === 'D' ? '' : channel.type === 'P' ? '🔒 ' : '# ') + channelName(channel); if(channel.type==='D')button.append(avatar(users.get(channel.name.split('__').find(id=>id!==me?.id)||me?.id)));button.append(name);
+        const name = document.createElement('span');
+        name.className = 'mm-channel-name';
+        name.textContent = channelName(channel);
+        if (dawnChat) {
+          button.append(channelAvatar(channel));
+          if (channel.type==='O') {
+            const prefix = document.createElement('span');
+            prefix.textContent = '# '; prefix.className = 'sr-only'; name.prepend(prefix);
+          }
+          if (channel.type==='P') name.setAttribute('aria-label',(lang==='en'?'Private channel ':'Закрытый канал ')+name.textContent);
+          button.classList.toggle('has-unread',unread>0);
+        } else if (channel.type==='D') button.append(channelAvatar(channel));
+        else name.prepend(channel.type==='P'?'🔒 ':'# ');
+        button.append(name);
         if (unread) { const badge = document.createElement('span'); badge.className = 'mm-chat-unread'; badge.textContent = String(unread); badge.setAttribute('aria-label',unread + ' непрочитанных'); button.append(badge); }
         button.onclick = () => open(channel.id).catch(report); container.append(button);
       }
       if (!list.length) { const hint = document.createElement('p'); hint.className = 'meta'; hint.textContent = type === 'direct' ? 'Начните новый диалог' : 'Нет каналов'; container.append(hint); }
     }
     const channel = channels.find(item => item.id === selected);
-    if (channel) el('title').textContent = channelName(channel);
+    if (!container.childElementCount) {
+      const empty = document.createElement('p'); empty.className='meta';
+      empty.textContent = query ? (lang==='en'?'Nothing found':'Ничего не найдено') :
+        (lang==='en'?'All caught up':'Все сообщения прочитаны');
+      container.append(empty);
+    }
+    if (channel) {
+      el('title').textContent = channelName(channel);
+      if (dawnChat) {
+        el('symbol').replaceChildren(channelAvatar(channel));
+        const kind = channel.type==='D' ? ['Личная переписка','Direct message'] :
+          channel.type==='P' ? ['Закрытый канал','Private channel'] : ['Канал','Channel'];
+        el('subtitle').textContent = channel.purpose || kind[lang==='en'?1:0];
+      }
+    }
   }
   async function refresh() {
     if (!await ensure()) return;
@@ -225,6 +363,7 @@ const mmChat = (() => {
     historyRevision++;
     selected = ''; posts.clear(); historyBusy = false;
     clearMedia(); el('posts').replaceChildren(); el('title').textContent = '';
+    el('subtitle')?.replaceChildren(); el('symbol')?.replaceChildren();
     el('thread').classList.add('hidden'); el('empty').classList.remove('hidden');
     peerError = ''; setMsg(el('error'), '');
   }
@@ -238,6 +377,7 @@ const mmChat = (() => {
     selected = id; posts = new Map(); page = 0; complete = historyBusy = false;
     el('thread').classList.remove('hidden'); el('empty').classList.add('hidden');
     el('posts').replaceChildren(); setMsg(el('send-error'),''); renderChannels(); setMobilePane('read');
+    fitMessage();
     await loadHistory();
   }
   async function loadHistory(resync = false) {
@@ -268,7 +408,19 @@ const mmChat = (() => {
     box.replaceChildren();
     if (!complete) { const older = document.createElement('button'); older.type = 'button'; older.className = 'btn-secondary btn-sm'; older.textContent = 'Загрузить более ранние'; older.onclick = () => loadHistory(); box.append(older); }
     const ordered = [...posts.values()].sort((a,b) => a.create_at - b.create_at || a.id.localeCompare(b.id));
+    let lastDay;
+    const today = new Date().toDateString();
+    const locale = lang === 'en' ? 'en-GB' : 'ru-RU';
+    const timeLabel = new Intl.DateTimeFormat(locale,{hour:'2-digit', minute:'2-digit'});
     for (const post of ordered) {
+      const stamp = new Date(post.create_at);
+      if (dawnChat && lastDay !== stamp.toDateString()) {
+        lastDay = stamp.toDateString();
+        const divider = document.createElement('div'); divider.className = 'mm-day';
+        divider.textContent = lastDay === today ? (lang==='en'?'Today':'Сегодня') :
+          stamp.toLocaleDateString(locale,{day:'numeric', month:'long',year:'numeric'});
+        box.append(divider);
+      }
       const article = document.createElement('article'); article.className = 'chat-bubble' + (post.user_id === me.id ? ' is-mine' : ''); article.dataset.postId = post.id;
       const author = document.createElement('strong'); author.textContent = label(users.get(post.user_id)); article.append(avatar(users.get(post.user_id)),author);
       if (post.root_id) { const root = posts.get(post.root_id), quote = document.createElement('div'); quote.className = 'mm-chat-quote'; quote.textContent = 'Ответ: ' + (root?.message?.slice(0,160) || 'сообщение в ветке'); article.append(quote); }
@@ -306,7 +458,10 @@ const mmChat = (() => {
         if(actions.childNodes.length)article.append(actions);
       }
       if(post.file_ids?.length){const files=document.createElement('div');files.className='mm-post-files';article.append(files);void renderFiles(post,files,epoch)}
-      const time = document.createElement('time'); time.dateTime = new Date(post.create_at).toISOString(); time.textContent = new Date(post.create_at).toLocaleString(lang === 'en' ? 'en-GB' : 'ru-RU'); article.append(time);
+      const time = document.createElement('time');
+      time.dateTime = stamp.toISOString(); time.title = stamp.toLocaleString(locale);
+      time.textContent = dawnChat ? timeLabel.format(stamp) : time.title;
+      article.append(time);
       const actions=document.createElement('div');actions.className='mm-message-actions';
       const discuss=()=>beginDiscussion(post);
       const answer=document.createElement('button');answer.type='button';answer.className='btn-secondary btn-sm mm-chat-answer';iconButton(answer,'reply',lang==='en'?'Reply':'Ответить');answer.onclick=discuss;
@@ -352,7 +507,7 @@ const mmChat = (() => {
       }
       setMobilePane('read');
       if(draft)el('body').value=[el('body').value.trimEnd(),draft].filter(Boolean).join('\n\n');
-      el('body').focus();
+      fitMessage(); el('body').focus();
     };
     direct.onclick=()=>{check();dialog.close();showApp('chat');void people('direct',putDraft);};
     controls.append(cancel,direct,submit);form.append(heading,label,controls);dialog.append(form);document.body.append(dialog);
@@ -428,7 +583,7 @@ const mmChat = (() => {
       if(selectedFiles.length && !submission.file_ids){setMsg(el('send-error'),'Загрузка файлов…');const data=new FormData();data.append('channel_id',id);selectedFiles.forEach(item=>data.append('files',item.file,item.file.name));const response=await binary('/files?channel_id='+encodeURIComponent(id),{method:'POST',body:data});const uploaded=await response.json();if(version!==generation||!current())return;submission.file_ids=uploaded.file_infos.map(info=>info.id)}
       setMsg(el('send-error'),'');
       const post = await request('/posts',{method:'POST',body:JSON.stringify(submission)});
-      if (selected === id) { posts.set(post.id,post); renderPosts(); el('posts').scrollTop = el('posts').scrollHeight; if (input.value.trim() === body) input.value = ''; reply = ''; el('reply').classList.add('hidden'); clearAttachments(); }
+      if (selected === id) { posts.set(post.id,post); renderPosts(); el('posts').scrollTop = el('posts').scrollHeight; if (input.value.trim() === body) { input.value = ''; fitMessage(); } reply = ''; el('reply').classList.add('hidden'); clearAttachments(); }
       if (pending === submission) pending = null; await syncChannels(); void markViewed();
     } catch (error) { if (generation === version) setMsg(el('send-error'),errorText(error),'err'); }
     finally { if (generation === version) { sending = false; button.disabled = false;renderAttachments(); } }

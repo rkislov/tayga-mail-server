@@ -17,8 +17,12 @@ Edit `internal/frontend/dist/index.html` for markup (not copied by `npm run buil
 
 ## Personal space 1.0.0
 
-`src/workspace.css` is the new component stylesheet. `personal-space.js` mounts the
-forest header and navigation; `workspace-views.js` composes user workspaces and
+`src/shell.css` imports the base components in `workspace.css`, the light and
+dark themes in `dawn.css` and the chat layout in `dawn-chat.css`.
+`personal-space.js` mounts the header and navigation. `horizon.js` builds the
+desktop home page from existing mail, calendar and task data. The local
+landscapes, Onest and Manrope fonts and their licenses in `assets/dawn/` are
+copied by `build-brand.cjs`. `workspace-views.js` composes user workspaces and
 `workspace-admin.js` composes administrative tables and detail panes. Existing
 controllers own data and actions. `workspace-locale.js` translates presentation
 labels without translating user content.
