@@ -1,6 +1,12 @@
 package config
 
-import "testing"
+import (
+	"bytes"
+	"os"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
 
 func TestSIPDialplanScope(t *testing.T) {
 	makeConfig := func() SIPConfig {
@@ -27,5 +33,59 @@ func TestSIPDialplanScope(t *testing.T) {
 	cfg.Dialplan[0].Tenant = "missing"
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("accepted a rule pointing outside its organization")
+	}
+}
+
+func TestSIPTransportAndRegistrarValidation(t *testing.T) {
+	// Exercise the exact configuration shown to PBX administrators.
+	doc, err := os.ReadFile("../../docs/sip.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := bytes.Cut(doc, []byte("## Транспорт и регистрация на УАТС Svetets TMS"))
+	if !ok {
+		t.Fatal("missing PBX configuration section")
+	}
+	_, block, ok := bytes.Cut(section, []byte("```yaml"))
+	if !ok {
+		t.Fatal("missing PBX configuration example")
+	}
+	example, _, ok := bytes.Cut(block, []byte("```"))
+	if !ok {
+		t.Fatal("unterminated PBX configuration example")
+	}
+	valid := func() SIPConfig {
+		t.Helper()
+		var cfg struct {
+			SIP SIPConfig `yaml:"sip"`
+		}
+		decoder := yaml.NewDecoder(bytes.NewReader(example))
+		decoder.KnownFields(true)
+		if err := decoder.Decode(&cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.SIP.Enabled || len(cfg.SIP.Registrars) != 1 || len(cfg.SIP.Registrars[0].Peers) < 2 || len(cfg.SIP.Registrars[0].Lines) == 0 {
+			t.Fatal("incomplete PBX example")
+		}
+		return cfg.SIP
+	}
+	if err := valid().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for label, edit := range map[string]func(*SIPConfig){
+		"plain and secure TCP share port":        func(c *SIPConfig) { c.TCPListen = c.TLS.Listen },
+		"plain and secure UDP share port":        func(c *SIPConfig) { c.DTLSListen = c.Listen },
+		"DTLS without certificate configuration": func(c *SIPConfig) { c.TLS = nil },
+		"TCP disabled":                           func(c *SIPConfig) { c.TCPListen = "" },
+		"route to self":                          func(c *SIPConfig) { c.Registrars[0].Peers[1] = c.Listen },
+		"empty allowlist":                        func(c *SIPConfig) { c.Registrars[0].SourceNetworks = nil },
+		"missing credentials":                    func(c *SIPConfig) { c.Registrars[0].Lines[0].PasswordEnv = "" },
+		"duplicate extension":                    func(c *SIPConfig) { c.Registrars = append(c.Registrars, c.Registrars[0]) },
+	} {
+		cfg := valid()
+		edit(&cfg)
+		if cfg.Validate() == nil {
+			t.Errorf("%s was accepted", label)
+		}
 	}
 }

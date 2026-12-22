@@ -6,6 +6,7 @@ require (
 	fyne.io/fyne/v2 v2.8.2
 	github.com/gen2brain/malgo v0.11.28
 	github.com/google/uuid v1.6.0
+	github.com/gotranspile/g722 v0.0.0-20240123003956-384a1bb16a19
 	github.com/klippa-app/go-pdfium v1.21.3
 	github.com/pion/mediadevices v0.10.1
 	github.com/pion/opus v0.2.0

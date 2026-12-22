@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/emiago/sipgo"
@@ -16,7 +17,7 @@ type SIPCertificates interface {
 	SIPServerCertificate(host string) (*tls.Certificate, error)
 }
 
-func (s *Server) startTLS(server *sipgo.Server, cfg config.SIPTLSConfig, certificates SIPCertificates) error {
+func (s *Server) startTLS(server *sipgo.Server, cfg config.SIPTLSConfig, certificates SIPCertificates, dtlsAddr string) error {
 	var fallback *tls.Certificate
 	var managed *tls.Certificate
 	if certificates != nil {
@@ -77,10 +78,19 @@ func (s *Server) startTLS(server *sipgo.Server, cfg config.SIPTLSConfig, certifi
 		}
 	}()
 	s.log.Info("SIP TLS listener enabled", "tcp", listener.Addr())
+	if dtlsAddr != "" {
+		return s.startDTLS(dtlsAddr, tlsConfig)
+	}
 	return nil
 }
 
 func (s *Server) phoneDialogs(transport string) *sipgo.DialogUA {
+	if transport == "DTLS" {
+		return &s.dtlsDialogs
+	}
+	if transport == "TCP" {
+		return &s.tcpDialogs
+	}
 	if transport == "TLS" {
 		return &s.secureDialogs
 	}
@@ -89,9 +99,9 @@ func (s *Server) phoneDialogs(transport string) *sipgo.DialogUA {
 
 func flowURI(user, source, transport string) (sip.Uri, error) {
 	uri, err := sourceURI(user, source)
-	if err == nil && transport == "TLS" {
+	if err == nil && (transport == "TLS" || transport == "TCP" || transport == "DTLS") {
 		uri.UriParams = sip.NewParams()
-		uri.UriParams.Add("transport", "tls")
+		uri.UriParams.Add("transport", strings.ToLower(transport))
 	}
 	return uri, err
 }

@@ -370,7 +370,7 @@
       }
       const sdp = await offer(peer);
       if (ticket !== generation) return;
-      const result = await command(action, { ...fields, offer: sdp });
+      const result = await command(action, { ...fields, hd_voice: true, offer: sdp });
       if (ticket !== generation) return;
       id = fields.call_id || result.call?.id;
       await peer.setRemoteDescription({ type: "answer", sdp: result.answer });

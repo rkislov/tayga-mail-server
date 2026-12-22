@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emiago/sipgo"
@@ -133,7 +134,7 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	setup, stop := context.WithTimeoutCause(offer.ctx, 12*time.Second, errQueueOfferTimeout)
 	bridge := &bridge{ended: make(chan bool, 1)}
 	name := s.phoneName(job.TenantID, agent.UserID, job.UserID, job.Number)
-	operator, codec, ringing, err := s.dialCallbackLeg(setup, bridge, relay, 0, peer, s.localIdentity(job.Number), name, "0 8")
+	operator, codec, ringing, err := s.dialCallbackLeg(setup, bridge, relay, 0, peer, s.localIdentity(job.Number), name, "0 8 9")
 	if missedQueueOffer(offer.ctx, setup, ringing, err) {
 		job.agents[agent.UserID] = storage.SIPQueueCallAgent{Extension: agent.Number}
 	}
@@ -319,8 +320,8 @@ func (s *Server) callbackRelay(agent, customer callPeer) (*mediaRelay, error) {
 	if err != nil {
 		return nil, err
 	}
-	relay.ends[0].setSecure(agent.transport == "TLS")
-	relay.ends[1].setSecure(customer.transport == "TLS")
+	relay.ends[0].setSecure(securePhone(agent.transport))
+	relay.ends[1].setSecure(securePhone(customer.transport))
 	return relay, nil
 }
 
@@ -359,9 +360,7 @@ func (s *Server) dialCallbackLeg(ctx context.Context, bridge *bridge, relay *med
 	}
 	req.SetBody(relay.voiceSDP(side, formats, -1))
 	req.SetDestination(peer.source)
-	if peer.transport == "TLS" {
-		req.SetTransport("TLS")
-	}
+	req.SetTransport(dialogTransport(peer.transport))
 	out, err := ua.WriteInvite(ctx, req)
 	if err != nil {
 		if peer.carrier && ctx.Err() == nil {
@@ -401,7 +400,7 @@ func (s *Server) dialCallbackLeg(ctx context.Context, bridge *bridge, relay *med
 	var mediaErr error
 	if err == nil && ctx.Err() == nil {
 		audio, mediaErr = readSIPAudio(res.Body())
-		if mediaErr == nil && (formats == "0 8" || formats == strconv.Itoa(int(audio.payload))) {
+		if mediaErr == nil && slices.Contains(strings.Fields(formats), strconv.Itoa(int(audio.payload))) {
 			_, mediaErr = relay.rewrite(side, res.Body())
 		} else {
 			mediaErr = errCallbackAudio
@@ -428,7 +427,7 @@ func (s *Server) dialCallbackLeg(ctx context.Context, bridge *bridge, relay *med
 
 func (s *Server) attachCallbackLeg(dialog *sipgo.DialogClientSession, peer callPeer, bridge *bridge) func() {
 	s.mu.Lock()
-	s.legs[dialog.ID] = callLeg{source: peer.source, transport: dialog.InviteRequest.Transport(), bridge: bridge, outgoing: dialog}
+	s.legs[dialog.ID] = callLeg{source: peer.source, transport: legTransport(peer.transport), bridge: bridge, outgoing: dialog}
 	s.mu.Unlock()
 	return func() {
 		s.mu.Lock()

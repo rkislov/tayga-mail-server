@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/tayga/tms/internal/calutil"
@@ -63,6 +64,8 @@ type Driver interface {
 	RestoreSIPQueueCallbacks(context.Context, int64) ([]SIPQueueCallback, error)
 	ListSIPQueueCallbacks(context.Context, string) ([]SIPQueueCallback, error)
 	ListSIPExtensions(context.Context, string) ([]SIPDirectoryEntry, error)
+	AppendSIPRecording(context.Context, SIPMedia, int, []byte, []byte) error
+	OpenSIPMedia(context.Context, string, string, string, string) (io.ReadSeeker, error)
 	SaveSIPMedia(context.Context, SIPMedia, []byte) error
 	ListSIPMedia(context.Context, string, string, string) ([]SIPMedia, error)
 	ReadSIPMedia(context.Context, string, string, string, string) ([]byte, error)

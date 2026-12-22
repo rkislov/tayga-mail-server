@@ -10,14 +10,15 @@ import (
 	"time"
 
 	"github.com/gen2brain/malgo"
+	"github.com/gotranspile/g722"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
-	"github.com/zaf/g711"
 )
 
-// The Tayga WebRTC gateway negotiates PCMU (8 kHz, mono). It performs
-// any PCMA conversion on the SIP leg. No external ICE services.
+// The Tayga WebRTC gateway negotiates G.722 (16 kHz, mono). It performs
+// any G.711 conversion on the SIP leg. No external ICE services.
 type phoneMedia struct {
+	encoder     *g722.Encoder
 	tones       chan string
 	pc          *webrtc.PeerConnection
 	track       *webrtc.TrackLocalStaticSample
@@ -45,9 +46,9 @@ func (m *phoneMedia) fail(err error) {
 }
 
 func newPhoneMedia(parent context.Context, loopback bool) (*phoneMedia, error) {
-	codec := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypePCMU, ClockRate: 8000, Channels: 1}
+	codec := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1}
 	var codecs webrtc.MediaEngine
-	if err := codecs.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: codec, PayloadType: 0}, webrtc.RTPCodecTypeAudio); err != nil {
+	if err := codecs.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: codec, PayloadType: 9}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
 	}
 	var settings webrtc.SettingEngine
@@ -57,7 +58,7 @@ func newPhoneMedia(parent context.Context, loopback bool) (*phoneMedia, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &phoneMedia{ctx: ctx, cancel: cancel, pc: pc, failed: make(chan error, 1)}
+	m := &phoneMedia{encoder: g722.NewEncoder(g722.Rate64000, 0), ctx: ctx, cancel: cancel, pc: pc, failed: make(chan error, 1)}
 	m.track, err = webrtc.NewTrackLocalStaticSample(codec, "voice", "tayga")
 	if err != nil {
 		m.close()
@@ -77,15 +78,14 @@ func newPhoneMedia(parent context.Context, loopback bool) (*phoneMedia, error) {
 		}
 	}()
 	pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		decoder := g722.NewDecoder(g722.Rate64000, 0)
 		for {
 			pkt, _, err := t.ReadRTP()
 			if err != nil {
 				return
 			}
-			pcm := make([]int16, len(pkt.Payload))
-			for i, v := range pkt.Payload {
-				pcm[i] = g711.DecodeUlawFrame(v)
-			}
+			pcm := make([]int16, 2*len(pkt.Payload))
+			decoder.Decode(pcm, pkt.Payload)
 			m.mix.push(0, pcm)
 		}
 	})
@@ -121,25 +121,30 @@ func (m *phoneMedia) offer() (string, error) {
 }
 
 func (m *phoneMedia) send(pcm []byte) error {
-	data := g711.EncodeUlaw(pcm)
-	if !m.live.Load() || m.muted.Load() {
-		for i := range data {
-			data[i] = 0xff
+	var samples [320]int16
+	if len(pcm) != len(samples)*2 {
+		return errors.New("invalid 20ms G.722 frame")
+	}
+	if m.live.Load() && !m.muted.Load() {
+		for i := range samples {
+			samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:]))
 		}
 	}
+	data := make([]byte, 160)
+	m.encoder.Encode(data, samples[:])
 	return m.track.WriteSample(media.Sample{Data: data, Duration: 20 * time.Millisecond})
 }
 
 // Keep WebRTC writes out of the system audio callback. Open both devices
 // before dialing/answering and send silence until the call becomes active.
 func (m *phoneMedia) audio() error {
-	const frameBytes = 320
+	const frameBytes = 640
 	frames := make(chan [frameBytes]byte, 4)
 	var frame [frameBytes]byte
 	used := 0
 	ready := make(chan struct{}, 1)
 	go func() {
-		err := runSoundDevice(m.ctx, malgo.Duplex, 8000, ready, func(out, in []byte, n uint32) {
+		err := runSoundDevice(m.ctx, malgo.Duplex, 16000, ready, func(out, in []byte, n uint32) {
 			m.mix.play(out, nil, n)
 			for len(in) > 0 {
 				k := copy(frame[used:], in)

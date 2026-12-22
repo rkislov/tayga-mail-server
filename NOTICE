@@ -195,3 +195,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+G.722 voice codec (github.com/gotranspile/g722), based on dgoncharov/g722tools
+and translated to Go with cxgo. Copyright (c) 2010 Dmitry Goncharov, BSD license.
+Includes work by Steve Underwood, Copyright (C) 2005, released into the public
+domain, and the CMU single-channel G.722 codec, Copyright (c) CMU 1993,
+Computer Science, Speech Group, Chengxiang Lu and Alex Hauptmann.

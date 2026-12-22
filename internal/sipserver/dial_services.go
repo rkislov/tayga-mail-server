@@ -77,7 +77,7 @@ func (s *Server) serveDialService(req *sip.Request, tx sip.ServerTransaction, vo
 	}
 	v, err := s.voiceAnswerWithMedia(req, tx, nil, nil, nil, prepare)
 	if err != nil {
-		respond(req, tx, 488, "G.711 Voice Service Unavailable")
+		respond(req, tx, 488, "Voice Service Unavailable")
 		return true
 	}
 	defer v.relay.close()

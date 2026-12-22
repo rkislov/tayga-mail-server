@@ -79,7 +79,7 @@ func (s *Server) challenge(req *sip.Request, tx sip.ServerTransaction, stale boo
 }
 
 func (s *Server) authorize(req *sip.Request, tx sip.ServerTransaction) (*storage.User, *storage.SIPExtension) {
-	if req.Transport() != "TLS" && (s.requireTLS || req.Recipient.IsEncrypted() || req.From().Address.IsEncrypted() || req.To().Address.IsEncrypted()) {
+	if !securePhone(req.Transport()) && (s.requireTLS || req.Recipient.IsEncrypted() || req.From().Address.IsEncrypted() || req.To().Address.IsEncrypted()) {
 		respond(req, tx, 403, "TLS Required")
 		return nil, nil
 	}
@@ -161,6 +161,11 @@ func (s *Server) register(req *sip.Request, tx sip.ServerTransaction) {
 	if user == nil {
 		return
 	}
+	line := s.officeLine(account)
+	if line != nil && !line.allowsSource(req.Source()) {
+		respond(req, tx, 403, "Forbidden")
+		return
+	}
 	if req.To().Address.User != account.Number || req.From().Address.User != account.Number ||
 		!s.localURI(req.Recipient, user) || !s.localURI(req.To().Address, user) || !s.localURI(req.From().Address, user) {
 		respond(req, tx, 403, "Forbidden")
@@ -179,7 +184,7 @@ func (s *Server) register(req *sip.Request, tx sip.ServerTransaction) {
 		respond(req, tx, 200, "OK")
 		return
 	}
-	if contact.Address.IsEncrypted() && req.Transport() != "TLS" {
+	if contact.Address.IsEncrypted() && !securePhone(req.Transport()) {
 		respond(req, tx, 400, "SIPS Contact Requires TLS")
 		return
 	}
@@ -201,6 +206,10 @@ func (s *Server) register(req *sip.Request, tx sip.ServerTransaction) {
 		respond(req, tx, 400, "Invalid Contact")
 		return
 	}
+	if line != nil {
+		line.mu.Lock()
+		defer line.mu.Unlock()
+	}
 	now := time.Now()
 	reg := registration{contact: *contact.Address.Clone(), source: req.Source(), transport: req.Transport(),
 		callID: req.CallID().Value(), cseq: req.CSeq().SeqNo, refreshed: now, expires: now.Add(time.Duration(expiry) * time.Second)}
@@ -211,8 +220,29 @@ func (s *Server) register(req *sip.Request, tx sip.ServerTransaction) {
 		respond(req, tx, 500, "Out-of-order Registration")
 		return
 	}
+	matches := exists && (contact.Address.Wildcard || old.contact.String() == reg.contact.String())
+	if line != nil && (expiry > 0 || matches) {
+		s.mu.Unlock()
+		if expiry > 0 || s.webDestination(account) == nil {
+			if err := line.bind(s, account.CredentialID, expiry); err != nil {
+				if expiry > 0 {
+					respond(req, tx, 503, "Registration Unavailable")
+					return
+				}
+				s.log.Warn("SIP registrar release not confirmed", "line", account.Number)
+			}
+		}
+		reg.refreshed = time.Now()
+		reg.expires = reg.refreshed.Add(time.Duration(expiry) * time.Second)
+		if b := line.current.Load(); expiry > 0 && b != nil && b.refresh.After(reg.expires) && s.webDestination(account) == nil {
+			next := *b
+			next.refresh = reg.expires
+			line.current.Store(&next)
+		}
+		s.mu.Lock()
+	}
 	if expiry == 0 {
-		if exists && (contact.Address.Wildcard || old.contact.String() == reg.contact.String()) {
+		if matches {
 			s.forgetRegistration(old)
 			delete(s.registrations, account.CredentialID)
 		}

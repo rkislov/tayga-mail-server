@@ -7,10 +7,13 @@ import (
 	"strings"
 )
 
-// SIPConfig enables office SIP over UDP on a specific interface.
+// SIPConfig enables office SIP on a specific interface.
 type SIPConfig struct {
+	Registrars   []SIPRegistrar         `yaml:"registrars,omitempty"`
 	Enabled      bool                   `yaml:"enabled"`
 	Listen       string                 `yaml:"listen"`
+	TCPListen    string                 `yaml:"tcp_listen,omitempty"`
+	DTLSListen   string                 `yaml:"dtls_listen,omitempty"`
 	Trunk        *SIPTrunkConfig        `yaml:"trunk,omitempty"`
 	Trunks       []SIPTrunkConfig       `yaml:"trunks,omitempty"`
 	Dialplan     []SIPDialRule          `yaml:"dialplan,omitempty"`
@@ -126,10 +129,25 @@ func (c SIPConfig) Validate() error {
 	if err != nil || !(addr.Addr().IsGlobalUnicast() || addr.Addr().IsLoopback()) || addr.Addr().Zone() != "" || addr.Port() == 0 {
 		return fmt.Errorf("sip.listen must be a unicast IP address and a UDP port (for example 192.168.10.5:5060)")
 	}
-	if (c.Trunk != nil || len(c.Trunks) > 0 || c.WebRTC != nil) && !addr.Addr().Is4() {
+	if (c.Trunk != nil || len(c.Trunks) > 0 || len(c.Registrars) > 0 || c.WebRTC != nil) && !addr.Addr().Is4() {
 		return fmt.Errorf("sip.listen must use IPv4 with SIP trunks or WebRTC")
 	}
+	for _, endpoint := range []string{c.TCPListen, c.DTLSListen} {
+		if endpoint == "" {
+			continue
+		}
+		ep, e := netip.ParseAddrPort(endpoint)
+		if e != nil || ep.Addr() != addr.Addr() || !ep.Addr().Is4() || ep.Port() == 0 {
+			return fmt.Errorf("SIP TCP and DTLS require the sip.listen IPv4 address and a port")
+		}
+	}
+	if c.DTLSListen != "" && (c.TLS == nil || c.DTLSListen == c.Listen) {
+		return fmt.Errorf("sip.dtls_listen needs sip.tls certificates and a distinct UDP port")
+	}
 	if c.TLS != nil {
+		if c.TCPListen != "" && c.TCPListen == c.TLS.Listen {
+			return fmt.Errorf("sip.tcp_listen must differ from sip.tls.listen")
+		}
 		listener, err := netip.ParseAddrPort(c.TLS.Listen)
 		if err != nil || !sipUnicastIPv4(listener.Addr()) || !addr.Addr().Is4() || listener.Port() == 0 ||
 			!sipTrunkDomain.MatchString(c.TLS.Host) || (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
@@ -146,6 +164,9 @@ func (c SIPConfig) Validate() error {
 		}
 	}
 	if _, err := c.Security.Networks(); err != nil {
+		return err
+	}
+	if err := c.ValidateRegistrars(); err != nil {
 		return err
 	}
 	return c.validateRouting()
@@ -340,6 +361,77 @@ func (c SIPTrunkConfig) validate() error {
 	for _, extension := range c.OutboundExtensions {
 		if !sipExtension.MatchString(extension) {
 			return fmt.Errorf("invalid sip.trunk.outbound_extensions entry")
+		}
+	}
+	return nil
+}
+
+// SIPRegistrar binds local extensions to individually authenticated PBX
+// accounts. Peers are ordered fallbacks, and also bound the SRV answer set.
+type SIPRegistrar struct {
+	Tenant         string             `yaml:"tenant"`
+	Domain         string             `yaml:"domain"`
+	Transport      string             `yaml:"transport"`
+	Peers          []string           `yaml:"peers"`
+	SRVDomain      string             `yaml:"srv_domain,omitempty"`
+	ReturnPeers    []string           `yaml:"return_peers,omitempty"`
+	SourceNetworks []string           `yaml:"source_networks"`
+	MediaNetworks  []string           `yaml:"media_networks,omitempty"`
+	Lines          []SIPRegistrarLine `yaml:"lines"`
+}
+type SIPRegistrarLine struct {
+	Extension   string   `yaml:"extension"`
+	Username    string   `yaml:"username"`
+	PasswordEnv string   `yaml:"password_env"`
+	Prefixes    []string `yaml:"prefixes,omitempty"`
+}
+
+func (c SIPConfig) ValidateRegistrars() error {
+	extensions := map[string]bool{}
+	accounts := map[string]string{}
+	for _, r := range c.Registrars {
+		if r.Tenant == "" || !sipTrunkDomain.MatchString(r.Domain) || strings.Contains(r.Domain, "..") || (r.Transport != "udp" && r.Transport != "tcp") || r.Transport == "tcp" && c.TCPListen == "" || len(r.Peers) < 1 || len(r.Peers) > 8 || len(r.ReturnPeers) > 32 || len(r.Lines) < 1 || len(r.SourceNetworks) == 0 {
+			return fmt.Errorf("SIP registrar requires a tenant, domain, enabled transport, 1-8 peers, source networks and lines")
+		}
+		if r.SRVDomain != "" && (!sipTrunkDomain.MatchString(r.SRVDomain) || strings.Contains(r.SRVDomain, "..")) {
+			return fmt.Errorf("invalid SIP registrar SRV domain")
+		}
+		for _, list := range [][]string{r.Peers, r.ReturnPeers} {
+			for _, v := range list {
+				a, err := netip.ParseAddrPort(v)
+				if err != nil || !sipUnicastIPv4(a.Addr()) || a.Port() == 0 || v == c.Listen || v == c.TCPListen {
+					return fmt.Errorf("invalid SIP registrar endpoint")
+				}
+			}
+		}
+		for _, list := range [][]string{r.SourceNetworks, r.MediaNetworks} {
+			for _, v := range list {
+				n, err := netip.ParsePrefix(v)
+				if err != nil || !n.Addr().Is4() || n.Bits() == 0 || n != n.Masked() {
+					return fmt.Errorf("invalid SIP registrar network")
+				}
+			}
+		}
+		for _, line := range r.Lines {
+			k := r.Tenant + "/" + line.Extension
+			if !sipExtension.MatchString(line.Extension) || !sipTrunkUser.MatchString(line.Username) || !sipEnvName.MatchString(line.PasswordEnv) || extensions[k] {
+				return fmt.Errorf("invalid or duplicate SIP registrar line")
+			}
+			extensions[k] = true
+			for _, list := range [][]string{r.Peers, r.ReturnPeers} {
+				for _, v := range list {
+					key := r.Transport + "/" + v + "/" + line.Username
+					if owner := accounts[key]; owner != "" && owner != k {
+						return fmt.Errorf("ambiguous SIP registrar return route")
+					}
+					accounts[key] = k
+				}
+			}
+			for _, prefix := range line.Prefixes {
+				if !sipDialDigits.MatchString(prefix) {
+					return fmt.Errorf("invalid SIP registrar dial prefix")
+				}
+			}
 		}
 	}
 	return nil

@@ -479,6 +479,14 @@ function openSIPDiagnostics(tenant) {
         text('p', `${label('Последний REGISTER', 'Last REGISTER')} ${date(updated_at)} · ${label('до', 'until')} ${date(expires_at)}`, 'meta'),
       );
     }
+    if (phone.registrar) {
+      const {domain, transport, peer, until} = phone.registrar;
+      const title = [label('УАТС', 'PBX'), domain, transport].join(' · ');
+      const state = until
+        ? [label('Регистрация активна', 'Registered'), peer, label('до', 'until') + ' ' + date(until)]
+        : [label('Нет регистрации на УАТС', 'Not registered with PBX')];
+      card.append(text('p', title), text('p', state.join(' · '), until ? 'meta' : 'sip-diagnostics-expiry'));
+    }
     if (phone.web_until) card.append(text('p', `WebRTC · ${label('сеанс до', 'session until')} ${date(phone.web_until)}`));
     if (!phone.registration && !phone.web_until) card.append(text('p', label('Нет активной регистрации', 'No active registration'), 'meta'));
     for (const profile of phone.profiles || []) {
@@ -558,6 +566,7 @@ function openSIPDiagnostics(tenant) {
 
 function sipCallCardRenderer(label, text, date) {
   const routes = {
+    registrar: label('Регистратор УАТС', 'PBX registrar'),
     extension: label('Добавочный', 'Extension'), did: label('Входящий номер', 'Inbound number'),
     unknown_did: label('Входящий номер отсутствует в диалплане', 'Inbound number has no route'),
     dialplan: label('Правило диалплана', 'Dial plan rule'), trunk_prefix: label('Префикс транка', 'Trunk prefix'),
@@ -575,7 +584,7 @@ function sipCallCardRenderer(label, text, date) {
   const directions = {inbound:label('Входящий', 'Inbound'), outbound:label('Исходящий', 'Outbound'), internal:label('Внутренний', 'Internal')};
   const problems = {
     registration_mismatch: label('Запрос не совпал с активной регистрацией', 'Request did not match the active registration'),
-    secure_audio_requires_tls: label('Для SRTP требуется SIP TLS', 'SRTP requires SIP TLS'),
+    secure_audio_requires_tls: label('Для SRTP требуется SIP по TLS или DTLS', 'SRTP requires SIP over TLS or DTLS'),
     invalid_offer: label('Телефония не приняла параметры звука в INVITE', 'Audio settings in the INVITE were rejected'),
     invalid_answer: label('Назначение вернуло неподдерживаемые параметры звука', 'Destination returned unsupported audio settings'),
     destination_unknown: label('Добавочный не найден', 'Extension was not found'),
