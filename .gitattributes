@@ -1,3 +1,6 @@
 # Keep upstream browser bundles byte-for-byte, including literal whitespace.
 internal/frontend/dist/assets/ckeditor5/** -whitespace linguist-vendored
 internal/frontend/dist/assets/pdfjs/** -whitespace linguist-vendored
+
+# Git patch context lines include a leading space even on blank lines.
+deploy/gomon/dawn-web.patch -whitespace
