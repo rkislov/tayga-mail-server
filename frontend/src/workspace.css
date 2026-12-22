@@ -6916,6 +6916,38 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
   border-radius: 8px;
   background: var(--work-soft);
 }
+.sip-phone-line {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  margin:12px 0;
+  background:var(--work-soft);
+  border-radius:14px;
+}
+.sip-phone-line:has(> .hidden):has(> [hidden]) {display:none}
+.sip-phone-line #sip-phone-status {flex:1;min-width:0;margin:0;padding:12px;background:none}
+.sip-phone-line:has([aria-checked=true]) {background:var(--work-selected)}
+#sip-phone-power {
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  flex:none;min-height:44px;padding:8px 12px;border:0;border-radius:12px;
+  color:var(--work-muted);font:inherit;font-size:13px;font-weight:650;
+  background:transparent;cursor:pointer
+}
+#sip-phone-power[hidden] {display:none}
+#sip-phone-power:disabled {cursor:default}
+#sip-phone-power:focus-visible {outline:2px solid var(--work-accent);outline-offset:1px}
+#sip-phone-power .sip-phone-value {min-width:3em;text-align:left}
+#sip-phone-power .sip-phone-track {
+  display:flex;box-sizing:border-box;align-items:center;border:1.5px solid currentColor;
+  width:40px;height:24px;padding:3px;border-radius:24px
+}
+#sip-phone-power .sip-phone-track::before {
+  content:"";width:14px;height:14px;border-radius:50%;background:currentColor
+}
+#sip-phone-power[aria-checked=true] {color:var(--work-accent)}
+#sip-phone-power[aria-checked=true] .sip-phone-track {background:currentColor}
+#sip-phone-power[aria-checked=true] .sip-phone-track::before {margin-left:auto;background:var(--work-panel)}
+#sip-phone-power[aria-busy=true] .sip-phone-track {border-style:dashed}
 .sip-phone-status.is-warning { border-inline-start: 3px solid #bf8c49; }
 .sip-phone-layout, .sip-phone-controls, .sip-phone-tools, .sip-phone-dial, .sip-phone-tool-content {
   display: grid;

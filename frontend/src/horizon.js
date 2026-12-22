@@ -60,7 +60,7 @@
     dock.innerHTML = '<i></i><span>' + words('Телефония','Phone') + '</span>';
     dock.onclick = () => {
       setNavOpen(false);
-      window.TaygaPhone.open("", true);
+      window.TaygaPhone.open();
     };
     $('sidebar-collapse').before(dock);
     const call = document.createElement('button');
@@ -80,7 +80,7 @@
       call.hidden = dock.hidden = phone.hidden || phone.classList.contains('hidden');
       const mode = phone.dataset.line || 'unknown';
       const desk = phone.dataset.desk === 'true';
-      const text = {on:txt('Вкл.','On'), other:txt('Вкл.','On'), off:txt('Выкл.','Off'), waiting:'…', unknown:'?', error:txt('Сбой','Error')}[mode];
+      const text = {on:txt('Вкл.','On'), other:txt('В другом окне','Other tab'), off:txt('Выкл.','Off'), waiting:'…', unknown:'?', error:txt('Сбой','Error')}[mode];
       for (const button of [phone, dock, call]) {
         const glyph = button.querySelector('i,.nav-ico');
         if (glyph.dataset.desk !== String(desk)) {

@@ -8,7 +8,7 @@
   <script src="/mobile/launch.js"></script>
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.4.6-web.2" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.4.6-web.3" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -182,7 +182,13 @@
         </div>
         <button type="button" class="btn-secondary" id="sip-phone-close" data-i18n="close">Закрыть</button>
       </header>
-      <p class="sip-phone-status" id="sip-phone-status" role="status" aria-live="polite"></p>
+      <div class="sip-phone-line">
+        <p class="sip-phone-status" id="sip-phone-status" role="status" aria-live="polite"></p>
+        <button type="button" id="sip-phone-power" role="switch" aria-checked="false" aria-describedby="sip-phone-status" hidden>
+          <span class="sip-phone-track" aria-hidden="true"></span>
+          <span class="sip-phone-value" aria-hidden="true"></span>
+        </button>
+      </div>
       <nav id="sip-phone-sections" class="sip-phone-sections" data-i18n-title="sip_phone" aria-label="Телефон">
         <button type="button" class="btn-secondary" data-phone-section="dial" aria-pressed="true" data-i18n="sip_keypad">Клавиатура</button>
         <button type="button" class="btn-secondary" data-phone-section="directory" aria-pressed="false" data-i18n="sip_contacts_tab">Контакты</button>
@@ -192,7 +198,6 @@
       </nav>
       <div class="sip-phone-layout" data-section="dial">
         <div class="sip-phone-controls">
-          <button type="button" class="btn-primary" id="sip-phone-enable" data-i18n="sip_enable">Включить телефон</button>
           <form class="sip-phone-dial hidden" id="sip-phone-dial">
             <label class="field-label" for="sip-phone-number" data-i18n="sip_number">Добавочный или городской номер</label>
             <div class="sip-phone-number-row">
@@ -214,7 +219,6 @@
             <button type="button" class="btn-secondary hidden" id="sip-phone-video" data-i18n="sip_video">Перейти в видеозвонок</button>
             <button type="button" class="btn-secondary hidden" id="sip-phone-hangup" data-i18n="sip_hangup">Завершить</button>
             <button type="button" class="btn-secondary hidden" id="sip-phone-mute" data-i18n="sip_mute" aria-pressed="false">Выключить микрофон</button>
-            <button type="button" class="btn-secondary hidden" id="sip-phone-disable" data-i18n="sip_disable">Выключить телефон</button>
           </div>
           <div class="sip-phone-controls hidden" id="sip-phone-other">
             <div class="sip-phone-status" id="sip-phone-other-status" role="status"></div>
@@ -1690,6 +1694,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.4.6-web.2"></script>
+  <script src="/assets/app.js?v=1.4.6-web.3"></script>
 </body>
 </html>

@@ -3,6 +3,7 @@
   const queueURI = "/api/v1/sip/queues";
   const dialog = $("sip-phone-dialog");
   if (!dialog) return;
+  const power = $("sip-phone-power");
   const numberInput = $("sip-phone-number");
   const ringtoneButton = $("sip-phone-enable-ringtone");
   const PhoneAudioContext = window.AudioContext || window.webkitAudioContext;
@@ -18,6 +19,7 @@
   let call = null;
   let error = "";
   let pending = false;
+  let stoppingPhone = false;
   let generation = 0;
   let actionRevision = 0;
   let timer;
@@ -142,9 +144,20 @@
 
   function renderLine() {
     const button = $("sip-phone-open");
-    const mode = pending && !session ? "waiting" : !session && error ? "error" :
+    const mode = stoppingPhone || (pending && !session) ? "waiting" : !session && error ? "error" :
       !lineFresh ? "unknown" : session ? "on" : otherBrowser ? "other" : "off";
     const desk = lineFresh && registered;
+    const close = $("sip-phone-close");
+    close.dataset.i18n = session ? "sip_minimize" : "close";
+    const closeText = t(close.dataset.i18n);
+    if (close.textContent !== closeText) close.textContent = closeText;
+    power.setAttribute("aria-label", t("sip_switch"));
+    power.setAttribute("aria-checked", String(!!session));
+    power.setAttribute("aria-busy", String(mode === "waiting"));
+    power.title = t(session ? "sip_disable" : "sip_enable");
+    const value = power.querySelector(".sip-phone-value");
+    const text = mode === "waiting" ? "…" : t(session ? "sip_switch_on" : "sip_switch_off");
+    if (value.textContent !== text) value.textContent = text;
     const title = [t("sip_phone"), extension, t("sip_web_" + mode), desk && t("sip_device_registered")].filter(Boolean).join(" · ");
     if (button.dataset.line !== mode) button.dataset.line = mode;
     if (button.dataset.desk !== String(desk)) button.dataset.desk = String(desk);
@@ -180,14 +193,15 @@
       status = [t(label), call.name, call.number].filter(Boolean).join(" · ");
       if (call.state === "ended" && call.sip_status && call.sip_status !== 200) status += ` · SIP ${call.sip_status}`;
     }
-    $("sip-phone-status").textContent = error || status;
+    if (stoppingPhone) status = t("sip_stopping");
+    const statusLine = $("sip-phone-status");
+    if (statusLine.textContent !== (error || status)) statusLine.textContent = error || status;
     $("sip-phone-status").classList.toggle("is-warning", !!error || (call?.state === "ended" && call.sip_status >= 300));
     $("sip-phone-status").classList.toggle("hidden", !webAvailable && !phoneEnabled && !error);
     $("sip-phone-open").classList.toggle("hidden", !webAvailable && !phoneEnabled && !queues.length && !registered);
     $("sip-phone-queues").classList.toggle("hidden", !queues.length);
     const canStart = webAvailable || phoneEnabled && browserSupportsWebRTC();
-    $("sip-phone-enable").classList.toggle("hidden", !canStart || !!session);
-    $("sip-phone-disable").classList.toggle("hidden", !session);
+    power.hidden = !canStart && !session;
     const tones = call?.state === "active" && call.direction === "outbound";
     $("sip-phone-dial").classList.toggle("hidden", !webAvailable || (!!live && !tones));
     $("sip-phone-dial").classList.toggle("is-tones", !!tones);
@@ -222,13 +236,16 @@
       const dialing = control.closest("#sip-phone-keys, .sip-phone-number-row");
       control.disabled = pending && (!dialing || live);
     });
+    power.disabled = pending || !!live;
     $("sip-phone-call-button").disabled = pending || !session;
   }
 
   function apply(result, selectedID = call?.id) {
     if (!result?.available) {
-      disconnect();
-      refreshQueues();
+      disconnect(true);
+      error = t("sip_web_lost");
+      render();
+      check();
       return;
     }
     const previous = [call, otherCall].filter(item => item && item.state !== "ended");
@@ -296,7 +313,7 @@
       ringtoneContext = null;
     }
     error = "";
-    pending = false;
+    pending = stoppingPhone = false;
     for (const id of callMedia.keys()) closeCallMedia(id);
     syncAudio();
     if (dialog.open && !keepOpen) dialog.close();
@@ -454,12 +471,13 @@
     if (session && (!call || call.state === "ended")) numberInput.focus();
   }
 
-  function openPhone(number, activate = false) {
+  function openPhone(number) {
     if (!dialog.open) dialog.showModal();
     if (webAvailable || session || state.me?.sip_web_enabled && browserSupportsWebRTC()) {
       selectSection("dial");
-      if (activate) startPhone();
-      if (!mobileWorkspace && !isMobilePane() && (!call || call.state === "ended")) {
+      if (!session && (!lineFresh || otherBrowser)) void checkLine();
+      if (!session && !power.hidden) power.focus({preventScroll:true});
+      else if (!mobileWorkspace && !isMobilePane() && (!call || call.state === "ended")) {
         numberInput.focus({preventScroll:true});
       }
     } else {
@@ -468,10 +486,13 @@
     if (number) setNumber(number);
   }
 
-  function startPhone() {
-    if (pending || !browserSupportsWebRTC() || (!webAvailable && !state.me?.sip_web_enabled)) return;
-    enableRingtone();
-    if (session) return;
+  // Opening or minimizing the dialer never changes the registration.
+  function togglePhone() {
+    if (pending || (call && call.state !== "ended")) return;
+    if (!session && (!browserSupportsWebRTC() || (!webAvailable && !state.me?.sip_web_enabled))) return;
+    if (!session) enableRingtone();
+    const stopping = !!session;
+    stoppingPhone = stopping;
     // The idle GET is just an indicator. A click must work while it is in
     // flight, or after a stale registration in another tab has expired.
     clearTimeout(lineTimer);
@@ -483,11 +504,16 @@
       const timeout = setTimeout(() => controller.abort(), 12000);
       try {
         const result = await api(uri, {
-          method: "POST", body: JSON.stringify({action:"start",session:""}),
+          method: "POST", body: JSON.stringify({action:stopping ? "stop" : "start",session}),
           signal: controller.signal,
           _guard() { if (!current()) throw new DOMException("Inactive phone", "AbortError"); }
         });
         if (!current()) return;
+        if (stopping) {
+          if (!result || result.session) throw new Error(t("sip_stop_failed"));
+          finishStop();
+          return;
+        }
         if (!result?.available || !result.session) {
           error = t(result?.available ? "sip_web_retry" : result?.extension ? "sip_web_disabled" : "sip_extension_required");
           return;
@@ -497,28 +523,33 @@
         poll(ticket);
       } catch (failure) {
         if (!current()) return;
-        if (failure.status === 409) {
+        if (stopping) {
+          if (failure.status === 404) finishStop();
+          else error = t("sip_stop_failed");
+        } else if (failure.status === 409) {
           otherBrowser = lineFresh = true;
         } else {
           error = t(failure.status === 404 ? "sip_web_disabled" : "sip_web_retry");
         }
       } finally {
         clearTimeout(timeout);
+        if (current()) stoppingPhone = false;
         if (current() && !session && !document.hidden) lineTimer = setTimeout(checkLine, 30000);
       }
     });
   }
 
-  $("sip-phone-open").addEventListener("click", () => openPhone("", true));
+  function finishStop() {
+    // The server already stopped the session. Avoid a second stop on teardown.
+    session = "";
+    disconnect(true);
+    check();
+  }
+
+  $("sip-phone-open").addEventListener("click", () => openPhone());
   $("sip-phone-close").addEventListener("click", () => dialog.close());
-  $("sip-phone-disable").addEventListener("click", async () => {
-    const stopping = disconnect();
-    const ticket = generation;
-    await stopping;
-    if (ticket === generation) check();
-  });
   ringtoneButton.addEventListener("click", enableRingtone);
-  $("sip-phone-enable").addEventListener("click", startPhone);
+  power.addEventListener("click", togglePhone);
   $("sip-phone-dial").addEventListener("submit", event => {
     event.preventDefault();
     if (!session || (call && call.state !== "ended")) return;

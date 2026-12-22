@@ -40,8 +40,8 @@ test('click during idle check registers once and a late status cannot turn it of
   let finish;
   const {w,$,mode,calls,microphone}=phone(t,a=>a==='status'?new Promise(r=>{finish=r}):connected);
   const checking=w.TaygaPhone.check();
-  $('sip-phone-open').click();
-  $('sip-phone-open').click();
+  $('sip-phone-power').click();
+  $('sip-phone-power').click();
   assert.equal(mode(),'waiting');
   await settle();
   finish(line);
@@ -56,10 +56,11 @@ test('registration in another tab can expire before the next status refresh',asy
   const {w,$,mode}=phone(t,a=>a==='status'?{...line,web_registered:true}:connected);
   await w.TaygaPhone.check();
   assert.equal(mode(),'other');
-  w.TaygaPhone.open('',true);
+  w.TaygaPhone.open();
+  $('sip-phone-power').click();
   await settle();
   assert.equal(mode(),'on');
-  assert.equal($('sip-phone-enable').classList.contains('hidden'),true);
+  assert.equal($('sip-phone-power').getAttribute('aria-checked'),'true');
 });
 
 test('start failure, incomplete response, active peer and retry are distinct',async t=>{
@@ -75,12 +76,13 @@ test('start failure, incomplete response, active peer and retry are distinct',as
     return connected;
   });
   await w.TaygaPhone.check();
-  for(const [id,expected] of [['open','error'],['enable','error'],['enable','other'],['enable','on']]){
-    $('sip-phone-'+id).click();
+  w.TaygaPhone.open();
+  for(const expected of ['error','error','other','on']){
+    $('sip-phone-power').click();
     await settle();
     assert.equal(mode(),expected);
     assert.ok(dialog.open);
-    assert.equal($('sip-phone-enable').disabled,false);
+    assert.equal($('sip-phone-power').disabled,false);
   }
   assert.equal(starts,4);
 });
@@ -90,6 +92,7 @@ test('a late successful start after logout does not register the next account',a
   const {w,$,calls,mode}=phone(t,a=>a==='start'?new Promise(r=>{finish=r}):line);
   await w.TaygaPhone.check();
   $('sip-phone-open').click();
+  $('sip-phone-power').click();
   await w.TaygaPhone.disconnect();
   w.state.login=Symbol();
   finish(connected);
@@ -116,13 +119,14 @@ test('registration timeout leaves the dialog open for a retry',async t=>{
   };
   await w.TaygaPhone.check();
   $('sip-phone-open').click();
+  $('sip-phone-power').click();
   assert.equal(mode(),'waiting');
   timeout();
   await settle();
   assert.equal(mode(),'error');
   assert.ok(dialog.open);
   assert.equal($('sip-phone-status').textContent,'sip_web_retry');
-  $('sip-phone-enable').click();
+  $('sip-phone-power').click();
   await settle();
   assert.equal(mode(),'on');
 });
@@ -141,6 +145,7 @@ test('expired session shows an actionable message without closing the phone',asy
   };
   await w.TaygaPhone.check();
   $('sip-phone-open').click();
+  $('sip-phone-power').click();
   await settle();
   assert.equal(mode(),'on');
   expired=true;
@@ -149,5 +154,62 @@ test('expired session shows an actionable message without closing the phone',asy
   assert.equal(mode(),'error');
   assert.ok(dialog.open);
   assert.equal($('sip-phone-status').textContent,'sip_web_lost');
-  assert.equal($('sip-phone-enable').classList.contains('hidden'),false);
+  assert.equal($('sip-phone-power').hidden,false);
+});
+
+test('only the switch changes power, including after closing and reopening the dialer',async t=>{
+  let finish;
+  const {w,$,calls,mode,dialog}=phone(t,a=>{
+    if(a==='status')return line;
+    if(a==='stop')return new Promise(resolve=>{finish=resolve;});
+    return connected;
+  });
+  const switchPhone=$('sip-phone-power');
+  const reopen=()=>{
+    $('sip-phone-close').click();
+    assert.equal(dialog.open,false);
+    $('sip-phone-open').click();
+    assert.ok(dialog.open);
+  };
+  await w.TaygaPhone.check();
+  $('sip-phone-open').click();
+  reopen();
+  assert.equal(mode(),'off');
+  assert.equal(switchPhone.getAttribute('aria-checked'),'false');
+  assert.deepEqual(calls,['status']);
+  switchPhone.click();
+  await settle();
+  reopen();
+  assert.equal(mode(),'on');
+  assert.equal($('sip-phone-close').textContent,'sip_minimize');
+  assert.equal(switchPhone.getAttribute('aria-checked'),'true');
+  assert.deepEqual(calls,['status','start','poll']);
+  switchPhone.click();
+  switchPhone.click();
+  assert.equal(mode(),'waiting');
+  assert.ok(switchPhone.disabled);
+  finish(line);
+  await settle();
+  assert.ok(dialog.open);
+  reopen();
+  assert.equal(mode(),'off');
+  assert.equal(switchPhone.getAttribute('aria-checked'),'false');
+  assert.deepEqual(calls,['status','start','poll','stop','status']);
+});
+
+test('failed stop does not display a false off status',async t=>{
+  const {w,$,mode}=phone(t,a=>{
+    if(a==='status')return line;
+    if(a==='stop')throw Object.assign(Error(),{status:503});
+    return connected;
+  });
+  await w.TaygaPhone.check();
+  $('sip-phone-open').click();
+  $('sip-phone-power').click();
+  await settle();
+  $('sip-phone-power').click();
+  await settle();
+  assert.equal(mode(),'on');
+  assert.equal($('sip-phone-power').getAttribute('aria-checked'),'true');
+  assert.equal($('sip-phone-status').textContent,'sip_stop_failed');
 });

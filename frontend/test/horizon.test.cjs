@@ -178,7 +178,7 @@ test('overview shortcuts create a task and an event without switching apps', asy
   assert.equal(requests.length,2);
 });
 
-test('header and side phone buttons directly activate the phone', async t=>{
+test('header and side phone buttons only open the dialer', async t=>{
   const {w}=fixture(t);
   const opens=[];
   w.setNavOpen=()=>{};
@@ -186,5 +186,5 @@ test('header and side phone buttons directly activate the phone', async t=>{
   w.$('sip-phone-open').classList.remove('hidden');
   await settle();
   for(const selector of ['.dawn-call','.dawn-phone'])w.document.querySelector(selector).click();
-  assert.deepEqual(opens,[['',true],['',true]]);
+  assert.deepEqual(opens,[[],[]]);
 });
