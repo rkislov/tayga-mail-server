@@ -199,7 +199,7 @@ func (s *Server) queueCode(req *sip.Request, tx sip.ServerTransaction, agent *st
 	}
 	v, err := s.voiceAnswer(req, tx, nil, nil, nil)
 	if err != nil {
-		respond(req, tx, 488, "G.711 Voice Service Unavailable")
+		respond(req, tx, 488, "Voice Service Unavailable")
 		return true
 	}
 	defer v.relay.close()

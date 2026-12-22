@@ -58,7 +58,7 @@ func (p *webPhone) outgoingLeg(c *webCall, m *webMedia) (status int, next string
 			return errors.New("unexpected SIP source")
 		}
 		if res.StatusCode == 180 || res.StatusCode == 183 {
-			if audio, err := readSIPAudio(res.Body()); err == nil {
+			if audio, err := parsePhoneAudio(res.Body(), true); err == nil {
 				m.target.Store(&audio)
 			}
 			p.update(c, "ringing", res.StatusCode)
@@ -82,7 +82,7 @@ func (p *webPhone) outgoingLeg(c *webCall, m *webMedia) (status int, next string
 	if err := out.Ack(p.ctx); err != nil {
 		return
 	}
-	audio, err := readSIPAudio(out.InviteResponse.Body())
+	audio, err := parsePhoneAudio(out.InviteResponse.Body(), true)
 	if err != nil {
 		status = 488
 		p.hangup(out.Bye)
@@ -128,9 +128,9 @@ func (p *webPhone) incoming(req *sip.Request, tx sip.ServerTransaction) {
 	if !validOffer(req, tx) {
 		return
 	}
-	audio, err := readSIPAudio(req.Body())
+	audio, err := parsePhoneAudio(req.Body(), true)
 	if err != nil {
-		respond(req, tx, 488, "G.711 Audio Required")
+		respond(req, tx, 488, "G.711 or G.722 Audio Required")
 		return
 	}
 	p.mu.Lock()

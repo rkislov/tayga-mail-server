@@ -16,6 +16,7 @@ import (
 )
 
 type trunk struct {
+	transport        string
 	resolver         sipResolver
 	name             string
 	organization     string
@@ -245,8 +246,8 @@ func (s *routingSnapshot) inboundOwner(source string) (owner routingScope, trunk
 }
 
 func (s *Server) incomingTrunkCall(req *sip.Request, tx sip.ServerTransaction, t *trunk, did, extension string) {
-	number := trunkCallerNumber(req)
-	if t.domainID == "" && s.findVoiceRoute(req, tx, t.tenantID, "", number, extension, did, t) {
+	number := t.callerNumber(req)
+	if t.transport == "" && t.domainID == "" && s.findVoiceRoute(req, tx, t.tenantID, "", number, extension, did, t) {
 		return
 	}
 	callee := s.resolveExtension(req, tx, routingScope{t.tenantID, t.domainID}, extension)
@@ -260,6 +261,13 @@ func (s *Server) incomingTrunkCall(req *sip.Request, tx sip.ServerTransaction, t
 	s.placeCall(req, tx, record, s.localIdentity(number), peer)
 }
 
+func (t *trunk) callerNumber(req *sip.Request) string {
+	n := trunkCallerNumber(req)
+	if t.transport != "" && n != "anonymous" && validExtension(req.From().Address.User) {
+		return req.From().Address.User
+	}
+	return n
+}
 func trunkCallerNumber(req *sip.Request) string {
 	number := e164(req.From().Address.User)
 	if privacy := req.GetHeader("Privacy"); privacy != nil {
@@ -356,6 +364,7 @@ func (t *trunk) sendRegistration(ctx context.Context, callID, fromTag string, se
 	req.AppendHeader(&sip.CSeqHeader{SeqNo: seq, MethodName: sip.REGISTER})
 	req.AppendHeader(sip.HeaderClone(&t.dialogs.ContactHDR))
 	req.AppendHeader(sip.NewHeader("Expires", strconv.Itoa(expiry)))
+	req.SetTransport(dialogTransport(t.transport))
 	req.SetDestination(t.peer.String())
 	res, err := t.dialogs.Client.Do(ctx, req)
 	if err == nil && res != nil && t.accepts(res.Source()) && (res.StatusCode == sip.StatusUnauthorized || res.StatusCode == sip.StatusProxyAuthRequired) {

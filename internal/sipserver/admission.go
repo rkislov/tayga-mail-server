@@ -84,13 +84,13 @@ func (s *Server) admit(fn func(*sip.Request, sip.ServerTransaction)) func(*sip.R
 		if err != nil {
 			return
 		}
-		trusted := s.internalBrowser(req.Source())
+		trusted := req.Transport() == "UDP" && s.internalBrowser(req.Source())
 		if !trusted && req.Transport() == "UDP" && (req.Method == sip.INVITE || req.Method == sip.OPTIONS) {
 			trusted = slices.ContainsFunc(s.routing.active.Load().trunks, func(t *trunk) bool { return t.accepts(req.Source()) })
 		}
 		if !s.admission.allow(time.Now(), source.Addr().Unmap(), trusted) {
 			// Suppress replies on UDP to limit reflection from spoofed sources.
-			if req.Transport() == "TLS" {
+			if securePhone(req.Transport()) {
 				respond(req, tx, 503, "Service Unavailable", sip.NewHeader("Retry-After", "1"))
 			}
 			return

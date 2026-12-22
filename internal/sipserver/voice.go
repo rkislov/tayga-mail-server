@@ -16,6 +16,7 @@ import (
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
+	"github.com/gotranspile/g722"
 	"github.com/pion/rtp"
 	"github.com/pion/sdp/v3"
 	"github.com/tayga/tms/internal/storage"
@@ -23,22 +24,23 @@ import (
 )
 
 type voiceSession struct {
-	s          *Server
-	in         *sipgo.DialogServerSession
-	relay      *mediaRelay
-	bridge     *bridge
-	trace      sip.ServerTransaction
-	ctx        context.Context
-	cancel     context.CancelFunc
-	digits     chan byte
-	payload    uint8
-	event      int
-	ssrc       uint32
-	seq        uint16
-	timestamp  uint32
-	dtmf       receivedDigit
-	language   string
-	callbackID string
+	s             *Server
+	in            *sipgo.DialogServerSession
+	relay         *mediaRelay
+	bridge        *bridge
+	trace         sip.ServerTransaction
+	ctx           context.Context
+	cancel        context.CancelFunc
+	digits        chan byte
+	payload       uint8
+	promptEncoder *g722.Encoder
+	event         int
+	ssrc          uint32
+	seq           uint16
+	timestamp     uint32
+	dtmf          receivedDigit
+	language      string
+	callbackID    string
 }
 
 type receivedDigit struct {
@@ -80,7 +82,7 @@ func (s *Server) voiceAnswerWithMedia(req *sip.Request, tx sip.ServerTransaction
 		}
 	}
 	if created {
-		relay.ends[0].setSecure(req.Transport() == "TLS")
+		relay.ends[0].setSecure(securePhone(req.Transport()))
 	}
 	if _, err = relay.rewrite(0, req.Body()); err != nil {
 		if created {
@@ -102,7 +104,7 @@ func (s *Server) voiceAnswerWithMedia(req *sip.Request, tx sip.ServerTransaction
 		for copyReq.RemoveHeader("Record-Route") {
 		}
 		copyReq.Contact().Address, _ = flowURI(copyReq.Contact().Address.User, req.Source(), req.Transport())
-		in, err = ua.ReadInvite(copyReq, tx)
+		in, err = ua.ReadInvite(dialogInvite(copyReq), tx)
 		if err != nil {
 			if created {
 				relay.close()
@@ -205,6 +207,24 @@ func (r *mediaRelay) voiceSDP(side int, format string, event int) []byte {
 	return []byte(fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 %s\r\ns=Tayga\r\nc=IN IP4 %s\r\nt=0 0\r\nm=audio %d %s %s\r\na=sendrecv\r\n%s", end.advertise, end.advertise, port, protocol, format, attrs))
 }
 
+func (v *voiceSession) encodePrompt(data []byte) []byte {
+	switch v.payload {
+	case 9:
+		if v.promptEncoder == nil {
+			v.promptEncoder = g722.NewEncoder(g722.Rate64000, g722.FlagSampleRate8000)
+		}
+		samples := make([]int16, len(data)/2)
+		for i := range samples {
+			samples[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
+		}
+		b := make([]byte, len(samples))
+		return b[:v.promptEncoder.Encode(b, samples)]
+	case 8:
+		return g711.EncodeAlaw(data)
+	default:
+		return g711.EncodeUlaw(data)
+	}
+}
 func (v *voiceSession) play(ctx context.Context, pcm []byte) {
 	media := &v.relay.ends[0].streams[0]
 	timer := time.NewTicker(20 * time.Millisecond)
@@ -214,10 +234,7 @@ func (v *voiceSession) play(ctx context.Context, pcm []byte) {
 			return
 		}
 		data := pcm[offset:min(offset+320, len(pcm))]
-		payload := g711.EncodeUlaw(data)
-		if v.payload == 8 {
-			payload = g711.EncodeAlaw(data)
-		}
+		payload := v.encodePrompt(data)
 		pkt := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: v.payload, SequenceNumber: v.seq, Timestamp: v.timestamp, SSRC: v.ssrc}, Payload: payload}
 		v.seq++
 		v.timestamp += uint32(len(payload))
@@ -268,7 +285,7 @@ func (s *Server) findVoiceRoute(req *sip.Request, tx sip.ServerTransaction, tena
 	}
 	v, err := s.voiceAnswer(req, tx, provider, nil, nil)
 	if err != nil {
-		respond(req, tx, 488, "G.711 Voice Service Unavailable")
+		respond(req, tx, 488, "Voice Service Unavailable")
 		return true
 	}
 	defer v.relay.close()
@@ -600,7 +617,7 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 		ctx = offer.ctx
 	}
 	v.relay.ends[1].peer = mediaPeer{ip: destination.Addr()}
-	v.relay.ends[1].setSecure(peer.transport == "TLS")
+	v.relay.ends[1].setSecure(securePhone(peer.transport))
 	request := sip.NewRequest(sip.INVITE, peer.uri)
 	from := &sip.FromHeader{Address: v.s.localIdentity(record.CallerExtension), Params: sip.NewParams()}
 	from.DisplayName = v.s.phoneName(record.TenantID, callee.UserID, record.CallerID, record.CallerExtension)
@@ -611,9 +628,7 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	peer.addWebHeaders(request)
 	request.SetBody(v.sdp(1, false))
 	request.SetDestination(peer.source)
-	if peer.transport == "TLS" {
-		request.SetTransport("TLS")
-	}
+	request.SetTransport(dialogTransport(peer.transport))
 	ringTimeout := 12 * time.Second
 	if visit == nil && callee.ForwardNoAnswerUserID != "" {
 		ringTimeout = conditionalRingTimeout
@@ -687,7 +702,7 @@ func (v *voiceSession) dialVoicePeer(ctx context.Context, record *storage.SIPCal
 	record.CalleeID, record.CalleeExtension = callee.UserID, callee.Number
 	defer v.s.saveVoiceCall(record)
 	v.s.mu.Lock()
-	v.s.legs[out.ID] = callLeg{source: peer.source, transport: request.Transport(), bridge: v.bridge, outgoing: out}
+	v.s.legs[out.ID] = callLeg{source: peer.source, transport: legTransport(peer.transport), bridge: v.bridge, outgoing: out}
 	v.s.mu.Unlock()
 	defer func() { v.s.mu.Lock(); delete(v.s.legs, out.ID); v.s.mu.Unlock() }()
 	answeredAt := time.Now()

@@ -57,7 +57,7 @@ func pickupFormats(body []byte) []string {
 	}
 	var formats []string
 	for _, format := range audio.MediaName.Formats {
-		if format == "0" || format == "8" {
+		if format == "0" || format == "8" || format == "9" {
 			formats = append(formats, format)
 		}
 	}
@@ -127,7 +127,7 @@ func (s *Server) claimRingingPickup(call *ringingPickup, picker *pickupRequest) 
 func (s *Server) servePickup(req *sip.Request, tx sip.ServerTransaction, caller *storage.SIPExtension) {
 	formats := pickupFormats(req.Body())
 	if len(formats) == 0 {
-		respond(req, tx, sip.StatusNotAcceptableHere, "G.711 Audio Required")
+		respond(req, tx, sip.StatusNotAcceptableHere, "G.711 or G.722 Audio Required")
 		return
 	}
 	if !s.reserve(caller.UserID, "") {
@@ -145,7 +145,7 @@ func (s *Server) servePickup(req *sip.Request, tx sip.ServerTransaction, caller 
 	for copyReq.RemoveHeader("Record-Route") {
 	}
 	copyReq.Contact().Address = from
-	in, err := s.phoneDialogs(req.Transport()).ReadInvite(copyReq, tx)
+	in, err := s.phoneDialogs(req.Transport()).ReadInvite(dialogInvite(copyReq), tx)
 	if err != nil {
 		respond(req, tx, sip.StatusBadRequest, "Invalid INVITE")
 		return
@@ -161,7 +161,7 @@ func (s *Server) servePickup(req *sip.Request, tx sip.ServerTransaction, caller 
 			case sip.StatusForbidden:
 				_ = in.Respond(status, "Call Pickup Group Required", nil)
 			case sip.StatusNotAcceptableHere:
-				_ = in.Respond(status, "No Common G.711 Codec", nil)
+				_ = in.Respond(status, "No Common Audio Codec", nil)
 			default:
 				_ = in.Respond(status, "No Ringing Calls In Pickup Group", nil)
 			}
@@ -198,7 +198,7 @@ func (s *Server) preparePickup(call *ringingPickup, picker *pickupRequest, req *
 		}
 		picker.relay, picker.ownsRelay = relay, true
 		origin := &relay.ends[0]
-		origin.setSecure(call.request.Transport() == "TLS")
+		origin.setSecure(securePhone(call.request.Transport()))
 		offer, err := relay.readOffer(call.request.Body(), origin.peer)
 		if err != nil || origin.applyOffer(offer) != nil {
 			relay.close()
@@ -206,7 +206,7 @@ func (s *Server) preparePickup(call *ringingPickup, picker *pickupRequest, req *
 		}
 	}
 	offer, err := picker.relay.readOffer(req.Body(), picker.peer)
-	end := &mediaEnd{peer: picker.peer, secure: req.Transport() == "TLS"}
+	end := &mediaEnd{peer: picker.peer, secure: securePhone(req.Transport())}
 	if err != nil || end.acceptSDP(offer.audio, offer.session.Attributes) != nil {
 		if picker.ownsRelay {
 			picker.relay.close()
@@ -232,7 +232,7 @@ func (s *Server) connectPickup(ctx context.Context, tx sip.ServerTransaction, in
 	relay := picker.relay
 	end := &relay.ends[1]
 	end.peer = picker.peer
-	end.setSecure(picker.in.InviteRequest.Transport() == "TLS")
+	end.setSecure(securePhone(s.inboundTransport(picker.in)))
 	if err := end.applyOffer(picker.offer); err != nil {
 		if in != nil {
 			record.Status = sip.StatusNotAcceptableHere
@@ -243,10 +243,10 @@ func (s *Server) connectPickup(ctx context.Context, tx sip.ServerTransaction, in
 	}
 	traceRoute(picker.trace, "call_pickup", record.CalleeExtension, "")
 	bridge := &bridge{ended: make(chan bool, 1)}
-	pickerLeg := pickupLeg(picker.in, bridge)
+	pickerLeg := s.pickupLeg(picker.in, bridge)
 	s.mu.Lock()
 	if in != nil {
-		origin := pickupLeg(in, bridge)
+		origin := s.pickupLeg(in, bridge)
 		if record.Direction == "" {
 			origin.tenantID, pickerLeg.tenantID = record.TenantID, record.TenantID
 			origin.transferUser, pickerLeg.transferUser = picker.line.UserID, record.CallerID
@@ -328,6 +328,6 @@ func (s *Server) connectPickup(ctx context.Context, tx sip.ServerTransaction, in
 	return true
 }
 
-func pickupLeg(in *sipgo.DialogServerSession, bridge *bridge) callLeg {
-	return callLeg{source: in.InviteRequest.Source(), transport: in.InviteRequest.Transport(), bridge: bridge, incoming: in}
+func (s *Server) pickupLeg(in *sipgo.DialogServerSession, bridge *bridge) callLeg {
+	return callLeg{source: in.InviteRequest.Source(), transport: s.inboundTransport(in), bridge: bridge, incoming: in}
 }

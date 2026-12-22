@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gotranspile/g722"
 	"github.com/pion/rtp"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
@@ -19,8 +20,8 @@ import (
 )
 
 type webRTC struct {
-	api   *webrtc.API
-	close func() error
+	api, wide *webrtc.API
+	close     func() error
 }
 
 func openWebRTC(cfg config.SIPWebRTCConfig) (*webRTC, error) {
@@ -28,13 +29,19 @@ func openWebRTC(cfg config.SIPWebRTCConfig) (*webRTC, error) {
 	if err := codecs.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: webCodec, PayloadType: 0}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
 	}
+	var hd webrtc.MediaEngine
+	if err := hd.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: wideCodec, PayloadType: 9}, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, err
+	}
 	settings, closeUDP, err := rtc.ListenUDP(cfg.Listen, cfg.PublicIP)
 	if err != nil {
 		return nil, fmt.Errorf("webrtc listen: %w", err)
 	}
-	return &webRTC{api: webrtc.NewAPI(webrtc.WithMediaEngine(&codecs), webrtc.WithSettingEngine(settings)), close: closeUDP}, nil
+	return &webRTC{wide: webrtc.NewAPI(webrtc.WithMediaEngine(&hd), webrtc.WithSettingEngine(settings)), api: webrtc.NewAPI(webrtc.WithMediaEngine(&codecs), webrtc.WithSettingEngine(settings)), close: closeUDP}, nil
 }
 
+// RFC 3551 uses an 8 kHz RTP timestamp clock for 16 kHz G.722 audio.
+var wideCodec = webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1}
 var webCodec = webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypePCMU, ClockRate: 8000, Channels: 1}
 
 type sipAudio struct {
@@ -42,7 +49,8 @@ type sipAudio struct {
 	payload uint8
 }
 
-func readSIPAudio(body []byte) (sipAudio, error) {
+func readSIPAudio(body []byte) (sipAudio, error) { return parsePhoneAudio(body, false) }
+func parsePhoneAudio(body []byte, wide bool) (sipAudio, error) {
 	var session sdp.SessionDescription
 	if err := session.Unmarshal(body); err != nil {
 		return sipAudio{}, err
@@ -62,28 +70,56 @@ func readSIPAudio(body []byte) (sipAudio, error) {
 	if err != nil || !ip.Is4() || !(ip.IsGlobalUnicast() || ip.IsLoopback()) {
 		return sipAudio{}, errors.New("invalid SIP audio address")
 	}
+	// Shared prompts are stored at 8 kHz. Keep G.711 preference for queues
+	// with legacy agents, while allowing wideband-only endpoints.
+	hasG722 := false
 	for _, format := range audio.MediaName.Formats {
 		switch format {
+		case "9":
+			hasG722 = true
+			if !wide {
+				continue
+			}
+			return sipAudio{netip.AddrPortFrom(ip, uint16(audio.MediaName.Port.Value)), 9}, nil
 		case "0":
 			return sipAudio{netip.AddrPortFrom(ip, uint16(audio.MediaName.Port.Value)), 0}, nil
 		case "8":
 			return sipAudio{netip.AddrPortFrom(ip, uint16(audio.MediaName.Port.Value)), 8}, nil
 		}
 	}
-	return sipAudio{}, errors.New("SIP peer requires a codec other than G.711")
+	if hasG722 {
+		return sipAudio{netip.AddrPortFrom(ip, uint16(audio.MediaName.Port.Value)), 9}, nil
+	}
+	return sipAudio{}, errors.New("SIP peer requires a codec other than G.711 or G.722")
 }
 
 type webMedia struct {
-	pc     *webrtc.PeerConnection
-	conn   *net.UDPConn
-	target atomic.Pointer[sipAudio]
+	payload uint8
+	pc      *webrtc.PeerConnection
+	conn    *net.UDPConn
+	target  atomic.Pointer[sipAudio]
 }
 
-func (w *webRTC) answer(ctx context.Context, bind netip.Addr, offer string, failed func()) (*webMedia, string, error) {
+func (w *webRTC) answer(ctx context.Context, bind netip.Addr, offer string, hd bool, failed func()) (*webMedia, string, error) {
 	if len(offer) == 0 || len(offer) > 64<<10 || !strings.Contains(offer, "\nm=audio ") {
 		return nil, "", ErrWebRequest
 	}
-	pc, err := w.api.NewPeerConnection(webrtc.Configuration{})
+	api, pt := w.api, uint8(0)
+	var desc sdp.SessionDescription
+	if err := desc.Unmarshal([]byte(offer)); err != nil {
+		return nil, "", ErrWebRequest
+	}
+	for _, md := range desc.MediaDescriptions {
+		if md.MediaName.Media != "audio" {
+			continue
+		}
+		formats := " " + strings.Join(md.MediaName.Formats, " ") + " "
+		if strings.Contains(formats, " 9 ") && (hd || !strings.Contains(formats, " 0 ")) {
+			api, pt = w.wide, 9
+		}
+		break
+	}
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		return nil, "", err
 	}
@@ -92,7 +128,7 @@ func (w *webRTC) answer(ctx context.Context, bind netip.Addr, offer string, fail
 		pc.Close()
 		return nil, "", err
 	}
-	m := &webMedia{pc: pc, conn: conn}
+	m := &webMedia{payload: pt, pc: pc, conn: conn}
 	answer, err := m.negotiate(ctx, offer, failed)
 	if err != nil {
 		m.close()
@@ -102,7 +138,11 @@ func (w *webRTC) answer(ctx context.Context, bind netip.Addr, offer string, fail
 }
 
 func (m *webMedia) negotiate(ctx context.Context, offer string, failed func()) (string, error) {
-	track, err := webrtc.NewTrackLocalStaticRTP(webCodec, "audio", "tayga")
+	codec := webCodec
+	if m.payload == 9 {
+		codec = wideCodec
+	}
+	track, err := webrtc.NewTrackLocalStaticRTP(codec, "audio", "tayga")
 	if err != nil {
 		return "", err
 	}
@@ -152,11 +192,64 @@ func (m *webMedia) negotiate(ctx context.Context, offer string, failed func()) (
 func (m *webMedia) close() { m.conn.Close(); m.pc.Close() }
 
 func (m *webMedia) offer(formats string) []byte {
+	if formats == "0 8" && m.payload == 9 {
+		formats = "9 0 8"
+	}
 	addr := m.conn.LocalAddr().(*net.UDPAddr).AddrPort()
 	return []byte(fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 %s\r\ns=Tayga\r\nc=IN IP4 %s\r\nt=0 0\r\nm=audio %d RTP/AVP %s\r\na=sendrecv\r\n", addr.Addr(), addr.Addr(), addr.Port(), formats))
 }
 
+// Keep the codec predictor state independent per direction and per call.
+// Narrowband conversion uses the codec's built-in 8 kHz mode. Equal codecs
+// are forwarded without decoding or losing the upper half of the spectrum.
+type phoneCodec struct {
+	enc *g722.Encoder
+	dec *g722.Decoder
+}
+
+func (c *phoneCodec) convert(p []byte, from, to uint8) []byte {
+	if from == to {
+		return p
+	}
+	if from == 9 {
+		if c.dec == nil {
+			c.dec = g722.NewDecoder(g722.Rate64000, g722.FlagSampleRate8000)
+		}
+		samples := make([]int16, len(p))
+		n := c.dec.Decode(samples, p)
+		b := make([]byte, n)
+		for i, s := range samples[:n] {
+			if to == 8 {
+				b[i] = g711.EncodeAlawFrame(s)
+			} else {
+				b[i] = g711.EncodeUlawFrame(s)
+			}
+		}
+		return b
+	}
+	if to == 9 {
+		if c.enc == nil {
+			c.enc = g722.NewEncoder(g722.Rate64000, g722.FlagSampleRate8000)
+		}
+		samples := make([]int16, len(p))
+		for i, s := range p {
+			if from == 8 {
+				samples[i] = g711.DecodeAlawFrame(s)
+			} else {
+				samples[i] = g711.DecodeUlawFrame(s)
+			}
+		}
+		b := make([]byte, len(p))
+		return b[:c.enc.Encode(b, samples)]
+	}
+	if to == 8 {
+		return g711.Ulaw2Alaw(p)
+	}
+	return g711.Alaw2Ulaw(p)
+}
+
 func (m *webMedia) toSIP(track *webrtc.TrackRemote) {
+	var codec phoneCodec
 	for {
 		pkt, _, err := track.ReadRTP()
 		if err != nil {
@@ -165,9 +258,7 @@ func (m *webMedia) toSIP(track *webrtc.TrackRemote) {
 		if target := m.target.Load(); target != nil {
 			pkt.Header.Extension = false
 			pkt.PayloadType = target.payload
-			if target.payload == 8 {
-				pkt.Payload = g711.Ulaw2Alaw(pkt.Payload)
-			}
+			pkt.Payload = codec.convert(pkt.Payload, m.payload, target.payload)
 			if wire, err := pkt.Marshal(); err == nil {
 				_, _ = m.conn.WriteToUDPAddrPort(wire, target.address)
 			}
@@ -199,12 +290,13 @@ func (c *webAudioClock) translate(source netip.AddrPort, p *rtp.Packet) {
 		c.source = source
 		c.ssrc = p.SSRC
 		c.sequence = p.SequenceNumber
-		// One byte per sample for both G.711 codecs.
+		// One encoded byte per RTP tick for G.711 and 64 kbit/s G.722.
 		c.nextTime = p.Timestamp + uint32(len(p.Payload))
 	}
 }
 
 func (m *webMedia) fromSIP(track *webrtc.TrackLocalStaticRTP) {
+	var codec phoneCodec
 	var clock webAudioClock
 	buf := make([]byte, 2048)
 	for {
@@ -221,9 +313,11 @@ func (m *webMedia) fromSIP(track *webrtc.TrackLocalStaticRTP) {
 			continue
 		}
 		pkt.Header.Extension = false
-		if pkt.PayloadType == 8 {
-			pkt.Payload = g711.Alaw2Ulaw(pkt.Payload)
+		if source != clock.source || pkt.SSRC != clock.ssrc {
+			codec = phoneCodec{}
 		}
+		pkt.Payload = codec.convert(pkt.Payload, pkt.PayloadType, m.payload)
+		pkt.PayloadType = m.payload
 		clock.translate(source, &pkt)
 		_ = track.WriteRTP(&pkt)
 	}

@@ -52,33 +52,42 @@ func (l *sipListener) ReadFrom(buf []byte) (int, net.Addr, error) {
 }
 
 type Server struct {
-	directory     *auth.Layer
-	log           *slog.Logger
-	store         storage.Driver
-	ctx           context.Context
-	cancel        context.CancelFunc
-	conn          net.PacketConn
-	ua            *sipgo.UserAgent
-	dialogs       sipgo.DialogUA
-	secureDialogs sipgo.DialogUA
-	tlsConn       net.Listener
-	tlsExpiry     func() *time.Time
-	tlsDone       chan struct{}
-	tlsPort       int
-	tlsHost       string
-	requireTLS    bool
-	admission     *admission
-	provisioning  *phoneProvisioning
-	routing       routingManager
-	sipDNS        sipResolver
-	diagnostics   diagnostics
-	voicePorts    mediaPortPool
-	webRTC        *webRTC
-	webPhones     map[string]*webPhone
-	webSources    map[string]*webPhone
-	addr          netip.AddrPort
-	host          string
-	key           [32]byte
+	directory               *auth.Layer
+	log                     *slog.Logger
+	store                   storage.Driver
+	ctx                     context.Context
+	cancel                  context.CancelFunc
+	conn                    net.PacketConn
+	ua                      *sipgo.UserAgent
+	dialogs                 sipgo.DialogUA
+	secureDialogs           sipgo.DialogUA
+	tcpDialogs, dtlsDialogs sipgo.DialogUA
+	tcpListener             net.Listener
+	tcpDone                 chan struct{}
+	tcpPort, dtlsPort       int
+	dtlsUA                  *sipgo.UserAgent
+	dtls                    *dtlsSocket
+	dtlsDone                chan struct{}
+
+	tlsConn      net.Listener
+	tlsExpiry    func() *time.Time
+	tlsDone      chan struct{}
+	tlsPort      int
+	tlsHost      string
+	requireTLS   bool
+	admission    *admission
+	provisioning *phoneProvisioning
+	routing      routingManager
+	sipDNS       sipResolver
+	office       map[officeKey]*officeLine
+	diagnostics  diagnostics
+	voicePorts   mediaPortPool
+	webRTC       *webRTC
+	webPhones    map[string]*webPhone
+	webSources   map[string]*webPhone
+	addr         netip.AddrPort
+	host         string
+	key          [32]byte
 
 	queueMu      sync.Mutex
 	queueOffers  map[queueOfferKey]*queueOffer
@@ -95,6 +104,7 @@ type Server struct {
 	busy           map[string]int
 	transfers      map[string]transferTicket
 	closing        bool
+	ready          chan struct{}
 	handlers       sync.WaitGroup
 	done           chan struct{}
 	closeOnce      sync.Once
@@ -135,7 +145,7 @@ func StartWithDirectory(ctx context.Context, cfg config.SIPConfig, hostname stri
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		admission: admission, directory: directory, sipDNS: net.DefaultResolver,
+		ready: make(chan struct{}), admission: admission, directory: directory, sipDNS: net.DefaultResolver,
 		log: log, store: store, ctx: ctx, cancel: cancel, conn: conn, addr: addr, host: hostname, ua: ua,
 		registrations: make(map[string]registration), nonces: make(map[string]time.Time),
 		legs: make(map[string]callLeg), ringingPickups: make(map[string][]*ringingPickup), busy: make(map[string]int), transfers: make(map[string]transferTicket), done: make(chan struct{}),
@@ -183,6 +193,12 @@ func StartWithDirectory(ctx context.Context, cfg config.SIPConfig, hostname stri
 		conn.Close()
 		return nil, fmt.Errorf("restore SIP queue callbacks: %w", err)
 	}
+	if err := s.prepareOffice(cfg); err != nil {
+		cancel()
+		ua.Close()
+		conn.Close()
+		return nil, err
+	}
 	if cfg.WebRTC != nil {
 		s.webRTC, err = openWebRTC(*cfg.WebRTC)
 		if err != nil {
@@ -202,18 +218,22 @@ func StartWithDirectory(ctx context.Context, cfg config.SIPConfig, hostname stri
 		conn.Close()
 		return nil, err
 	}
-	server.OnRegister(s.handle(s.admit(s.register)))
-	server.OnInvite(s.handle(s.admit(s.invite)))
-	server.OnAck(s.handle(s.ack))
-	server.OnBye(s.handle(s.bye))
-	server.OnRefer(s.handle(s.refer))
-	server.OnInfo(s.handle(s.receiveDigit))
-	server.OnOptions(s.handle(s.admit(func(req *sip.Request, tx sip.ServerTransaction) {
-		respond(req, tx, 200, "OK", sip.NewHeader("Allow", "REGISTER, INVITE, ACK, CANCEL, BYE, REFER, OPTIONS"))
-	})))
-	if cfg.TLS != nil {
-		if err := s.startTLS(server, *cfg.TLS, certificates); err != nil {
+	s.bindMethods(server, false)
+	if cfg.TCPListen != "" {
+		if err := s.startTCP(server, cfg.TCPListen); err != nil {
 			cancel()
+			ua.Close()
+			conn.Close()
+			if s.webRTC != nil {
+				s.webRTC.close()
+			}
+			return nil, err
+		}
+	}
+	if cfg.TLS != nil {
+		if err := s.startTLS(server, *cfg.TLS, certificates, cfg.DTLSListen); err != nil {
+			cancel()
+			s.closeTransports()
 			ua.Close()
 			conn.Close()
 			if s.webRTC != nil {
@@ -244,8 +264,12 @@ func StartWithDirectory(ctx context.Context, cfg config.SIPConfig, hostname stri
 		}
 		s.provisioning = p
 	}
+	close(s.ready)
 	go s.expire()
 	s.publishRouting(snapshot)
+	if len(s.office) > 0 {
+		s.handlers.Go(s.watchOffice)
+	}
 	s.handlers.Go(s.watchRouting)
 	s.handlers.Go(s.watchQueueCallbacks)
 	log.Info("SIP listener enabled", "udp", addr)
@@ -261,10 +285,7 @@ func (s *Server) Close() {
 		if s.provisioning != nil {
 			s.provisioning.close()
 		}
-		if s.tlsConn != nil {
-			s.tlsConn.Close()
-			<-s.tlsDone
-		}
+		s.closeTransports()
 		s.conn.Close()
 		<-s.done
 		s.ua.Close()
@@ -277,6 +298,12 @@ func (s *Server) Close() {
 
 func (s *Server) handle(fn func(*sip.Request, sip.ServerTransaction)) func(*sip.Request, sip.ServerTransaction) {
 	return func(req *sip.Request, tx sip.ServerTransaction) {
+		// Don't admit early TCP calls until the TLS policy and all transports are ready.
+		select {
+		case <-s.ready:
+		case <-s.ctx.Done():
+			return
+		}
 		s.mu.Lock()
 		if s.closing {
 			s.mu.Unlock()
@@ -341,7 +368,7 @@ func (s *Server) localURI(uri sip.Uri, user *storage.User) bool {
 	ipHost := strings.TrimSuffix(strings.TrimPrefix(uri.Host, "["), "]")
 	return (strings.EqualFold(ipHost, s.addr.Addr().String()) || strings.EqualFold(uri.Host, s.host) ||
 		strings.EqualFold(uri.Host, domain) || s.tlsHost != "" && strings.EqualFold(uri.Host, s.tlsHost)) &&
-		(uri.Port == 0 || uri.Port == int(s.addr.Port()) || uri.Port == s.tlsPort)
+		(uri.Port == 0 || uri.Port == int(s.addr.Port()) || uri.Port == s.tlsPort || uri.Port == s.tcpPort || uri.Port == s.dtlsPort)
 }
 
 func respond(req *sip.Request, tx sip.ServerTransaction, code int, reason string, headers ...sip.Header) {
@@ -358,4 +385,30 @@ func sourceURI(user, source string) (sip.Uri, error) {
 		return sip.Uri{}, fmt.Errorf("invalid source: %w", err)
 	}
 	return sip.Uri{User: user, Host: addr.Addr().String(), Port: int(addr.Port())}, nil
+}
+
+func (s *Server) bindMethods(server *sipgo.Server, dtls bool) {
+	handle := s.handle
+	if dtls {
+		handle = func(f func(*sip.Request, sip.ServerTransaction)) func(*sip.Request, sip.ServerTransaction) {
+			return s.handle(func(req *sip.Request, tx sip.ServerTransaction) {
+				// Transport identity comes from the authenticated listener, never from Via.
+				packet := req.Clone()
+				packet.SetTransport("DTLS")
+				f(packet, tx)
+			})
+		}
+	}
+	server.OnRegister(handle(s.admit(s.register)))
+	if len(s.office) > 0 {
+		server.OnNotify(handle(s.admit(s.officeNotify)))
+	}
+	server.OnInvite(handle(s.admit(s.invite)))
+	server.OnAck(handle(s.ack))
+	server.OnBye(handle(s.bye))
+	server.OnRefer(handle(s.refer))
+	server.OnInfo(handle(s.receiveDigit))
+	server.OnOptions(handle(s.admit(func(req *sip.Request, tx sip.ServerTransaction) {
+		respond(req, tx, 200, "OK", sip.NewHeader("Allow", "REGISTER, INVITE, ACK, CANCEL, BYE, REFER, OPTIONS"))
+	})))
 }

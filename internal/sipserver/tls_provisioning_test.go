@@ -147,6 +147,9 @@ func TestSecureSIPAndTFTPProvisioning(t *testing.T) {
 		return p
 	}
 	first, second := securePhone("101", caller, pass), securePhone("102", callee, calleePass)
+	checkSecureCall(t, first, second, "TLS")
+}
+func checkSecureCall(t *testing.T, first, second *phone, protocol string) {
 	plain := first.authorize(first.start(sip.INVITE, "sip:102@"+first.server.String(), "", []byte(first.sound())), "SHA-256")
 	first.send(first.dialogRequest(sip.ACK, plain, first.response(488), false))
 	firstKey := bytes.Repeat([]byte{0x11}, 30)
@@ -156,11 +159,11 @@ func TestSecureSIPAndTFTPProvisioning(t *testing.T) {
 	}
 	callerOffer := first.authorize(first.start(sip.INVITE, "sip:102@"+first.server.String(), "", []byte(secureAudio(first, firstKey, "7"))), "SHA-256")
 	calleeOffer := second.request(sip.INVITE)
-	if calleeOffer.Transport() != "TLS" || calleeOffer.From().DisplayName != "Phone caller" {
-		t.Fatalf("unexpected secure SIP routing / display name: %s %q", calleeOffer.Transport(), calleeOffer.From().DisplayName)
+	if calleeOffer.Via().Transport != protocol || calleeOffer.From().DisplayName != "Phone caller" {
+		t.Fatalf("unexpected secure SIP routing / display name: %s %q", calleeOffer.Via().Transport, calleeOffer.From().DisplayName)
 	}
 	tag, txToSecond := testSDESCrypto(t, calleeOffer.Body())
-	second.send(reply(calleeOffer, 200, "OK", "<sip:102@"+second.conn.LocalAddr().String()+";transport=tls>", secureAudio(second, secondKey, tag)))
+	second.send(reply(calleeOffer, 200, "OK", "<sip:102@"+second.conn.LocalAddr().String()+";transport="+strings.ToLower(protocol)+">", secureAudio(second, secondKey, tag)))
 	second.request(sip.ACK)
 	callerAnswer := first.response(200)
 	first.send(first.dialogRequest(sip.ACK, callerOffer, callerAnswer, true))
