@@ -1,6 +1,12 @@
 package config
 
-import "testing"
+import (
+	"bytes"
+	"os"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
 
 func TestSIPDialplanScope(t *testing.T) {
 	makeConfig := func() SIPConfig {
@@ -31,13 +37,37 @@ func TestSIPDialplanScope(t *testing.T) {
 }
 
 func TestSIPTransportAndRegistrarValidation(t *testing.T) {
+	// Exercise the exact configuration shown to PBX administrators.
+	doc, err := os.ReadFile("../../docs/sip.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := bytes.Cut(doc, []byte("## Транспорт и регистрация на УАТС Svetets TMS"))
+	if !ok {
+		t.Fatal("missing PBX configuration section")
+	}
+	_, block, ok := bytes.Cut(section, []byte("```yaml"))
+	if !ok {
+		t.Fatal("missing PBX configuration example")
+	}
+	example, _, ok := bytes.Cut(block, []byte("```"))
+	if !ok {
+		t.Fatal("unterminated PBX configuration example")
+	}
 	valid := func() SIPConfig {
-		return SIPConfig{Enabled: true, Listen: "192.0.2.1:5060", TCPListen: "192.0.2.1:5060", DTLSListen: "192.0.2.1:5061",
-			TLS: &SIPTLSConfig{Listen: "192.0.2.1:5061", Host: "sip.example.org"},
-			Registrars: []SIPRegistrar{{Tenant: "office", Domain: "tms.example.org", Transport: "tcp",
-				Peers: []string{"192.0.2.10:5060", "192.0.2.11:5060"}, SRVDomain: "tms.example.org",
-				ReturnPeers: []string{"192.0.2.12:5060"}, SourceNetworks: []string{"192.0.2.0/24"},
-				Lines: []SIPRegistrarLine{{Extension: "101", Username: "8101", PasswordEnv: "TAYGA_OFFICE_101", Prefixes: []string{"8", "+7"}}}}}}
+		t.Helper()
+		var cfg struct {
+			SIP SIPConfig `yaml:"sip"`
+		}
+		decoder := yaml.NewDecoder(bytes.NewReader(example))
+		decoder.KnownFields(true)
+		if err := decoder.Decode(&cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.SIP.Enabled || len(cfg.SIP.Registrars) != 1 || len(cfg.SIP.Registrars[0].Peers) < 2 || len(cfg.SIP.Registrars[0].Lines) == 0 {
+			t.Fatal("incomplete PBX example")
+		}
+		return cfg.SIP
 	}
 	if err := valid().Validate(); err != nil {
 		t.Fatal(err)
