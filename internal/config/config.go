@@ -521,6 +521,7 @@ type ACMEConfig struct {
 type HTTPConfig struct {
 	Listen    string `yaml:"listen"`     // plain HTTP (optional when TLSListen is set)
 	TLSListen string `yaml:"tls_listen"` // HTTPS (implicit TLS), e.g. ":8443"
+	HTTP3     bool   `yaml:"http3"`      // Serve QUIC on the same UDP port as HTTPS.
 	// RedirectHTTPToTLS, when true and both Listen and TLSListen are set, redirects HTTP→HTTPS.
 	RedirectHTTPToTLS bool     `yaml:"redirect_http_to_tls"`
 	PublicURL         string   `yaml:"public_url"` // e.g. https://127.0.0.1:8443 for OIDC redirects
@@ -633,6 +634,7 @@ func Default() *Config {
 		HTTP: HTTPConfig{
 			Listen:            ":80",
 			TLSListen:         ":443",
+			HTTP3:             true,
 			RedirectHTTPToTLS: true,
 			PublicURL:         "https://127.0.0.1",
 			Admins:            []string{"admin@example.com"},
