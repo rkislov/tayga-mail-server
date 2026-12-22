@@ -93,10 +93,35 @@ func (p *mediaPortPool) relay(advertise [2]netip.Addr, peers [2]mediaPeer) (*med
 	}
 	for i := range r.ends {
 		for j := range r.ends[i].streams {
-			r.wg.Go(func() { r.ends[i].streams[j].forward(&r.ends[1-i].streams[j], j == 0) })
+			r.startForward(i, j)
 		}
 	}
 	return r, nil
+}
+
+func (r *mediaRelay) startForward(i, j int) {
+	stream := &r.ends[i].streams[j]
+	conn := stream.conn
+	r.wg.Go(func() { stream.forward(conn, &r.ends[1-i].streams[j], j == 0) })
+}
+
+// The agent's ports must stay fixed while trying another provider. This
+// is only called before receiving a customer SDP or accepting any media.
+func (r *mediaRelay) switchCallbackPorts(pool *mediaPortPool) error {
+	pair, err := pool.pair()
+	if err != nil {
+		return err
+	}
+	for j, conn := range pair {
+		stream := &r.ends[1].streams[j]
+		stream.mu.Lock()
+		old := stream.conn
+		stream.conn = conn
+		stream.mu.Unlock()
+		old.Close()
+		r.startForward(1, j)
+	}
+	return nil
 }
 
 func (r *mediaRelay) close() {
@@ -110,14 +135,14 @@ func (r *mediaRelay) close() {
 	r.wg.Wait()
 }
 
-func (m *mediaStream) forward(other *mediaStream, rtp bool) {
+func (m *mediaStream) forward(conn *net.UDPConn, other *mediaStream, rtp bool) {
 	buf := make([]byte, 65536)
 	minimum := 4
 	if rtp {
 		minimum = 12
 	}
 	for {
-		n, source, err := m.conn.ReadFromUDPAddrPort(buf)
+		n, source, err := conn.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			return
 		}

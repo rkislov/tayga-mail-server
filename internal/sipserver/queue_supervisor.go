@@ -42,11 +42,18 @@ func (s *Server) QueueOverview(ctx context.Context, tenantID string) ([]Supervis
 	s.queueMu.Lock()
 	for extension, queue := range voice.queues {
 		key := queueKey{tenantID, extension}
-		entry := SupervisorQueue{Extension: extension, Waiting: len(s.queueWaiting[key]), Agents: make([]SupervisorAgent, 0, len(queue.Agents))}
+		entry := SupervisorQueue{Extension: extension, Agents: make([]SupervisorAgent, 0, len(queue.Agents))}
 		for _, id := range s.queueWaiting[key] {
-			if s.callbacks[id] != nil {
+			if s.callbacks[id] == nil {
+				entry.Waiting++
+			} else {
 				entry.CallbackWaiting++
-				entry.Waiting--
+			}
+		}
+		// Scheduled retries are pending but deliberately not in the live queue.
+		for _, job := range s.callbacks {
+			if job.key() == key && !job.running && job.NextMS > 0 && !slices.Contains(s.queueWaiting[key], job.ID) {
+				entry.CallbackWaiting++
 			}
 		}
 		for _, number := range queue.Agents {

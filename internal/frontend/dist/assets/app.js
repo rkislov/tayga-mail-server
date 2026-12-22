@@ -12392,6 +12392,9 @@ async function openAdminSIP(tenant, domain) {
         const previous = trunk[key];
         trunk[key] = value.trim();
         if (key === 'name') {
+          if (previous) for (const owner of plan.trunks) {
+            if (owner.backups) owner.backups = owner.backups.map(name => name === previous ? trunk.name : name);
+          }
           plan.dialplan.filter(rule => rule.trunk === previous).forEach(rule => { rule.trunk = trunk.name; });
           for (const queue of plan.voice.queues) {
             if (previous && queue.callback?.trunk === previous) queue.callback.trunk = trunk.name;
@@ -12402,6 +12405,9 @@ async function openAdminSIP(tenant, domain) {
       }, { required, placeholder: key === 'peer' ? '203.0.113.20:5060' : key === 'caller_id' ? '+74951230000' : '' }));
     }
     grid.append(
+      input(label('Домен DNS SRV для исходящих звонков', 'Outbound DNS SRV domain'), trunk.srv_domain, value => { trunk.srv_domain = value.trim(); }, {placeholder:'sip.example.org'}),
+      input(label('Дополнительные доверенные IPv4 для SRV', 'Additional trusted SRV IPv4 addresses'), (trunk.srv_addresses || []).join(', '), value => { trunk.srv_addresses = split(value); }, {placeholder:'192.0.2.20, 192.0.2.21'}),
+      input(label('Резервные транки по порядку, до 3 имён', 'Backup trunks in order, up to 3 names'), (trunk.backups || []).join(', '), value => { trunk.backups = split(value); }, {placeholder:'backup1, backup2'}),
       input(label('Пароль Digest', 'Digest password'), trunk.password, value => { trunk.password = value; }, { type: 'password', placeholder: trunk.password_set ? label('Пароль сохранён', 'Password is saved') : '' }),
       input(label('Регистрация у оператора', 'Register with operator'), trunk.register, value => { trunk.register = value; }, { type:'checkbox' }),
       input(label('Первый порт RTP', 'First RTP port'), trunk.media_ports[0], value => { trunk.media_ports[0] = value; }, { type:'number', min:1024, required:true }),
@@ -12422,9 +12428,16 @@ async function openAdminSIP(tenant, domain) {
     incoming.append(directoryButton(label('Добавить входящий маршрут','Add inbound route'), () => {
       trunk.inboundRows.push({did:'', extension:''}); render();
     }));
-    item.append(title, grid, incoming, rowActions(directoryButton(label('Удалить транк', 'Remove trunk'), async () => {
+    const routingHint = document.createElement('p');
+    routingHint.className = 'meta';
+    routingHint.textContent = label('Для исходящих звонков можно указать домен без _sip._udp. Разрешены IP оператора и указанные доверенные адреса. При сбое используются резервные транки. Входящие и регистрация остаются на основном адресе.',
+      'Enter the outbound domain without _sip._udp. Only the operator IP and trusted addresses are allowed. Backup trunks handle technical failures. Incoming calls and registration use the fixed address.');
+    item.append(title, grid, routingHint, incoming, rowActions(directoryButton(label('Удалить транк', 'Remove trunk'), async () => {
       if (!await askConfirm(label('Удалить транк и его исходящие правила?', 'Remove this trunk and its outbound rules?'), {danger:true})) return;
       plan.trunks = plan.trunks.filter(owner => owner !== trunk);
+      for (const owner of plan.trunks) {
+        if (owner.backups) owner.backups = owner.backups.filter(name => name !== trunk.name);
+      }
       plan.dialplan = plan.dialplan.filter(rule => rule.trunk !== trunk.name);
       for (const queue of plan.voice.queues) {
         if (queue.callback?.trunk === trunk.name) {
@@ -12656,7 +12669,10 @@ async function openAdminSIP(tenant, domain) {
     };
     trunk.append(label('Транк для внешних перезвонов', 'Trunk for external callbacks'), select);
     callbackTrunkSelects.set(select, callback);
-    block.append(digit, localizedPromptFields(callback, label('Объявление о перезвоне','Callback announcement')), trunk);
+    block.append(digit,
+      input(label('Всего попыток, включая первую', 'Attempts including the first'), callback.max_attempts || 1, n => { callback.max_attempts = n; }, {type:'number', min:1, max:5, required:true}),
+      input(label('Интервал повтора, секунд', 'Retry interval, seconds'), callback.retry_seconds || 60, n => { callback.retry_seconds = n; }, {type:'number', min:5, max:900, required:true}),
+      localizedPromptFields(callback, label('Объявление о перезвоне','Callback announcement')), trunk);
     if (callback.trunk) {
       block.append(input(label('Разрешённые префиксы E.164', 'Allowed E.164 prefixes'),
         (callback.prefixes || []).join(', '), value => { callback.prefixes = split(value); }, {required:true, placeholder:'+7495, +7812'}));
@@ -13075,8 +13091,15 @@ function sipCallbackOverview(tenant, signal) {
   const summary = document.createElement('summary');
   summary.textContent = label('Обратные звонки', 'Callbacks');
   const results = document.createElement('div');
-  panel.append(summary, results);
+  const notice = document.createElement('p');
+  notice.className = 'msg';
+  notice.setAttribute('role','status');
+  const metrics = document.createElement('p');
+  metrics.className = 'meta sip-callback-metrics';
+  results.className = 'sip-callback-list';
+  panel.append(summary, notice, metrics, results);
   const statuses = {
+    cancelled: label('Отменён', 'Cancelled'),
     waiting: label('Ожидает оператора', 'Waiting for an agent'),
     dialing: label('Звонок абоненту', 'Calling customer'),
     completed: label('Выполнен', 'Completed'),
@@ -13084,6 +13107,11 @@ function sipCallbackOverview(tenant, signal) {
     expired: label('Время ожидания истекло', 'Expired'),
   };
   const reasons = {
+    busy: label('Занято', 'Busy'),
+    offline: label('Телефон не в сети', 'Phone offline'),
+    trunk_unavailable: label('Транк недоступен', 'Trunk unavailable'),
+    supervisor: label('Отменено супервизором', 'Cancelled by supervisor'),
+    wait_timeout: label('Время ожидания истекло', 'Wait timed out'),
     queue_changed: label('Настройки очереди изменились', 'Queue settings changed'),
     destination_unavailable: label('Номер недоступен для исходящего звонка', 'Number is unavailable for callback'),
     no_answer: label('Абонент не ответил', 'Customer did not answer'),
@@ -13092,32 +13120,86 @@ function sipCallbackOverview(tenant, signal) {
     agent_hangup: label('Оператор завершил вызов до соединения', 'Agent hung up before connection'),
     interrupted: label('Вызов прерван при остановке телефонии', 'Call interrupted by SIP shutdown'),
   };
-  const endpoint = '/api/v1/sip/queues/callbacks' + (tenant ? '?tenant_id=' + encodeURIComponent(tenant.id) : '');
-  let loading = false;
+  const scope = tenant ? '?tenant_id=' + encodeURIComponent(tenant.id) : '';
+  const endpoint = '/api/v1/sip/queues/callbacks';
+  const date = ms => new Date(ms).toLocaleString(lang === 'en' ? 'en-GB' : 'ru-RU');
+  let loading = false, changing = false, revisionID = 0;
   let previous;
-  async function refresh() {
-    if (loading || !panel.open || signal.aborted) return;
-    loading = true;
+  async function change(callback, action) {
+    if (changing || signal.aborted) return;
+    const prompt = {
+      cancel: label('Отменить заявку на перезвон?', 'Cancel this callback?'),
+      now: label('Поставить заявку в очередь сейчас?', 'Queue this callback now?'),
+      redial: label('Создать новую заявку на один звонок?', 'Queue one new call?'),
+    };
+    changing = true;
+    ++revisionID;
     try {
-      const {callbacks} = await api(endpoint, {signal});
-      if (signal.aborted || !panel.open) return;
-      const revision = JSON.stringify(callbacks);
+      if (!await askConfirm(prompt[action] + ' ' + callback.number, {danger:action === 'cancel'}) || signal.aborted) return;
+      await api(endpoint + '/action' + scope, {method:'POST', body:JSON.stringify({id:callback.id, action}), signal});
+      setMsg(notice, action === 'cancel' ? label('Заявка отменена', 'Callback cancelled') :
+        label('Заявка в очереди. Сначала позвоним свободному оператору.', 'Queued. An available agent will be called first.'), 'ok');
+    } catch (error) {
+      if (!signal.aborted) setMsg(notice, error.status === 409
+        ? label('Состояние изменилось или очередь заполнена. Проверьте список.', 'The state changed or the queue is full. Check the list.')
+        : label('Не удалось изменить заявку', 'Could not change callback'), 'err');
+    } finally {
+      changing = false;
+      previous = undefined;
+      refresh();
+    }
+  }
+  async function refresh() {
+    if (loading || changing || !panel.open || signal.aborted) return;
+    loading = true;
+    const requestID = revisionID;
+    try {
+      const {callbacks} = await api(endpoint + scope, {signal});
+      if (signal.aborted || !panel.open || requestID !== revisionID) return;
+      const now = Date.now();
+      const revision = JSON.stringify([lang, callbacks, callbacks.map(c => c.next_ms > now)]);
       if (previous === revision) return;
+      const finished = callbacks.filter(c => ['completed','failed','expired'].includes(c.status));
+      const answered = finished.filter(c => c.status === 'completed').length;
+      metrics.textContent = finished.length ? label('Успешные звонки в списке · ', 'Completed calls in list · ') +
+        answered + label(' из ', ' of ') + finished.length + ' (' + Math.round(100 * answered / finished.length) + '%)' : '';
       const rows = callbacks.map(callback => {
-        const row = document.createElement('p');
-        row.className = 'sip-wrap-result';
-        const date = new Date(callback.finished_ms || callback.queued_ms).toLocaleString(lang === 'en' ? 'en-GB' : 'ru-RU');
-        row.textContent = [callback.number, t('sip_queue_number') + ' ' + callback.extension,
-          statuses[callback.status], reasons[callback.reason], date].filter(Boolean).join(' · ');
+        const row = document.createElement('article');
+        row.className = 'sip-callback-row';
+        const info = document.createElement('div'), title = document.createElement('strong');
+        const status = document.createElement('span'), detail = document.createElement('small');
+        const controls = document.createElement('div');
+        const waiting = callback.status === 'waiting';
+        const delayed = waiting && callback.next_ms > now;
+        title.textContent = callback.number + ' · ' + t('sip_queue_number') + ' ' + callback.extension;
+        status.className = 'sip-callback-status';
+        status.dataset.state = callback.status;
+        status.textContent = delayed ? label('Повтор запланирован', 'Retry scheduled') : statuses[callback.status] || callback.status;
+        const next = delayed ? label('Повтор ', 'Retry ') + date(callback.next_ms) : '';
+        detail.textContent = [label('Попытки ', 'Attempts ') + (callback.attempts || 0) + '/' + (callback.max_attempts || 1),
+          reasons[callback.reason], next || date(callback.finished_ms || callback.queued_ms)].filter(Boolean).join(' · ');
+        info.append(title, detail);
+        if (delayed) controls.append(directoryButton(label('В очередь сейчас','Queue now'), () => change(callback,'now')));
+        if (waiting) controls.append(directoryButton(label('Отменить','Cancel'), () => change(callback,'cancel')));
+        if (['failed','expired'].includes(callback.status) && !callback.reissued && callback.reason !== 'destination_rejected') {
+          controls.append(directoryButton(label('Перезвонить','Call again'), () => change(callback,'redial')));
+        }
+        row.append(info, status, controls);
         return row;
       });
       results.replaceChildren(...rows);
       if (!rows.length) results.textContent = label('Обратных звонков пока нет', 'No callbacks yet');
       previous = revision;
     } catch {
-      if (!signal.aborted) results.textContent = label('Не удалось загрузить обратные звонки', 'Could not load callbacks');
-      previous = undefined;
-    } finally { loading = false; }
+      if (!signal.aborted && requestID === revisionID) {
+        metrics.textContent = '';
+        results.textContent = label('Не удалось загрузить обратные звонки', 'Could not load callbacks');
+        previous = undefined;
+      }
+    } finally {
+      loading = false;
+      if (requestID !== revisionID && !changing) refresh();
+    }
   }
   panel.addEventListener('toggle', refresh);
   return {panel, refresh};

@@ -70,6 +70,9 @@ type SIPProvisioningDevice struct {
 }
 
 type SIPTrunkConfig struct {
+	SRVDomain          string            `yaml:"srv_domain,omitempty" json:"srv_domain,omitempty"`
+	SRVAddresses       []string          `yaml:"srv_addresses,omitempty" json:"srv_addresses,omitempty"`
+	Backups            []string          `yaml:"backups,omitempty" json:"backups,omitempty"`
 	HasPassword        bool              `yaml:"-" json:"-"`
 	Name               string            `yaml:"name,omitempty" json:"name,omitempty"`
 	Tenant             string            `yaml:"tenant" json:"tenant,omitempty"`
@@ -211,6 +214,19 @@ func (c SIPConfig) validateRouting() error {
 			}
 		}
 	}
+	for key, t := range trunks {
+		if len(t.Backups) > 3 || len(t.Backups) > 0 && t.CallerID == "" {
+			return fmt.Errorf("SIP trunk %s needs a caller ID and at most three backups", t.Name)
+		}
+		seen := map[string]bool{t.Name: true}
+		for _, name := range t.Backups {
+			other, ok := trunks[routeKey{key.group, name}]
+			if seen[name] || !ok || other.CallerID == "" {
+				return fmt.Errorf("invalid or duplicate backup %q for SIP trunk %s", name, t.Name)
+			}
+			seen[name] = true
+		}
+	}
 	for destination, owner := range registeredDIDs {
 		if mapped, found := inbound[destination]; found && mapped != owner {
 			return fmt.Errorf("SIP peer %s uses %s as the registration identity and a DID for different trunks", destination.group, destination.value)
@@ -264,6 +280,28 @@ func (c SIPTrunkConfig) validate() error {
 	}
 	if c.Tenant == "" || !validAddrPort(c.Peer) || c.Domain != "" && !sipTrunkDomain.MatchString(c.Domain) {
 		return fmt.Errorf("sip.trunk requires tenant, a peer IPv4:port, and an optional SIP domain")
+	}
+	if c.SRVDomain != "" {
+		if c.CallerID == "" || len(c.SRVDomain) > 243 || !strings.Contains(c.SRVDomain, ".") {
+			return fmt.Errorf("outbound SIP SRV requires a DNS domain and caller ID")
+		}
+		if _, err := netip.ParseAddr(c.SRVDomain); err == nil {
+			return fmt.Errorf("SIP SRV requires a DNS name")
+		}
+		for _, part := range strings.Split(c.SRVDomain, ".") {
+			if len(part) > 63 || !sipTrunkDomain.MatchString(part) {
+				return fmt.Errorf("invalid SIP SRV domain")
+			}
+		}
+	}
+	if len(c.SRVAddresses) > 32 || len(c.SRVAddresses) > 0 && c.SRVDomain == "" {
+		return fmt.Errorf("specify an SRV domain and at most 32 trusted addresses")
+	}
+	for _, value := range c.SRVAddresses {
+		ip, err := netip.ParseAddr(value)
+		if err != nil || !sipUnicastIPv4(ip) {
+			return fmt.Errorf("invalid SIP SRV trusted address %q", value)
+		}
 	}
 	if c.Advertise != "" && !validAddrPort(c.Advertise) {
 		return fmt.Errorf("sip.trunk.advertise must be an IPv4:port")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -249,9 +250,13 @@ func (s *Server) canViewSIPQueueOverview(ctx context.Context, user *storage.User
 }
 
 func (s *Server) sipQueueReadScope(w http.ResponseWriter, r *http.Request) (string, bool) {
+	return s.sipQueueScope(w, r, http.MethodGet)
+}
+
+func (s *Server) sipQueueScope(w http.ResponseWriter, r *http.Request, method string) (string, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", "GET")
+	if r.Method != method {
+		w.Header().Set("Allow", method)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return "", false
 	}
@@ -304,6 +309,34 @@ func (s *Server) handleSIPQueueCallbacks(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"callbacks": callbacks})
+}
+
+func (s *Server) handleSIPCallbackAction(w http.ResponseWriter, r *http.Request) {
+	tenant, ok := s.sipQueueScope(w, r, http.MethodPost)
+	if !ok {
+		return
+	}
+	var body struct {
+		ID     string `json:"id"`
+		Action string `json:"action"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(&struct{}{}) != io.EOF || body.ID == "" || len(body.ID) > 128 || body.Action != "cancel" && body.Action != "now" && body.Action != "redial" {
+		writeJSON(w, 400, map[string]string{"error": "expected callback ID and action"})
+		return
+	}
+	err := s.sip.ControlCallback(r.Context(), tenant, body.ID, body.Action)
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		writeJSON(w, 404, map[string]string{"error": "callback not found"})
+	case errors.Is(err, sipserver.ErrCallbackChanged), errors.Is(err, storage.ErrSIPCallbackQueueFull):
+		writeJSON(w, 409, map[string]string{"error": "callback changed or queue full"})
+	case err != nil:
+		writeJSON(w, 500, map[string]string{"error": "cannot update callback"})
+	default:
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
 }
 
 func (s *Server) handleSIPQueueStats(w http.ResponseWriter, r *http.Request) {

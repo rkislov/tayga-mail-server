@@ -57,7 +57,7 @@ func (s *Server) voiceRelay(req *sip.Request, provider *trunk, destination strin
 	adv := [2]netip.Addr{s.addr.Addr(), s.addr.Addr()}
 	peers := [2]mediaPeer{{ip: from.Addr()}, {ip: dest.Addr()}}
 	if provider != nil {
-		ports = &provider.ports
+		ports = provider.ports
 		adv[0], peers[0].networks = provider.mediaIP, provider.mediaNets
 	}
 	return ports.relay(adv, peers)

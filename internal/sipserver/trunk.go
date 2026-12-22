@@ -16,23 +16,29 @@ import (
 )
 
 type trunk struct {
-	name         string
-	organization string
-	tenantID     string
-	domainID     string
-	domainName   string
-	peer         netip.AddrPort
-	domain       string
-	callerID     string
-	dialogs      sipgo.DialogUA
-	credentials  sipgo.DigestAuth
-	register     bool
-	inbound      map[string]string
-	extensions   map[string]bool
-	prefixes     []string
-	mediaIP      netip.Addr
-	mediaNets    []netip.Prefix
-	ports        mediaPortPool
+	resolver         sipResolver
+	name             string
+	organization     string
+	tenantID         string
+	domainID         string
+	domainName       string
+	peer             netip.AddrPort
+	domain           string
+	callerID         string
+	dialogs          sipgo.DialogUA
+	credentials      sipgo.DigestAuth
+	register         bool
+	inbound          map[string]string
+	extensions       map[string]bool
+	prefixes         []string
+	mediaIP          netip.Addr
+	mediaNets        []netip.Prefix
+	ports            *mediaPortPool
+	backups          []*trunk
+	srvDomain        string
+	srvAllowed       map[netip.Addr]bool
+	srvAutoMedia     bool
+	advertise, local netip.AddrPort
 }
 
 func (s *Server) openTrunk(cfg config.SIPTrunkConfig, owner storage.SIPRoutingRecord, password string) (*trunk, error) {
@@ -50,11 +56,25 @@ func (s *Server) openTrunk(cfg config.SIPTrunkConfig, owner storage.SIPRoutingRe
 	if peer == s.addr || peer == advertise {
 		return nil, fmt.Errorf("sip.trunk.peer must differ from the Tayga SIP address")
 	}
-	t := &trunk{name: cfg.Name, organization: owner.TenantName, tenantID: owner.TenantID, domainID: owner.DomainID, domainName: owner.DomainName,
+	t := &trunk{resolver: s.sipDNS, name: cfg.Name, organization: owner.TenantName, tenantID: owner.TenantID, domainID: owner.DomainID, domainName: owner.DomainName,
 		peer: peer, register: cfg.Register, callerID: cfg.CallerID,
 		domain: cfg.Domain, inbound: cfg.Inbound, prefixes: cfg.OutboundPrefixes,
 		extensions: make(map[string]bool, len(cfg.OutboundExtensions)), mediaIP: advertise.Addr(),
-		ports: mediaPortPool{bind: s.addr.Addr(), min: int(cfg.MediaPorts[0]), max: int(cfg.MediaPorts[1])}}
+		srvDomain: cfg.SRVDomain, srvAutoMedia: len(cfg.MediaNetworks) == 0, advertise: advertise, local: s.addr,
+		ports: &mediaPortPool{bind: s.addr.Addr(), min: int(cfg.MediaPorts[0]), max: int(cfg.MediaPorts[1])}}
+	if cfg.SRVDomain != "" {
+		t.srvAllowed = map[netip.Addr]bool{peer.Addr(): true}
+		for _, v := range cfg.SRVAddresses {
+			ip, e := netip.ParseAddr(v)
+			if e != nil {
+				return nil, e
+			}
+			t.srvAllowed[ip] = true
+		}
+		if t.domain == "" {
+			t.domain = cfg.SRVDomain
+		}
+	}
 	if t.domain == "" {
 		t.domain = peer.Addr().String()
 	}

@@ -61,6 +61,7 @@ type queueCallback struct {
 	recoveryUntil  time.Time
 	retryAt        time.Time
 	result         *queueCallbackResult
+	stopOffer      context.CancelFunc
 }
 
 func (c *queueCallback) key() queueKey { return queueKey{c.TenantID, c.Extension} }
@@ -70,6 +71,8 @@ type queueCallbackResult struct {
 	waitMS, talkMS       int64
 	wrap                 *storage.SIPQueueWrapUp
 	release              func()
+	retry                bool
+	nextMS               int64
 }
 
 func acceptsCallback(queue *VoiceQueue, call *storage.SIPCall) bool {
@@ -87,12 +90,21 @@ func allowedCallbackNumber(configured *QueueCallbackConfig, number string) bool 
 		slices.ContainsFunc(configured.Prefixes, func(prefix string) bool { return strings.HasPrefix(number, prefix) })
 }
 
+func setCallbackPolicy(item *storage.SIPQueueCallback, c *QueueCallbackConfig) {
+	item.MaxAttempts = max(1, c.MaxAttempts)
+	item.RetrySeconds = c.RetrySeconds
+	if item.RetrySeconds == 0 {
+		item.RetrySeconds = 60
+	}
+}
+
 func (s *Server) enqueueCallback(call *storage.SIPCall, visit *queueVisit) error {
 	item := storage.SIPQueueCallback{
 		ID: call.ID, TenantID: call.TenantID, Extension: visit.queue.Extension, Number: call.CallerExtension,
 		UserID: call.CallerID, QueuedMS: visit.entered.UnixMilli(), ExpiresMS: time.Now().Add(queueCallbackLifetime).UnixMilli(),
 		Status: storage.SIPCallbackWaiting,
 	}
+	setCallbackPolicy(&item, visit.queue.Callback)
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
 	s.queueMu.Lock()
@@ -129,7 +141,9 @@ func (s *Server) restoreQueueCallbacks(ctx context.Context) error {
 		}
 		s.callbacks[job.ID] = job
 		key := job.key()
-		s.queueWaiting[key] = append(s.queueWaiting[key], job.ID)
+		if item.NextMS <= now.UnixMilli() {
+			s.queueWaiting[key] = append(s.queueWaiting[key], job.ID)
+		}
 	}
 	return nil
 }
@@ -147,11 +161,19 @@ func (s *Server) watchQueueCallbacks() {
 				if job.running || !job.ready || now.Before(job.retryAt) {
 					continue
 				}
+				if job.NextMS > 0 && job.result == nil {
+					if now.UnixMilli() < job.NextMS && now.UnixMilli() < job.ExpiresMS {
+						continue
+					}
+					s.appendWaitingCallback(job)
+				}
 				waiting := s.queueWaiting[job.key()]
 				head := len(waiting) > 0 && waiting[0] == job.ID
 				if head || job.result != nil || now.UnixMilli() >= job.ExpiresMS {
 					job.running = true
-					s.handlers.Go(func() { s.runQueueCallback(job) })
+					ctx, stop := context.WithCancel(s.ctx)
+					job.stopOffer = stop
+					s.handlers.Go(func() { defer stop(); s.runQueueCallback(ctx, job) })
 				}
 			}
 			s.queueMu.Unlock()
@@ -159,10 +181,24 @@ func (s *Server) watchQueueCallbacks() {
 	}
 }
 
-func (s *Server) runQueueCallback(job *queueCallback) {
+// Hold queueMu. Delayed retries must not occupy the head of the live queue.
+func (s *Server) appendWaitingCallback(job *queueCallback) {
+	key := job.key()
+	if !slices.Contains(s.queueWaiting[key], job.ID) {
+		s.queueWaiting[key] = append(s.queueWaiting[key], job.ID)
+	}
+}
+
+func (s *Server) runQueueCallback(offerCtx context.Context, job *queueCallback) {
 	result := job.result
 	if result == nil {
-		result = s.tryQueueCallback(job)
+		result = s.tryQueueCallback(offerCtx, job)
+		if result != nil && result.retry && job.Attempts < job.MaxAttempts {
+			due := time.Now().Add(time.Duration(job.RetrySeconds) * time.Second).UnixMilli()
+			if due < job.ExpiresMS {
+				result.nextMS = due
+			}
+		}
 	}
 	var persisted bool
 	if result != nil {
@@ -171,19 +207,41 @@ func (s *Server) runQueueCallback(job *queueCallback) {
 			Answered: result.status == storage.SIPCallbackCompleted, WaitMS: result.waitMS, TalkMS: result.talkMS, WrapUp: result.wrap,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err := s.store.EndSIPQueueCallback(ctx, call, job.agents, result.from, result.status, result.reason, time.Now().UnixMilli())
+		var err error
+		if result.nextMS > 0 {
+			var changed bool
+			changed, err = s.store.RescheduleSIPQueueCallback(ctx, job.SIPQueueCallback, result.from, result.reason, result.nextMS)
+			if err == nil && !changed {
+				err = storage.ErrNotFound
+			}
+		} else {
+			err = s.store.EndSIPQueueCallback(ctx, call, job.agents, result.from, result.status, result.reason, time.Now().UnixMilli())
+		}
 		cancel()
 		if result.release != nil {
 			result.release()
 			result.release = nil
 		}
-		persisted = err == nil
-		if err != nil {
+		persisted = err == nil || errors.Is(err, storage.ErrNotFound)
+		if errors.Is(err, storage.ErrNotFound) {
+			result.nextMS = 0
+		}
+		if !persisted {
 			s.log.Warn("cannot finish SIP queue callback", "queue", job.Extension, "error", err)
 		}
 	}
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
+	if s.callbacks[job.ID] != job {
+		return
+	}
+	job.stopOffer = nil
+	if persisted && result.nextMS > 0 {
+		s.removeWaitingCall(job.key(), job.ID)
+		job.NextMS, job.Reason = result.nextMS, result.reason
+		job.running, job.result, job.retryAt = false, nil, time.Time{}
+		return
+	}
 	if persisted {
 		delete(s.callbacks, job.ID)
 		s.removeWaitingCall(job.key(), job.ID)

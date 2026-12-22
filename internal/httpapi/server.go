@@ -196,6 +196,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/sip/queues/stats", s.handleSIPQueueStats)
 	mux.HandleFunc("/api/v1/sip/queues/wrapups", s.handleSIPWrapupOverview)
 	mux.HandleFunc("/api/v1/sip/queues/callbacks", s.handleSIPQueueCallbacks)
+	mux.HandleFunc("/api/v1/sip/queues/callbacks/action", s.handleSIPCallbackAction)
 	mux.HandleFunc("/api/v1/sip/wrapups", s.handleSIPWrapups)
 	mux.HandleFunc("/api/v1/sip/voicemail", s.handleSIPVoicemail)
 	mux.HandleFunc("/api/v1/sip/voicemail/", s.handleSIPVoicemail)
