@@ -1953,7 +1953,7 @@ final class NativeWorkspace {
                     String offer = rtc.offer();
                     if (media.detached) throw new java.io.IOException("Phone closed");
                     var data = media.phoneCommand(incoming ? "answer" : "dial", new JSONObject()
-                            .put("call_id", id).put("number", number).put("offer", offer));
+                            .put("call_id", id).put("number", number).put("hd_voice", true).put("offer", offer));
                     JSONObject call = data.optJSONObject("call");
                     if (call != null) id = call.optString("id");
                     rtc.accept(data.getString("answer"));

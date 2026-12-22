@@ -203,6 +203,10 @@ type webTestPeer struct {
 
 func newWebTestPeer(t *testing.T) *webTestPeer {
 	t.Helper()
+	return newWebCodecPeer(t, webCodec)
+}
+func newWebCodecPeer(t *testing.T, codec webrtc.RTPCodecCapability) *webTestPeer {
+	t.Helper()
 	var settings webrtc.SettingEngine
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
@@ -211,7 +215,7 @@ func newWebTestPeer(t *testing.T) *webTestPeer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pc.Close() })
-	track, err := webrtc.NewTrackLocalStaticRTP(webCodec, "audio", "test")
+	track, err := webrtc.NewTrackLocalStaticRTP(codec, "audio", "test")
 	if err != nil {
 		t.Fatal(err)
 	}

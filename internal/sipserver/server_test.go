@@ -26,6 +26,7 @@ type phone struct {
 	server              *net.UDPAddr
 	number, email, pass string
 	signaling           net.Conn
+	wire                string
 	stream              *bufio.Reader
 }
 
@@ -165,6 +166,9 @@ func (p *phone) start(method sip.RequestMethod, target, contact string, body []b
 	transport := "UDP"
 	if p.signaling != nil {
 		transport = "TLS"
+		if p.wire != "" {
+			transport = p.wire
+		}
 	}
 	via := &sip.ViaHeader{ProtocolName: "SIP", ProtocolVersion: "2.0", Transport: transport, Host: addr.IP.String(), Port: addr.Port, Params: sip.NewParams()}
 	via.Params.Add("branch", "z9hG4bK"+storage.NewID())

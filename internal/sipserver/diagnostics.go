@@ -31,12 +31,20 @@ type SIPDiagnostics struct {
 	TLSExpires *time.Time        `json:"tls_expires_at,omitempty"`
 }
 
+type RegistrarDiagnostic struct {
+	Domain    string     `json:"domain"`
+	Transport string     `json:"transport"`
+	Peer      string     `json:"peer,omitempty"`
+	Until     *time.Time `json:"until,omitempty"`
+}
+
 type PhoneDiagnostic struct {
-	Extension    string              `json:"extension"`
-	Name         string              `json:"name"`
-	Registration *phoneRegistration  `json:"registration,omitempty"`
-	WebUntil     *time.Time          `json:"web_until,omitempty"`
-	Profiles     []ProfileDiagnostic `json:"profiles,omitempty"`
+	Registrar    *RegistrarDiagnostic `json:"registrar,omitempty"`
+	Extension    string               `json:"extension"`
+	Name         string               `json:"name"`
+	Registration *phoneRegistration   `json:"registration,omitempty"`
+	WebUntil     *time.Time           `json:"web_until,omitempty"`
+	Profiles     []ProfileDiagnostic  `json:"profiles,omitempty"`
 }
 
 type phoneRegistration struct {
@@ -196,6 +204,9 @@ func traceRoute(tx sip.ServerTransaction, route, target, trunk string) {
 	if t, ok := tx.(*diagnosticTransaction); ok {
 		t.owner.mu.Lock()
 		t.call.Route = route
+		if route == "registrar" && t.call.Direction == "internal" {
+			t.call.Direction = "outbound"
+		}
 		if target != "" {
 			t.call.Target = diagnosticNumber(target)
 		}
@@ -278,6 +289,14 @@ func (s *Server) Diagnostics(ctx context.Context, tenantID, query string) (SIPDi
 	s.mu.Lock()
 	for _, extension := range extensions {
 		item := PhoneDiagnostic{Extension: extension.Extension, Name: extension.Name}
+		if l := s.office[officeKey{tenantID, extension.Extension}]; l != nil {
+			item.Registrar = &RegistrarDiagnostic{Domain: l.profile.Domain, Transport: l.base.transport}
+			if b := l.active(); b != nil && b.credential == extension.CredentialID {
+				until := b.expires
+				item.Registrar.Peer = b.route.peer.String()
+				item.Registrar.Until = &until
+			}
+		}
 		if reg, ok := s.registrations[extension.CredentialID]; ok && now.Before(reg.expires) {
 			item.Registration = &phoneRegistration{Transport: reg.transport, Source: reg.source, Updated: reg.refreshed, Expires: reg.expires}
 		}

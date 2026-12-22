@@ -178,7 +178,7 @@ func (s *Server) serveTimeService(req *sip.Request, tx sip.ServerTransaction, vo
 	}
 	session, err := s.voiceAnswer(req, tx, nil, nil, nil)
 	if err != nil {
-		respond(req, tx, 488, "G.711 Voice Service Unavailable")
+		respond(req, tx, 488, "Voice Service Unavailable")
 		return true
 	}
 	defer session.relay.close()

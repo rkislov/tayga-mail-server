@@ -52,6 +52,15 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 		return
 	}
 	routes := s.routing.active.Load()
+	if l, t := s.officeReturn(req); l != nil {
+		trace := s.traceInvite(req, tx, routingScope{tenantID: t.tenantID}, t.callerNumber(req), l.line.Username, "inbound", req.Transport())
+		defer trace.finish()
+		traceRoute(trace, "registrar", l.line.Extension, t.name)
+		if validOffer(req, trace) {
+			s.incomingTrunkCall(req, trace, t, l.line.Username, l.line.Extension)
+		}
+		return
+	}
 	if t, did, ext, known := routes.incomingRoute(req); known && req.Transport() == "UDP" {
 		if t == nil {
 			if owner, name := routes.inboundOwner(req.Source()); owner.tenantID != "" {
@@ -75,7 +84,7 @@ func (s *Server) invite(req *sip.Request, tx sip.ServerTransaction) {
 		}
 		return
 	}
-	if caller, web := s.webCaller(req); web {
+	if caller, web := s.webCaller(req); web && req.Transport() == "UDP" {
 		if caller == nil {
 			respond(req, tx, 403, "Forbidden")
 			return
@@ -117,11 +126,16 @@ func (s *Server) dial(req *sip.Request, tx sip.ServerTransaction, routes *routin
 		if s.findVoiceRoute(req, tx, caller.TenantID, caller.UserID, caller.Number, number, "", nil) {
 			return
 		}
+		if s.dialOffice(req, tx, caller, number) {
+			return
+		}
 		traceRoute(tx, "extension", number, "")
 		s.callExtension(req, tx, caller, number)
 	case strings.HasPrefix(number, "*"):
 		traceProblem(tx, "destination_unknown")
 		respond(req, tx, 404, "Service Code Not Found")
+	case s.dialOffice(req, tx, caller, number):
+		return
 	case len(routes.trunks) > 0:
 		s.outgoingTrunkCall(req, tx, routes, caller, number)
 	default:
@@ -139,7 +153,7 @@ func validOffer(req *sip.Request, tx sip.ServerTransaction) bool {
 		respond(req, tx, 420, "Bad Extension", sip.NewHeader("Unsupported", require.Value()))
 		return false
 	}
-	if req.Transport() != "TLS" && secureSDP(req.Body()) {
+	if !securePhone(req.Transport()) && secureSDP(req.Body()) {
 		traceProblem(tx, "secure_audio_requires_tls")
 		respond(req, tx, 488, "Secure Audio Requires TLS")
 		return false
@@ -256,7 +270,7 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 	for inReq.RemoveHeader("Record-Route") {
 	}
 	inReq.Contact().Address = callerURI
-	in, err := ua.ReadInvite(inReq, tx)
+	in, err := ua.ReadInvite(dialogInvite(inReq), tx)
 	if err != nil {
 		record.Status = 400
 		respond(req, tx, 400, "Invalid INVITE")
@@ -416,7 +430,7 @@ func (s *Server) reserveFor(caller, callee, number string) bool {
 func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, identity sip.Uri, to callPeer, in *sipgo.DialogServerSession, callerURI sip.Uri, releasePeer func()) callFailure {
 	outUA := s.phoneDialogs(to.transport)
 	var err error
-	secureIn, secureOut := req.Transport() == "TLS", to.transport == "TLS"
+	secureIn, secureOut := securePhone(req.Transport()), securePhone(to.transport)
 	auth := sipgo.DigestAuth{}
 	offer := req.Body()
 	var relay *mediaRelay
@@ -476,11 +490,7 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		outReq.AppendHeader(videoCaller)
 	}
 	outReq.SetBody(offer)
-	if secureOut {
-		outReq.SetTransport("TLS")
-	} else {
-		outReq.SetTransport("UDP")
-	}
+	outReq.SetTransport(dialogTransport(to.transport))
 	outReq.SetDestination(to.source)
 	ringTimeout := 45 * time.Second
 	if to.line != nil && to.line.ForwardNoAnswerUserID != "" {
@@ -561,7 +571,7 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 	out.InviteResponse = res
 	bridge := &bridge{ended: make(chan bool, 1)}
 	first := callLeg{source: req.Source(), transport: req.Transport(), bridge: bridge, incoming: in, tenantID: record.TenantID}
-	second := callLeg{source: to.source, transport: outReq.Transport(), bridge: bridge, outgoing: out, tenantID: record.TenantID}
+	second := callLeg{source: to.source, transport: legTransport(to.transport), bridge: bridge, outgoing: out, tenantID: record.TenantID}
 	if record.Direction == "" {
 		first.transferUser, second.transferUser = record.CalleeID, record.CallerID
 		first.forward = dialogForward(res.Contact().Address, out.Do)

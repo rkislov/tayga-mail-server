@@ -108,6 +108,23 @@ log:
 # sip:
 #   enabled: false
 #   listen: "192.168.10.5:5060"
+#   tcp_listen: "192.168.10.5:5060"
+#   dtls_listen: "192.168.10.5:5061" # UDP, uses sip.tls certificate and requires SRTP.
+#   # Per-user PBX registration (Svetets TMS). Add the PBX to security.allowed_networks.
+#   registrars:
+#     - tenant: default
+#       domain: "tms.example.org"
+#       transport: tcp
+#       srv_domain: "tms.example.org"
+#       peers: ["192.168.20.10:5060", "192.168.20.11:5060"]
+#       return_peers: ["192.168.20.12:5060"]
+#       source_networks: ["192.168.10.0/24"]
+#       media_networks: ["192.168.20.0/24"]
+#       lines:
+#         - extension: "101"
+#           username: "8101"
+#           password_env: "TAYGA_TMS_101_PASSWORD"
+#           prefixes: ["81", "+7"]
 #   trunk:
 #     tenant: default
 #     peer: "203.0.113.20:5060"
@@ -126,7 +143,7 @@ log:
 #     key_file: "./data/certs/sip.key"
 #     require_phones: true
 #   security:
-#     allowed_networks: ["192.168.10.0/24"] # Optional SIP signaling ACL. SIP trunks use their configured peers.
+#     allowed_networks: ["192.168.10.0/24", "192.168.20.0/24"] # Optional SIP signaling ACL. SIP trunks use their configured peers.
 #     requests_per_ip: 50 # Initial requests per second, with a burst of 100.
 #     requests_total: 1000 # Initial requests per second across the server.
 #     sha256_only: false # Enable for SIP phones supporting SHA-256 Digest.

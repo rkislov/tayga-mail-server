@@ -77,7 +77,7 @@ func (t *trunk) destinations(ctx context.Context, number string) []callPeer {
 	for _, candidate := range append([]*trunk{t}, t.backups...) {
 		for _, resolved := range candidate.outbound(ctx, candidate.resolver) {
 			uri := resolved.remoteURI(number)
-			peers = append(peers, callPeer{uri: uri, identity: uri, source: resolved.peer.String(), carrier: true, trunk: resolved})
+			peers = append(peers, callPeer{uri: uri, identity: uri, source: resolved.peer.String(), carrier: true, transport: resolved.transport, trunk: resolved})
 		}
 	}
 	return peers

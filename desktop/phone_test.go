@@ -141,8 +141,8 @@ func TestPhoneLoopback(t *testing.T) {
 	wait(b, sb, "active")
 	ma.live.Store(true)
 	mb.live.Store(true)
-	pcm := make([]byte, 320)
-	for i := 0; i < 320; i += 2 {
+	pcm := make([]byte, 640)
+	for i := 0; i < len(pcm); i += 2 {
 		binary.LittleEndian.PutUint16(pcm[i:], 8000)
 	}
 	hasSignal := func(m *phoneMedia) bool {

@@ -39,6 +39,7 @@ var (
 )
 
 type WebRequest struct {
+	HDVoice        bool   `json:"hd_voice,omitempty"`
 	AcceptTransfer bool   `json:"accept_transfer,omitempty"`
 	Action         string `json:"action"`
 	Session        string `json:"session"`
@@ -136,6 +137,15 @@ func (s *Server) WebPhone(ctx context.Context, user *storage.User, req WebReques
 		p, err := s.startWebPhone(account, req.AcceptTransfer)
 		if err != nil {
 			return WebState{}, err
+		}
+		if line := s.officeLine(account); line != nil {
+			line.mu.Lock()
+			err = line.bind(s, account.CredentialID, defaultExpiry)
+			line.mu.Unlock()
+			if err != nil {
+				p.cancel()
+				return WebState{}, ErrWebUnavailable
+			}
 		}
 		return p.state(), nil
 	}
@@ -248,6 +258,9 @@ func (p *webPhone) run() {
 	}
 	delete(p.s.webSources, p.source)
 	p.s.mu.Unlock()
+	if line := p.s.office[officeKey{p.tenantID, p.extension}]; line != nil {
+		line.renew(p.s)
+	}
 	p.jobs.Wait()
 	p.conn.Close()
 	<-done
@@ -352,7 +365,7 @@ func (p *webPhone) dial(ctx context.Context, req WebRequest) (WebState, error) {
 	if err != nil {
 		return WebState{}, err
 	}
-	m, answer, err := p.s.webRTC.answer(ctx, p.s.addr.Addr(), req.Offer, c.cancel)
+	m, answer, err := p.s.webRTC.answer(ctx, p.s.addr.Addr(), req.Offer, req.HDVoice, c.cancel)
 	if err != nil {
 		c.cancel()
 		p.update(c, "ended", 488)
@@ -421,7 +434,7 @@ func (p *webPhone) control(ctx context.Context, req WebRequest) (WebState, error
 	}
 	c.State = "connecting"
 	p.mu.Unlock()
-	m, answer, err := p.s.webRTC.answer(ctx, p.s.addr.Addr(), req.Offer, c.cancel)
+	m, answer, err := p.s.webRTC.answer(ctx, p.s.addr.Addr(), req.Offer, req.HDVoice, c.cancel)
 	if err != nil {
 		p.mu.Lock()
 		if c.State == "connecting" {

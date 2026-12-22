@@ -375,7 +375,7 @@ func (s *Server) serveSIPMedia(w http.ResponseWriter, r *http.Request, tenantID,
 		writeJSON(w, 200, map[string]any{"items": items})
 		return
 	}
-	audio, err := s.store.ReadSIPMedia(r.Context(), tenantID, userID, kind, id)
+	audio, err := s.store.OpenSIPMedia(r.Context(), tenantID, userID, kind, id)
 	if errors.Is(err, storage.ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -386,7 +386,7 @@ func (s *Server) serveSIPMedia(w http.ResponseWriter, r *http.Request, tenantID,
 	}
 	w.Header().Set("Content-Type", "audio/wav")
 	w.Header().Set("Content-Disposition", `inline; filename="tayga-call.wav"`)
-	_, _ = w.Write(audio)
+	http.ServeContent(w, r, "tayga-call.wav", time.Time{}, audio)
 }
 
 func (s *Server) handleSIPWeb(w http.ResponseWriter, r *http.Request) {
