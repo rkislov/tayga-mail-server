@@ -496,11 +496,6 @@ html[data-theme="teriberka"] {
     background: rgba(var(--ui-ink-rgb), 0.06);
   }
 
-  .nav-avatar {
-    @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-sm font-bold text-(--ui-text);
-    background: color-mix(in srgb, var(--btn-spray) 80%, black);
-  }
-
   .nav-user-meta {
     @apply min-w-0 flex flex-col;
   }
@@ -2983,7 +2978,7 @@ html[data-color-mode="light"] {
   .app-shell.nav-open .app-nav { padding-top: 4.5rem; }
 
   .btn, .btn-spray, .btn-secondary, .btn-icon, .burger,
-  .field-input, .field-input-mono, .nav-btn, .nav-user, .nav-avatar,
+  .field-input, .field-input-mono, .nav-btn, .nav-user,
   .folder-btn, .friendly-list-item, .theme-tile, .theme-preview,
   .auth-promo-shot, .chart-card, .ca-panel, .preview-box, .secret,
   .rte, .rte-toolbar button, .chat-bubble, .cal-day, .form-row-check {
@@ -2991,7 +2986,7 @@ html[data-color-mode="light"] {
   }
 
   .btn, .btn:hover, .btn-spray, .btn-spray:hover,
-  .btn-ico.btn-spray, .btn-ico.btn-spray:hover, .nav-avatar {
+  .btn-ico.btn-spray, .btn-ico.btn-spray:hover {
     color: #fff;
   }
 

@@ -11,7 +11,6 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture(t) {
   const {window:w} = new JSDOM(`
-    <span id="nav-avatar"></span>
     <summary id="workspace-profile"><span></span><i>⌄</i></summary>
     <form id="profile-form"></form>
     <button id="btn-notify-perm"></button>`,
@@ -30,9 +29,15 @@ function fixture(t) {
   return w;
 }
 
-test('one profile photo survives navigation and changes in both badges after upload or deletion', async t => {
+test('the sidebar omits the duplicate avatar in both the static and rebuilt navigation', () => {
+  const shell = fs.readFileSync(path.join(__dirname, '../../internal/frontend/dist/index.html'), 'utf8');
+  assert.doesNotMatch(shell, /nav-avatar/);
+  assert.doesNotMatch(source('personal-space.js'), /nav-avatar/);
+});
+
+test('the header photo survives navigation and updates after upload or deletion', async t => {
   const w = fixture(t);
-  const badges = [w.$('nav-avatar'), w.$('workspace-profile').firstElementChild];
+  const badge = w.$('workspace-profile').firstElementChild;
   const photo = w.$('profile-avatar');
   const revoked = [];
   let server = 'original', reads = 0;
@@ -50,24 +55,26 @@ test('one profile photo survives navigation and changes in both badges after upl
   w.api = async (_, opts) => { server = opts.method === 'PUT' ? 'new' : null; };
   w.dispatchEvent(new w.Event('tms-session-started'));
   await settle();
-  const original = badges[0].firstElementChild;
+  const original = badge.firstElementChild;
   w.updateNavUser(w.state.email, false);
   assert.equal(reads, 1);
-  assert.equal(badges[0].firstElementChild, original);
-  for (const badge of badges) assert.equal(badge.querySelector('img').src, 'blob:original');
+  assert.equal(badge.firstElementChild, original);
+  assert.equal(badge.querySelector('img').src, 'blob:original');
   assert.equal(photo.hidden, false);
+  assert.equal(photo.src, 'blob:original');
   const input = w.document.querySelector('.profile-avatar-controls input');
   Object.defineProperty(input, 'files', {value:[new w.File([''], 'photo.png', {type:'image/png'})]});
   await input.onchange();
-  for (const badge of badges) assert.equal(badge.querySelector('img').src, 'blob:new');
+  assert.equal(badge.querySelector('img').src, 'blob:new');
+  assert.equal(photo.src, 'blob:new');
   await w.document.querySelector('.profile-avatar-controls button').onclick();
-  for (const badge of badges) assert.equal(badge.textContent, 'РК');
+  assert.equal(badge.textContent, 'РК');
   assert.equal(photo.hidden, true);
   assert.deepEqual(revoked, ['blob:original', 'blob:new']);
   server = 'invalid';
   await w.loadAccountAvatar(photo);
   assert.equal(revoked.at(-1), 'blob:invalid');
-  for (const badge of badges) assert.equal(badge.textContent, 'РК');
+  assert.equal(badge.textContent, 'РК');
 });
 
 test('a late photo cannot appear under a different login', async t => {
@@ -86,7 +93,6 @@ test('a late photo cannot appear under a different login', async t => {
   w.dispatchEvent(new w.Event('tms-session-started'));
   release('old');
   await old;
-  assert.equal(w.$('nav-avatar').textContent, 'АИ');
   assert.equal(w.$('workspace-profile').firstElementChild.textContent, 'АИ');
   assert.equal(w.$('profile-avatar').hasAttribute('src'), false);
 });

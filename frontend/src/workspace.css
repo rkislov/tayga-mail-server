@@ -522,13 +522,11 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
   width:32px;
   height:32px;
   font-size:11px;
-  font-weight:600
-}
-.nav-avatar,.workspace-profile-dropdown summary>span {
+  font-weight:600;
   overflow:hidden;
   position:relative
 }
-.nav-avatar>img,.workspace-profile-dropdown summary>span>img {
+.workspace-profile-dropdown summary>span>img {
   position:absolute;
   inset:0;
   width:100%;
@@ -586,21 +584,8 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
 .nav-user {
   display:flex;
   align-items:center;
-  gap:10px;
   min-width:0;
   padding:0 3px 4px;
-  flex:none
-}
-.nav-avatar {
-  display:grid;
-  place-items:center;
-  width:37px;
-  height:37px;
-  border-radius:50%;
-  background:#698553;
-  border:1px solid #c6d2b6;
-  color:white;
-  font-size:12px;
   flex:none
 }
 .nav-user-meta {
@@ -802,11 +787,7 @@ html[data-color-mode=dark] :is(.btn-secondary,.btn-icon,.btn-ico,.field-input,.f
 .sidebar-collapsed .workspace-nav {
   padding-inline:8px
 }
-.sidebar-collapsed .nav-user {
-  justify-content:center;
-  padding-inline:0
-}
-.sidebar-collapsed .nav-user-meta,.sidebar-collapsed .workspace-nav .nav-btn>span:last-child,.sidebar-collapsed .workspace-mail-folders,.sidebar-collapsed .workspace-admin-more {
+.sidebar-collapsed .nav-user,.sidebar-collapsed .workspace-nav .nav-btn>span:last-child,.sidebar-collapsed .workspace-mail-folders,.sidebar-collapsed .workspace-admin-more {
   display:none
 }
 .sidebar-collapsed .workspace-nav .nav-btn {

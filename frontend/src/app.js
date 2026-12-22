@@ -383,16 +383,15 @@ function renderAccountBadges(name, email) {
     photo._initials.textContent = accountInitials(name, email);
     photo._initials.setAttribute("aria-label", name || email || "");
   }
-  for (const badge of [$("nav-avatar"), $("workspace-profile")?.firstElementChild]) {
-    if (!badge) continue;
-    if (!src) {
-      badge.textContent = accountInitials(name, email);
-    } else if (badge.firstElementChild?.getAttribute("src") !== src) {
-      const image = document.createElement("img");
-      image.alt = "";
-      image.src = src;
-      badge.replaceChildren(image);
-    }
+  const badge = $("workspace-profile")?.firstElementChild;
+  if (!badge) return;
+  if (!src) {
+    badge.textContent = accountInitials(name, email);
+  } else if (badge.firstElementChild?.getAttribute("src") !== src) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.src = src;
+    badge.replaceChildren(image);
   }
 }
 function updateNavUser(email, isAdmin) {
