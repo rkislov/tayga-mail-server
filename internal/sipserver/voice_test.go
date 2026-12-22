@@ -190,8 +190,22 @@ func testSIPVoiceServices(t *testing.T, st storage.Driver) {
 	waitSIPIdle(t, s, callerUser.ID)
 	msg, mailRes := dial("103")
 	greeting := s.routing.active.Load().voice[tenant.ID].announcement("", promptVoicemail)
-	time.Sleep(time.Duration(len(greeting))*time.Second/16000 + 420*time.Millisecond)
-	sendVoiceRTP(t, caller.rtp, advertisedAudio(t, mailRes.Body()))
+	voicemailAddr := advertisedAudio(t, mailRes.Body())
+	// A busy machine can deliver the greeting more slowly than real time.
+	// The recording tap is armed before the first packet of the cue.
+	caller.rtp.SetReadDeadline(time.Now().Add(time.Duration(len(greeting))*time.Second/16000 + 12*time.Second))
+	var buffer [2048]byte
+	for {
+		n, source, err := caller.rtp.ReadFromUDP(buffer[:])
+		if err != nil {
+			t.Fatalf("voicemail recording cue: %v", err)
+		}
+		var pkt rtp.Packet
+		if source.Port == voicemailAddr.Port && source.IP.Equal(voicemailAddr.IP) && pkt.Unmarshal(buffer[:n]) == nil && pkt.PayloadType == 0 && pkt.Timestamp >= uint32(len(greeting)/2) {
+			break
+		}
+	}
+	sendVoiceRTP(t, caller.rtp, voicemailAddr)
 	time.Sleep(40 * time.Millisecond)
 	caller.send(caller.dialogRequest(sip.BYE, msg, mailRes, true))
 	caller.response(200)
