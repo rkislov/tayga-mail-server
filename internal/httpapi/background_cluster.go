@@ -17,7 +17,11 @@ func (s *Server) SetBackgroundOwner(owner storage.BackgroundOwner, gate ha.Write
 	s.backgroundMailstore = local
 }
 func (s *Server) StartBackgroundWorkers(ctx context.Context) {
-	s.backgroundOnce.Do(func() { go s.runCalendarDeliveries(ctx); go s.runTravelJobs(ctx) })
+	s.backgroundOnce.Do(func() {
+		go s.runCalendarDeliveries(ctx)
+		go s.runTravelJobs(ctx)
+		go s.runCalendarHistory(ctx)
+	})
 }
 
 func (s *Server) jobMailstore(ctx context.Context, user string) (*mailstore.Store, error) {

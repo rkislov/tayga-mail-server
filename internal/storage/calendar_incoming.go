@@ -38,17 +38,32 @@ func CalendarMailFolder(folder string) bool {
 // Page only over the caller's own mail. Sort by receipt order so that a
 // detached occurrence normally follows its master during historical import.
 func (s *Store) CalendarMailPage(ctx context.Context, userID, after string, limit int) ([]Message, error) {
+	return s.calendarMailPage(ctx, userID, after, limit, false)
+}
+
+// History orders the revisions separately. Page by a stable key even if a
+// previously read message is deleted or moved while a long scan is running.
+func (s *Store) CalendarHistoryPage(ctx context.Context, userID, after string, limit int) ([]Message, error) {
+	return s.calendarMailPage(ctx, userID, after, limit, true)
+}
+
+func (s *Store) calendarMailPage(ctx context.Context, userID, after string, limit int, history bool) ([]Message, error) {
 	if userID == "" || limit < 1 || limit > 100 {
 		return nil, ErrUnauthorized
 	}
 	q := `SELECT m.id,m.size,m.file_path,b.name,m.flags FROM messages m JOIN mailboxes b ON b.id=m.mailbox_id
  WHERE b.user_id=? AND m.size<=?`
 	args := []any{userID, calutil.MaxInvitationMail}
-	if after != "" {
+	order := " ORDER BY m.internal_date,m.id LIMIT ?"
+	if history {
+		q += " AND m.id>?"
+		args = append(args, after)
+		order = " ORDER BY m.id LIMIT ?"
+	} else if after != "" {
 		q += ` AND (m.internal_date,m.id)>(SELECT a.internal_date,a.id FROM messages a JOIN mailboxes ab ON ab.id=a.mailbox_id WHERE a.id=? AND ab.user_id=?)`
 		args = append(args, after, userID)
 	}
-	rows, err := s.db.QueryContext(ctx, s.rebind(q+` ORDER BY m.internal_date,m.id LIMIT ?`), append(args, limit)...)
+	rows, err := s.db.QueryContext(ctx, s.rebind(q+order), append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +128,16 @@ func (s *Store) externalAttendee(ctx context.Context, tx *sql.Tx, userID string,
 // ImportCalendarMail is shared by live delivery and explicit historical
 // import. Only a deliberate RSVP can enqueue mail to the organizer.
 func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byte) (bool, error) {
-	m := calutil.IncomingInvitation(raw)
-	if m == nil {
+	return s.importInvitation(ctx, userID, calutil.IncomingInvitation(raw), false, nil)
+}
+
+// Historical imports never send RSVP, enqueue old iTIP messages, or take
+// ownership of an appointment that merely happens to have the same UID.
+func (s *Store) ImportCalendarHistory(ctx context.Context, userID string, raw []byte, owner *BackgroundOwner) (bool, error) {
+	return s.importInvitation(ctx, userID, calutil.IncomingInvitation(raw), true, owner)
+}
+func (s *Store) importInvitation(ctx context.Context, userID string, m *calutil.IncomingMeeting, history bool, owner *BackgroundOwner) (bool, error) {
+	if m == nil || (history && m.HistorySource == "") {
 		return false, nil
 	}
 	org := strings.ToLower(m.Organizer.Email)
@@ -123,6 +146,11 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
 		return false, err
 	}
 	defer tx.Rollback()
+	if owner != nil {
+		if err = s.checkJobOwnerTx(ctx, tx, owner, userID); err != nil {
+			return false, err
+		}
+	}
 	if id, e := s.calendarRecipientTx(ctx, tx, org); e != nil || id != "" {
 		return false, e
 	}
@@ -161,6 +189,11 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
 			return false, err
 		}
 	}
+	var adopted bool
+	status, summary := "NEEDS-ACTION", m.Summary
+	if m.Method == "CANCEL" {
+		status = "CANCELLED"
+	}
 	if !existing {
 		id = NewID()
 		// Adopt only an unambiguous received copy, never a same-UID local appointment.
@@ -168,18 +201,51 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
 		if e != nil {
 			return false, e
 		}
+		if history && len(copies) == 0 {
+			var collision bool
+			if err = tx.QueryRowContext(ctx, s.rebind(`SELECT EXISTS(SELECT 1 FROM calendar_objects o JOIN calendars c ON o.calendar_id=c.id WHERE c.user_id=? AND o.uid=?)`), userID, m.UID).Scan(&collision); err != nil {
+				return false, err
+			}
+			if collision {
+				return false, nil
+			}
+		}
 		if len(copies) > 1 {
 			return false, nil
 		}
 		if len(copies) == 1 {
-			prior, e := calutil.ParseICS(copies[0].Data)
+			cal, prior, e := calutil.DecodeICS(copies[0].Data)
 			if e != nil || prior.Sequence > m.Sequence {
 				return false, nil
+			}
+			if history && prior.Sequence == m.Sequence {
+				// A saved CalDAV copy may already contain the user's answer.
+				ev := calutil.MasterEvent(cal)
+				if ev == nil || strings.EqualFold(prior.Status, "CANCELLED") {
+					return false, nil
+				}
+				var prevStamp int64
+				if stamp := ev.Props.Get("DTSTAMP"); stamp != nil {
+					if dt, e := stamp.DateTime(time.UTC); e == nil {
+						prevStamp = dt.Unix()
+					}
+				}
+				if m.Method == "REQUEST" && (!m.Newer(prior.Sequence, prevStamp, false) || m.SameRequest(copies[0].Data)) {
+					adopted = true
+					m.Stamp = max(prevStamp, m.Stamp)
+					summary = prior.Summary
+					objectID = sql.NullString{String: copies[0].ID, Valid: true}
+				} else if !m.Newer(prior.Sequence, prevStamp, false) {
+					return false, nil
+				}
 			}
 			matched := false
 			for _, guest := range prior.Attendees {
 				if strings.EqualFold(guest.Email, addr) {
 					matched = true
+					if adopted && guest.PartStat != "" {
+						status = guest.PartStat
+					}
 				}
 			}
 			if !matched {
@@ -200,15 +266,13 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
 		}
 		return false, tx.Commit()
 	}
-	status := "NEEDS-ACTION"
-	if m.Method == "CANCEL" {
-		status = "CANCELLED"
+	var data string
+	if !adopted {
+		data, err = m.Apply(previous, addr, status)
+		if err != nil {
+			return false, err
+		}
 	}
-	data, err := m.Apply(previous, addr, status)
-	if err != nil {
-		return false, err
-	}
-	summary := m.Summary
 	if data != "" {
 		if obj == nil {
 			obj, err = s.newExternalCalendarObjectTx(ctx, tx, userID, m.UID, org)
@@ -228,7 +292,7 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
 			return false, err
 		}
 		objectID = sql.NullString{String: obj.ID, Valid: true}
-	} else if m.Method != "CANCEL" || m.RecurrenceID != "" {
+	} else if !adopted && (m.Method != "CANCEL" || m.RecurrenceID != "") {
 		return false, nil
 	}
 	now := time.Now().UTC()
@@ -246,7 +310,7 @@ func (s *Store) ImportCalendarMail(ctx context.Context, userID string, raw []byt
 	// Deliver only applied revisions to the scheduling Inbox. A tombstone
 	// without a matching event is for deduplication only. Never re-send this
 	// mail or expose the participant's private alarms in the scheduling data.
-	if objectID.Valid {
+	if objectID.Valid && !history {
 		if err = s.addSchedulingMessageTx(ctx, tx, NewID(), userID, m.InboxData, now); err != nil {
 			return false, err
 		}

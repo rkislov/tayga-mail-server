@@ -28,6 +28,8 @@ type IncomingMeeting struct {
 	InboxData    string // sanitized scheduling message with METHOD, never the personal copy
 	Stamp        int64
 	RecurrenceID string
+	// HistorySource is a filter for the optional historical scan, never proof of origin.
+	HistorySource string
 }
 
 // ReadSchedulingPart bounds the decoded text. go-message already converts
@@ -62,6 +64,10 @@ func IncomingInvitation(raw []byte) *IncomingMeeting {
 	if strings.EqualFold(r.Header.Get("X-Virus-Status"), "Quarantined") || strings.EqualFold(r.Header.Get("X-Spam-Flag"), "YES") {
 		return nil
 	}
+	// A delivery report can enclose an exact copy of the original request.
+	if typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); typ == "multipart/report" {
+		return nil
+	}
 	from, err := r.Header.AddressList("From")
 	if err != nil || len(from) != 1 || len(r.Header.Values("From")) != 1 {
 		return nil
@@ -88,6 +94,9 @@ func IncomingInvitation(raw []byte) *IncomingMeeting {
 		var invite *IncomingMeeting
 		if IsTNEFPart(typ, params["name"]) || IsTNEFPart(typ, disposition["filename"]) {
 			invite = tnefInvitation(part.Body, &r.Header, from[0].Address)
+			if invite != nil {
+				invite.HistorySource = "exchange"
+			}
 		} else {
 			if !IsSchedulingPart(typ, params["name"]) && !IsSchedulingPart(typ, disposition["filename"]) {
 				continue
@@ -176,6 +185,14 @@ func incomingCalendar(cal *ical.Calendar, p ParseResult, method string) *Incomin
 		return nil
 	}
 	out := &IncomingMeeting{ParseResult: p}
+	product, _ := cal.Props.Text("PRODID")
+	product = strings.ToLower(product)
+	switch {
+	case strings.Contains(product, "yandex"):
+		out.HistorySource = "yandex"
+	case strings.Contains(product, "microsoft") && (strings.Contains(product, "exchange") || strings.Contains(product, "outlook")):
+		out.HistorySource = "exchange"
+	}
 	for _, c := range cal.Children {
 		if c.Name == "VTIMEZONE" {
 			continue

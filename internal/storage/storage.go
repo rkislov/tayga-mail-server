@@ -343,6 +343,9 @@ type Driver interface {
 	CompleteCalendarDelivery(ctx context.Context, job *CalendarDelivery) error
 	DeleteCalendarObject(ctx context.Context, calendarID, hrefName string) error
 	UpsertCalendarInvite(ctx context.Context, inv *CalendarInvite) (*CalendarInvite, error)
+	CalendarHistoryJobs(context.Context) (map[string]string, error)
+	CalendarHistoryPage(ctx context.Context, userID, after string, limit int) ([]Message, error)
+	ImportCalendarHistory(ctx context.Context, userID string, raw []byte, owner *BackgroundOwner) (bool, error)
 	ImportCalendarMail(ctx context.Context, userID string, raw []byte) (bool, error)
 	CalendarMailPage(ctx context.Context, userID, after string, limit int) ([]Message, error)
 	GetCalendarInvite(ctx context.Context, id string) (*CalendarInvite, error)
