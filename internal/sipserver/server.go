@@ -70,6 +70,7 @@ type Server struct {
 	admission     *admission
 	provisioning  *phoneProvisioning
 	routing       routingManager
+	sipDNS        sipResolver
 	diagnostics   diagnostics
 	voicePorts    mediaPortPool
 	webRTC        *webRTC
@@ -134,7 +135,7 @@ func StartWithDirectory(ctx context.Context, cfg config.SIPConfig, hostname stri
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		admission: admission, directory: directory,
+		admission: admission, directory: directory, sipDNS: net.DefaultResolver,
 		log: log, store: store, ctx: ctx, cancel: cancel, conn: conn, addr: addr, host: hostname, ua: ua,
 		registrations: make(map[string]registration), nonces: make(map[string]time.Time),
 		legs: make(map[string]callLeg), ringingPickups: make(map[string][]*ringingPickup), busy: make(map[string]int), transfers: make(map[string]transferTicket), done: make(chan struct{}),

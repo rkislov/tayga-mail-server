@@ -56,6 +56,8 @@ type Driver interface {
 	SaveSIPQueueCall(context.Context, SIPQueueCall, map[string]SIPQueueCallAgent) error
 	SIPQueueStats(context.Context, string, int64, int64) (SIPQueueStats, error)
 	SaveSIPQueueCallback(context.Context, SIPQueueCallback) error
+	RescheduleSIPQueueCallback(context.Context, SIPQueueCallback, string, string, int64) (bool, error)
+	GetSIPQueueCallback(context.Context, string, string) (SIPQueueCallback, error)
 	BeginSIPQueueCallback(context.Context, string, string, int64) (bool, error)
 	EndSIPQueueCallback(context.Context, SIPQueueCall, map[string]SIPQueueCallAgent, string, string, string, int64) error
 	RestoreSIPQueueCallbacks(context.Context, int64) ([]SIPQueueCallback, error)

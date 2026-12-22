@@ -7,6 +7,9 @@ on:
     paths:
       - '.github/workflows/sip-callback.yml'
       - 'internal/sipserver/callback_call*.go'
+      - 'internal/sipserver/callback_control*.go'
+      - 'internal/sipserver/outbound_routes*.go'
+      - 'internal/storage/sip_queue_callbacks.go'
       - 'internal/sipserver/queue_callbacks*.go'
       - 'internal/sipserver/media.go'
       - 'internal/sipserver/srtp.go'
@@ -56,6 +59,13 @@ jobs:
           for test in TestSIPQueueCallbackKeepsPosition TestSIPQueueCallbackKeepsPositionPostgres; do
             test "$(grep -c "^--- PASS: $test " "$RUNNER_TEMP/callback.log")" = 10
           done
+      - name: Check callback retries, failover and DNS SRV
+        env:
+          TAYGA_TEST_CLUSTER_POSTGRES_DSN: postgres://fixture_user:fixture-only-password@127.0.0.1:5432/callbacks?sslmode=disable
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout=3m -run '^TestSIP(Callback(Retries(Postgres)?|AttemptLimit|Control)|Outbound(SRV|Failover|DNSWire))$' -v ./internal/sipserver | tee "$RUNNER_TEMP/retries.log"
+          grep -q '^--- PASS: TestSIPCallbackRetriesPostgres ' "$RUNNER_TEMP/retries.log"
 
   race:
     runs-on: ubuntu-latest

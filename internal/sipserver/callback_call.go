@@ -15,14 +15,14 @@ import (
 	"github.com/tayga/tms/internal/storage"
 )
 
-func (s *Server) tryQueueCallback(job *queueCallback) *queueCallbackResult {
+func (s *Server) tryQueueCallback(parent context.Context, job *queueCallback) *queueCallbackResult {
 	waiting := func(status, reason string) *queueCallbackResult {
 		return &queueCallbackResult{from: storage.SIPCallbackWaiting, status: status, reason: reason}
 	}
 	if time.Now().UnixMilli() >= job.ExpiresMS {
 		return waiting(storage.SIPCallbackExpired, "wait_timeout")
 	}
-	ctx, cancel := context.WithDeadline(s.ctx, time.UnixMilli(job.ExpiresMS))
+	ctx, cancel := context.WithDeadline(parent, time.UnixMilli(job.ExpiresMS))
 	defer cancel()
 	routes := s.routing.active.Load()
 	voice := routes.voice[job.TenantID]
@@ -31,11 +31,23 @@ func (s *Server) tryQueueCallback(job *queueCallback) *queueCallbackResult {
 	}
 	queue := voice.queues[job.Extension]
 	destination, err := s.callbackPeer(ctx, job, routes, queue)
+	if errors.Is(err, errCallbackOffline) && time.Now().After(job.recoveryUntil) && job.MaxAttempts > 1 {
+		return s.unavailableCallback(ctx, job, "offline")
+	}
 	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, errCallbackOffline) && time.Now().After(job.recoveryUntil) {
 		return waiting(storage.SIPCallbackFailed, "destination_unavailable")
 	}
 	if err != nil {
 		return nil
+	}
+	if job.UserID != "" {
+		// Do not ring operators every two seconds for a known busy phone.
+		s.mu.Lock()
+		busy := s.busy[job.UserID] > 0
+		s.mu.Unlock()
+		if busy {
+			return s.unavailableCallback(ctx, job, "busy")
+		}
 	}
 	for _, extension := range s.queueOrder(job.TenantID, queue) {
 		if ctx.Err() != nil {
@@ -46,6 +58,23 @@ func (s *Server) tryQueueCallback(job *queueCallback) *queueCallbackResult {
 		}
 	}
 	return nil
+}
+
+func (s *Server) unavailableCallback(ctx context.Context, job *queueCallback, reason string) *queueCallbackResult {
+	if !s.claimCallback(ctx, job) {
+		return nil
+	}
+	return &queueCallbackResult{from: storage.SIPCallbackDialing, status: storage.SIPCallbackFailed, reason: reason, retry: true}
+}
+
+func (s *Server) claimCallback(ctx context.Context, job *queueCallback) bool {
+	claimed, err := s.store.BeginSIPQueueCallback(ctx, job.TenantID, job.ID, time.Now().UnixMilli())
+	if err != nil || !claimed {
+		return false
+	}
+	job.Attempts++
+	job.NextMS = 0
+	return true
 }
 
 func (s *Server) callbackPeer(ctx context.Context, job *queueCallback, routes *routingSnapshot, queue *VoiceQueue) (callPeer, error) {
@@ -118,7 +147,7 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	}
 	if job.UserID != "" {
 		if !s.reserve("", job.UserID) {
-			return nil
+			return s.unavailableCallback(ctx, job, "busy")
 		}
 		defer s.releaseUser(job.UserID)
 	}
@@ -133,8 +162,7 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	if err != nil || !sameCallbackPeer(destination, pinned) {
 		return nil
 	}
-	claimed, err := s.store.BeginSIPQueueCallback(ctx, job.TenantID, job.ID, time.Now().UnixMilli())
-	if err != nil || !claimed {
+	if !s.claimCallback(ctx, job) {
 		return nil
 	}
 	record := storage.SIPCall{
@@ -143,10 +171,16 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	}
 	identity := s.localIdentity(queue.Extension)
 	if destination.trunk != nil {
-		record.Direction, record.Trunk = "outbound", destination.trunk.name
-		identity = destination.trunk.remoteURI(destination.trunk.callerID)
+		record.Direction, record.Trunk = "outbound", pinned.trunk.name
 	}
-	defer s.saveVoiceCall(&record)
+	// Failed attempts get independent call log IDs. The connected call keeps
+	// the original queue ID for conversation and wrap-up accounting.
+	defer func() {
+		if record.AnsweredAt == 0 {
+			record.ID = storage.NewID()
+		}
+		s.saveVoiceCall(&record)
+	}()
 
 	dialCtx, stopDial := context.WithTimeout(s.ctx, 20*time.Second)
 	stopOnHangup := context.AfterFunc(operator.Context(), stopDial)
@@ -154,7 +188,39 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 	rand.Read(seed[:])
 	player := &voiceSession{relay: relay, payload: codec, ssrc: binary.LittleEndian.Uint32(seed[:])}
 	stopMusic := player.queueHold(dialCtx, s.callbackHoldMusic(job.TenantID, agent.DomainID, job.Extension, routes), nil)
-	customer, _, _, err := s.dialCallbackLeg(dialCtx, bridge, relay, 1, destination, identity, "", strconv.Itoa(int(codec)))
+	candidates := []callPeer{pinned}
+	if pinned.carrier {
+		candidates = pinned.trunk.destinations(dialCtx, job.Number)
+	}
+	var customer *callbackLeg
+	err = errNoTrunkResponse
+	activeTrunk := destination.trunk
+	for i, candidate := range candidates {
+		if dialCtx.Err() != nil {
+			err = dialCtx.Err()
+			break
+		}
+		if candidate.carrier {
+			t := candidate.trunk
+			candidate.hasBackup = i+1 < len(candidates)
+			identity = t.remoteURI(t.callerID)
+			record.Trunk = t.name
+			if activeTrunk.ports != t.ports {
+				if relay.switchCallbackPorts(t.ports) != nil {
+					err = errNoTrunkResponse
+					continue
+				}
+				activeTrunk = t
+			}
+			relay.ends[1].advertise = t.mediaIP
+			relay.ends[1].peer = mediaPeer{ip: t.peer.Addr(), networks: t.mediaNets}
+		}
+		var progress bool
+		customer, _, progress, err = s.dialCallbackLeg(dialCtx, bridge, relay, 1, candidate, identity, "", strconv.Itoa(int(codec)))
+		if err == nil || progress || !trunkUnavailable(err) {
+			break
+		}
+	}
 	stopDial()
 	stopOnHangup()
 	stopMusic()
@@ -162,13 +228,26 @@ func (s *Server) offerQueueCallback(ctx context.Context, job *queueCallback, voi
 		failure := &queueCallbackResult{from: storage.SIPCallbackDialing, status: storage.SIPCallbackFailed, reason: "no_answer"}
 		var rejection *sipgo.ErrDialogResponse
 		switch {
-		case errors.As(err, &rejection):
-			record.Status = rejection.Res.StatusCode
-			failure.reason = "destination_rejected"
 		case operator.Context().Err() != nil:
 			failure.reason = "agent_hangup"
 		case s.ctx.Err() != nil:
 			failure.reason = "interrupted"
+		case errors.As(err, &rejection):
+			record.Status = rejection.Res.StatusCode
+			switch record.Status {
+			case 486, 600:
+				failure.reason, failure.retry = "busy", true
+			case 408, 480:
+				failure.retry = true
+			case 500, 502, 503, 504:
+				failure.reason, failure.retry = "trunk_unavailable", true
+			default:
+				failure.reason = "destination_rejected"
+			}
+		case trunkUnavailable(err):
+			failure.reason, failure.retry = "trunk_unavailable", true
+		case errors.Is(err, context.DeadlineExceeded):
+			failure.retry = true
 		case errors.Is(err, errCallbackAudio):
 			record.Status = 488
 			failure.reason = "media"
@@ -234,7 +313,7 @@ func (s *Server) callbackRelay(agent, customer callPeer) (*mediaRelay, error) {
 	}
 	if customer.trunk != nil {
 		t := customer.trunk
-		portPool, advertise[1], peers[1].networks = &t.ports, t.mediaIP, t.mediaNets
+		portPool, advertise[1], peers[1].networks = t.ports, t.mediaIP, t.mediaNets
 	}
 	relay, err := portPool.relay(advertise, peers)
 	if err != nil {
@@ -285,16 +364,19 @@ func (s *Server) dialCallbackLeg(ctx context.Context, bridge *bridge, relay *med
 	}
 	out, err := ua.WriteInvite(ctx, req)
 	if err != nil {
+		if peer.carrier && ctx.Err() == nil {
+			err = errors.Join(sip.ErrTransactionTransport, err)
+		}
 		return nil, 0, false, err
 	}
 	ringing := false
-	err = out.WaitAnswer(ctx, sipgo.AnswerOptions{Username: auth.Username, Password: auth.Password, OnResponse: func(response *sip.Response) error {
+	err = waitOutbound(ctx, out, sipgo.AnswerOptions{Username: auth.Username, Password: auth.Password, OnResponse: func(response *sip.Response) error {
 		if response.Source() != peer.source {
 			return errors.New("unexpected callback response source")
 		}
 		ringing = ringing || response.StatusCode == sip.StatusRinging || response.StatusCode == sip.StatusSessionInProgress
 		return nil
-	}})
+	}}, peer.hasBackup)
 	res := out.InviteResponse
 	if res == nil || !res.IsSuccess() || res.Source() != peer.source {
 		out.Close()
@@ -329,7 +411,7 @@ func (s *Server) dialCallbackLeg(ctx context.Context, bridge *bridge, relay *med
 	if ackErr := out.Ack(s.ctx); ackErr != nil {
 		leg.detach()
 		out.Close()
-		return nil, 0, ringing, ackErr
+		return nil, 0, true, ackErr
 	}
 	if err == nil {
 		err = ctx.Err()

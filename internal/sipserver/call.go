@@ -37,6 +37,7 @@ type callPeer struct {
 	source    string
 	transport string
 	carrier   bool
+	hasBackup bool
 	dnd       bool
 	trunk     *trunk
 	webKey    string
@@ -266,8 +267,32 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 		return
 	}
 
+	var alternatives []callPeer
+	if to.carrier {
+		alternatives = to.trunk.destinations(in.Context(), record.CalleeExtension)
+		if len(alternatives) == 0 {
+			record.Status = 503
+			traceProblem(tx, "destination_send_failure")
+			_ = in.Respond(503, "No Trunk Available", nil)
+			return
+		}
+	}
 	visited := make(map[string]bool)
 	for in.Context().Err() == nil && s.ctx.Err() == nil {
+		if len(alternatives) > 0 {
+			next := alternatives[0]
+			alternatives = alternatives[1:]
+			next.hasBackup = len(alternatives) > 0
+			next.voice = to.voice
+			to = next
+			identity = to.trunk.remoteURI(to.trunk.callerID)
+			record.Trunk = to.trunk.name
+			if diagnostic, ok := tx.(*diagnosticTransaction); ok {
+				diagnostic.owner.mu.Lock()
+				diagnostic.call.Trunk = record.Trunk
+				diagnostic.owner.mu.Unlock()
+			}
+		}
 		if to.line != nil {
 			record.CalleeID, record.CalleeExtension = to.line.UserID, to.line.Number
 			visited[to.line.UserID] = true
@@ -278,6 +303,9 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 		}
 		if in.Context().Err() != nil {
 			break
+		}
+		if failure.tryBackup && len(alternatives) > 0 {
+			continue
 		}
 		if target := s.conditionalDestination(in.Context(), tx, to.line, failure.condition, visited); target != nil {
 			next := s.phonePeer(target)
@@ -304,6 +332,7 @@ func (s *Server) placeCall(req *sip.Request, tx sip.ServerTransaction, record st
 }
 
 type callFailure struct {
+	tryBackup bool
 	code      int
 	reason    string
 	condition storage.SIPForwardCondition
@@ -312,18 +341,18 @@ type callFailure struct {
 func (s *Server) offerCall(req *sip.Request, tx sip.ServerTransaction, record *storage.SIPCall, identity sip.Uri, to callPeer, in *sipgo.DialogServerSession, callerURI sip.Uri) callFailure {
 	if to.dnd {
 		traceProblem(tx, "do_not_disturb")
-		return callFailure{486, "Busy Here", storage.SIPForwardBusy}
+		return callFailure{code: 486, reason: "Busy Here", condition: storage.SIPForwardBusy}
 	}
 	if to.source == "" {
 		traceProblem(tx, "destination_unregistered")
-		return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
+		return callFailure{code: 480, reason: "Temporarily Unavailable", condition: storage.SIPForwardNoAnswer}
 	}
 	releasePeer := func() {}
 	if record.CalleeID != "" {
 		reserved, waiting := s.reserveIncoming(record.CallerID, to.line, true)
 		if !reserved {
 			traceProblem(tx, "line_busy")
-			return callFailure{486, "Busy Here", storage.SIPForwardBusy}
+			return callFailure{code: 486, reason: "Busy Here", condition: storage.SIPForwardBusy}
 		}
 		calleeID := record.CalleeID
 		releasePeer = sync.OnceFunc(func() { s.releaseUser(calleeID) })
@@ -464,12 +493,13 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 	out, err := outUA.WriteInvite(setup, outReq)
 	if err != nil {
 		traceProblem(tx, "destination_send_failure")
-		return callFailure{503, "Service Unavailable", storage.SIPForwardNoAnswer}
+		return callFailure{tryBackup: to.hasBackup, code: 503, reason: "Service Unavailable", condition: storage.SIPForwardNoAnswer}
 	}
 	defer out.Close()
 	tracePeerCallID(tx, out.InviteRequest.CallID())
 	var ringing *ringingPickup
-	err = out.WaitAnswer(setup, sipgo.AnswerOptions{Username: auth.Username, Password: auth.Password, OnResponse: func(res *sip.Response) error {
+	progress := false
+	err = waitOutbound(setup, out, sipgo.AnswerOptions{Username: auth.Username, Password: auth.Password, OnResponse: func(res *sip.Response) error {
 		if res.Source() != to.source {
 			return errors.New("unexpected SIP response source")
 		}
@@ -485,6 +515,7 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		}
 		tracePeerResponse(tx, res.StatusCode)
 		if res.StatusCode == 180 || res.StatusCode == 183 {
+			progress = true
 			if hasAudioSDP(res.ContentType(), res.Body()) && (secureOut || !secureSDP(res.Body())) {
 				if to.canVoicemail(record) || (to.line != nil && (to.line.ForwardBusyUserID != "" || to.line.ForwardNoAnswerUserID != "")) {
 					return in.Respond(180, "Ringing", nil)
@@ -502,7 +533,7 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 			return in.Respond(res.StatusCode, res.Reason, nil)
 		}
 		return nil
-	}})
+	}}, to.hasBackup)
 	picker := s.endRingingPickup(ringing)
 	if picker != nil || err != nil {
 		s.closeCanceledPeer(out, to)
@@ -519,9 +550,11 @@ func (s *Server) connectPeer(req *sip.Request, tx sip.ServerTransaction, record 
 		}
 		if errors.Is(setup.Err(), context.DeadlineExceeded) {
 			traceProblem(tx, "destination_timeout")
-			return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
+			return callFailure{code: 480, reason: "Temporarily Unavailable", condition: storage.SIPForwardNoAnswer}
 		}
-		return failedSIPOffer(err)
+		failure := failedSIPOffer(err)
+		failure.tryBackup = to.hasBackup && !progress && trunkUnavailable(err)
+		return failure
 	}
 
 	res := peerAnswer(out.InviteResponse, to)
@@ -663,9 +696,9 @@ func failedSIPOffer(err error) callFailure {
 		case 404, 484:
 			return callFailure{code: 404, reason: "Not Found"}
 		case 486, 600:
-			return callFailure{486, "Busy Here", storage.SIPForwardBusy}
+			return callFailure{code: 486, reason: "Busy Here", condition: storage.SIPForwardBusy}
 		case 408, 480:
-			return callFailure{480, "Temporarily Unavailable", storage.SIPForwardNoAnswer}
+			return callFailure{code: 480, reason: "Temporarily Unavailable", condition: storage.SIPForwardNoAnswer}
 		case 488, 415:
 			return callFailure{code: 488, reason: "Not Acceptable Here"}
 		case 603:

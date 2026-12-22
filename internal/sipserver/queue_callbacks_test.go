@@ -178,7 +178,7 @@ func TestSIPQueueExternalCallback(t *testing.T) {
 	carrier.send(reply(check, 486, "Busy Here", "", ""))
 	carrier.request(sip.ACK)
 	agent.send(reply(agent.request(sip.BYE), 200, "OK", "", ""))
-	if call := waitCallbackState(t, store, tenant.ID, storage.SIPCallbackFailed); call.Reason != "destination_rejected" {
+	if call := waitCallbackState(t, store, tenant.ID, storage.SIPCallbackFailed); call.Reason != "busy" || call.Attempts != 1 {
 		t.Fatalf("bad callback failure: %+v", call)
 	}
 }

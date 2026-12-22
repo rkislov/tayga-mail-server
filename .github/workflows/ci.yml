@@ -68,5 +68,7 @@ jobs:
         run: npm --prefix frontend ci
       - name: Build and test frontend
         run: npm --prefix frontend run build && npm --prefix frontend run test:chat
+      - name: Test SIP supervisor callback controls
+        run: node --test frontend/test/sip-callbacks.test.cjs
       - name: Verify committed embedded assets
         run: git diff --exit-code -- internal/frontend/dist/assets internal/frontend/dist/sw.js

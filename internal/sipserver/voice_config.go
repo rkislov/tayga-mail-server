@@ -40,6 +40,8 @@ type VoiceQueue struct {
 }
 
 type QueueCallbackConfig struct {
+	MaxAttempts    int               `json:"max_attempts,omitempty"`
+	RetrySeconds   int               `json:"retry_seconds,omitempty"`
 	Digit          string            `json:"digit"`
 	Prompt         []byte            `json:"prompt"`
 	PromptLanguage string            `json:"prompt_language,omitempty"`
@@ -92,6 +94,9 @@ func compileVoice(cfg VoiceConfig, notificationConfig *voiceNotifications) (*ten
 			return nil, fmt.Errorf("invalid distribution or wrap-up time for SIP queue %q", q.Extension)
 		}
 		if c := q.Callback; c != nil {
+			if c.MaxAttempts < 0 || c.MaxAttempts > 5 || c.RetrySeconds != 0 && (c.RetrySeconds < 5 || c.RetrySeconds > 900) {
+				return nil, fmt.Errorf("SIP queue %s: use 1–5 callback attempts and 5–900 seconds between attempts", q.Extension)
+			}
 			digit := strings.Index(telephoneDigits, c.Digit)
 			if len(c.Digit) != 1 || digit < 0 ||
 				(c.Trunk == "") != (len(c.Prefixes) == 0) || len(c.Prefixes) > 32 {

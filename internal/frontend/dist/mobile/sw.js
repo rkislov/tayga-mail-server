@@ -1,8 +1,8 @@
 // Only public, versioned Workspace assets belong in Cache Storage.
 const prefix = 'tayga-workspace-shell-';
-const cacheName = prefix + '22375cb49f8ee9489d7e';
+const cacheName = prefix + '49f8c2e615b1a6ee2000';
 const start = '/mobile/';
-const assets = ["/mobile/icon-180.png","/mobile/icon-192.png","/mobile/icon-512.png","/mobile/launch.js","/mobile/manifest.webmanifest","/mobile/offline.js?v=05cd6851fbe8567d","/mobile/workspace.css?v=203782734477a294","/mobile/workspace.js?v=5f9b21beee5e45e3","/assets/favicon.svg?v=1.0.5","/assets/app.css?v=1.4.3","/assets/ckeditor5/ckeditor5.css","/assets/markdown-it.js?v=15.0.3","/assets/app.js?v=1.4.3"];
+const assets = ["/mobile/icon-180.png","/mobile/icon-192.png","/mobile/icon-512.png","/mobile/launch.js","/mobile/manifest.webmanifest","/mobile/offline.js?v=05cd6851fbe8567d","/mobile/workspace.css?v=203782734477a294","/mobile/workspace.js?v=5f9b21beee5e45e3","/assets/favicon.svg?v=1.0.5","/assets/app.css?v=1.4.4","/assets/ckeditor5/ckeditor5.css","/assets/markdown-it.js?v=15.0.3","/assets/app.js?v=1.4.4"];
 const paths = new Set(assets);
 
 self.addEventListener('install', event => {

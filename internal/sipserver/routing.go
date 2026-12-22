@@ -277,7 +277,7 @@ func (s *Server) updatedRouting(row storage.SIPRoutingRecord, plan RoutingPlan) 
 }
 
 func sameCredentialTarget(a, b config.SIPTrunkConfig) bool {
-	return a.Name == b.Name && a.Peer == b.Peer && a.Domain == b.Domain && a.Username == b.Username
+	return a.Name == b.Name && a.Peer == b.Peer && a.Domain == b.Domain && a.Username == b.Username && a.SRVDomain == b.SRVDomain && slices.Equal(a.SRVAddresses, b.SRVAddresses)
 }
 
 func secretScope(id, name string) string { return "tayga-sip-trunk-v1\x00" + id + "\x00" + name }
@@ -397,6 +397,16 @@ func (s *Server) compileRouting(rows []storage.SIPRoutingRecord) (*routingSnapsh
 			return nil, err
 		}
 		next.trunks = append(next.trunks, t)
+	}
+	for i, spec := range inputs {
+		for _, name := range spec.Backups {
+			for j, candidate := range inputs {
+				if candidate.Tenant == spec.Tenant && candidate.Name == name {
+					next.trunks[i].backups = append(next.trunks[i].backups, next.trunks[j])
+					break
+				}
+			}
+		}
 	}
 	next.loadDialplan(effective.Dialplan)
 	return next, nil

@@ -126,6 +126,13 @@ func TestSIPQueueOverviewPermissions(t *testing.T) {
 	}
 
 	const callbacks = "/api/v1/sip/queues/callbacks"
+	const action = callbacks + "/action"
+	f.call(-1, http.MethodPost, action, "{}", http.StatusUnauthorized)
+	f.call(0, http.MethodPost, action, "{}", http.StatusForbidden)
+	f.call(1, http.MethodGet, action, "", http.StatusMethodNotAllowed)
+	f.call(1, http.MethodPost, action+"?tenant_id="+other.ID, "{}", http.StatusForbidden)
+	f.call(1, http.MethodPost, action, `{"id":"x","action":"redial","number":"+74955556677"}`, http.StatusBadRequest)
+	f.call(1, http.MethodPost, action, `{"id":"x","action":"cancel"}`, http.StatusNotFound)
 	for tenantID, number := range map[string]string{agent.TenantID: "106", other.ID: "+74951230000"} {
 		if err := st.SaveSIPQueueCallback(ctx, storage.SIPQueueCallback{
 			ID: storage.NewID(), TenantID: tenantID, Extension: "710", Number: number, QueuedMS: firstDay.UnixMilli(), ExpiresMS: firstDay.Add(time.Hour).UnixMilli(),
@@ -149,9 +156,38 @@ func TestSIPQueueOverviewPermissions(t *testing.T) {
 		}
 	}
 
+	plan, err := sip.GetRouting(ctx, agent.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Voice.Queues[0].Callback = &sipserver.QueueCallbackConfig{Digit: "1", MaxAttempts: 3, RetrySeconds: 10}
+	if _, err = sip.PutRouting(ctx, agent.TenantID, plan); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	item := storage.SIPQueueCallback{ID: storage.NewID(), TenantID: agent.TenantID, Extension: "710", Number: "102", UserID: agent.ID, QueuedMS: now.UnixMilli(), ExpiresMS: now.Add(time.Minute).UnixMilli()}
+	if err := st.SaveSIPQueueCallback(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	original := storage.SIPQueueCall{ID: item.ID, TenantID: agent.TenantID, Extension: item.Extension, QueuedAtMS: item.QueuedMS}
+	if err := st.EndSIPQueueCallback(ctx, original, nil, "waiting", "failed", "busy", now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	request := `{"id":"` + item.ID + `","action":"redial"}`
+	f.call(1, http.MethodPost, action, request, http.StatusOK)
+	f.call(1, http.MethodPost, action, request, http.StatusConflict)
+	rows, err := st.ListSIPQueueCallbacks(ctx, agent.TenantID)
+	if err != nil || len(rows) != 3 || rows[0].ParentID != item.ID {
+		t.Fatalf("missing manual callback %v %v", rows, err)
+	}
+	cancel := `{"id":"` + rows[0].ID + `","action":"cancel"}`
+	f.call(2, http.MethodPost, action+"?tenant_id="+other.ID, cancel, http.StatusNotFound)
+	f.call(1, http.MethodPost, action, cancel, http.StatusOK)
+	f.call(1, http.MethodPost, action, cancel, http.StatusConflict)
 	if err := st.UpdateUserRoles(ctx, f.users[1], storage.RoleUser); err != nil {
 		t.Fatal(err)
 	}
 	f.call(1, http.MethodGet, overview, "", http.StatusForbidden)
 	f.call(1, http.MethodGet, stats+period, "", http.StatusForbidden)
+	f.call(1, http.MethodPost, action, "{}", http.StatusForbidden)
 }
