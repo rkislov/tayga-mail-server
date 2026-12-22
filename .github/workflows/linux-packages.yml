@@ -8,30 +8,39 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/v1.4.3
           fetch-depth: 0
-      - name: Test ALT repository failover
-        run: sh scripts/ci/test-alt-apt.sh
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm --prefix frontend ci && npm --prefix frontend run build
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: v2.20.3
-          args: release --snapshot --clean --skip=publish,announce,validate
+      - name: Confirm the signed release revision
+        run: test "$(git rev-parse HEAD)" = '81102c032d27cdb080d2e38ccd7620ad52b98a7e'
+      - name: Verify the original package build and its artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51000402595/jobs?per_page=100" --jq '.jobs[] | select(.name == "packages / build") | .conclusion' | grep -Fx success
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17523765480" --jq '.workflow_run.head_sha' | grep -Fx "$(git rev-parse HEAD)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17523765480/zip" > packages.zip
+          echo '534d4b30e200b523a5d2c61560f9b8ea497c780b53510cae2e2a3347aa7278d5  packages.zip' | sha256sum --check
+          unzip -q packages.zip -d dist
+          for component in tayga-mail tayga-gomon; do
+            for arch in amd64 arm64; do
+              for ext in deb rpm; do
+                test -s "dist/${component}_1.4.3-SNAPSHOT-81102c0_${arch}.${ext}"
+              done
+            done
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: linux-native-packages
@@ -42,7 +51,7 @@ jobs:
   install:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
@@ -77,6 +86,17 @@ jobs:
     name: Install / ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.4.3
+          fetch-depth: 0
+      - name: Confirm the signed release revision
+        run: test "$(git rev-parse HEAD)" = '81102c032d27cdb080d2e38ccd7620ad52b98a7e'
+      - name: Allow slow ALT repository downloads
+        if: matrix.family == 'alt'
+        run: |
+          sed -i -e 's/timeout 240 apt-get/timeout 900 apt-get/' -e 's/timeout 300 apt-get/timeout 900 apt-get/' scripts/ci/alt-apt.sh
+          test "$(grep -c 'timeout 900 apt-get' scripts/ci/alt-apt.sh)" = 2
+          sh scripts/ci/test-alt-apt.sh
       - uses: actions/download-artifact@v4
         with:
           name: linux-native-packages
@@ -112,7 +132,7 @@ jobs:
   systemd:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
@@ -129,6 +149,11 @@ jobs:
       TAYGA_PACKAGE_DATABASE_DSN: postgresql://tayga:package-fixture@127.0.0.1:15432/tayga?sslmode=disable
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.4.3
+          fetch-depth: 0
+      - name: Confirm the signed release revision
+        run: test "$(git rev-parse HEAD)" = '81102c032d27cdb080d2e38ccd7620ad52b98a7e'
       - uses: actions/download-artifact@v4
         with:
           name: linux-native-packages
@@ -140,7 +165,7 @@ jobs:
   arm64:
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
@@ -164,6 +189,17 @@ jobs:
     name: Install / ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.4.3
+          fetch-depth: 0
+      - name: Confirm the signed release revision
+        run: test "$(git rev-parse HEAD)" = '81102c032d27cdb080d2e38ccd7620ad52b98a7e'
+      - name: Allow slow ALT repository downloads
+        if: matrix.family == 'alt'
+        run: |
+          sed -i -e 's/timeout 240 apt-get/timeout 900 apt-get/' -e 's/timeout 300 apt-get/timeout 900 apt-get/' scripts/ci/alt-apt.sh
+          test "$(grep -c 'timeout 900 apt-get' scripts/ci/alt-apt.sh)" = 2
+          sh scripts/ci/test-alt-apt.sh
       - uses: actions/download-artifact@v4
         with:
           name: linux-native-packages

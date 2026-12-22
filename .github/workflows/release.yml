@@ -1,24 +1,33 @@
-name: Release
+name: Release 1.4.3 with extended ALT timeouts
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - "rkislov/release-1.4.3-alt"
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 jobs:
   packages:
     uses: ./.github/workflows/linux-packages.yml
 
   goreleaser:
+    if: github.actor == 'rkislov' && github.repository == 'rkislov/tayga-mail-server'
+    permissions:
+      contents: write
+    env:
+      GORELEASER_CURRENT_TAG: v1.4.3
     needs: [test, packages]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/v1.4.3
           fetch-depth: 0
+      - name: Confirm the signed release revision
+        run: test "$(git rev-parse HEAD)" = '81102c032d27cdb080d2e38ccd7620ad52b98a7e'
 
       - uses: actions/setup-go@v5
         with:
@@ -28,7 +37,7 @@ jobs:
         id: existing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: v1.4.3
         run: |
           if gh release view "$RELEASE_TAG" --json isDraft --jq 'select(.isDraft == false)' >/tmp/release-state.json 2>/dev/null && test -s /tmp/release-state.json; then
             echo "published=true" >> "$GITHUB_OUTPUT"
@@ -60,7 +69,7 @@ jobs:
         id: notes
         if: steps.existing.outputs.published != 'true'
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="1.4.3"
           test -f "docs/release-${version}.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -86,14 +95,14 @@ jobs:
 
       - name: Package Gomon source and Linux stack
         if: steps.existing.outputs.published != 'true'
-        run: bash scripts/package-gomon.sh "${GITHUB_REF_NAME#v}" dist
+        run: bash scripts/package-gomon.sh "1.4.3" dist
 
       - name: Check for a signed Android APK
         id: android
         if: steps.existing.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: v1.4.3
         run: |
           tag_info=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object | [.type, .sha] | @tsv')
           read -r type object <<< "$tag_info"
@@ -126,7 +135,7 @@ jobs:
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
           ./android/gradlew -p android --no-daemon assembleDebug lintDebug
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify android/app/build/outputs/apk/debug/app-debug.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/tayga-workspace-android_${GITHUB_REF_NAME#v}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/tayga-workspace-android_1.4.3.apk"
 
       - name: Package the pinned Mattermost Web App
         if: steps.existing.outputs.published != 'true'
@@ -139,7 +148,7 @@ jobs:
         if: steps.existing.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: v1.4.3
           SIGNED_APK_SHA256: ${{ steps.android.outputs.digest }}
         run: |
           python3 extensions/thunderbird-tayga/package.py
@@ -164,7 +173,7 @@ jobs:
         if: steps.existing.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: v1.4.3
         run: |
           directory=$(mktemp -d)
           gh release download "$RELEASE_TAG" --dir "$directory"
@@ -198,6 +207,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.4.3
+          fetch-depth: 0
+      - name: Confirm the signed release revision
+        run: test "$(git rev-parse HEAD)" = '81102c032d27cdb080d2e38ccd7620ad52b98a7e'
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
