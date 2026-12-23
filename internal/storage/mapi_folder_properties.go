@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+	"time"
 )
 
 func (s *Store) MAPIFolderProperty(ctx context.Context, user string, folder uint64, tag uint32) ([]byte, error) {
@@ -37,4 +38,22 @@ func (s *Store) setMAPIFolderPropertiesTx(ctx context.Context, tx *sql.Tx, user 
 		}
 	}
 	return nil
+}
+
+// MAPICalendarStatus reads both hints from a single committed folder state.
+// The owner check keeps hidden events in shared calendars out of these counts.
+func (s *Store) MAPICalendarStatus(ctx context.Context, user, calendar string) (time.Time, uint64, error) {
+	var created time.Time
+	var changed int64
+	var deleted uint64
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT c.created_at, COALESCE(s.changed_ms,0), COALESCE(s.deleted_total,0)
+		FROM calendars c LEFT JOIN mapi_calendar_status s ON s.calendar_id=c.id
+		WHERE c.user_id=? AND c.id=?`), user, calendar).Scan(&created, &changed, &deleted)
+	if err != nil {
+		return time.Time{}, 0, mapErr(err)
+	}
+	if changed == 0 {
+		return created, deleted, nil
+	}
+	return time.UnixMilli(changed), deleted, nil
 }

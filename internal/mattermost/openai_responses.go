@@ -3,7 +3,6 @@ package mattermost
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 )
@@ -46,8 +45,11 @@ func openAIResponsesReply(ctx context.Context, p agentProvider, messages []agent
 		Status string            `json:"status"`
 		Output []json.RawMessage `json:"output"`
 	}
-	if err := json.Unmarshal(data, &result); err != nil || result.Status != "completed" {
-		return agentMessage{}, errors.New("invalid or incomplete response")
+	if err := json.Unmarshal(data, &result); err != nil || result.Status == "" {
+		return agentMessage{}, errInvalidModelResponse
+	}
+	if result.Status != "completed" {
+		return agentMessage{}, errIncompleteModelResponse
 	}
 
 	reply := agentMessage{Role: "assistant", ResponseItems: result.Output}
@@ -65,7 +67,7 @@ func openAIResponsesReply(ctx context.Context, p agentProvider, messages []agent
 			} `json:"content"`
 		}
 		if err := json.Unmarshal(raw, &item); err != nil {
-			return agentMessage{}, errors.New("invalid response item")
+			return agentMessage{}, errInvalidModelResponse
 		}
 		switch item.Type {
 		case "message":
@@ -79,7 +81,7 @@ func openAIResponsesReply(ctx context.Context, p agentProvider, messages []agent
 			}
 		case "function_call":
 			if item.CallID == "" || item.Name == "" {
-				return agentMessage{}, errors.New("invalid function call")
+				return agentMessage{}, errInvalidModelResponse
 			}
 			call := agentToolCall{ID: item.CallID, Type: "function"}
 			call.Function.Name = item.Name
@@ -89,7 +91,7 @@ func openAIResponsesReply(ctx context.Context, p agentProvider, messages []agent
 	}
 	reply.Content = content.String()
 	if (strings.TrimSpace(reply.Content) == "" && len(reply.ToolCalls) == 0) || len(reply.Content) > 64000 || len(reply.ToolCalls) > 8 {
-		return agentMessage{}, errors.New("invalid model response")
+		return agentMessage{}, errInvalidModelResponse
 	}
 	return reply, nil
 }

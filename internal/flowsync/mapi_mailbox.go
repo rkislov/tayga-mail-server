@@ -185,6 +185,7 @@ type mapiROPBatch struct {
 	effects         []mapiWriteEffect
 	revisions       map[uint32]*storage.Message
 	pending         map[uint32]bool
+	viewSaves       map[*mapiImport]*associatedSave
 	visible         map[uint64]bool
 	pimIDs          map[uint64][]string
 	pimVersions     map[uint32]string

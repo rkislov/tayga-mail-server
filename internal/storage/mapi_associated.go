@@ -47,13 +47,13 @@ func (s *Store) MAPIAssociatedItems(ctx context.Context, user, scope string, key
 	return items, rows.Err()
 }
 
-func (s *Store) SaveMAPIAssociated(ctx context.Context, user, scope, id string, a MAPIAssociated) error {
+func (s *Store) SaveMAPIAssociated(ctx context.Context, user, scope, id string, a MAPIAssociated) (uint64, error) {
 	if len(a.Values) == 0 || len(a.Values) > 1<<20 || a.Key == 0 {
-		return ErrUnauthorized
+		return 0, ErrUnauthorized
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	digest := sha256.Sum256(a.Values)
@@ -61,30 +61,40 @@ func (s *Store) SaveMAPIAssociated(ctx context.Context, user, scope, id string, 
 	if a.Counter == 0 {
 		receipt, ok := ctx.Value(mapiReplicaImportContext{}).(MAPIReplicaImport)
 		if !ok || receipt.Kind != "associated" || receipt.User != user || receipt.Scope != scope || receipt.Key != a.Key {
-			return ErrUnauthorized
+			return 0, ErrUnauthorized
 		}
 		err = s.recordMAPIReplicaTx(ctx, tx, id, revision)
 	} else {
 		receipt, ok := ctx.Value(mapiSyncImportKey{}).(mapiSyncImport)
 		if !ok || receipt.user != user || receipt.scope != scope || receipt.before.Counter != a.Counter {
-			return ErrUnauthorized
+			return 0, ErrUnauthorized
 		}
 		err = s.recordMAPISyncImportTx(ctx, tx, id, revision)
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO mapi_associated(user_id,scope,object_key,modified_ms,props)
  VALUES(?,?,?,?,?) ON CONFLICT(user_id,scope,object_key) DO UPDATE SET modified_ms=excluded.modified_ms,props=excluded.props`), user, scope, a.Key, a.Modified, a.Values)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var count, size int
 	if err = tx.QueryRowContext(ctx, s.rebind(`SELECT count(*),sum(length(props)) FROM mapi_associated WHERE user_id=? AND scope=?`), user, scope).Scan(&count, &size); err != nil {
-		return err
+		return 0, err
 	}
 	if count > 512 || size > 16<<20 {
-		return errors.New("associated metadata limit exceeded")
+		return 0, errors.New("associated metadata limit exceeded")
 	}
-	return tx.Commit()
+	// Read the exact version in this transaction. A later lookup could
+	// return a concurrent writer's change key for this response.
+	var counter uint64
+	if err = tx.QueryRowContext(ctx, s.rebind(`SELECT content_counter FROM mapi_sync_versions
+		WHERE user_id=? AND scope=? AND object_id=? AND object_key=?`), user, scope, id, a.Key).Scan(&counter); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return counter, nil
 }

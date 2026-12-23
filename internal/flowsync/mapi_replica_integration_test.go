@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -105,16 +106,59 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		// Outlook reads the associated item immediately after SaveChangesMessage
 		// in the same ROP batch, before releasing the handle.
 		save := append(props, 0x0c, 0, 0, 1, 2)
-		read := mapiTestTags(0x07, 1, 0x67aa000b, 0x0ffe0003, 0x0037001f)
+		read := mapiTestTags(0x07, 1, 0x67aa000b, 0x0ffe0003, 0x0037001f, 0x65e20102)
 		result, _ = call(append(save, read...), c, h[1])
 		success(result, 0x0a)
 		success(result[8:], 0x0c)
 		got := result[8+15:]
 		success(got, 0x07)
-		if !bytes.Equal(got[6:], append([]byte{0, 1, 5, 0, 0, 0}, mapiTestUTF16("private-folder-view")...)) {
-			t.Fatalf("associated properties after save: %x", got)
+		// The key must match the committed revision and the subsequent download.
+		changeKey := func() []byte {
+			t.Helper()
+			versions := store.(interface {
+				MAPISyncObserved(context.Context, string, string, uint64) (storage.MAPISyncObserved, error)
+			})
+			current, err := versions.MAPISyncObserved(ctx, owner.ID, fmt.Sprintf("fai:1:%016x", fid), first+offset)
+			if err != nil || current.Counter == 0 {
+				t.Fatal("missing view revision", err)
+			}
+			return append(bytes.Clone(guid), binary.BigEndian.AppendUint64(nil, current.Counter)[2:]...)
+		}
+		ck := changeKey()
+		want := append([]byte{0, 1, 5, 0, 0, 0}, mapiTestUTF16("private-folder-view")...)
+		want = append(append(want, 22, 0), ck...)
+		if !bytes.Equal(got[6:], want) || binary.LittleEndian.Uint64(result[15:]) != id(offset) {
+			t.Fatalf("associated properties after save: %x, want %x", got, want)
+		}
+		again, _ := call(read, c, h[1])
+		if !bytes.Equal(again, got) {
+			t.Fatalf("key changed on same handle: %x", again)
 		}
 		release(h[1])
+		reopen := func(folder uint64, flags byte) ([]byte, []uint32) {
+			req := binary.LittleEndian.AppendUint64([]byte{3, 0, 0, 1, 0xff, 0x0f}, folder)
+			return call(binary.LittleEndian.AppendUint64(append(req, flags), id(offset)), logon, mapiTestUnused)
+		}
+		for _, attempt := range []struct {
+			folder uint64
+			flags  byte
+		}{{root, 0}, {fid, 4}} {
+			out, _ := reopen(attempt.folder, attempt.flags)
+			if len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != 0x8004010f {
+				t.Fatalf("unexpected access to view: %x", out)
+			}
+		}
+		opened, handles := reopen(fid, 0)
+		success(opened, 3)
+		again, _ = call(read, logon, handles[1])
+		if !bytes.Equal(again, got) {
+			t.Fatalf("wrong reopened properties: %x", again)
+		}
+		denied, _ := call(save, logon, handles[1])
+		if len(denied) != 12 || binary.LittleEndian.Uint32(denied[2:]) != 0x80070005 || binary.LittleEndian.Uint32(denied[8:]) != 0x80070005 {
+			t.Fatalf("write through read-only view handle: %x", denied)
+		}
+		release(handles[1])
 		retry, _ := call(change, c, mapiTestUnused)
 		if len(retry) != 6 || binary.LittleEndian.Uint32(retry[2:]) != 0x80040801 {
 			t.Fatalf("associated retry: %x", retry)
@@ -123,14 +167,38 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		success(setup, 0x70)
 		data, _ := call([]byte{0x4e, 0, 0, 0, 8}, syncHandles[1])
 		success(data, 0x4e)
-		if !bytes.Contains(data, mapiTestUTF16("private-folder-view")) || !bytes.Contains(data, key(offset)) {
-			t.Fatal("missing associated item")
+		if !bytes.Contains(data, mapiTestUTF16("private-folder-view")) || !bytes.Contains(data, key(offset)) || !bytes.Contains(data, ck) {
+			t.Fatal("missing associated item or change key")
 		}
 		release(syncHandles[1])
 		visible, _ := getState(f, 1, nil)
 		if bytes.Contains(visible, mapiTestUTF16("private-folder-view")) {
 			t.Fatal("metadata appeared in mail")
 		}
+
+		// Two clients editing the same view. The stale save and its immediate
+		// key read must both fail, without returning the other client's key.
+		opened, firstEdit := reopen(fid, 1)
+		success(opened, 3)
+		opened, staleEdit := reopen(fid, 3)
+		success(opened, 3)
+		update := append(mapiTestTaggedText(1, 0x0037001f, "updated-view"), 0x0c, 0, 0, 1, 2)
+		update = append(update, mapiTestTags(0x07, 1, 0x65e20102)...)
+		row, _ := call(update, logon, firstEdit[1])
+		success(row, 0x0a)
+		success(row[8:], 0x0c)
+		success(row[23:], 0x07)
+		latest := changeKey()
+		if bytes.Equal(latest, ck) || !bytes.Equal(row[29:], append([]byte{0, 22, 0}, latest...)) {
+			t.Fatalf("wrong key on view update: %x", row)
+		}
+		conflict, _ := call(append(save, read...), logon, staleEdit[1])
+		if len(conflict) != 20 || binary.LittleEndian.Uint32(conflict[10:]) != 0x80040802 ||
+			binary.LittleEndian.Uint32(conflict[16:]) != 0x80040802 || !bytes.Equal(latest, changeKey()) {
+			t.Fatalf("stale view save/read: %x", conflict)
+		}
+		release(firstEdit[1])
+		release(staleEdit[1])
 		release(c)
 		release(f)
 	}
@@ -286,7 +354,58 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	if len(reply) != 7+4*48 || reply[6] != 0 {
 		t.Fatalf("missing special folders: %x", reply)
 	}
-	checkView(mapiTestFolderFID(reply[7+48:7+2*48]), 14, 81) // Calendar
+	calendarFID := mapiTestFolderFID(reply[7+48 : 7+2*48])
+	checkView(calendarFID, 14, 81)
+
+	// These are the three folder properties requested around a calendar sync.
+	cal, err := store.GetCalendarByName(ctx, owner.ID, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calHandle := open(calendarFID)
+	calendarStatus := func() (uint64, uint32) {
+		t.Helper()
+		row, _ := call(mapiTestTags(0x07, 0, 0x670a0040, 0x670b0003, 0x36030003), calHandle)
+		success(row, 7)
+		if len(row) != 23 || row[6] != 0 || binary.LittleEndian.Uint32(row[19:]) != 0 {
+			t.Fatalf("calendar folder status: %x", row)
+		}
+		return binary.LittleEndian.Uint64(row[7:]), binary.LittleEndian.Uint32(row[15:])
+	}
+	stamp, deleted := calendarStatus()
+	if stamp == 0 {
+		t.Fatal("missing commit time")
+	}
+	event := &storage.CalendarObject{CalendarID: cal.ID, Component: "VEVENT", UID: "folder-status", HrefName: "folder-status.ics",
+		Data: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:folder-status\r\nDTSTART:20261223T090000Z\r\nDTEND:20261223T100000Z\r\nSUMMARY:Status\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"}
+	if _, err := store.UpsertCalendarObject(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	inserted, n := calendarStatus()
+	if inserted <= stamp || n != deleted {
+		t.Fatal("wrong creation hints")
+	}
+	if err := store.DeleteCalendarObject(ctx, cal.ID, event.HrefName); err != nil {
+		t.Fatal(err)
+	}
+	removed, n := calendarStatus()
+	if removed <= inserted || n != deleted+1 {
+		t.Fatal("wrong deletion hints")
+	}
+	if stable, count := calendarStatus(); stable != removed || count != n {
+		t.Fatal("folder status changed during read")
+	}
+	release(calHandle)
+	unread, _ := call(mapiTestTags(0x07, 0, 0x36030003), inboxHandle)
+	success(unread, 7)
+	inboxBox, err := store.GetMailbox(ctx, owner.ID, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts, err := store.(storage.MailboxCountsReader).CountMailboxMessages(ctx, []string{inboxBox.ID})
+	if err != nil || len(unread) != 11 || unread[6] != 0 || int(binary.LittleEndian.Uint32(unread[7:])) != counts[inboxBox.ID].Unread {
+		t.Fatalf("wrong inbox unread count %x, %v", unread, err)
+	}
 	makeObject := func(i int, label string) (uint32, []byte) {
 		t.Helper()
 		fid := mapiTestFolderFID(reply[7+i*48 : 7+(i+1)*48])

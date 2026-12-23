@@ -181,3 +181,18 @@ test('pending clicks, failed changes and a failed status check never report fals
   assert.equal(button.textContent, 'Выкл.');
   assert.equal(manager.sub, null);
 });
+
+test('meetings stay in app navigation and the profile menu keeps the phone after Profile', t => {
+  const html = fs.readFileSync(path.join(__dirname, '../../internal/frontend/dist/index.html'), 'utf8');
+  const {window:w} = new JSDOM(html, {url:'https://mail.example.test/', runScripts:'outside-only'});
+  t.after(() => w.close());
+  w.$ = id => w.document.getElementById(id);
+  w.matchMedia = () => ({matches:false, addEventListener() {}});
+  Object.assign(w, {lang:'ru', mobileWorkspace:false, state:{}, designIcon:() => '', t:key => key,
+    updatePushButton() {}, updateNavUser() {}});
+  w.eval(source('personal-space.js'));
+  const menu = w.document.querySelector('.workspace-profile-menu');
+  assert.equal(menu.querySelector('[data-app="vks"]'), null);
+  assert.equal(menu.querySelector('[data-app="profile"]').nextElementSibling.id, 'sip-phone-open');
+  assert.ok(w.document.querySelector('.workspace-app-links [data-app="vks"]'));
+});
