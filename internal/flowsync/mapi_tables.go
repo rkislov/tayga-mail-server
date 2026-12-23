@@ -503,7 +503,8 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 		return response
 	}
 	if object.kind != mapiLogonObject && object.kind != mapiFolderObject && object.kind != mapiMessageObject &&
-		object.kind != mapiAttachmentObject && object.kind != mapiDraftObject && object.kind != mapiPIMObject && object.kind != mapiOutAttachmentObject {
+		object.kind != mapiAttachmentObject && object.kind != mapiDraftObject && object.kind != mapiPIMObject &&
+		object.kind != mapiOutAttachmentObject && object.kind != mapiAssociatedObject {
 		return respond(mapiInvalidObject, nil)
 	}
 	if object.kind != mapiLogonObject && !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
@@ -682,7 +683,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 				return mapiWords(1)
 			case mapiFolderObject:
 				return mapiWords(3)
-			case mapiMessageObject, mapiDraftObject, mapiPIMObject:
+			case mapiMessageObject, mapiDraftObject, mapiPIMObject, mapiAssociatedObject:
 				return mapiWords(5)
 			case mapiAttachmentObject, mapiOutAttachmentObject:
 				return mapiWords(7)
