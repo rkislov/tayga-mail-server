@@ -48,6 +48,7 @@ const (
 	ropSetColumns            = 0x12
 	ropSortTable             = 0x13
 	ropQueryRows             = 0x15
+	ropFindRow               = 0x4f
 	ropQueryPosition         = 0x17
 	ropSeekRow               = 0x18
 	ropSeekRowBookmark       = 0x19
@@ -440,6 +441,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		object.columns, object.sort, object.categories, object.position = nil, nil, nil, 0
 		b.handles[handle] = object
 		return mapiROPResult(op, index, 0), 0
+	case ropFindRow:
+		return b.findRow(ctx, r, handle, index, object, budget)
 	case ropQueryRows:
 		return b.queryRows(ctx, r, handle, index, object, budget)
 	case ropQueryPosition, ropSeekRow:

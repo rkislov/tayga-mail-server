@@ -245,6 +245,18 @@ func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag
 			return nil
 		}
 		changed, deleted, err = reader.MAPIMailboxStatus(ctx, b.user.ID, f.mailbox)
+	case f.kind == kindTasks || f.kind == kindNotes && f.collection != "":
+		reader, ok := b.store.(interface {
+			MAPIPIMStatus(context.Context, string, string) (time.Time, uint64, error)
+		})
+		if !ok || f.owner != b.user.ID {
+			return nil
+		}
+		var notes string
+		if f.kind == kindNotes {
+			notes = f.collection
+		}
+		changed, deleted, err = reader.MAPIPIMStatus(ctx, b.user.ID, notes)
 	case f.kind == kindCalendar && f.collection != "":
 		reader, ok := b.store.(interface {
 			MAPICalendarStatus(context.Context, string, string) (time.Time, uint64, error)

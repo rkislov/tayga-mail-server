@@ -176,8 +176,9 @@ func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o 
 }
 
 type associatedSave struct {
-	counter uint64
-	status  uint32
+	modified time.Time
+	counter  uint64
+	status   uint32
 }
 
 func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObject, readOnly bool) []byte {
@@ -188,7 +189,7 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 	if b.viewSaves == nil {
 		b.viewSaves = make(map[*mapiImport]*associatedSave)
 	}
-	saved := &associatedSave{}
+	saved := &associatedSave{modified: time.Now().Truncate(time.Millisecond)}
 	b.viewSaves[o.imported] = saved
 	b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) (status uint32) {
 		defer func() { saved.status = status }()
@@ -200,7 +201,7 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 		lock := b.syncLock()
 		lock.Lock()
 		defer lock.Unlock()
-		record := storage.MAPIAssociated{Key: a.key, Counter: o.imported.before.Counter, Values: raw, Modified: time.Now().UnixMilli()}
+		record := storage.MAPIAssociated{Key: a.key, Counter: o.imported.before.Counter, Values: raw, Modified: saved.modified.UnixMilli()}
 		saved.counter, err = db.SaveMAPIAssociated(b.withSyncImport(ctx, o), b.user.ID, o.imported.scope, o.imported.before.ID, record)
 		if errors.Is(err, storage.ErrMessageChanged) {
 			return mapiSyncConflict

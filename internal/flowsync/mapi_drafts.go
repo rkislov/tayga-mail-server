@@ -44,6 +44,7 @@ type mapiDraft struct {
 	stored                                      *storage.Message
 	codePage                                    uint16
 	sentCopy, deleteAfter, readOnly, submitted  bool
+	importOnly                                  bool // a new offline item in an ordinary private folder
 }
 
 type mapiRecipient struct {
@@ -175,7 +176,7 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	if b.hasUncommittedDraftStream(handle) || b.hasUncommittedAttachments(handle) {
 		return mapiROPResult(ropSaveChangesMessage, responseIndex, mapiAccessDenied)
 	}
-	readOnly := flags&0x01 != 0 && flags&0x02 == 0
+	readOnly := object.draft.importOnly || flags&0x01 != 0 && flags&0x02 == 0
 	b.queueDraft(mapiDraftEffect{handle: handle, object: object, readOnly: readOnly})
 	if readOnly {
 		b.blockDraft(handle)
@@ -188,6 +189,9 @@ func (b *mapiROPBatch) deferDraftSubmit(r *mapiReader, handle uint32, index int,
 	flags := r.number(1)
 	if object.kind != mapiDraftObject {
 		return mapiROPResult(ropSubmitMessage, index, mapiInvalidObject)
+	}
+	if object.draft.importOnly {
+		return mapiROPResult(ropSubmitMessage, index, mapiAccessDenied)
 	}
 	if flags&^uint64(1) != 0 || b.sender == nil || b.sender.submit == nil {
 		return mapiROPResult(ropSubmitMessage, index, mapiNotSupported)
@@ -385,6 +389,9 @@ func (b *mapiROPBatch) commitWrites(ctx context.Context, response []byte) []byte
 
 func (b *mapiROPBatch) commitDraft(ctx context.Context, effect mapiDraftEffect) uint32 {
 	draft := effect.object.draft
+	if draft.importOnly && (effect.submit || effect.object.imported == nil || effect.object.imported.create == nil) {
+		return mapiAccessDenied
+	}
 	if imported := effect.object.imported; imported != nil {
 		lock := b.syncLock()
 		lock.Lock()
@@ -511,17 +518,37 @@ func (b *mapiROPBatch) draftSender(ctx context.Context, draft *mapiDraft) (*stor
 
 func (b *mapiROPBatch) persistDraft(ctx context.Context, fid uint64, draft *mapiDraft, before *storage.Message, raw []byte) (*storage.Message, error) {
 	store, ok := b.store.(mapiDraftStore)
-	if !ok || b.mail == nil || !b.draftFolder(fid) {
+	if !ok || b.mail == nil {
 		return nil, storage.ErrUnauthorized
 	}
 	folder := b.tree.folders[fid]
-	path, err := b.mail.EnsureFolder(b.user.Email, folder.name)
-	if err != nil {
-		return nil, err
-	}
-	mailbox, err := b.store.EnsureMailbox(ctx, b.user.ID, folder.name, path)
-	if err != nil {
-		return nil, err
+	var mailbox *storage.Mailbox
+	var err error
+	if draft.importOnly {
+		if before != nil || !b.appendFolder(folder) {
+			return nil, storage.ErrUnauthorized
+		}
+		// Resolve the full path by ID at commit time, including nested
+		// folders. A deleted destination must never be recreated.
+		mailbox, err = b.store.GetMailboxByID(ctx, folder.mailbox)
+		if err != nil {
+			return nil, err
+		}
+		if mailbox.UserID != b.user.ID || mailbox.ID != folder.mailbox {
+			return nil, storage.ErrUnauthorized
+		}
+	} else {
+		if !b.draftFolder(fid) {
+			return nil, storage.ErrUnauthorized
+		}
+		path, err := b.mail.EnsureFolder(b.user.Email, folder.name)
+		if err != nil {
+			return nil, err
+		}
+		mailbox, err = b.store.EnsureMailbox(ctx, b.user.ID, folder.name, path)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if before != nil {
 		current, err := b.store.GetMessageByID(ctx, draft.id)
@@ -534,12 +561,15 @@ func (b *mapiROPBatch) persistDraft(ctx context.Context, fid uint64, draft *mapi
 			return current, store.ReplaceDraftRevision(ctx, current, current, storage.MAPIMessageRevision(current))
 		}
 	}
-	rel, size, err := b.mail.Deliver(b.user.Email, folder.name, raw)
+	rel, size, err := b.mail.Deliver(b.user.Email, mailbox.Name, raw)
 	if err != nil {
 		return nil, err
 	}
 	record := &storage.Message{ID: draft.id, MailboxID: mailbox.ID, FilePath: rel, Size: size,
 		Flags: `\Draft \Seen`, InternalDate: draft.created}
+	if draft.importOnly {
+		record.Flags = "\\Seen"
+	}
 	if before != nil {
 		record.Flags, record.UID, record.CreatedAt = before.Flags, before.UID, before.CreatedAt
 	}

@@ -71,3 +71,20 @@ func (s *Store) MAPIMailboxStatus(ctx context.Context, user, mailbox string) (ti
 	}
 	return time.UnixMicro(changed), deleted, nil
 }
+
+// MAPIPIMStatus returns the caller's task list when noteFolder is empty.
+// The note branch checks ownership even if the caller has a shared handle.
+func (s *Store) MAPIPIMStatus(ctx context.Context, user, noteFolder string) (time.Time, uint64, error) {
+	var changed int64
+	var deleted uint64
+	var row *sql.Row
+	if noteFolder == "" {
+		row = s.db.QueryRowContext(ctx, s.rebind("SELECT changed_us,deleted_total FROM mapi_task_status WHERE user_id=?"), user)
+	} else {
+		row = s.db.QueryRowContext(ctx, s.rebind("SELECT s.changed_us,s.deleted_total FROM mapi_note_status s JOIN note_folders f ON s.folder_id=f.id WHERE f.user_id=? AND f.id=?"), user, noteFolder)
+	}
+	if err := row.Scan(&changed, &deleted); err != nil {
+		return time.Time{}, 0, mapErr(err)
+	}
+	return time.UnixMicro(changed), deleted, nil
+}
