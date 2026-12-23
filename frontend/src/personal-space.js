@@ -51,13 +51,13 @@ function workspaceFolderIcon(folder){const key=String(folder.role||folder.name||
  oldHeader.replaceWith(header);oldNav.replaceWith(nav);
  notify.className='workspace-notify';headerActions.append(notify);updatePushButton();
  const menu=document.createElement('details');menu.className='workspace-profile-dropdown';menu.innerHTML='<summary id="workspace-profile" aria-label="'+words('Меню пользователя','User menu')+'"><span></span><i>⌄</i></summary><div class="workspace-profile-menu"></div>';header.querySelector('.workspace-header-actions').append(menu);
- for(const row of [['profile','Профиль','Profile','contacts'],['vks','Видеоконференции','Video meetings','chat'],['migration','Перенос данных','Import data','migration']]){const b=button(menu.lastElementChild,...row);b.addEventListener('click',()=>menu.open=false)}
+ for(const row of [['profile','Профиль','Profile','contacts'],['migration','Перенос данных','Import data','migration']]){const b=button(menu.lastElementChild,...row);b.addEventListener('click',()=>menu.open=false)}
  if(phone){
   phone.classList.add('nav-btn');
   phone.removeAttribute('data-i18n');
   phone.innerHTML='<span class="nav-ico">'+workspaceIcon('phone')+'</span><span data-i18n="sip_phone">'+t('sip_phone')+'</span>';
   phone.addEventListener('click',()=>menu.open=false);
-  menu.lastElementChild.querySelector('[data-app="vks"]').after(phone);
+  menu.lastElementChild.querySelector('[data-app="profile"]').after(phone);
  }
  menu.lastElementChild.append(logout);
  // Keep the account photo and notification status in view on narrow screens.
