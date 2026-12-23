@@ -89,6 +89,13 @@ func (pcl mapiPCL) marshal() []byte {
 	return out
 }
 
+// Only support offline append to an existing personal mail folder. Virtual,
+// special and delegated folders must not become writable through an ICS handle.
+func (b *mapiROPBatch) appendFolder(folder mapiFolder) bool {
+	return folder.kind == kindMail && !folder.shared && folder.mailbox != "" && folder.fid != 0 &&
+		!slices.Contains(b.tree.special[:], folder.fid) && !b.draftFolder(folder.fid)
+}
+
 func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, collector uint32, object mapiObject, now time.Time) (response []byte) {
 	output, flags, count := int(r.number(1)), byte(r.number(1)), int(r.number(2))
 	if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIMessageImports) < 8 {
@@ -143,7 +150,7 @@ func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, col
 	if !ok {
 		return reply(mapiNotSupported)
 	}
-	if folder.kind == kindMail && (folder.shared || !b.draftFolder(folder.fid)) ||
+	if folder.kind == kindMail && (folder.shared || (!b.draftFolder(folder.fid) && !b.appendFolder(folder))) ||
 		folder.kind != kindMail && !b.pimWritable(ctx, folder) {
 		return reply(mapiAccessDenied)
 	}
@@ -168,6 +175,11 @@ func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, col
 	}
 	if server.contains(change) {
 		return reply(mapiSyncIgnore)
+	}
+	// A replay of an already committed import was acknowledged above.
+	// Never use the append path to rewrite a delivered message.
+	if b.appendFolder(folder) {
+		return reply(mapiAccessDenied)
 	}
 	conflict := false
 	for _, xid := range server {
@@ -323,11 +335,11 @@ func (b *mapiROPBatch) syncCreateMessage(ctx context.Context, output int, collec
 			Key: key, Lineage: chain, Read: true},
 	}}
 	if folder.kind == kindMail {
-		if b.mail == nil || !b.draftFolder(folder.fid) {
+		if b.mail == nil || (!b.draftFolder(folder.fid) && !b.appendFolder(folder)) {
 			return reply(mapiAccessDenied)
 		}
 		entry.kind = mapiDraftObject
-		entry.draft = &mapiDraft{id: id, codePage: 1252, created: now.UTC()}
+		entry.draft = &mapiDraft{id: id, codePage: 1252, created: now.UTC(), importOnly: b.appendFolder(folder)}
 		status = b.addDraftHandle(output, entry)
 	} else {
 		entry.kind, entry.pimID = mapiPIMObject, id

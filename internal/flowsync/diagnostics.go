@@ -328,7 +328,7 @@ var diagnosticROPNames = map[byte]string{
 	ropLogon: "RopLogon", ropOpenFolder: "RopOpenFolder", ropCreateFolder: "RopCreateFolder",
 	ropGetHierarchyTable: "RopGetHierarchyTable", ropGetContentsTable: "RopGetContentsTable",
 	ropGetProperties: "RopGetPropertiesSpecific", ropSetProperties: "RopSetProperties", ropGetAddressTypes: "RopGetAddressTypes",
-	ropSortTable: "RopSortTable", ropQueryRows: "RopQueryRows", ropExpandRow: "RopExpandRow", ropCollapseRow: "RopCollapseRow",
+	ropSortTable: "RopSortTable", ropQueryRows: "RopQueryRows", ropFindRow: "RopFindRow", ropExpandRow: "RopExpandRow", ropCollapseRow: "RopCollapseRow",
 	ropRegisterNotification: "RopRegisterNotification", ropFastTransferGetBuffer: "RopFastTransferSourceGetBuffer",
 	ropFastTransferCopyTo: "RopFastTransferSourceCopyTo",
 	ropSyncConfigure:      "RopSynchronizationConfigure", ropSyncImportMessage: "RopSynchronizationImportMessageChange",

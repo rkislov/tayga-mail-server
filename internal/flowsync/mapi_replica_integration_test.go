@@ -102,11 +102,13 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		result, h := call(request, c, mapiTestUnused)
 		success(result, 0x72)
 		success(result[14:], 0x10)
+		setClass, _ := call(mapiTestTaggedText(1, 0x001a001f, "IPM.Microsoft.FolderDesign.NamedView"), c, h[1])
+		success(setClass, 0x0a)
 		props := mapiTestTaggedText(1, 0x0037001f, "private-folder-view")
 		// Outlook reads the associated item immediately after SaveChangesMessage
 		// in the same ROP batch, before releasing the handle.
 		save := append(props, 0x0c, 0, 0, 1, 2)
-		read := mapiTestTags(0x07, 1, 0x67aa000b, 0x0ffe0003, 0x0037001f, 0x65e20102)
+		read := mapiTestTags(0x07, 1, 0x67aa000b, 0x0ffe0003, 0x0037001f, 0x65e20102, 0x30080040, 0x65e30102)
 		result, _ = call(append(save, read...), c, h[1])
 		success(result, 0x0a)
 		success(result[8:], 0x0c)
@@ -127,7 +129,12 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		ck := changeKey()
 		want := append([]byte{0, 1, 5, 0, 0, 0}, mapiTestUTF16("private-folder-view")...)
 		want = append(append(want, 22, 0), ck...)
-		if !bytes.Equal(got[6:], want) || binary.LittleEndian.Uint64(result[15:]) != id(offset) {
+		meta := 6 + len(want)
+		if len(got) <= meta+10 || binary.LittleEndian.Uint64(got[meta:]) == 0 ||
+			int(binary.LittleEndian.Uint16(got[meta+8:])) != len(got)-meta-10 || !bytes.Contains(got[meta+10:], ck) {
+			t.Fatal("missing inline view state")
+		}
+		if !bytes.Equal(got[6:meta], want) || binary.LittleEndian.Uint64(result[15:]) != id(offset) {
 			t.Fatalf("associated properties after save: %x, want %x", got, want)
 		}
 		again, _ := call(read, c, h[1])
@@ -201,6 +208,15 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		release(staleEdit[1])
 		release(c)
 		release(f)
+	}
+	for _, label := range []string{"Tasks", "Notes"} {
+		folder := open(mapiTestSyncFID(owner, "special", label))
+		row, _ := call(mapiTestTags(7, 0, 0x670a0040, 0x670b0003, 0x36030003, 0x36020003), folder)
+		success(row, 7)
+		if len(row) != 27 || row[6] != 0 || binary.LittleEndian.Uint64(row[7:]) == 0 {
+			t.Fatalf("%s status: %x", label, row)
+		}
+		release(folder)
 	}
 	checkView(inbox, 15, 80)
 	rootHandle := open(root)
@@ -572,6 +588,7 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	release(trash)
 	release(mover)
 	release(drafts)
+	verifyOfflineAppend(t, call, collector, open(id(1)), childBox.ID, store, key(13), foreignCK(92), id(13))
 	release(parentB)
 	release(inboxHandle)
 	release(hierarchy)
@@ -682,12 +699,33 @@ func verifyViewCopy(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32
 		release(hs[1])
 		return res[21:]
 	}
+	outlook := bytes.Clone(copyTo)
+	outlook[6], outlook[9] = 0x20, 9
+	fx := getView(outlook)
+	pcl := mapiTestSyncBinary(t, fx, 0x65e30102)
+	mt := bytes.Index(fx, []byte{0x40, 0, 8, 0x30})
+	if !bytes.Contains(pcl, ck) || mt < 0 || mt+12 > len(fx) {
+		t.Fatal("missing view metadata")
+	}
+	req := mapiTestTags(7, 0, 0x65e20102, 0x65e30102, 0x30080040, 0x0e0b0102, 0x001a001f)
+	req[5] = 0
+	got, _ := call(req, source)
+	success(got, 7)
+	want := append([]byte{1, 0, 22, 0}, ck...)
+	want = append(binary.LittleEndian.AppendUint16(append(want, 0), uint16(len(pcl))), pcl...)
+	want = append(append(want, 0), fx[mt+4:mt+12]...)
+	// Missing client data must remain a per-property error.
+	want = append(want, 0x0a, 0x0f, 0x01, 0x04, 0x80, 0)
+	want = append(want, mapiTestUTF16("IPM.Microsoft.FolderDesign.NamedView")...)
+	if !bytes.Equal(got[6:], want) {
+		t.Fatalf("view read differs from FastTransfer: %x / %x", got[6:], want)
+	}
 	viewData := getView(copyTo)
 	subject := mapiTestUTF16("private-folder-view")
 	subjectProp := binary.LittleEndian.AppendUint32([]byte{0x1f, 0, 0x37, 0}, uint32(len(subject)))
 	keyProp := append([]byte{2, 1, 0xe2, 0x65, 22, 0, 0, 0}, ck...)
 	children := []byte{3, 0, 0x16, 0x40, 0xd, 0, 0x12, 0xe, 3, 0, 0x16, 0x40, 0xd, 0, 0x13, 0xe}
-	if !bytes.HasPrefix(viewData, append(subjectProp, subject...)) || !bytes.Contains(viewData, keyProp) || !bytes.HasSuffix(viewData, children) {
+	if !bytes.Contains(viewData, append(subjectProp, subject...)) || !bytes.Contains(viewData, keyProp) || !bytes.HasSuffix(viewData, children) {
 		t.Fatalf("view transfer missing saved properties: %x", viewData)
 	}
 	filtered := bytes.Clone(copyTo)
@@ -735,5 +773,57 @@ func verifyViewCopy(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32
 	if len(rejected) < 12 || binary.LittleEndian.Uint32(rejected[2:]) != 0x80040102 ||
 		rejected[6] != 0x4e || binary.LittleEndian.Uint32(rejected[8:]) != 0x4b9 {
 		t.Fatalf("invalid source should not abort Execute: %x", rejected)
+	}
+}
+
+func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), collector func(uint32, byte) uint32, folder uint32, box string, store storage.Driver, source, change []byte, mid uint64) {
+	t.Helper()
+	upload := collector(folder, 1)
+	request := mapiTestReplicaChange(source, change, nil)
+	request[4] = 0
+	check := func(row []byte, code uint32) {
+		t.Helper()
+		if len(row) < 6 || binary.LittleEndian.Uint32(row[2:]) != code {
+			t.Fatalf("offline append status want %08x, got %x", code, row)
+		}
+	}
+	row, h := call(request, upload, mapiTestUnused)
+	check(row, 0)
+	row, _ = call(mapiTestTaggedText(1, 0x0037001f, "Offline personal item"), upload, h[1])
+	check(row, 0)
+	row, _ = call([]byte{0x32, 0, 1, 0}, upload, h[1])
+	check(row, 0x80070005)
+	save := []byte{0x0c, 0, 0, 1, 2}
+	row, _ = call(save, upload, h[1])
+	check(row, 0)
+	if len(row) != 15 || binary.LittleEndian.Uint64(row[7:]) != mid {
+		t.Fatalf("wrong append MID %x", row)
+	}
+	row, _ = call(save, upload, h[1])
+	check(row, 0x80070005)
+	row, _ = call(request, upload, mapiTestUnused)
+	check(row, 0x80040801)
+	other := bytes.Clone(change)
+	other[len(other)-1]++
+	row, _ = call(mapiTestReplicaChange(source, other, nil), upload, mapiTestUnused)
+	check(row, 0x80070005)
+	items, err := store.ListMessages(t.Context(), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, m := range items {
+		if m.Subject == "Offline personal item" {
+			count++
+			if storage.HasFlag(m.Flags, "\\Draft") {
+				t.Fatal("offline append stored as a draft")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one offline item in nested mailbox, got %d", count)
+	}
+	for _, id := range []uint32{h[1], upload, folder} {
+		call([]byte{1, 0, 0}, id)
 	}
 }

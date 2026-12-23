@@ -242,15 +242,18 @@ func TestTaskAssignmentMigrationKeepsExistingTasks(t *testing.T) {
 	if err = driver.SaveTask(ctx, user.ID, &task); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("048_task_assignment.sqlite.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = execScript(ctx, driver.DB(), strings.Split(string(raw), "-- +goose Down")[1]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = driver.DB().Exec(`DELETE FROM schema_migrations WHERE version='048_task_assignment.sqlite'`); err != nil {
-		t.Fatal(err)
+	// The folder counters depend on assignment_state and assignee_id.
+	for _, version := range []string{"144_mapi_pim_status.sqlite", "048_task_assignment.sqlite"} {
+		raw, err := migrations.FS.ReadFile(version + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = execScript(ctx, driver.DB(), strings.SplitN(string(raw), "-- +goose Down", 2)[1]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = driver.DB().Exec("DELETE FROM schema_migrations WHERE version=?", version); err != nil {
+			t.Fatal(err)
+		}
 	}
 	driver.Close()
 	driver, err = Open(ctx, cfg)

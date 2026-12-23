@@ -57,6 +57,7 @@ func verifyMAPITableSorting(t *testing.T, execute func([]byte) []byte, store sto
 	sortAndRead(0x0037001e, 1, "Charlie")
 	sortAndRead(0x0e060040, 0, "Bravo")
 	sortAndRead(0x0e060040, 1, "Charlie")
+	verifyMAPIFindRow(t, call)
 	verifyMAPICategorizedRows(t, call)
 	call([]byte{1, 0, 2, 1, 0, 1})
 }
@@ -163,4 +164,50 @@ func verifyMAPICategorizedRows(t *testing.T, call func([]byte) []byte) {
 	if row := query(); !bytes.Equal(row[16:], mapiTestUTF16("bob@example.test")) {
 		t.Fatalf("CategoryMaximum did not sort by latest mail: %x", row)
 	}
+}
+
+func verifyMAPIFindRow(t *testing.T, call func([]byte) []byte) {
+	t.Helper()
+	find := func(backward, origin byte, filter []byte) []byte {
+		req := binary.LittleEndian.AppendUint16([]byte{0x4f, 0, 2, backward}, uint16(len(filter)))
+		return append(append(req, filter...), origin, 0, 0)
+	}
+	text := func(s string) []byte {
+		leaf := []byte{3, 2, 0, 1, 0, 0x1f, 0, 0x37, 0, 0x1f, 0, 0x37, 0}
+		return append(leaf, mapiTestUTF16(s)...)
+	}
+	expect := func(row []byte, subject string) {
+		t.Helper()
+		want := append([]byte{0x4f, 2, 0, 0, 0, 0, 0, 1, 0}, mapiTestUTF16(subject)...)
+		if !bytes.Equal(row, want) {
+			t.Fatalf("FindRow = %x, expected %x", row, want)
+		}
+	}
+	// Require both a case-insensitive prefix and an unread message.
+	filter := append([]byte{0, 2, 0, 6, 0, 3, 0, 7, 0x0e, 1, 0, 0, 0}, text("br")...)
+	expect(call(find(0, 0, filter)), "Bravo")
+	if row := call([]byte{0x15, 0, 2, 0, 1, 1, 0}); len(row) < 10 || !bytes.Equal(row[10:], mapiTestUTF16("Bravo")) {
+		t.Fatalf("FindRow cursor: %x", row)
+	}
+	expect(call(find(1, 2, []byte{8, 0x1f, 0, 0x37, 0})), "Bravo")
+	expect(call(find(1, 1, []byte{4, 4, 0xb, 0, 0x69, 0x0e, 0xb, 0, 0x69, 0x0e, 1})), "alpha")
+	req := append(find(0, 0, text("absent")), find(0, 0, text("CHAR"))...)
+	out := call(req)
+	if len(out) < 6 || binary.LittleEndian.Uint32(out[2:]) != 0x8004010f {
+		t.Fatalf("no match: %x", out)
+	}
+	expect(out[6:], "Charlie")
+	for _, bad := range [][]byte{{0, 255, 255}, {3}, {8, 1, 2, 3, 4, 5}, bytes.Repeat([]byte{2}, 19)} {
+		out = call(append(find(0, 0, bad), find(0, 0, text("a"))...))
+		if len(out) < 6 || binary.LittleEndian.Uint32(out[2:]) == 0 {
+			t.Fatalf("bad filter: %x", out)
+		}
+		expect(out[6:], "alpha")
+	}
+	sort := binary.LittleEndian.AppendUint32([]byte{0x13, 0, 2, 0, 1, 0, 0, 0, 0, 0}, 0x0037001f)
+	out = call(append(append(sort, 0), find(0, 0, text("b"))...))
+	if len(out) < 7 {
+		t.Fatalf("sort/find response: %x", out)
+	}
+	expect(out[7:], "Bravo")
 }

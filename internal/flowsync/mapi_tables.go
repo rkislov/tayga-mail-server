@@ -234,8 +234,7 @@ func (b *mapiROPBatch) queryRows(ctx context.Context, r *mapiReader, handle uint
 func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count int, forward bool) ([]mapiObject, int, int, bool) {
 	var rows []mapiObject
 	folder := b.tree.folders[object.folder]
-	dateOrder := object.categories == nil && object.kind == mapiContentsObject && folder.kind == kindMail && len(object.sort) == 1 &&
-		(object.sort[0].tag == 0x0e060040 || object.sort[0].tag == 0x00390040)
+	dateOrder := b.dateOrder(object)
 	if len(object.sort) != 0 && !dateOrder {
 		return b.sortedTablePage(ctx, object, count, forward)
 	}
@@ -557,7 +556,7 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 			}
 		}
 	}
-	if saved := b.viewSaves[object.imported]; saved != nil && slices.Contains(tags, fxChangeKey) {
+	if saved := b.viewSaves[object.imported]; saved != nil && (slices.Contains(tags, fxChangeKey) || slices.Contains(tags, fxPredecessor) || slices.Contains(tags, fxModified)) {
 		// Reserve the exact row size before any writes. The server allocates
 		// the fixed-width change key only when the preceding save commits.
 		answer := append(mapiROPResult(ropGetProperties, index, 0), b.propertyRow(ctx, object, tags, size, nil, nil)...)
@@ -775,14 +774,37 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 			return mapiBinaryProperty(mapiXID(b.syncReplica(), object.associated.key))
 		case 0x674a0014:
 			return binary.LittleEndian.AppendUint64(nil, mapiReplicaID(object.associated.key))
-		case fxChangeKey:
-			if saved := b.viewSaves[object.imported]; saved != nil {
-				return mapiBinaryProperty(mapiXID(b.syncReplica(), saved.counter))
-			}
-			if object.imported == nil || object.imported.before.Counter == 0 {
+		case fxChangeKey, fxPredecessor, fxModified:
+			if object.imported == nil || object.associated == nil {
 				return nil
 			}
-			return mapiBinaryProperty(mapiXID(b.syncReplica(), object.imported.before.Counter))
+			counter, modified := object.imported.before.Counter, object.associated.modified
+			if saved := b.viewSaves[object.imported]; saved != nil {
+				counter, modified = saved.counter, saved.modified
+				// The pre-commit sizing pass needs a full-width local XID.
+				// getProperties rebuilds the row after the actual save.
+				if counter == 0 {
+					counter = (1 << 48) - 1
+				}
+			}
+			if counter == 0 {
+				return nil
+			}
+			if tag == fxModified {
+				if modified.IsZero() {
+					return nil
+				}
+				return mapiFileTime(modified)
+			}
+			change := mapiXID(b.syncReplica(), counter)
+			if tag == fxChangeKey {
+				return mapiBinaryProperty(change)
+			}
+			pcl, ok := mapiReadPCL(object.imported.lineage)
+			if !ok || !pcl.include(change) {
+				return nil
+			}
+			return mapiBinaryProperty(pcl.marshal())
 		}
 		return object.associated.values[tag]
 	case mapiPIMObject:
@@ -961,4 +983,9 @@ func mapiTextProperty(kind uint16, value string) []byte {
 
 func mapiBinaryProperty(value []byte) []byte {
 	return append(binary.LittleEndian.AppendUint16(nil, uint16(len(value))), value...)
+}
+
+func (b *mapiROPBatch) dateOrder(object mapiObject) bool {
+	return object.categories == nil && object.kind == mapiContentsObject && b.tree.folders[object.folder].kind == kindMail && len(object.sort) == 1 &&
+		(object.sort[0].tag == 0x0e060040 || object.sort[0].tag == 0x00390040)
 }

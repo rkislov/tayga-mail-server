@@ -206,15 +206,18 @@ func (b *mapiROPBatch) tableSortValue(ctx context.Context, object mapiObject, ta
 		kind = 0x001f
 		tag = tag&0xffff0000 | uint32(kind)
 	}
-	raw := b.property(ctx, object, tag)
+	return decodeTableValue(b.property(ctx, object, tag), kind)
+}
+
+func decodeTableValue(raw []byte, kind uint16) mapiSortValue {
 	value := mapiSortValue{present: len(raw) != 0, wire: raw}
 	if !value.present {
 		return value
 	}
 	r := mapiReader{data: raw}
 	switch kind {
-	case 0x001f:
-		value.text = strings.ToLower(mapiDraftString(&r, true, 1252))
+	case 0x001e, 0x001f:
+		value.text = strings.ToLower(mapiDraftString(&r, kind == 0x001f, 1252))
 	case 0x000b:
 		value.number = int64(r.number(1))
 	case 0x0002:
