@@ -257,17 +257,9 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 			if !s.includes(tag) {
 				continue
 			}
-			v := item.associated[tag]
-			if uint16(tag) == 0x0102 || uint16(tag) == 0xfb {
-				if len(v) < 2 || int(binary.LittleEndian.Uint16(v)) != len(v)-2 {
-					return mapiFastFragment{}, mapiCallFailed
-				}
-				v = v[2:]
-			}
-			if uint16(tag) == 0xb && len(v) != 1 {
+			if !f.associatedProperty(tag, item.associated[tag]) {
 				return mapiFastFragment{}, mapiCallFailed
 			}
-			f.property(tag, v)
 		}
 	} else if item.pim != nil {
 		b.syncPIMProperties(&f, s, item, textKind)
@@ -278,6 +270,23 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 		return mapiFastFragment{}, mapiOutOfMemory
 	}
 	return f, 0
+}
+
+// Associated items store RPC values. FastTransfer uses its own length prefix.
+func (f *mapiFastFragment) associatedProperty(tag uint32, v []byte) bool {
+	switch uint16(tag) {
+	case 0x0102, 0x00fb:
+		if len(v) < 2 || int(binary.LittleEndian.Uint16(v)) != len(v)-2 {
+			return false
+		}
+		v = v[2:]
+	case 0x000b:
+		if len(v) != 1 {
+			return false
+		}
+	}
+	f.property(tag, v)
+	return true
 }
 
 func mapiXID(replica []byte, counter uint64) []byte {

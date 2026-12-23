@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	ropFastTransferCopyTo    = 0x4d
 	ropFastTransferGetBuffer = 0x4e
 	ropSyncConfigure         = 0x70
 	ropSyncStateBegin        = 0x75
@@ -399,6 +400,9 @@ func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle 
 	const header = 15
 	if budget < header {
 		return nil, mapiBufferSmall
+	}
+	if object.kind == mapiCopyObject {
+		return b.getCopyBuffer(handle, index, object, min(limit, budget-header)), 0
 	}
 	if object.kind != mapiSyncObject || object.sync.collector || object.sync.upload.tag != 0 {
 		return mapiSyncBufferResponse(index, mapiInvalidObject, 0, 0, 0, nil), 0

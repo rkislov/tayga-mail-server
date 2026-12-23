@@ -158,7 +158,7 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		if len(denied) != 12 || binary.LittleEndian.Uint32(denied[2:]) != 0x80070005 || binary.LittleEndian.Uint32(denied[8:]) != 0x80070005 {
 			t.Fatalf("write through read-only view handle: %x", denied)
 		}
-		release(handles[1])
+		verifyViewCopy(t, call, handles[1], f, ck)
 		retry, _ := call(change, c, mapiTestUnused)
 		if len(retry) != 6 || binary.LittleEndian.Uint32(retry[2:]) != 0x80040801 {
 			t.Fatalf("associated retry: %x", retry)
@@ -396,15 +396,42 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		t.Fatal("folder status changed during read")
 	}
 	release(calHandle)
-	unread, _ := call(mapiTestTags(0x07, 0, 0x36030003), inboxHandle)
-	success(unread, 7)
 	inboxBox, err := store.GetMailbox(ctx, owner.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	counts, err := store.(storage.MailboxCountsReader).CountMailboxMessages(ctx, []string{inboxBox.ID})
-	if err != nil || len(unread) != 11 || unread[6] != 0 || int(binary.LittleEndian.Uint32(unread[7:])) != counts[inboxBox.ID].Unread {
-		t.Fatalf("wrong inbox unread count %x, %v", unread, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxStatus := func(wantUnread int) (uint64, uint32) {
+		t.Helper()
+		row, _ := call(mapiTestTags(0x07, 0, 0x670a0040, 0x670b0003, 0x36030003), inboxHandle)
+		success(row, 7)
+		if len(row) != 23 || row[6] != 0 || int(binary.LittleEndian.Uint32(row[19:])) != wantUnread {
+			t.Fatalf("inbox folder status: %x, want %d unread", row, wantUnread)
+		}
+		return binary.LittleEndian.Uint64(row[7:]), binary.LittleEndian.Uint32(row[15:])
+	}
+	unread := counts[inboxBox.ID].Unread
+	beforeMail, oldCount := inboxStatus(unread)
+	msg, err := store.InsertMessage(ctx, &storage.Message{MailboxID: inboxBox.ID, FilePath: "test-inbox-status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterMail, addedCount := inboxStatus(unread + 1)
+	if beforeMail == 0 || afterMail <= beforeMail || addedCount != oldCount {
+		t.Fatal("wrong inbox delivery hints")
+	}
+	if err = store.DeleteMessage(ctx, msg.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, newCount := inboxStatus(unread)
+	if afterDelete <= afterMail || newCount != oldCount+1 {
+		t.Fatal("wrong inbox deletion hints")
+	}
+	if stable, count := inboxStatus(unread); stable != afterDelete || count != newCount {
+		t.Fatal("inbox status changed during read")
 	}
 	makeObject := func(i int, label string) (uint32, []byte) {
 		t.Helper()
@@ -627,4 +654,86 @@ func mapiTestFolderTransfer(t *testing.T, data, key []byte) []byte {
 	}
 	t.Fatalf("folder %x not present in hierarchy transfer", key)
 	return nil
+}
+
+// verifyViewCopy consumes the source handle during the chunked read.
+func verifyViewCopy(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), source, folder uint32, ck []byte) {
+	t.Helper()
+	release := func(handle uint32) { call([]byte{1, 0, 0}, handle) }
+	success := func(response []byte, op byte) {
+		t.Helper()
+		if len(response) < 6 || response[0] != op || binary.LittleEndian.Uint32(response[2:]) != 0 {
+			t.Fatalf("view transfer ROP %02x failed: %x", op, response)
+		}
+	}
+	// CopyTo and the first GetBuffer can arrive in the same Execute.
+	// This is a messageContent stream, without an ICS change envelope.
+	copyTo := []byte{0x4d, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0}
+	buffer := []byte{0x4e, 0, 1, 0xbe, 0xba, 0xff, 0x7f}
+	getView := func(req []byte) []byte {
+		t.Helper()
+		res, hs := call(append(bytes.Clone(req), buffer...), source, mapiTestUnused)
+		success(res, 0x4d)
+		success(res[6:], 0x4e)
+		if len(res) < 21 || hs[1] == mapiTestUnused || res[1] != 1 || res[7] != 1 ||
+			binary.LittleEndian.Uint16(res[12:]) != 3 || int(binary.LittleEndian.Uint16(res[19:])) != len(res)-21 {
+			t.Fatalf("view transfer response: %x", res)
+		}
+		release(hs[1])
+		return res[21:]
+	}
+	viewData := getView(copyTo)
+	subject := mapiTestUTF16("private-folder-view")
+	subjectProp := binary.LittleEndian.AppendUint32([]byte{0x1f, 0, 0x37, 0}, uint32(len(subject)))
+	keyProp := append([]byte{2, 1, 0xe2, 0x65, 22, 0, 0, 0}, ck...)
+	children := []byte{3, 0, 0x16, 0x40, 0xd, 0, 0x12, 0xe, 3, 0, 0x16, 0x40, 0xd, 0, 0x13, 0xe}
+	if !bytes.HasPrefix(viewData, append(subjectProp, subject...)) || !bytes.Contains(viewData, keyProp) || !bytes.HasSuffix(viewData, children) {
+		t.Fatalf("view transfer missing saved properties: %x", viewData)
+	}
+	filtered := bytes.Clone(copyTo)
+	filtered[4], filtered[10] = 1, 1
+	filtered = binary.LittleEndian.AppendUint32(filtered, 0x0037001e)
+	excluded := getView(filtered)
+	if bytes.Contains(excluded, subject) || !bytes.Contains(excluded, keyProp) || bytes.Contains(excluded, children) {
+		t.Fatalf("view exclusion list or level ignored: %x", excluded)
+	}
+	// Read just one byte first. It cannot split a property tag.
+	tiny := append(bytes.Clone(copyTo), 0x4e, 0, 1, 1, 0)
+	initial, pending := call(tiny, source, mapiTestUnused)
+	success(initial, 0x4d)
+	success(initial[6:], 0x4e)
+	if len(initial) != 21 || binary.LittleEndian.Uint16(initial[12:]) != 2 {
+		t.Fatalf("short first buffer: %x", initial)
+	}
+	release(source)
+	var joined []byte
+	for i := 0; i <= len(viewData); i++ {
+		part, _ := call([]byte{0x4e, 0, 0, 11, 0}, pending[1])
+		success(part, 0x4e)
+		if len(part) < 15 || len(part) > 26 || int(binary.LittleEndian.Uint16(part[13:])) != len(part)-15 {
+			t.Fatalf("bad copy buffer: %x", part)
+		}
+		joined = append(joined, part[15:]...)
+		if binary.LittleEndian.Uint16(part[6:]) == 3 {
+			break
+		}
+		if len(part) == 15 || binary.LittleEndian.Uint16(part[6:]) != 1 {
+			t.Fatalf("copy stream stalled: %x", part)
+		}
+	}
+	if !bytes.Equal(viewData, joined) {
+		t.Fatalf("chunked view differs: %x", joined)
+	}
+	done, _ := call([]byte{0x4e, 0, 0, 11, 0}, pending[1])
+	success(done, 0x4e)
+	if len(done) != 15 || binary.LittleEndian.Uint16(done[6:]) != 3 {
+		t.Fatalf("completed stream was not exhausted: %x", done)
+	}
+	release(pending[1])
+	// Reject unsupported sources at ROP level, preserving the batch.
+	rejected, _ := call(append(bytes.Clone(copyTo), buffer...), folder, mapiTestUnused)
+	if len(rejected) < 12 || binary.LittleEndian.Uint32(rejected[2:]) != 0x80040102 ||
+		rejected[6] != 0x4e || binary.LittleEndian.Uint32(rejected[8:]) != 0x4b9 {
+		t.Fatalf("invalid source should not abort Execute: %x", rejected)
+	}
 }
