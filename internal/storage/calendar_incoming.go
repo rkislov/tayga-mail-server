@@ -353,6 +353,15 @@ func (s *Store) newExternalCalendarObjectTx(ctx context.Context, tx *sql.Tx, use
 	return &CalendarObject{CalendarID: calID, UID: uid, HrefName: NewID() + ".ics", CreateOnly: true}, nil
 }
 
+func (s *Store) syncExternalResponseTx(ctx context.Context, tx *sql.Tx, inv *CalendarInvite, status string) error {
+	if inv.PartStat == status {
+		return nil
+	}
+	inv.PartStat, inv.UpdatedAt = status, time.Now().UTC()
+	_, err := tx.ExecContext(ctx, s.rebind(`UPDATE external_calendar_invites SET partstat=?,updated_at=? WHERE id=?`), status, inv.UpdatedAt, inv.ID)
+	return err
+}
+
 func (s *Store) replyExternalTx(ctx context.Context, tx *sql.Tx, userID, inviteID, status, etag, rid string, sendMail bool, comment ...string) (*CalendarInvite, error) {
 	q := `SELECT id,organizer_user_id,attendee_email,attendee_user_id,event_uid,calendar_object_id,
  summary,partstat,proposed_start,proposed_end,created_at,updated_at FROM calendar_received_invites WHERE id=? AND organizer_user_id=''`
@@ -399,6 +408,13 @@ func (s *Store) replyExternalTx(ctx context.Context, tx *sql.Tx, userID, inviteI
 		if strings.EqualFold(a.Email, inv.AttendeeEmail) {
 			matched = true
 			if strings.EqualFold(a.PartStat, status) {
+				// A repeated RSVP repairs a stale inbox without resending mail.
+				// An occurrence never changes the response to the whole series.
+				if rid == "" {
+					if err := s.syncExternalResponseTx(ctx, tx, inv, status); err != nil {
+						return nil, err
+					}
+				}
 				return inv, nil
 			}
 		}
@@ -419,8 +435,7 @@ func (s *Store) replyExternalTx(ctx context.Context, tx *sql.Tx, userID, inviteI
 		return nil, err
 	}
 	if rid == "" {
-		inv.PartStat, inv.UpdatedAt = status, time.Now().UTC()
-		if _, err = tx.ExecContext(ctx, s.rebind(`UPDATE external_calendar_invites SET partstat=?,updated_at=? WHERE id=?`), status, inv.UpdatedAt, inv.ID); err != nil {
+		if err = s.syncExternalResponseTx(ctx, tx, inv, status); err != nil {
 			return nil, err
 		}
 	}

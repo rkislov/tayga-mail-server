@@ -76,7 +76,7 @@ func (s *Server) serveSFURoom(w http.ResponseWriter, r *http.Request, user *stor
 	case len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost:
 		s.joinSFURoom(w, r, account, meeting, roomID, policy)
 	case len(parts) == 3 && parts[1] == "waiting" && len(parts[2]) == 36 && r.Method == http.MethodPost:
-		if !meeting.IsCalendar() || meeting.OwnerID != user.ID {
+		if !meeting.CanModerateGuests(user.ID) {
 			writeMeetingError(w, meetings.ErrNotFound)
 			return
 		}
@@ -121,7 +121,7 @@ func (s *Server) joinSFURoom(w http.ResponseWriter, r *http.Request, account mee
 		}
 	}
 	joined.Room.ID = meeting.Room
-	joined.CanModerateGuests = meeting.IsCalendar() && account.UserID == meeting.OwnerID
+	joined.CanModerateGuests = meeting.CanModerateGuests(account.UserID)
 	response := sfuJoinResponse{Join: joined, CaptionChannel: true}
 	brand, err := s.resolveBranding(r.Context(), meeting.TenantID, meeting.DomainID)
 	if err != nil {

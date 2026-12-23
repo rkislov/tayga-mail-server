@@ -182,3 +182,24 @@ test('new playbook links to the space directly or to one of its boards', async t
    {kind:'playbooks',item_id:item,space_id:space,board_id:board},
  ]);
 });
+
+test('Playbooks localizes built-in controls and gallery without renaming user content',async t=>{
+ for (const lang of ['ru','en']) {
+  const dom=new JSDOM('<html data-tayga-product="playbooks"><div id="root"></div></html>',{
+   url:'https://tms.test/mm/'+'p'.repeat(26)+'/playbooks?lang='+lang,runScripts:'outside-only'
+  });
+  const w=dom.window;t.after(()=>w.close());
+  w.fetch=async()=>Response.json({});
+  w.eval(fs.readFileSync(path.join(__dirname,'../../internal/frontend/dist/assets/tayga-product-frame.js'),'utf8'));
+  const root=w.document.getElementById('root');
+  root.innerHTML='<section><label data-testid="my-runs-only"><input type="checkbox"><span>Mine only</span></label>'+
+   '<div data-testid="playbook-title">Blank</div>'+
+   '<div class="SelectorGrid-a"><div class="Detail-b"><h5>Blank</h5><p>Start fresh</p></div></div></section>';
+  await settle();
+  assert.equal(root.querySelector('span').textContent,lang==='ru'?'Только мои':'Mine only');
+  assert.equal(root.querySelector('h5').textContent,lang==='ru'?'Пустой сценарий':'Blank');
+  assert.equal(root.querySelector('[data-testid=playbook-title]').textContent,'Blank');
+  root.querySelector('span').click();
+  assert.ok(root.querySelector('input').checked);
+ }
+});

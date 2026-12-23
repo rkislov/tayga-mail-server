@@ -19,7 +19,9 @@ const mobileUrls = mobileFiles.map(name => {
   const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(target, name)));
   return url + '?v=' + hash.digest('hex').slice(0, 16);
 });
-const urls = [...new Set([...mobileUrls, ...embeddedAssets])];
+const dawn = ['day.webp', 'night.webp', 'onest-cyrillic.woff2', 'onest-latin.woff2']
+  .map(file => '/assets/dawn/' + file);
+const urls = [...new Set([...mobileUrls, ...embeddedAssets, ...dawn])];
 const worker = fs.readFileSync(path.join(source, 'sw.js'), 'utf8');
 const revision = crypto.createHash('sha256').update(index).update(worker);
 for (const url of urls) revision.update(fs.readFileSync(path.join(dist, url.split('?')[0])));

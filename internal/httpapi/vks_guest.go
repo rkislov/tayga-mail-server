@@ -57,6 +57,48 @@ func (s *Server) calendarGuestRoom(ctx context.Context, record storage.CalendarV
 	return &calendarGuestRequest{meeting: meeting, policy: policy, scheduled: calendarGuestScheduled(event.Data, time.Now())}, nil
 }
 
+// Scheduled and instant conferences share the guest admission protocol. A
+// revoked calendar invitation must never fall back to another room. Only
+// the internal cluster lookup omits expectedHash to read the current verifier.
+func (s *Server) resolveGuestRoom(ctx context.Context, room, expectedHash string) (*calendarGuestRequest, string, error) {
+	record, err := s.store.GetCalendarVideoMeeting(ctx, room)
+	if err == nil {
+		if record.Room != room || (expectedHash != "" && subtle.ConstantTimeCompare([]byte(record.GuestTokenHash), []byte(expectedHash)) != 1) {
+			return nil, "", storage.ErrNotFound
+		}
+		req, err := s.calendarGuestRoom(ctx, record)
+		return req, record.GuestTokenHash, err
+	}
+	if !errors.Is(err, storage.ErrNotFound) {
+		return nil, "", err
+	}
+	meeting, hash, err := (vks.Meetings{Store: s.store}).GuestRoom(ctx, room)
+	if err != nil {
+		return nil, "", err
+	}
+	if expectedHash != "" && subtle.ConstantTimeCompare([]byte(hash), []byte(expectedHash)) != 1 {
+		return nil, "", storage.ErrNotFound
+	}
+	if !time.Now().Before(meeting.CreatedAt.Add(vks.GuestLifetime)) {
+		return nil, "", storage.ErrNotFound
+	}
+	owner, err := s.store.GetUserByID(ctx, meeting.OwnerID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !owner.Enabled || owner.AuthSource == "resource" || owner.TenantID != meeting.TenantID || owner.DomainID != meeting.DomainID {
+		return nil, "", storage.ErrNotFound
+	}
+	policy, err := s.vksPolicies().Resolve(ctx, vks.Scope{TenantID: meeting.TenantID, DomainID: meeting.DomainID})
+	if err != nil {
+		return nil, "", err
+	}
+	if !policy.Enabled || policy.Provider != vks.ProviderSFU {
+		return nil, "", storage.ErrNotFound
+	}
+	return &calendarGuestRequest{meeting: meeting, policy: policy, scheduled: true}, hash, nil
+}
+
 func validCalendarGuestAction(method string, parts []string) bool {
 	switch len(parts) {
 	case 1:
@@ -90,11 +132,7 @@ func (s *Server) calendarGuestRequest(r *http.Request) (*calendarGuestRequest, e
 	if len(parts) > 1 && (len(session) != 1 || !isCalendarGuestSecret(session[0])) {
 		return nil, meetings.ErrNotFound
 	}
-	record, err := s.store.GetCalendarVideoMeeting(r.Context(), parts[0])
-	if err != nil || record.Room != parts[0] || subtle.ConstantTimeCompare([]byte(record.GuestTokenHash), []byte(inviteHash)) != 1 {
-		return nil, meetings.ErrNotFound
-	}
-	req, err := s.calendarGuestRoom(r.Context(), record)
+	req, _, err := s.resolveGuestRoom(r.Context(), parts[0], inviteHash)
 	if err != nil {
 		return nil, meetings.ErrNotFound
 	}
@@ -114,14 +152,7 @@ func (s *Server) ClusterGuestInvite(ctx context.Context, tenant, roomID string) 
 	if id, ok := calendarMeetingID(room); !ok || id != roomID || tenant == "" {
 		return "", nil
 	}
-	record, err := s.store.GetCalendarVideoMeeting(ctx, room)
-	if errors.Is(err, storage.ErrNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	req, err := s.calendarGuestRoom(ctx, record)
+	req, hash, err := s.resolveGuestRoom(ctx, room, "")
 	if errors.Is(err, storage.ErrNotFound) {
 		return "", nil
 	}
@@ -131,7 +162,7 @@ func (s *Server) ClusterGuestInvite(ctx context.Context, tenant, roomID string) 
 	if req.meeting.TenantID != tenant || req.meeting.Room != room || !req.scheduled {
 		return "", nil
 	}
-	return record.GuestTokenHash, nil
+	return hash, nil
 }
 
 func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request) {

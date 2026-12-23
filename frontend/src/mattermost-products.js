@@ -27,6 +27,8 @@
   function relocalize(product) {
     const {iframe,url}=product;
     iframe.title=product.id==='boards'?words('Доски','Boards'):words('Сценарии','Playbooks');
+    product.heading.textContent=iframe.title;
+    product.linkAction.textContent=words('Привязка к пространству','Space link');
     if(!iframe.hasAttribute('src')||product.loadedLanguage===language())return;
     let current=iframe.getAttribute('src');
     try {
@@ -77,9 +79,12 @@
           iframe.addEventListener('load',()=>syncTheme(iframe));
           const linkAction=button(words('Привязка к пространству','Space link'),()=>editSpaceLink(product));
           linkAction.classList.add("chat-product-space-link");
-          section.append(linkAction,iframe);
+          const toolbar=element('header',undefined,'chat-product-bar');
+          const heading=element('h3');
+          toolbar.append(heading,linkAction);
+          section.append(toolbar,iframe);
           workspace.register(item.id,{label:item.id==='boards'?'Доски':'Сценарии',section});
-          const product={...item,section,iframe};products.set(item.id,product);relocalize(product);
+          const product={...item,section,iframe,heading,linkAction};products.set(item.id,product);relocalize(product);
         }
       }catch(error){console.warn('Tayga products discovery failed',error.message);}
       finally{if(pending===request)pending=null;}

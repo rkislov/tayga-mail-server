@@ -43,6 +43,7 @@ seed:
 # http:
 #   listen: ":80"
 #   tls_listen: ":443"
+#   http3: true # Also allow UDP on the public HTTPS port. Disable behind a TCP-only proxy.
 #   public_url: "https://mail.example.com"
 #   admins: ["admin@example.com"]
 # Corporate sign-in requires a TLS directory and an active-account filter.

@@ -16,10 +16,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 final class WorkspaceDrawer {
-    private static final int INK = 0xff142e25;
-    private static final int MUTED = 0xff465e54;
-    private static final int GREEN = 0xff17664f;
-    private static final int SELECTED = 0xffd9eee3;
+    private static final int INK = 0xff172e2a;
+    private static final int MUTED = 0xff536963;
+    private static final int GREEN = 0xff106955;
+    private static final int SELECTED = 0xffe1f1ea;
     private final WorkspaceActivity activity;
     private final FrameLayout root;
     private final FrameLayout overlay;
@@ -67,7 +67,7 @@ final class WorkspaceDrawer {
         user.setPadding(dp(20), 0, dp(16), dp(14));
         panel.addView(user, new LinearLayout.LayoutParams(-1, -2));
         var divider = new View(activity);
-        divider.setBackgroundColor(0xffd7e3dc);
+        divider.setBackgroundColor(0xffe0eae6);
         panel.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
 
         var scroll = new ScrollView(activity);

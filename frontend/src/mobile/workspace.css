@@ -1,11 +1,11 @@
 html[data-tayga-workspace="mobile"] {
   --workspace-bg: #f1f7f3;
   --workspace-paper: #fff;
-  --workspace-ink: #142e25;
-  --workspace-muted: #465e54;
-  --workspace-accent: #17664f;
-  --workspace-selected: #d9eee3;
-  --workspace-line: #d7e3dc;
+  --workspace-ink: #172e2a;
+  --workspace-muted: #536963;
+  --workspace-accent: #106955;
+  --workspace-selected: #e1f1ea;
+  --workspace-line: #e0eae6;
   --workspace-tab-height: 66px;
   --work-primary: var(--workspace-accent);
   --work-accent: var(--workspace-accent);
@@ -25,7 +25,7 @@ html[data-tayga-workspace="mobile"][data-color-mode="dark"] {
   --workspace-line: #38564a;
 }
 [data-tayga-workspace="mobile"] body {
-  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font-family: Onest, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   color: var(--workspace-ink);
   background: var(--workspace-bg) !important;
 }
@@ -89,7 +89,7 @@ html[data-tayga-workspace="mobile"][data-color-mode="dark"] {
   inset: auto 0 0;
   z-index: 31;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   height: calc(var(--workspace-tab-height) + env(safe-area-inset-bottom));
   padding: 5px max(10px, env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
   border-top: 1px solid var(--workspace-line);
@@ -358,3 +358,103 @@ html[data-tayga-workspace="mobile"] #view-account.workspace-shell {
 .mobile-offline ul button { width: 100%; text-align: start; overflow-wrap: anywhere; }
 .mobile-offline ul small { display: block; color: var(--workspace-muted); }
 .mobile-offline pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Horizon overview in the mobile shell */
+[data-tayga-workspace="mobile"] {
+  --sky: url('/assets/dawn/day.webp');
+  --veil: #ffffffa6;
+  --work-muted: var(--workspace-muted);
+}
+[data-tayga-workspace="mobile"][data-color-mode="dark"] {
+  --sky: url('/assets/dawn/night.webp');
+  --veil: #0c262299;
+}
+[data-tayga-workspace="mobile"] .workspace-tab {
+  padding-inline: 0;
+  font-size: clamp(10px, 2.85vw, 13px);
+  letter-spacing: -.025em;
+}
+.workspace-finder {
+  width: 100%; padding: 12px 16px; border-radius: 17px;
+  background: var(--workspace-paper); color: var(--workspace-ink);
+  border: 1px solid var(--workspace-line); margin-bottom: 12px;
+}
+[data-tayga-workspace="mobile"] .workspace-tile { border-radius: 19px; font-size: 14px; }
+[data-tayga-workspace="mobile"] .workspace-tile .workspace-icon {
+  width: 38px; height: 38px; padding: 8px; border-radius: 13px;
+  background: var(--workspace-selected); color: var(--workspace-accent);
+}
+[data-tayga-workspace="mobile"] #app-home {
+  max-width: 860px; margin: auto; color: var(--workspace-ink);
+  width: 100%; overflow: visible;
+}
+#app-home .h-welcome {
+  background: linear-gradient(180deg,var(--veil),transparent 90%),var(--sky) 62% center / cover;
+  border-radius: 22px; min-height: 150px; padding: 18px 19px 64px;
+}
+#app-home .h-welcome p {font-size:14px;font-weight:550;margin:0 0 4px}
+#app-home h1 {font-size:clamp(23px,6.4vw,32px);font-weight:760;letter-spacing:-.04em;line-height:1.13;overflow-wrap:anywhere;margin:0}
+#app-home .h-desk {display:grid;grid-template-columns:minmax(0,1fr);gap:13px;margin-top:14px}
+#app-home .h-desk section {
+  background:var(--workspace-paper);border-radius:20px;min-width:0;
+  padding:8px 16px 10px;box-shadow:0 3px 14px #143e3109;
+}
+#app-home .h-inbox {order:1}
+#app-home .h-desk section:last-child {order:2}
+#app-home button {color:inherit;min-height:44px;text-align:left;touch-action:manipulation}
+#app-home header,#app-home header button,#app-home .h-letter,#app-home .h-event,
+#app-home .h-task,#app-home .h-task button {display:flex;align-items:center;gap:9px}
+#app-home header,#app-home .h-task button {justify-content:space-between}
+#app-home header {margin-bottom:3px}
+#app-home header h2 {margin:0;font-size:19px;font-weight:720;letter-spacing:-.035em}
+#app-home header>button {color:var(--workspace-accent);font-size:14px;font-weight:620}
+#app-home header svg {width:20px;height:20px}
+#app-home .h-create {justify-content:center;min-height:40px;padding-inline:12px;border-radius:15px;white-space:nowrap}
+#app-home .h-tasks-head {flex-wrap:wrap}
+#app-home .h-tasks-head .task-visibility {order:3;flex:0 0 100%;display:flex;align-items:center;gap:8px;font-size:14px}
+#app-home #h-show-completed {width:20px;height:20px;accent-color:var(--workspace-accent)}
+#app-home .h-task>button {overflow:hidden}
+#app-home small,#app-home .h-face {
+  display:grid;place-items:center;background:var(--workspace-selected);color:var(--workspace-accent);
+  border-radius:30px;font-size:13px;min-width:25px;padding:3px 6px;
+}
+#app-home .h-face {grid-row:span 2;width:38px;height:38px;font-weight:700}
+#app-home .h-letter:nth-child(2) .h-face {background:#e8e2fa;color:#593a90}
+#app-home .h-letter:nth-child(3) .h-face {background:#ffe5bd;color:#754316}
+#app-home .h-open {flex:1;min-width:0;display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;column-gap:10px;padding-block:10px}
+#app-home .h-content {grid-column:2/4}
+#app-home .h-content span {display:none}
+#app-home .h-content b,#app-home .h-open strong,#app-home .h-task button span,#app-home .h-event b {
+  display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;font-weight:560
+}
+#app-home .h-content b,#app-home time,#app-home .h-status,#app-home .h-event span span {font-size:13px;font-weight:450;color:var(--workspace-muted)}
+#app-home .is-unread strong {font-weight:760}
+#app-home .h-open time {grid-area:1/3;white-space:nowrap}
+#app-home .h-flag {min-width:36px;display:grid;place-items:center}
+#app-home .h-flag svg {width:20px;height:20px;fill:none;stroke:var(--workspace-muted);stroke-width:1.6}
+#app-home .h-flag[aria-pressed=true] svg {fill:#e9a43c;stroke:#e9a43c}
+#app-home .h-list>*+* {border-top:1px solid var(--workspace-line)}
+#app-home .h-event {width:100%;padding-block:8px}
+#app-home .h-event time {flex:none;width:54px}
+#app-home .h-event time span,#app-home .h-event span span {display:block}
+#app-home .h-event>span {min-width:0;border-left:3px solid #21a299;padding-left:12px}
+#app-home .h-event:nth-child(even)>span {border-color:#e7a260}
+#app-home .h-task button {flex:1;min-width:0}
+#app-home .h-task input {width:21px;height:21px;accent-color:var(--workspace-accent)}
+#app-home .h-task input:checked+button span {text-decoration:line-through;color:var(--workspace-muted)}
+#app-home .h-status {padding:8px 0}
+@media(min-width:730px){
+  #app-home .h-desk {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #app-home .h-inbox {grid-area:1/1/3/2}
+}
+#app-home :is(#h-write,.h-create) {background:#106955;color:white;border:0;border-radius:15px;padding-inline:14px}
+#app-home #h-write svg {color:inherit}
+[data-tayga-workspace="mobile"] .workspace-tile .workspace-label {hyphens:auto}
+@media (max-width:360px) {
+  #app-home #h-inbox > span {display:none}
+  #app-home .h-inbox header button {gap:5px}
+  #app-home #h-write {padding-inline:10px}
+  .workspace-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-tayga-workspace="mobile"] .workspace-tab {font-size:10px}
+  .workspace-tabs {padding-inline:3px}
+}

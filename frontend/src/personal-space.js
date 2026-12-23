@@ -8,7 +8,11 @@ function workspaceIcon(name){
  if(name==='video')return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>';
  if(name==='tree')return '<svg viewBox="0 0 32 40" fill="none" aria-hidden="true"><use href="/assets/tayga-tree.svg?v=1.0.0#tayga-tree"/></svg>';
  const paths={folder:'M3 5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Z',
+  addressCard:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM11 10a2.1 2.1 0 1 1-4.2 0 2.1 2.1 0 1 1 4.2 0ZM5.8 16c.4-3 5.8-3 6.2 0M15 10h3m-3 4h3',
+  directoryBuilding:'M2 21h20M4 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17m0-12h5v12M8 7h.5m3 0h.5M8 11h.5m3 0h.5m-4 10v-5h3v5',
+  orgChart:'M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4',
   device:'M4 4h16v12H4zM8 20h8M12 16v4',
+  deskphone:'M9 5h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2M4 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM12 9h7m-7 4h.3m3.2 0h.3m3.2 0h.3M12 17h.3m3.2 0h.3m3.2 0h.3',
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 6v6l4 2',
   plus:'M12 4v16M4 12h16',save:'M4 3h13l3 3v15H4zM8 3v7h8V3M8 21v-7h8v7',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',upload:'M12 20V4m-6 6 6-6 6 6M3 17v5h18v-5',download:'M12 3v14m-6-6 6 6 6-6M3 17v5h18v-5',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',send:'m3 3 19 9-19 9 4-9zM7 12h15',reply:'m9 5-7 7 7 7M2 12h12a7 7 0 0 1 7 7',tree:'m12 1-6 7h4L3 16h6l-7 7h20l-7-7h6l-7-8h4zM12 23v3',mail:'M3 5h18v14H3zM3 6l9 7 9-7',calendar:'M4 5h16v16H4zM8 2v6m8-6v6M4 10h16',contacts:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-2a8 8 0 0 1 16 0v2',tasks:'M4 3h16v18H4zM8 12l3 3 5-6',notes:'M5 3h14v18H5zM8 7h8M8 11h8M8 15h5',files:'M3 5h6l2 3h10v13H3z',chat:'M3 4h18v14H9l-6 4z',settings:'m9 3 6 0 1 4 4 1v6l-4 1-1 4H9l-1-4-4-1V8l4-1zM9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0',admin:'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6zM9 12l2 2 4-5',compose:'m16 3 5 5-12 12H4v-5zM14 5l5 5',collapse:'m12 7-5 5 5 5m6-10-5 5 5 5',back:'m9 5-7 7 7 7M2 12h20',search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',more:'M12 4v.01M12 12v.01M12 20v.01',monitor:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',queue:'M4 3h16v18H4zM7 7h10M7 12h10M7 17h6',migration:'M3 7h16l-4-4m6 14H5l4 4',certificate:'M12 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14M7 14l-2 8 7-4 7 4-2-8',server:'M3 3h18v7H3zM3 14h18v7H3zM7 6h1m-1 11h1',cos:'m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',language:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',signature:'m15 3 6 6-12 12H3v-6zM3 21h18',security:'M6 10V7a6 6 0 0 1 12 0v3M4 10h16v12H4zM12 14v4',appearance:'M3 4h18v14H3zM8 22h8M12 18v4',filter:'M3 4h18l-7 8v8l-4-2v-6z',inbox:'M3 5h18v14H3zM3 12h5l2 3h4l2-3h5',sent:'m3 3 19 9-19 9 4-9zM7 12h15',drafts:'M6 3h8l4 4v14H6zM14 3v5h4',archive:'M3 3h18v5H3zM5 8v13h14V8M9 12h6',trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',junk:'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM12 8v5m0 3h.01'};
  return '<svg viewBox="0 0 24 '+(name==='tree'?'27':'24')+'" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[name]||paths.settings)+'"/></svg>';
@@ -77,6 +81,15 @@ function workspaceFolderIcon(folder){const key=String(folder.role||folder.name||
  function hideTip(){tooltip.hidden=true;nav.querySelectorAll('[aria-describedby]').forEach(b=>b.removeAttribute('aria-describedby'))}
  function sync(){
   const active=document.querySelector('.app-page:not(.hidden)')?.id.replace('app-','')||'mail';const isAdmin=!!state.me?.is_admin;const area=isAdmin&&adminApps.has(active)?'admin':'apps';shell.dataset.workspaceArea=area;shell.dataset.workspaceApp=active;shell.classList.toggle('sidebar-collapsed',collapsed);apps.hidden=area==='admin';admins.hidden=area!=='admin';if(admins.classList.contains('hidden'))admins.classList.remove('hidden');adminEntry.hidden=!isAdmin;settings.classList.toggle('is-active',settingsApps.has(active));if(folders)folders.hidden=active!=='mail';
+  if (!mobileWorkspace) {
+    const mail = active === 'mail';
+    compose.hidden = !mail;
+    header.querySelector('.workspace-search').hidden = !mail;
+    const name = $('header-branding-name');
+    name.dataset.compact = String(!mail);
+    const title = name.dataset.customName || (mail ? 'Tayga Mail' : 'Tayga');
+    if (name.textContent !== title) name.textContent = title;
+  }
   updateNavUser(state.me?.email || state.email, isAdmin);
   collapse.setAttribute('aria-expanded',String(!collapsed));collapse.lastElementChild.textContent=collapsed?words('Развернуть','Expand'):words('Свернуть','Collapse');
   nav.inert=!desktop.matches&&!shell.classList.contains('nav-open');nav.setAttribute('aria-hidden',String(nav.inert));if(desktop.matches){if(shell.classList.contains('nav-open'))shell.classList.remove('nav-open');$('nav-backdrop').hidden=true}

@@ -138,6 +138,25 @@ html:not([data-tayga-workspace="mobile"]) {
   .workspace-search input {color:var(--work-text);font-size:14px}
   .workspace-search kbd {font:500 11px var(--font-body);padding:2px 5px;border:1px solid var(--dawn-edge);border-radius:6px;white-space:nowrap}
   .workspace-header-actions {margin-left:0;gap:8px;flex-shrink:0}
+  .workspace-search[hidden],#workspace-compose[hidden] {display:none}
+  .workspace-search[hidden] + .workspace-header-actions {margin-left:auto}
+  .dawn-call {display:none;color:var(--work-accent);border-radius:12px;padding:0 10px;height:35px;background:var(--dawn-glass)}
+  .dawn-call i,.dawn-phone i {display:flex}
+  :is(.dawn-phone,.dawn-call,#sip-phone-open) [data-desk=true] {color:var(--work-accent)}
+  .phone-state {display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;font-weight:650;color:var(--work-muted)}
+  .phone-state::before {content:"";width:9px;height:9px;border-radius:50%;border:1.5px solid currentColor}
+  .phone-state:is([data-mode=on],[data-mode=other]) {color:var(--work-accent)}
+  .phone-state:is([data-mode=on],[data-mode=other])::before {background:currentColor}
+  .phone-state[data-mode=error] {color:#b23332}
+  &[data-color-mode=dark] .phone-state[data-mode=error] {color:#ffb4a9}
+  .phone-state:is([data-mode=unknown],[data-mode=waiting])::before {border-style:dashed}
+  #sip-phone-device {color:var(--work-accent)}
+  .sidebar-collapsed .dawn-phone {flex-direction:column;gap:2px;min-height:54px}
+  .sidebar-collapsed .dawn-phone .phone-state {font-size:10px;gap:3px}
+  .sidebar-collapsed .dawn-phone .phone-state::before {display:none}
+  .dawn-call:hover {background:var(--dawn-glass)}
+  .dawn-call svg {width:18px;height:18px}
+  #app-calendar .workspace-calendar-header #btn-cal-new {color:var(--dawn-on);background:var(--dawn-cta)}
   .workspace-header-actions .color-mode-switch {color:var(--work-text);background:var(--dawn-glass);border-radius:13px;border-color:transparent}
   .workspace-header-actions .color-mode-switch button {color:inherit;border-radius:10px}
   .workspace-header-actions .color-mode-switch button[aria-pressed=true] {background:var(--work-selected);color:var(--work-accent);box-shadow:0 1px 2px #12281b21}
@@ -192,7 +211,16 @@ html:not([data-tayga-workspace="mobile"]) {
     #view-account[data-workspace-app=mail] .workspace-app-links:has(#mail-folder-list li:nth-child(n+10)) {
       background:var(--dawn-glass);border-radius:15px;padding:6px
     }
-    #view-account[data-workspace-app=home] .workspace-nav {display:none}
+    /* Only mail folders and the administration tree need a persistent side rail. */
+    #view-account[data-workspace-area=apps]:not([data-workspace-app=mail]) {
+      .workspace-nav {display:none}
+      .workspace-main {grid-column:1/-1}
+      &:not([data-workspace-app=home]) {
+        .workspace-main {margin-left:18px}
+        .workspace-brand {width:auto;margin-right:2vw;max-width:210px}
+      }
+      .dawn-call:not([hidden]) {display:flex;align-items:center;gap:7px}
+    }
   }
 
 
@@ -231,10 +259,18 @@ html:not([data-tayga-workspace="mobile"]) {
     section header {justify-content:space-between;margin:0 0 14px;min-height:36px}
     h2 {margin:0;font-size:22px;letter-spacing:-.04em;font-weight:760}
     h2 small {font-size:12px;padding:2px 7px;background:var(--work-selected);color:var(--work-accent);border-radius:7px}
-    h2 button>span,#h-today,#h-add {font-weight:680;color:var(--work-accent);font-size:13px}
-    #h-add {padding:8px;border-radius:10px}
-    #h-add:hover,.h-flag:hover {background:var(--work-selected)}
-    h2 button:hover,#h-today:hover {color:var(--work-accent);text-decoration:underline;text-underline-offset:4px}
+    h2 button>span {font-weight:680;color:var(--work-accent);font-size:15px}
+    .h-tasks-head {flex-wrap:wrap;gap:8px 14px}
+    .h-tasks-head h2 {margin-right:auto}
+    .h-create.btn-spray {display:inline-flex;align-items:center;gap:5px;min-height:34px;padding-inline:14px;white-space:nowrap}
+    .h-create svg {width:17px;height:17px;stroke-width:2}
+    .h-desk section:not(.h-inbox) {container-type:inline-size}
+    @container(max-width:368px) {
+      .h-tasks-head .task-visibility {order:3;flex:0 0 100%}
+      .h-tasks-head {flex-shrink:0}
+    }
+    .h-flag:hover {background:var(--work-selected)}
+    h2 button:hover {color:var(--work-accent);text-decoration:underline;text-underline-offset:4px}
     .h-list {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:0 -12px;padding:0 12px;flex:1}
     .h-list button:focus-visible {outline-offset:-2px;border-radius:10px}
     .h-list[aria-busy=true] .h-status {opacity:.72}
@@ -419,6 +455,20 @@ html:not([data-tayga-workspace="mobile"]) {
   .workspace-week-event:hover {outline:1px solid var(--work-accent);z-index:3}
   .cal-day.is-selected,.workspace-week-head>button:hover {background:var(--work-selected)}
   .workspace-main :is(.workspace-task-list,.workspace-task-detail) {padding:20px}
+  #view-account .task-visibility {
+    display:inline-flex;align-items:center;gap:8px;min-height:32px;font-size:13px;
+    color:var(--work-muted);font-weight:560;cursor:pointer;white-space:nowrap
+  }
+  .task-visibility input[role=switch] {
+    appearance:none;display:flex;align-items:center;flex:none;width:34px;height:20px;
+    margin:0;padding:2px;border-radius:20px;border:1px solid var(--work-muted);
+    background:var(--work-raised);color:var(--work-muted);cursor:pointer;
+    &::before {content:"";width:14px;height:14px;border-radius:50%;background:currentColor}
+    &:checked {border-color:transparent;background:var(--dawn-cta);color:var(--dawn-on)}
+    &:checked::before {transform:translateX(14px)}
+    @media(prefers-reduced-motion:no-preference) {&::before {transition:transform .16s ease}}
+    @media(forced-colors:active) {appearance:auto;&::before {display:none}}
+  }
   #tasks-list .task-row {padding:8px 12px;border-color:var(--work-line)}
   #tasks-list .task-row-edit {text-align:left;color:var(--work-text);background:transparent;border:0;padding:8px}
   #tasks-list .task-row-title {font-size:14px;font-weight:610}
@@ -426,6 +476,72 @@ html:not([data-tayga-workspace="mobile"]) {
   .workspace-task-detail h2 {font-size:24px}
   .workspace-task-detail dl>div {padding:10px 0;border-bottom:1px solid var(--work-line)}
   :is(#app-contacts,#app-notes,#app-files,#app-calendar) .folder-btn {font-size:13px;padding:9px 10px}
+  #app-contacts #btn-contact-new {color:var(--dawn-on)}
+  #contact-books-toggle {
+    display:grid;place-items:center;flex:none;width:32px;height:32px;
+    color:var(--work-muted);border-radius:10px;background:transparent
+  }
+  #contact-books-toggle:is(:hover,:focus-visible) {background:var(--work-selected);color:var(--work-accent)}
+  #contact-books-toggle svg {width:18px;height:18px}
+  #contact-books .folder-btn {display:flex;align-items:center;gap:10px;width:100%;text-align:left}
+  #contact-books .folder-btn.hidden {display:none}
+  #contact-books .folder-btn svg {flex:none;width:20px;height:20px;stroke-width:1.7}
+  #contact-books .folder-btn span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #contact-books .folder-btn.is-active {color:var(--work-accent);font-weight:650}
+  #contact-books .pane-head {gap:4px;justify-content:space-between}
+  #contact-books .pane-head strong {font-size:15px;line-height:1.25}
+  #contact-books .folder-list {display:grid;gap:4px;flex:none;margin-bottom:4px}
+  #contact-books {padding:12px;overflow:auto}
+  #app-contacts .contact-select-row {display:flex;align-items:center;gap:8px;padding:4px 12px}
+  #app-contacts .contact-select-row>input {position:static;flex:none;cursor:pointer;margin:0;width:16px;height:16px;accent-color:var(--work-primary)}
+  #app-contacts .contact-select-row>.contact-item {flex:1;min-width:0;margin:0;gap:3px 12px;grid-template-columns:38px minmax(0,1fr)}
+  #app-contacts .workspace-contact-avatar:not(.workspace-contact-avatar-large) {background:var(--work-selected);color:var(--work-accent);font-size:12px;font-weight:650}
+  #app-contacts .contact-item .msg-from {font-size:14px}
+  #app-contacts .contact-item .msg-subject {font-size:12px}
+  #app-contacts .contact-item:has(.msg-subject:empty) .msg-from {grid-row:1/3;align-self:center}
+  #app-contacts .contact-item .msg-subject:empty {display:none}
+  #app-contacts .contact-list-actions {font-size:12px;padding:8px 12px;flex-wrap:wrap}
+  #app-contacts .contact-pagination button {min-width:30px}
+  @media(hover:none) {#app-contacts .contact-select-row>input {opacity:1}}
+  @media(min-width:901px) {
+    #app-contacts {grid-template-columns:196px minmax(0,1fr) minmax(240px,.9fr)}
+    #app-contacts.books-collapsed {grid-template-columns:62px minmax(0,1fr) minmax(240px,.9fr)}
+    #app-contacts.books-collapsed #contact-books {padding:12px 8px}
+    .books-collapsed #contact-books :is(.folder-btn span,.pane-head strong) {display:none}
+    .books-collapsed #contact-books :is(.folder-btn,.pane-head) {justify-content:center;padding-inline:0}
+    .books-collapsed #contact-books .folder-btn {min-height:42px}
+    .books-collapsed #contact-books-toggle svg {transform:rotate(180deg)}
+    #app-contacts .mail-list-pane {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr)}
+    #app-contacts .mail-list-toolbar {min-width:0}
+    #contact-book-title {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+    #contact-list-actions {align-self:center;border:0}
+    #contact-list-actions.has-selection {grid-column:1/-1}
+    #app-contacts .mail-list-pane:has(.has-selection) {grid-template-rows:auto auto minmax(0,1fr)}
+    #contact-list {grid-column:1/-1;border-top:1px solid var(--work-line)}
+    #app-calendar {grid-template-columns:clamp(196px,15vw,244px) minmax(0,1fr) clamp(200px,17vw,270px)}
+    #app-calendar .calendar-folder-row .folder-btn {padding-inline:6px;gap:6px}
+    #app-calendar .calendar-folder-row .folder-btn span:last-child {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #app-calendar .calendar-folder-row .calendar-properties {min-width:26px;width:26px;padding:0}
+  }
+  #cal-invites-dialog {display:flex;flex-direction:column;gap:14px;max-height:90dvh;padding:22px;overflow:auto}
+  #cal-invites-dialog .config-dialog-head {display:flex;align-items:center;justify-content:space-between}
+  #cal-invites-dialog :is(h3,p) {margin:0}
+  #cal-invites-dialog :is(.cal-invite-actions,.cal-inbox-filters) {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+  #cal-inbox-filters #btn-cal-inbox-refresh {margin-left:auto}
+  #cal-invite-list {display:grid;gap:12px;list-style:none;padding:0;margin:0;overflow-y:auto;min-height:52px}
+  #cal-invite-list .cal-invite-item {display:grid;gap:12px;padding:15px;background:var(--work-raised);border:1px solid var(--work-line);border-radius:16px}
+  #cal-invite-list .cal-invite-main {display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;overflow-wrap:anywhere}
+  #cal-invite-list .cal-invite-main strong {font-size:15px}
+  #cal-invite-list .cal-invite-main .meta {flex-basis:100%}
+  #cal-invite-list .cal-invite-status {font-size:12px;color:var(--work-accent);border-radius:9px;padding:3px 9px;background:var(--work-selected)}
+  #cal-invite-list [data-inv-open] {margin-right:auto}
+  #cal-invite-msg:not(:empty) {display:block;padding:10px 12px;border-radius:12px;background:var(--work-selected);color:var(--work-accent)}
+  #cal-invite-msg.err {background:#ffe5e5;color:#8e2031}
+  #app-vks .communications-page {display:flex;flex-direction:column;min-height:100%}
+  #app-vks .communications-page > * {flex-shrink:0}
+  #app-vks .vks-credit {margin:auto 0 0;padding-top:12px;border-top:1px solid var(--work-line);text-align:center;color:var(--work-muted);font-size:11px;line-height:1.6}
+  #app-vks .vks-credit a {color:inherit;text-underline-offset:3px}
+  #app-vks .vks-credit a:hover {color:var(--work-accent);text-decoration:underline}
   :is(#app-contacts,#app-notes,#app-files) .msg-item {margin-block:3px}
   :is(.workspace-files-nav,.workspace-settings-menu,.workspace-note-formats) button {border-radius:12px}
   .workspace-files-view .files-list-pane {padding-block:10px}

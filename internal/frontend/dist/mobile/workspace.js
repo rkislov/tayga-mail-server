@@ -3,12 +3,12 @@
   const main = account.querySelector(".workspace-main");
   const top = account.querySelector(".workspace-header");
   const captions = {
-    mail: ["Почта", "Mail"], calendar: ["Календарь", "Calendar"],
-    chat: ["Чат", "Chat"], workspace: ["Приложения", "Apps"],
+    home: ["Сегодня", "Today"], mail: ["Почта", "Mail"], calendar: ["Календарь", "Calendar"],
+    chat: ["Чаты", "Chats"], workspace: ["Меню", "Menu"],
     contacts: ["Контакты", "Contacts"], tasks: ["Задачи", "Tasks"],
     notes: ["Заметки", "Notes"], files: ["Файлы", "Files"],
     travel: ["Поездки", "Trips"],
-    phone: ["Телефон", "Phone"], videoCall: ["Видеоконференции", "Video conferences"], profile: ["Профиль", "Profile"],
+    phone: ["Телефон", "Phone"], videoCall: ["Встречи", "Meetings"], profile: ["Профиль", "Profile"],
     offline: ["Офлайн-почта", "Offline mail"], lock: ["Блокировка", "Lock"],
   };
   const notices = {
@@ -19,13 +19,13 @@
     workspace: ["непрочитанные уведомления приложений", "unread app notifications"],
   };
   const icons = {
-    mail: "mail", calendar: "cal", chat: "chat", workspace: "workspace-grid",
+    home: "tree", mail: "mail", calendar: "cal", chat: "chat", workspace: "workspace-grid",
     contacts: "people", tasks: "workspace-task", notes: "notes", files: "files",
     travel: "workspace-travel", videoCall: "workspace-video", phone: "workspace-phone",
     profile: "user", offline: "mail", lock: "lock",
   };
   const phoneTrigger = $("sip-phone-open");
-  const core = ["mail", "calendar", "chat", "workspace"];
+  const core = ["home", "mail", "calendar", "chat", "workspace"];
   const badgeViews = new Map();
   const counts = {};
   let active = "workspace";
@@ -102,9 +102,15 @@
 
   const apps = element("section", "app-page workspace-apps hidden");
   apps.id = "app-workspace";
+  const finder = element("input", "workspace-finder");
+  finder.type = "search";
+  finder.placeholder = local(["Поиск в меню", "Search menu"]);
+  finder.setAttribute("aria-label", finder.placeholder);
+  finder.autocomplete = "off";
+  apps.append(finder);
   const groups = [
-    [["Связь", "Communications"], ["videoCall", "phone"]],
     [["Совместная работа", "Collaboration"], ["contacts", "tasks", "notes", "files", "travel"]],
+    [["Связь", "Communications"], ["videoCall", "phone"]],
     [["Аккаунт", "Account"], ["profile", "offline", "lock"]],
   ];
   for (const [label, modules] of groups) {
@@ -115,6 +121,23 @@
     group.append(title, grid);
     apps.append(group);
   }
+  const empty = element("p", "workspace-empty", local(["Ничего не найдено", "No matches"]));
+  apps.append(empty);
+  function filterMenu() {
+    const query = finder.value.trim().toLocaleLowerCase();
+    let matches = 0;
+    for (const group of apps.querySelectorAll(".workspace-group")) {
+      for (const tile of group.querySelectorAll(".workspace-tile")) {
+        const name = tile.querySelector(".workspace-label").textContent;
+        const unavailable = tile.dataset.workspaceApp === "phone" && phoneTrigger.classList.contains("hidden");
+        tile.hidden = unavailable || !name.toLocaleLowerCase().includes(query);
+        if (!tile.hidden) matches++;
+      }
+      group.hidden = !group.querySelector(".workspace-tile:not([hidden])");
+    }
+    empty.hidden = matches !== 0;
+  }
+  finder.addEventListener("input", filterMenu);
   main.append(apps);
   const travel = element("section", "app-page panel-page hidden");
   travel.id = "app-travel";
@@ -315,20 +338,22 @@
     nextRefresh = setTimeout(refreshBadges, 300);
   }
 
-  const phoneTile = apps.querySelector('[data-workspace-app="phone"]');
-  const syncPhone = () => { phoneTile.hidden = phoneTrigger.classList.contains("hidden"); };
-  new MutationObserver(syncPhone).observe(phoneTrigger, {attributes:true, attributeFilter:["class"]});
-  syncPhone();
+  new MutationObserver(filterMenu).observe(phoneTrigger, {attributes:true, attributeFilter:["class"]});
+  filterMenu();
 
   document.addEventListener("tayga:workspace-section", ({detail}) => {
     closeDrawer();
     active = detail;
+    if (active === "workspace") {
+      finder.value = "";
+      filterMenu();
+    }
     for (const tab of nav.children) {
       const current = tab.dataset.workspaceApp === (core.includes(active) ? active : "workspace");
       if (current) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
-    if (["workspace", "travel", "vks"].includes(active)) $("app-topbar-title").textContent = local(captions[active === "vks" ? "videoCall" : active]);
+    if (["home", "workspace", "travel", "vks"].includes(active)) $("app-topbar-title").textContent = local(captions[active === "vks" ? "videoCall" : active]);
     menu.setAttribute("aria-label", local(sectionMenus[active] || ["Меню аккаунта", "Account menu"]));
     main.scrollTop = 0;
     syncCalendar();

@@ -8,7 +8,7 @@
   <script src="/mobile/launch.js"></script>
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.4.6" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.4.7" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -178,10 +178,17 @@
         <div>
           <h3 class="heading" id="sip-phone-title" data-i18n="sip_phone">Телефон</h3>
           <p class="meta" id="sip-phone-extension"></p>
+          <p class="meta" id="sip-phone-device" hidden></p>
         </div>
         <button type="button" class="btn-secondary" id="sip-phone-close" data-i18n="close">Закрыть</button>
       </header>
-      <p class="sip-phone-status" id="sip-phone-status" role="status" aria-live="polite"></p>
+      <div class="sip-phone-line">
+        <p class="sip-phone-status" id="sip-phone-status" role="status" aria-live="polite"></p>
+        <button type="button" id="sip-phone-power" role="switch" aria-checked="false" aria-describedby="sip-phone-status" hidden>
+          <span class="sip-phone-track" aria-hidden="true"></span>
+          <span class="sip-phone-value" aria-hidden="true"></span>
+        </button>
+      </div>
       <nav id="sip-phone-sections" class="sip-phone-sections" data-i18n-title="sip_phone" aria-label="Телефон">
         <button type="button" class="btn-secondary" data-phone-section="dial" aria-pressed="true" data-i18n="sip_keypad">Клавиатура</button>
         <button type="button" class="btn-secondary" data-phone-section="directory" aria-pressed="false" data-i18n="sip_contacts_tab">Контакты</button>
@@ -191,7 +198,6 @@
       </nav>
       <div class="sip-phone-layout" data-section="dial">
         <div class="sip-phone-controls">
-          <button type="button" class="btn-primary" id="sip-phone-enable" data-i18n="sip_enable">Включить телефон</button>
           <form class="sip-phone-dial hidden" id="sip-phone-dial">
             <label class="field-label" for="sip-phone-number" data-i18n="sip_number">Добавочный или городской номер</label>
             <div class="sip-phone-number-row">
@@ -213,7 +219,6 @@
             <button type="button" class="btn-secondary hidden" id="sip-phone-video" data-i18n="sip_video">Перейти в видеозвонок</button>
             <button type="button" class="btn-secondary hidden" id="sip-phone-hangup" data-i18n="sip_hangup">Завершить</button>
             <button type="button" class="btn-secondary hidden" id="sip-phone-mute" data-i18n="sip_mute" aria-pressed="false">Выключить микрофон</button>
-            <button type="button" class="btn-secondary hidden" id="sip-phone-disable" data-i18n="sip_disable">Выключить телефон</button>
           </div>
           <div class="sip-phone-controls hidden" id="sip-phone-other">
             <div class="sip-phone-status" id="sip-phone-other-status" role="status"></div>
@@ -591,7 +596,7 @@
       <!-- NOTES -->
       <section id="app-tasks" class="app-page hidden panel-pane" style="max-width:960px;margin:auto;padding:24px;width:100%">
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h2 data-i18n="nav_tasks" style="flex:1">Задачи</h2><button id="tasks-new" class="btn-spray" data-i18n="tasks_new">Новая задача</button><button id="tasks-refresh" class="btn-secondary" data-i18n="refresh">Обновить</button></div>
-        <label class="field-check"><input id="tasks-completed" type="checkbox"><span data-i18n="tasks_completed">Показывать завершённые</span></label>
+        <label class="field-check task-visibility"><input id="tasks-completed" role="switch" aria-controls="tasks-list" type="checkbox"><span data-i18n="tasks_completed">Показывать завершённые</span></label>
         <p id="tasks-msg" role="status"></p><ul id="tasks-list"></ul>
         <details id="task-notifications" class="task-activity"><summary id="task-notifications-summary" data-i18n="task_notifications">Уведомления о задачах</summary><ul id="task-notifications-list"></ul><div class="task-pager"><button id="task-notices-prev" type="button" class="btn-secondary" data-i18n="task_prev">Назад</button><span id="task-notices-count" class="meta"></span><button id="task-notices-next" type="button" class="btn-secondary" data-i18n="task_next">Далее</button></div></details>
       </section>
@@ -1311,7 +1316,6 @@ keep;</textarea>
       <div id="app-vks" class="app-page hidden panel-page panel-page-wide">
         <div class="card communications-page">
           <h3 class="heading communications-title" data-i18n="nav_vks">Видеоконференции</h3>
-          <p class="muted small">Видеосвязь · <a href="https://altlinux.space/saratovmost/gomon" target="_blank" rel="noopener noreferrer">Gomon · Антон Палгунов</a> · <a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.6/gomon_1.4.6_source.tar.gz" target="_blank" rel="noopener noreferrer">Исходный код AGPL-3.0+</a></p>
           <p id="vks-msg" class="msg" role="status"></p>
           <div class="vks-room-layout">
             <form id="vks-create" class="communications-card vks-create">
@@ -1319,7 +1323,16 @@ keep;</textarea>
               <label class="field-label"><span data-i18n="vks_meeting_name">Название встречи</span><input id="vks-title" class="field-input" required maxlength="120"></label>
               <label class="field-check hidden" id="vks-gomon-field"><input type="checkbox" id="vks-gomon"><span>Gomon · пилот до 20 участников, требуется вход в Gomon</span></label>
               <label class="field-check hidden" id="vks-webinar-field"><input type="checkbox" id="vks-webinar"><span data-i18n="vks_webinar_type">Вебинар</span></label>
-              <label class="field-label"><span id="vks-participants-label" data-i18n="vks_invite">Участники из вашего домена</span><input id="vks-participants" class="field-input" data-i18n-placeholder="vks_invite_hint" placeholder="Email через пробел или запятую"></label>
+              <div class="vks-people">
+                <label class="field-label" id="vks-participants-label" for="vks-participants" data-i18n="vks_invite">Участники</label>
+                <div class="vks-chips-box">
+                  <div id="vks-chips"></div>
+                  <input id="vks-participants" type="text" autocomplete="off" spellcheck="false" role="combobox" aria-controls="vks-suggestions" aria-autocomplete="list" aria-expanded="false" aria-describedby="vks-guest-info vks-people-status" data-i18n-placeholder="vks_invite_hint" placeholder="Имя, фамилия или email">
+                </div>
+                <div id="vks-suggestions" role="listbox" aria-labelledby="vks-participants-label" hidden></div>
+                <span id="vks-people-status" role="alert" hidden></span>
+                <small id="vks-guest-info"></small>
+              </div>
               <button class="btn-spray" type="submit" data-i18n="vks_create">Создать встречу</button>
             </form>
             <section class="communications-card vks-room-list" aria-labelledby="vks-meetings-title">
@@ -1329,6 +1342,7 @@ keep;</textarea>
             </section>
           </div>
           <div class="communications-conference"><h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden" data-i18n="vks_leave">Завершить участие</button><div id="vks-conference"></div></div>
+          <footer class="vks-credit">Видеосвязь · <a href="https://altlinux.space/saratovmost/gomon" target="_blank" rel="noopener noreferrer">Gomon · Антон Палгунов</a> · <a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.7/gomon_1.4.7_source.tar.gz" target="_blank" rel="noopener noreferrer">Исходный код AGPL-3.0+</a></footer>
         </div>
       </div>
       <div id="app-telephony" class="app-page hidden panel-page panel-page-wide">
@@ -1689,6 +1703,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.4.6"></script>
+  <script src="/assets/app.js?v=1.4.7"></script>
 </body>
 </html>

@@ -4,9 +4,6 @@ html:not([data-tayga-workspace="mobile"]) {
   @media(min-width:901px) {
     #view-account[data-workspace-app=chat-workspace] {
       --workspace-nav-width:clamp(314px,24vw,386px);
-      .workspace-nav {display:none}
-      .workspace-main {grid-column:1/-1;margin-left:18px}
-      .workspace-brand {width:auto;margin-right:2vw;max-width:210px}
       &::before {width:calc(var(--workspace-nav-width) + 60px);height:55vh}
     }
     #app-chat-workspace.chat-workspace {gap:10px}

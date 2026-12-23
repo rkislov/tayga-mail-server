@@ -102,6 +102,8 @@ func (b *mapiROPBatch) propertyObjectRole(object mapiObject) string {
 		return "attachment"
 	case mapiDraftObject:
 		return "draft"
+	case mapiAssociatedObject:
+		return "associated_message"
 	case mapiPIMObject:
 		return "calendar_contact_or_note_item"
 	default:

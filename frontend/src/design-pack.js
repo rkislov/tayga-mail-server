@@ -97,11 +97,50 @@ function calendarDisplayLabel(calendar){
 function calendarEventLabel(event){return event.busy_only?mailImageText('Занято','Busy'):(event.summary||'—')}
 let composeContactsCache=null,composeContactsLoading=null,composeContactsIdentity="";
 async function composeContacts(){
- const identity=state.tokens?.access_token||"";if(identity!==composeContactsIdentity){composeContactsCache=null;composeContactsLoading=null;composeContactsIdentity=identity;}
- if(composeContactsCache)return composeContactsCache;if(composeContactsLoading)return composeContactsLoading;
- composeContactsLoading=(async()=>{const books=await api('/api/v1/contacts/books'),contacts=[];for(const book of books.books||[]){const result=await api('/api/v1/contacts/books/'+encodeURIComponent(book.id)+'/cards');for(const card of result.cards||[])if(card.email)contacts.push({name:card.fn||card.email,email:card.email})}try{const directory=await api('/api/v1/directory');for(const user of directory.users||[])if(user.email)contacts.push({name:user.name||user.email,email:user.email})}catch{}const seen=new Set();return contacts.filter(c=>{const key=c.email.toLowerCase();if(seen.has(key))return false;seen.add(key);return true})})();
- try{const result=await composeContactsLoading;if(identity!==composeContactsIdentity||identity!==state.tokens?.access_token)throw Error("Session changed");composeContactsCache=result;return result}finally{composeContactsLoading=null}
+ const identity=state.tokens?.access_token||"";
+ if(identity!==composeContactsIdentity){
+  composeContactsCache=null;
+  composeContactsLoading=null;
+  composeContactsIdentity=identity;
+ }
+ if(composeContactsCache)return composeContactsCache;
+ if(composeContactsLoading)return composeContactsLoading;
+ const loading=(async()=>{
+  const contacts=new Map();
+  function remember(email,name,fullName='',group=false){
+   email=email?.trim();
+   if(!email)return;
+   const key=email.toLowerCase(),known=contacts.get(key);
+   const label=name?.trim()||fullName||email;
+   if(!known){
+    contacts.set(key,{name:label,email,fullName,group});
+   }else{
+    // One mailbox may have a personal label, a structured vCard and a GAL entry.
+    if(known.name.toLowerCase()===key)known.name=label;
+    known.fullName=[known.fullName,fullName,label].filter(Boolean).join(' ');
+    known.group ||= group;
+   }
+  }
+  const books=await api('/api/v1/contacts/books');
+  for(const book of books.books||[]){
+   const result=await api('/api/v1/contacts/books/'+encodeURIComponent(book.id)+'/cards');
+   for(const card of result.cards||[]){
+    const fullName=[card.first_name,card.middle_name,card.last_name].filter(Boolean).join(' ');
+    remember(card.email,card.fn,fullName,card.kind==='group');
+   }
+  }
+  try{
+   const directory=await api('/api/v1/directory');
+   for(const user of directory.users||[])remember(user.email,user.name);
+  }catch{ /* The directory is optional. Personal contacts remain available. */ }
+  if(identity!==composeContactsIdentity||identity!==state.tokens?.access_token)throw Error('Session changed');
+  return [...contacts.values()];
+ })();
+ composeContactsLoading=loading;
+ try{composeContactsCache=await loading;return composeContactsCache}
+ finally{if(composeContactsLoading===loading)composeContactsLoading=null}
 }
+
 function mountComposeMentions(){
  const body=$('compose-body');if(!body)return;
  const popup=document.createElement('div');popup.className='compose-suggestions';popup.hidden=true;popup.id='compose-suggestions';popup.setAttribute('role','listbox');document.body.append(popup);let options=[],index=0,context=null,revision=0;

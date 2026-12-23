@@ -386,6 +386,7 @@ func (s *Server) Start(ctx context.Context) (result error) {
 
 	// Cancellation can arrive while startup is still appending listeners. The
 	// closed channel publishes the complete immutable server list to shutdown.
+	var stopHTTP3 func(context.Context)
 	startupDone := make(chan struct{})
 	defer close(startupDone)
 	stopHistory := s.StartFlowSyncHistory()
@@ -400,6 +401,9 @@ func (s *Server) Start(ctx context.Context) (result error) {
 		<-startupDone
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if stopHTTP3 != nil {
+			stopHTTP3(shutdownCtx)
+		}
 		for _, ln := range listeners {
 			_ = ln.Close()
 		}
@@ -429,6 +433,9 @@ func (s *Server) Start(ctx context.Context) (result error) {
 				return err
 			}
 			listeners = append(listeners, ln)
+			if s.cfg.HTTP.HTTP3 {
+				stopHTTP3 = tlsutil.EnableHTTP3(srv, ln.Addr(), s.log)
+			}
 			s.log.Info("https listening", "addr", httpsAddr)
 			go func() {
 				if err := srv.ServeTLS(ln, "", ""); err != nil && err != http.ErrServerClosed {

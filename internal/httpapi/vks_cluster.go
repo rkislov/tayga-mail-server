@@ -116,7 +116,7 @@ func (s *Server) clusterMeetingRequest(r *http.Request) (*clusterMeetingRequest,
 	if (len(parts) == 1 && r.Method == http.MethodDelete || len(parts) > 1 && parts[1] == "bans") && m.OwnerID != u.ID {
 		return nil, meetings.ErrNotFound
 	}
-	if len(parts) > 1 && parts[1] == "waiting" && (!m.IsCalendar() || m.OwnerID != u.ID) {
+	if len(parts) > 1 && parts[1] == "waiting" && !m.CanModerateGuests(u.ID) {
 		return nil, meetings.ErrNotFound
 	}
 	if !matchesClusterRoom(r, m.TenantID, roomID) {

@@ -436,7 +436,7 @@ const APPS = [
   "monitor", "backups", "sessions", "devices", "outbound", "antispam", "maillog", "tenants", "tls", "mattermost", "vks", "telephony", "sfu", "server", "cos",
 ];
 if (mobileWorkspace) APPS.push("workspace", "travel");
-else APPS.push("home");
+APPS.push("home");
 
 const mailState = { mailboxID: "", messageID: "", mailboxes: [], order: [], searchQ: "", offset: 0, pageSize: 25, request: 0, sort: "date", sortOrder: "desc", filter: "all" };
 const calState = {
@@ -479,6 +479,7 @@ function show(id) {
 }
 
 const APP_I18N = {
+  home: "cal_today",
   mail: "nav_mail",
   calendar: "nav_calendar",
   contacts: "nav_contacts",
@@ -2661,6 +2662,7 @@ function enterAccount(tokens, email) {
   state.tokens = tokens;
   state.email = email || state.email;
   window.dispatchEvent(new Event("tms-session-started"));
+  const mobileChatLink = mobileWorkspace && location.hash.startsWith("#chat?");
   // Consume the URL now, but defer the lookup until we know the signed-in user.
   if (typeof mmChat !== "undefined") mmChat.openLink();
   if (persistentPWA) {
@@ -2701,7 +2703,8 @@ function enterAccount(tokens, email) {
     // Deep links keep their original fallback until the destination and role are resolved.
     const route = new URL(location.href);
     const initial = route.searchParams.has("notification") || route.searchParams.has("app") || route.hash === "#organization" ? "mail" : "home";
-    showApp(mobileWorkspace ? "workspace" : /Mattermost/i.test(navigator.userAgent) ? "chat" : initial);
+    const desktopChat = !mobileWorkspace && /Mattermost/i.test(navigator.userAgent);
+    showApp(mobileChatLink ? "workspace" : desktopChat ? "chat" : initial);
   }
   applyLang(lang);
   startNotifyLive();
@@ -4384,14 +4387,27 @@ async function replyCalInvite(id, action) {
       }
     }
     if (!currentUser()) return;
-    await api("/api/v1/calendar/invites/" + encodeURIComponent(id) + "/reply", { method: "POST", body: JSON.stringify(body) });
+    setMsg($("cal-invite-msg"), mailImageText("Сохраняем ответ…", "Saving response…"));
+    const response = await api("/api/v1/calendar/invites/" + encodeURIComponent(id) + "/reply", { method: "POST", body: JSON.stringify(body) });
     if (!currentUser()) return;
     if (calState.highlightInvite === id) calState.highlightInvite = "";
     await refreshCalInvites();
     if (!currentUser()) return;
-    await loadCalEvents();
-    if (!currentUser()) return;
+    if (action !== "counter") {
+      const expected = {accept:"ACCEPTED", decline:"DECLINED", tentative:"TENTATIVE"}[action];
+      if (response?.partstat !== expected) {
+        setMsg($("cal-invite-msg"), mailImageText("Статус не изменился. Обновите список приглашений.", "Status unchanged. Refresh the invitation list."), "err");
+      } else {
+        const feedback = {
+          accept:mailImageText("Приглашение принято.", "Invitation accepted."),
+          decline:mailImageText("Приглашение отклонено.", "Invitation declined."),
+          tentative:mailImageText("Участие под вопросом.", "Participation marked as tentative.")
+        };
+        setMsg($("cal-invite-msg"), feedback[action], "ok");
+      }
+    }
     if (action === "counter") setMsg($("cal-invite-msg"), mailImageText("Предложение отправлено организатору. Время встречи пока не изменилось.", "Proposal sent to the organizer. The meeting time has not changed."), "ok");
+    await loadCalEvents();
   } catch (err) {
     if (currentUser()) setMsg($("cal-invite-msg"), err.message, "err");
   } finally {
@@ -5138,6 +5154,10 @@ $("form-cal-event")?.addEventListener("submit", async (e) => {
     renderCalAttendeeChips();
     delete form.dataset.saving;
     showCalCompose(false);
+    if ($("app-home") && !$("app-home").classList.contains("hidden")) {
+      window.TaygaHorizon?.notify();
+      return;
+    }
     await loadCalEvents();
     if (created?.id) openCalEvent(created.id);
   } catch (err) {
@@ -5186,15 +5206,23 @@ async function refreshContacts() {
     const data = await api("/api/v1/contacts/books");
     contactState.books = data.books || [];
     const orgButton=$("btn-org-structure");
-    if(orgButton){orgButton.classList.toggle("hidden",!contactState.books.some(b=>b.id==="gal"));orgButton.textContent=mailImageText("Оргструктура","Organization");}
+    if (orgButton) {
+      orgButton.classList.toggle("hidden", !contactState.books.some(b => b.id === "gal"));
+      const label = mailImageText("Оргструктура", "Organization");
+      orgButton.title = label;
+      orgButton.setAttribute("aria-label", label);
+      orgButton.innerHTML = workspaceIcon("orgChart") + "<span>" + escapeHtml(label) + "</span>";
+    }
     if (!contactState.bookID && contactState.books.length) {
       contactState.bookID = contactState.books[0].id;
     }
     folders.innerHTML = contactState.books.map((b) => {
       const label = b.display_name || b.name || b.id;
+      const title = b.id === "gal" ? mailImageText("Глобальная адресная книга", "Global address list") + " · " + label : label;
       return `<li>
-        <button type="button" class="folder-btn${b.id === contactState.bookID ? " is-active" : ""}" data-book="${escapeHtml(b.id)}">
-          <span>${escapeHtml(label)}</span>
+        <button type="button" class="folder-btn${b.id === contactState.bookID ? " is-active" : ""}" data-book="${escapeHtml(b.id)}"
+          aria-pressed="${b.id === contactState.bookID}" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}">
+          ${workspaceIcon(b.id === 'gal' ? 'directoryBuilding' : 'addressCard')}<span>${escapeHtml(label)}</span>
         </button>
       </li>`;
     }).join("") || `<li class="meta msg-empty">${escapeHtml(t("empty_contacts"))}</li>`;
@@ -5202,7 +5230,11 @@ async function refreshContacts() {
       btn.addEventListener("click", () => {
         contactState.bookID = btn.dataset.book;contactState.page=0;contactState.selected.clear();
         contactState.cardID = "";
-        folders.querySelectorAll(".folder-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.book === contactState.bookID));
+        folders.querySelectorAll("[data-book]").forEach(b => {
+          const selected = b.dataset.book === contactState.bookID;
+          b.classList.toggle("is-active", selected);
+          b.setAttribute("aria-pressed", String(selected));
+        });
         loadContactCards();
       });
     });
@@ -5253,7 +5285,7 @@ function renderContactCards(){
  const count=document.createElement('span');count.textContent=mailImageText('Выбрано: ','Selected: ')+contactState.selected.size;toolbar.append(select,count);
  for(const [action,label] of [['export',mailImageText('Экспорт vCard','Export vCard')],['delete',t('delete')]]){const button=document.createElement('button');button.type='button';button.className='btn-secondary btn-sm';button.innerHTML=designIcon(action==='export'?'download':'delete');button.title=label;button.setAttribute('aria-label',label);button.classList.add('contact-bulk-icon');button.disabled=!contactState.selected.size||(action==='delete'&&readonly);button.onclick=()=>contactBulkAction(action);toolbar.append(button)}
  const pages=document.createElement('div');pages.className='contact-pagination';const prev=document.createElement('button'),next=document.createElement('button'),range=document.createElement('span'),size=document.createElement('select');prev.textContent='‹';next.textContent='›';prev.title=mailImageText('Предыдущая страница','Previous page');next.title=mailImageText('Следующая страница','Next page');for(const button of [prev,next]){button.type='button';button.className='btn-secondary btn-sm';button.setAttribute('aria-label',button.title)}prev.disabled=!contactState.page;next.disabled=start+visible.length>=cards.length;prev.onclick=()=>{contactState.page--;renderContactCards()};next.onclick=()=>{contactState.page++;renderContactCards()};range.textContent=(visible.length?start+1:0)+'–'+(start+visible.length)+' / '+cards.length;size.className='field-input field-input-sm';size.setAttribute('aria-label',mailImageText('Контактов на странице','Contacts per page'));for(const n of [25,50,100]){const option=document.createElement('option');option.value=n;option.textContent=n+' '+mailImageText('на странице','per page');size.append(option)}size.value=contactState.pageSize;size.onchange=()=>{contactState.pageSize=Number(size.value);contactState.page=0;renderContactCards()};pages.append(prev,range,next,size);toolbar.append(pages);
- list.innerHTML=visible.map(c=>`<li class="contact-select-row"><input type="checkbox" data-select-card="${escapeHtml(c.id)}" aria-label="${escapeHtml(mailImageText('Выбрать: ','Select: ')+(contactDisplayName(c)||c.email||''))}" ${contactState.selected.has(c.id)?'checked':''}><button type="button" class="msg-item contact-item${c.id===contactState.cardID?' is-active':''}" data-card="${escapeHtml(c.id)}"><span class="workspace-contact-avatar" aria-hidden="true">${escapeHtml(accountInitials(contactDisplayName(c)||c.email||'?'))}</span><span class="msg-from">${escapeHtml(contactDisplayName(c)||'—')}</span><span class="msg-subject">${escapeHtml(c.email||'—')}</span><span class="msg-date">${escapeHtml(c.tel||'—')}</span></button></li>`).join('')||`<li class="meta msg-empty">${escapeHtml(t('empty_contacts'))}</li>`;
+ list.innerHTML=visible.map(c=>`<li class="contact-select-row"><input type="checkbox" data-select-card="${escapeHtml(c.id)}" aria-label="${escapeHtml(mailImageText('Выбрать: ','Select: ')+(contactDisplayName(c)||c.email||''))}" ${contactState.selected.has(c.id)?'checked':''}><button type="button" class="msg-item contact-item${c.id===contactState.cardID?' is-active':''}" data-card="${escapeHtml(c.id)}"><span class="workspace-contact-avatar" aria-hidden="true">${escapeHtml(accountInitials(contactDisplayName(c)||c.email||'?'))}</span><span class="msg-from">${escapeHtml(contactDisplayName(c)||'—')}</span><span class="msg-subject">${escapeHtml(c.email||c.tel||c.org||'')}</span><span class="msg-date">${escapeHtml(c.tel||'')}</span></button></li>`).join('')||`<li class="meta msg-empty">${escapeHtml(t('empty_contacts'))}</li>`;
  list.querySelectorAll('[data-card]').forEach(button=>button.onclick=()=>openContactCard(button.dataset.card));list.querySelectorAll('[data-select-card]').forEach(input=>input.onchange=()=>{input.checked?contactState.selected.add(input.dataset.selectCard):contactState.selected.delete(input.dataset.selectCard);renderContactCards()});
 }
 async function contactBulkAction(action){
@@ -6302,41 +6334,63 @@ function setTaskCompleted(task, completed) {
   })});
 }
 
+// The dashboard and task list share one preference for the current mailbox.
+function taskFilterKey() {
+  const account = state.email || state.me?.email || state.me?.id;
+  return account ? 'tayga.tasks.completed.' + account.toLowerCase() : '';
+}
+function showCompletedTasks() {
+  const key = taskFilterKey();
+  try { return !!key && localStorage.getItem(key) === 'true'; }
+  catch { return false; }
+}
+function rememberCompletedTasks(visible) {
+  const key = taskFilterKey();
+  try { if (key) localStorage.setItem(key, String(visible)); } catch {}
+}
+function taskEmptyMessage(hidden) {
+  return hidden ? (lang === 'en' ? 'No open tasks' : 'Нет открытых задач') : t('tasks_empty');
+}
+function renderTaskRows() {
+  const showDone = $('tasks-completed').checked;
+  $('tasks-list').innerHTML = taskRows.filter(x => showDone || !x.completed).map(x => `
+    <li class="list-row task-row ${x.completed ? 'task-row-completed' : ''}">
+      <input type="checkbox" data-task-toggle="${escapeHtml(x.id)}" ${x.completed ? 'checked' : ''} ${x.can_update === false || x.recurring ? 'disabled' : ''} aria-label="${escapeHtml(t('task_complete') + ': ' + x.title)}">
+      <button class="btn-secondary task-row-edit" data-task-edit="${escapeHtml(x.id)}">
+        <span class="task-row-title">${escapeHtml(x.title)}${x.source_message_id ? ' <span aria-label="Mail">✉</span>' : ''}</span>
+        <span class="meta task-row-detail">${escapeHtml(t('task_status_' + taskStatus(x)))} · ${Number(x.percent_complete ?? (x.completed ? 100 : 0))}%${x.due ? ' · ' + escapeHtml(new Date(x.due).toLocaleDateString()) : ''}</span><span class="meta task-row-detail">${escapeHtml(x.recurring ? t('task_recurring_hint') : taskPeople(x))}</span>
+      </button>
+      ${x.can_manage === false ? '' : `<button class="btn-secondary btn-ico task-row-delete" data-task-delete="${escapeHtml(x.id)}" title="${escapeHtml(t('delete'))}" aria-label="${escapeHtml(t('delete') + ': ' + x.title)}">×</button>`}
+    </li>`).join('') || `<li class="meta" style="padding:16px">${escapeHtml(taskEmptyMessage(taskRows.length > 0 && !showDone))}</li>`;
+  $('tasks-list').querySelectorAll('[data-task-toggle]').forEach(el => el.onchange = async () => {
+    el.disabled = true;
+    const task = taskRows.find(x => x.id === el.dataset.taskToggle);
+    try {
+      await setTaskCompleted(task, el.checked);
+      await refreshTasks();
+    } catch (e) {
+      el.checked = !el.checked;
+      setMsg($('tasks-msg'), e.message, 'err');
+    } finally { el.disabled = false; }
+  });
+  $('tasks-list').querySelectorAll('[data-task-edit]').forEach(el => el.onclick = () => editTask(taskRows.find(x => x.id === el.dataset.taskEdit)));
+  $('tasks-list').querySelectorAll('[data-task-delete]').forEach(el => el.onclick = async () => {
+    if (!confirm(t(taskRows.find(x => x.id === el.dataset.taskDelete)?.recurring ? 'task_series_delete_confirm' : 'task_delete_confirm'))) return;
+    try {
+      await api('/api/v1/tasks/' + encodeURIComponent(el.dataset.taskDelete), {method: 'DELETE'});
+      await refreshTasks();
+    } catch (e) { setMsg($('tasks-msg'), e.message, 'err'); }
+  });
+}
+
 async function refreshTasks() {
+  $('tasks-completed').checked = showCompletedTasks();
   const request = ++taskListRequest;
   try {
     const data = await api('/api/v1/tasks');
     if (request !== taskListRequest) return;
     taskRows = data.tasks || [];
-    const showDone = $('tasks-completed').checked;
-    $('tasks-list').innerHTML = taskRows.filter(x => showDone || !x.completed).map(x => `
-      <li class="list-row task-row ${x.completed ? 'task-row-completed' : ''}">
-        <input type="checkbox" data-task-toggle="${escapeHtml(x.id)}" ${x.completed ? 'checked' : ''} ${x.can_update === false || x.recurring ? 'disabled' : ''} aria-label="${escapeHtml(t('task_complete') + ': ' + x.title)}">
-        <button class="btn-secondary task-row-edit" data-task-edit="${escapeHtml(x.id)}">
-          <span class="task-row-title">${escapeHtml(x.title)}${x.source_message_id ? ' <span aria-label="Mail">✉</span>' : ''}</span>
-          <span class="meta task-row-detail">${escapeHtml(t('task_status_' + taskStatus(x)))} · ${Number(x.percent_complete ?? (x.completed ? 100 : 0))}%${x.due ? ' · ' + escapeHtml(new Date(x.due).toLocaleDateString()) : ''}</span><span class="meta task-row-detail">${escapeHtml(x.recurring ? t('task_recurring_hint') : taskPeople(x))}</span>
-        </button>
-        ${x.can_manage === false ? '' : `<button class="btn-secondary btn-ico task-row-delete" data-task-delete="${escapeHtml(x.id)}" title="${escapeHtml(t('delete'))}" aria-label="${escapeHtml(t('delete') + ': ' + x.title)}">×</button>`}
-      </li>`).join('') || `<li class="meta" style="padding:16px">${escapeHtml(t('tasks_empty'))}</li>`;
-    $('tasks-list').querySelectorAll('[data-task-toggle]').forEach(el => el.onchange = async () => {
-      el.disabled = true;
-      const task = taskRows.find(x => x.id === el.dataset.taskToggle);
-      try {
-        await setTaskCompleted(task, el.checked);
-        await refreshTasks();
-      } catch (e) {
-        el.checked = !el.checked;
-        setMsg($('tasks-msg'), e.message, 'err');
-      } finally { el.disabled = false; }
-    });
-    $('tasks-list').querySelectorAll('[data-task-edit]').forEach(el => el.onclick = () => editTask(taskRows.find(x => x.id === el.dataset.taskEdit)));
-    $('tasks-list').querySelectorAll('[data-task-delete]').forEach(el => el.onclick = async () => {
-      if (!confirm(t(taskRows.find(x => x.id === el.dataset.taskDelete)?.recurring ? 'task_series_delete_confirm' : 'task_delete_confirm'))) return;
-      try {
-        await api('/api/v1/tasks/' + encodeURIComponent(el.dataset.taskDelete), {method: 'DELETE'});
-        await refreshTasks();
-      } catch (e) { setMsg($('tasks-msg'), e.message, 'err'); }
-    });
+    renderTaskRows();
     setMsg($('tasks-msg'), '', '');
     await refreshTaskNotifications();
   } catch (e) { if (request === taskListRequest) setMsg($('tasks-msg'), e.message, 'err'); }
@@ -6373,7 +6427,10 @@ $('task-percent')?.addEventListener('input', () => {
 });
 $('tasks-new')?.addEventListener('click', () => editTask());
 $('tasks-refresh')?.addEventListener('click', refreshTasks);
-$('tasks-completed')?.addEventListener('change', refreshTasks);
+$('tasks-completed')?.addEventListener('change', e => {
+  rememberCompletedTasks(e.target.checked);
+  renderTaskRows();
+});
 $('task-cancel')?.addEventListener('click', () => $('task-dialog').close());
 $('task-form')?.addEventListener('submit', async e => {
   e.preventDefault();
@@ -6389,7 +6446,8 @@ $('task-form')?.addEventListener('submit', async e => {
     });
     if (session !== taskSession) return;
     $('task-dialog').close();
-    await refreshTasks();
+    if ($('app-home') && !$('app-home').classList.contains('hidden')) window.TaygaHorizon?.notify();
+    else await refreshTasks();
   } catch (err) { if(session === taskSession) setMsg($('task-edit-msg'), err.message, 'err'); }
   finally { if(session === taskSession) { taskAssignmentBusy = false; renderTaskPermissions(); } }
 });

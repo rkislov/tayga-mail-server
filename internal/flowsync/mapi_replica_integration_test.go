@@ -90,20 +90,30 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	}
 
 	// Outlook uses an associated item for private views. Upload,
-	// reload, save, retry and download without creating mail.
-	{
-		f := open(inbox)
+	// reload, save, retry and download without creating a visible item.
+	checkView := func(fid, offset uint64, revision byte) {
+		t.Helper()
+		f := open(fid)
 		c := collector(f, 1)
-		change := mapiTestReplicaChange(key(15), foreignCK(80), nil)
+		change := mapiTestReplicaChange(key(offset), foreignCK(revision), nil)
 		change[4] = 0x10
 		request := append(bytes.Clone(change), 0x10, 0, 1, 0, 0)
 		result, h := call(request, c, mapiTestUnused)
 		success(result, 0x72)
 		success(result[14:], 0x10)
 		props := mapiTestTaggedText(1, 0x0037001f, "private-folder-view")
-		result, _ = call(append(props, 0x0c, 0, 0, 1, 2), c, h[1])
+		// Outlook reads the associated item immediately after SaveChangesMessage
+		// in the same ROP batch, before releasing the handle.
+		save := append(props, 0x0c, 0, 0, 1, 2)
+		read := mapiTestTags(0x07, 1, 0x67aa000b, 0x0ffe0003, 0x0037001f)
+		result, _ = call(append(save, read...), c, h[1])
 		success(result, 0x0a)
 		success(result[8:], 0x0c)
+		got := result[8+15:]
+		success(got, 0x07)
+		if !bytes.Equal(got[6:], append([]byte{0, 1, 5, 0, 0, 0}, mapiTestUTF16("private-folder-view")...)) {
+			t.Fatalf("associated properties after save: %x", got)
+		}
 		release(h[1])
 		retry, _ := call(change, c, mapiTestUnused)
 		if len(retry) != 6 || binary.LittleEndian.Uint32(retry[2:]) != 0x80040801 {
@@ -113,7 +123,7 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		success(setup, 0x70)
 		data, _ := call([]byte{0x4e, 0, 0, 0, 8}, syncHandles[1])
 		success(data, 0x4e)
-		if !bytes.Contains(data, mapiTestUTF16("private-folder-view")) || !bytes.Contains(data, key(15)) {
+		if !bytes.Contains(data, mapiTestUTF16("private-folder-view")) || !bytes.Contains(data, key(offset)) {
 			t.Fatal("missing associated item")
 		}
 		release(syncHandles[1])
@@ -124,6 +134,7 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		release(c)
 		release(f)
 	}
+	checkView(inbox, 15, 80)
 	rootHandle := open(root)
 	hierarchy := collector(rootHandle, 0)
 	createFolder := func(offset uint64, parent []byte, name string) {
@@ -275,6 +286,7 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	if len(reply) != 7+4*48 || reply[6] != 0 {
 		t.Fatalf("missing special folders: %x", reply)
 	}
+	checkView(mapiTestFolderFID(reply[7+48:7+2*48]), 14, 81) // Calendar
 	makeObject := func(i int, label string) (uint32, []byte) {
 		t.Helper()
 		fid := mapiTestFolderFID(reply[7+i*48 : 7+(i+1)*48])

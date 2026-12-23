@@ -50,13 +50,15 @@ type WebRequest struct {
 }
 
 type WebState struct {
-	Transfer  bool          `json:"transfer,omitempty"`
-	Available bool          `json:"available"`
-	Session   string        `json:"session,omitempty"`
-	Extension string        `json:"extension,omitempty"`
-	Answer    string        `json:"answer,omitempty"`
-	Call      *WebCallState `json:"call,omitempty"`
-	Waiting   *WebCallState `json:"waiting,omitempty"`
+	SIPRegistered bool          `json:"sip_registered"`
+	WebRegistered bool          `json:"web_registered"`
+	Transfer      bool          `json:"transfer,omitempty"`
+	Available     bool          `json:"available"`
+	Session       string        `json:"session,omitempty"`
+	Extension     string        `json:"extension,omitempty"`
+	Answer        string        `json:"answer,omitempty"`
+	Call          *WebCallState `json:"call,omitempty"`
+	Waiting       *WebCallState `json:"waiting,omitempty"`
 }
 
 type WebCallState struct {
@@ -117,7 +119,7 @@ type webCall struct {
 }
 
 func (s *Server) WebPhone(ctx context.Context, user *storage.User, req WebRequest) (WebState, error) {
-	if s.webRTC == nil || !user.Enabled || user.AuthSource == "resource" || !storage.ServiceAllowed(ctx, s.store, user, "sip") {
+	if !user.Enabled || user.AuthSource == "resource" || !storage.ServiceAllowed(ctx, s.store, user, "sip") {
 		return WebState{}, nil
 	}
 	account, err := s.store.GetSIPExtension(ctx, user.ID)
@@ -130,9 +132,25 @@ func (s *Server) WebPhone(ctx context.Context, user *storage.User, req WebReques
 	if account.TenantID != user.TenantID {
 		return WebState{}, ErrWebUnavailable
 	}
+	// A SIP handset and a browser can be registered independently. Never
+	// expose another browser's session, calls or the handset's contact URI.
+	var result WebState
 	if req.Action == "status" && req.Session == "" {
-		return WebState{Available: true, Extension: account.Number}, nil
+		result = WebState{Available: s.webRTC != nil, Extension: account.Number}
+	} else if s.webRTC == nil {
+		return WebState{}, nil
+	} else {
+		result, err = s.webPhoneAction(ctx, account, req)
+		if err != nil {
+			return WebState{}, err
+		}
 	}
+	_, result.SIPRegistered = s.lookupRegistration(account.CredentialID)
+	result.WebRegistered = s.webDestination(account) != nil
+	return result, nil
+}
+
+func (s *Server) webPhoneAction(ctx context.Context, account *storage.SIPExtension, req WebRequest) (WebState, error) {
 	if req.Action == "start" {
 		p, err := s.startWebPhone(account, req.AcceptTransfer)
 		if err != nil {
@@ -150,7 +168,7 @@ func (s *Server) WebPhone(ctx context.Context, user *storage.User, req WebReques
 		return p.state(), nil
 	}
 	s.mu.Lock()
-	p := s.webPhones[user.ID]
+	p := s.webPhones[account.UserID]
 	s.mu.Unlock()
 	if p == nil || p.session != req.Session || p.credentialID != account.CredentialID || !p.online() {
 		return WebState{}, ErrWebUnavailable

@@ -6,10 +6,11 @@ const {JSDOM} = require('jsdom');
 
 const source = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
-function fixture(t) {
+function fixture(t, mobileWorkspace = false) {
   const {window:w} = new JSDOM(`<header><div id="header-branding"></div>
     <input id="workspace-search"><button id="btn-notify-perm"></button></header>
-    <button id="workspace-admin-entry"></button><input id="mail-search"><section id="app-home"></section>`,
+    <button id="sip-phone-open" class="hidden"><span class="nav-ico"></span></button>
+    <button id="sidebar-collapse"></button><button id="workspace-admin-entry"></button><input id="mail-search"><section id="app-home"></section>`,
     {url:'https://mail.example.test/', runScripts:'outside-only',pretendToBeVisual:true});
   t.after(() => w.close());
   const calls = [], opened = [];
@@ -22,8 +23,8 @@ function fixture(t) {
     '/api/v1/calendar/calendars/a/events':{events:[{id:'event',calendar_id:'a',summary:'Meeting',start:new Date().toISOString()}]},
   };
   Object.assign(w,{
-    $:id=>w.document.getElementById(id),mobileWorkspace:false,videoGuestPage:false,lang:'ru',
-    state:{login:Symbol(),me:{display_name:'Роман Тест',is_admin:false}},mailState:{searchQ:'last'},calState:{},
+    $:id=>w.document.getElementById(id),mobileWorkspace,videoGuestPage:false,lang:'ru',
+    state:{login:Symbol(),email:'a@example.test',me:{display_name:'Роман Тест',is_admin:false}},mailState:{searchQ:'last'},calState:{},
     workspaceWords:ru=>ru,workspaceIcon:()=>'<svg></svg>',t:key=>key,calendarVisibilityKey:()=> 'hidden',
     accountInitials:name=>name[0],calendarEventLabel:e=>e.summary,showMailReader:()=>{},
     showApp:name=>{opened.push(name);w.TaygaHorizon.navigate(name);},
@@ -73,6 +74,7 @@ test('one failed source does not remove other cards, task errors roll back, read
   w.TaygaHorizon.navigate('home');
   await settle();
   assert.ok(w.$('h-mail').querySelector('button.h-status'));
+  w.$('h-show-completed').click();
   const [toggle,shared]=root.querySelectorAll('.h-task input');
   assert.equal(shared.disabled,true);
   toggle.click();await settle();
@@ -97,4 +99,106 @@ test('sign-out cancels reads, forgets the greeting and ignores a late result',as
   await settle();
   assert.ok(calls.every(c=>c.options.signal.aborted));
   assert.equal(root.textContent,'');
+});
+
+test('completed tasks are hidden by default, toggled locally and remembered per account',async t=>{
+  const {w,root,data,calls}=fixture(t);
+  data['/api/v1/tasks']={tasks:[{id:'one',title:'Closed',completed:true},{id:'two',title:'Open'}]};
+  const home = async () => { w.TaygaHorizon.navigate('home'); await settle(); };
+  const filter = () => w.$('h-show-completed');
+  const titles = () => [...root.querySelectorAll('.h-task span')].map(e=>e.textContent);
+  await home();
+  assert.equal(filter().checked,false);
+  assert.deepEqual(titles(),['Open']);
+  filter().click();
+  assert.deepEqual(titles(),['Open','Closed']);
+  assert.equal(calls.filter(c=>c.url==='/api/v1/tasks').length,1);
+  await home();
+  assert.equal(filter().checked,true);
+  filter().click();
+  root.querySelector('.h-task input').click();
+  await settle();
+  assert.deepEqual(titles(),[]);
+  assert.match(w.$('h-tasks').textContent,/Нет открытых задач/);
+  filter().click();
+  assert.equal(titles().length,2);
+  w.state.email='b@example.test';
+  await home();
+  assert.equal(filter().checked,false);
+  assert.deepEqual(titles(),[]);
+});
+
+test('open tasks beyond the first twelve completed entries remain visible', async t=>{
+  const {w,root,data}=fixture(t);
+  data['/api/v1/tasks']={tasks:[...Array.from({length:15},(_,i)=>({id:String(i),title:'Done',completed:true})),{id:'a',title:'Pending'}]};
+  w.TaygaHorizon.navigate('home');
+  await settle();
+  assert.equal(root.querySelectorAll('.h-task').length,1);
+  assert.match(w.$('h-tasks').textContent,/Pending/);
+  assert.equal(w.$('h-tasks-title').querySelector('small').textContent,'1');
+});
+
+test('phone entry separates browser state from a registered SIP phone in every layout',async t=>{
+  const {w}=fixture(t);
+  const phone=w.$('sip-phone-open');
+  const buttons=[phone,w.document.querySelector('.dawn-call'),w.document.querySelector('.dawn-phone')];
+  assert.ok(buttons.slice(1).every(b=>b.hidden));
+  for (const [mode,desk,label] of [['off',true,'Веб Выкл.'],['on',true,'Веб Вкл.'],['on',false,'Вкл.'],['unknown',false,'?']]) {
+    phone.classList.remove('hidden');
+    phone.dataset.line=mode;
+    phone.dataset.desk=String(desk);
+    phone.title='Phone · 111';
+    await settle();
+    for(const button of buttons){
+      assert.equal(button.hidden,false);
+      assert.equal(button.querySelector('.phone-state').textContent,label);
+      assert.equal(button.querySelector('i,.nav-ico').dataset.desk,String(desk));
+    }
+  }
+});
+
+test('overview shortcuts create a task and an event without switching apps', async t=>{
+  const {w,data,opened}=fixture(t);
+  const requests=[];
+  w.editTask=()=>requests.push('task');
+  w.startNewCalEvent=()=>requests.push(w.calState.calendarID);
+  data['/api/v1/calendar/calendars']={calendars:[{id:'a',writable:false},{id:'b',writable:true}],default_calendar_id:'b'};
+  w.TaygaHorizon.navigate('home');
+  await settle();
+  w.$('h-add').click();
+  w.$('h-add-event').click();
+  await settle();
+  assert.deepEqual(requests,['task','b']);
+  assert.deepEqual(opened,[]);
+  data['/api/v1/calendar/calendars']={calendars:[{id:'a',writable:false}]};
+  w.$('h-add-event').click();
+  await settle();
+  assert.equal(w.document.querySelector('.h-create-error').textContent,'cal_readonly');
+  assert.equal(w.$('h-add-event').disabled,false);
+  assert.equal(requests.length,2);
+});
+
+test('header and side phone buttons only open the dialer', async t=>{
+  const {w}=fixture(t);
+  const opens=[];
+  w.setNavOpen=()=>{};
+  w.TaygaPhone={open:(...args)=>opens.push(args)};
+  w.$('sip-phone-open').classList.remove('hidden');
+  await settle();
+  for(const selector of ['.dawn-call','.dawn-phone'])w.document.querySelector(selector).click();
+  assert.deepEqual(opens,[[],[]]);
+});
+
+test('mobile Today shares the cards without desktop navigation and clears data on lock', async t => {
+  const {w, root, data} = fixture(t, true);
+  data['/api/v1/mail/mailboxes/m%201/messages'].messages = Array.from({length: 6}, (_, i) =>
+    ({id:String(i), subject:'Message '+i, from:'Alice'}));
+  w.TaygaHorizon.navigate('home');
+  await settle();
+  assert.equal(w.document.querySelector('.dawn-links'), null);
+  assert.equal(root.querySelectorAll('.h-letter').length, 3);
+  assert.equal(root.querySelectorAll('.h-event').length, 1);
+  assert.equal(root.querySelectorAll('.h-task').length, 2);
+  w.document.dispatchEvent(new w.CustomEvent('tayga:workspace-session', {detail:false}));
+  assert.equal(root.textContent, '');
 });

@@ -36,6 +36,7 @@ type Meeting struct {
 	Participants      []string  `json:"participants"`
 	Webinar           bool      `json:"webinar,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
+	GuestCount        int       `json:"guest_count,omitempty"`
 	calendarAttendees []calutil.Attendee
 }
 type Meetings struct {
@@ -44,6 +45,8 @@ type Meetings struct {
 	// Only the coordinator sets this, after authentication. An empty value
 	// preserves the ordinary create semantics on standalone installations.
 	CreateKey string
+	// Set only for explicit email invitations on a provider with a waiting room.
+	GuestLink func(room string) (link, hash string)
 }
 
 var ErrMeetingCreateConflict = errors.New("meeting creation key already used with different parameters")
@@ -148,26 +151,47 @@ func (m Meetings) CreateWithWebinar(ctx context.Context, u *storage.User, title 
 	if m.Policy.Provider == ProviderSFU && !webinar {
 		maxInvites = meetingmedia.MaxStageSize - 1
 	}
-	if len(title) == 0 || len(title) > 240 || len(participants) > maxInvites {
+	if strings.ContainsFunc(title, unicode.IsControl) || len(title) == 0 || len(title) > 240 || len(participants) > maxInvites {
 		return out, errors.New("invalid meeting title or participant count")
 	}
-	if webinar && (m.Policy.Provider != ProviderSFU || len(participants) > meetingmedia.WebinarStageSize-1) {
+	if webinar && m.Policy.Provider != ProviderSFU {
 		return out, errors.New("a Tayga webinar supports up to five invited presenters")
 	}
+	guests := guestBatch{sender: u}
 	ids := []string{}
 	seen := map[string]bool{u.ID: true}
 	for _, id := range participants {
+		id = strings.TrimSpace(id)
 		if seen[id] {
 			continue
 		}
 		var p *storage.User
 		var err error
 		if strings.Contains(id, "@") {
-			p, err = m.Store.GetUserByEmail(ctx, strings.ToLower(id))
+			if m.GuestLink != nil && m.Policy.Provider == ProviderSFU {
+				var guest guestTarget
+				p, guest, err = m.resolveEmail(ctx, u, id)
+				if err != nil {
+					return out, err
+				}
+				if p == nil {
+					key := "addr:" + guest.Address
+					if guest.UserID != "" {
+						key = "user:" + guest.UserID
+					}
+					if !seen[key] {
+						guests.targets = append(guests.targets, guest)
+						seen[key] = true
+					}
+					continue
+				}
+			} else {
+				p, err = m.Store.GetUserByEmail(ctx, strings.ToLower(id))
+			}
 		} else {
 			p, err = m.Store.GetUserByID(ctx, id)
 		}
-		if err != nil || !p.Enabled || p.TenantID != u.TenantID || p.DomainID != u.DomainID {
+		if err != nil || p == nil || !p.Enabled || p.AuthSource == "resource" || p.TenantID != u.TenantID || p.DomainID != u.DomainID {
 			return out, errors.New("participant must be an active user of this domain")
 		}
 		if seen[p.ID] {
@@ -176,10 +200,13 @@ func (m Meetings) CreateWithWebinar(ctx context.Context, u *storage.User, title 
 		seen[p.ID] = true
 		ids = append(ids, p.ID)
 	}
-	return m.save(ctx, Meeting{Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: ids, Webinar: webinar})
+	if webinar && len(ids) > meetingmedia.WebinarStageSize-1 {
+		return out, errors.New("a Tayga webinar supports up to five invited presenters")
+	}
+	return m.save(ctx, guests, Meeting{GuestCount: len(guests.targets), Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: ids, Webinar: webinar})
 }
 
-func (m Meetings) save(ctx context.Context, meeting Meeting) (Meeting, error) {
+func (m Meetings) save(ctx context.Context, guests guestBatch, meeting Meeting) (Meeting, error) {
 	meeting.Provider = m.Policy.Provider
 	if meeting.Provider == ProviderKontur {
 		space, err := KonturSpace(m.Policy.KonturURL)
@@ -194,12 +221,23 @@ func (m Meetings) save(ctx context.Context, meeting Meeting) (Meeting, error) {
 	}
 	meeting.Room = "tms-" + hex.EncodeToString(data)
 	meeting.CreatedAt = time.Now().UTC()
-	raw, err := json.Marshal(meeting)
+	record := guestRoomRecord{Meeting: meeting}
+	if len(guests.targets) > 0 {
+		guests.link, record.GuestHash = m.GuestLink(meeting.Room)
+		if guests.link == "" || record.GuestHash == "" {
+			return Meeting{}, ErrInvitationUnavailable
+		}
+	}
+	raw, err := json.Marshal(record)
 	if err != nil {
 		return Meeting{}, err
 	}
-	if m.CreateKey != "" {
-		return m.createOnce(ctx, meeting, raw)
+	if m.CreateKey != "" || len(guests.targets) > 0 {
+		result, err := m.createOnce(ctx, meeting, raw, guests)
+		if err != nil && len(guests.targets) > 0 && !errors.Is(err, ErrMeetingCreateConflict) {
+			return Meeting{}, ErrInvitationUnavailable
+		}
+		return result, err
 	}
 	if err = m.Store.PutSetting(ctx, "vks.meeting:"+meeting.Room, string(raw)); err != nil {
 		return Meeting{}, err
@@ -209,32 +247,47 @@ func (m Meetings) save(ctx context.Context, meeting Meeting) (Meeting, error) {
 
 // Commit the request identity and metadata together. A lost HTTP response
 // must not generate a second permanent link on the next coordinator.
-func (m Meetings) createOnce(ctx context.Context, meeting Meeting, raw []byte) (Meeting, error) {
-	request := sha256.Sum256([]byte(meeting.TenantID + "\x00" + meeting.DomainID + "\x00" + meeting.OwnerID + "\x00" + m.CreateKey))
-	params := meeting
-	params.CreatedAt, params.Room = time.Time{}, ""
-	wire, err := json.Marshal(params)
-	if err != nil {
-		return Meeting{}, err
-	}
-	payload := sha256.Sum256(wire)
+func (m Meetings) createOnce(ctx context.Context, meeting Meeting, raw []byte, guests guestBatch) (Meeting, error) {
 	tx, err := m.Store.DB().BeginTx(ctx, nil)
 	if err != nil {
 		return Meeting{}, err
 	}
 	defer tx.Rollback()
-	row, err := tx.ExecContext(ctx, `INSERT INTO dynamic_cluster_meeting_creates(request_hash,payload_hash,room_name)
+	insert := true
+	var request, payload [sha256.Size]byte
+	if m.CreateKey != "" {
+		request = sha256.Sum256([]byte(meeting.TenantID + "\x00" + meeting.DomainID + "\x00" + meeting.OwnerID + "\x00" + m.CreateKey))
+		params := meeting
+		params.CreatedAt, params.Room = time.Time{}, ""
+		wire, err := json.Marshal(params)
+		if err != nil {
+			return Meeting{}, err
+		}
+		if len(guests.targets) > 0 {
+			recipients, err := json.Marshal(guests.targets)
+			if err != nil {
+				return Meeting{}, err
+			}
+			wire = append(wire, recipients...)
+		}
+		payload = sha256.Sum256(wire)
+		row, err := tx.ExecContext(ctx, `INSERT INTO dynamic_cluster_meeting_creates(request_hash,payload_hash,room_name)
  VALUES($1,$2,$3) ON CONFLICT(request_hash) DO NOTHING`, request[:], payload[:], meeting.Room)
-	if err != nil {
-		return Meeting{}, err
+		if err != nil {
+			return Meeting{}, err
+		}
+		n, err := row.RowsAffected()
+		if err != nil {
+			return Meeting{}, err
+		}
+		insert = n == 1
 	}
-	n, err := row.RowsAffected()
-	if err != nil {
-		return Meeting{}, err
-	}
-	if n == 1 {
+	if insert {
 		_, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,$2,$3)`, "vks.meeting:"+meeting.Room, string(raw), meeting.CreatedAt)
 		if err != nil {
+			return Meeting{}, err
+		}
+		if err = guests.enqueue(ctx, tx, meeting); err != nil {
 			return Meeting{}, err
 		}
 	} else {
@@ -263,7 +316,7 @@ func (m Meetings) CreateForChannel(ctx context.Context, u *storage.User, channel
 	if title == "" {
 		title = "Звонок в личном чате"
 	}
-	return m.save(ctx, Meeting{ChannelID: c.ID, Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: []string{}})
+	return m.save(ctx, guestBatch{}, Meeting{ChannelID: c.ID, Title: title, TenantID: u.TenantID, DomainID: u.DomainID, OwnerID: u.ID, Participants: []string{}})
 }
 
 func (m Meetings) CanJoin(ctx context.Context, meeting Meeting, u *storage.User) bool {

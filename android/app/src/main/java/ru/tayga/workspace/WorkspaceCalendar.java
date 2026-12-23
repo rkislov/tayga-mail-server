@@ -27,11 +27,11 @@ import org.json.JSONObject;
 
 final class WorkspaceCalendar {
     private static final int PAPER = 0xfff1f7f3;
-    private static final int INK = 0xff142e25;
-    private static final int MUTED = 0xff465e54;
-    private static final int GREEN = 0xff17664f;
-    private static final int SELECTED = 0xffd9eee3;
-    private static final int LINE = 0xffd7e3dc;
+    private static final int INK = 0xff172e2a;
+    private static final int MUTED = 0xff536963;
+    private static final int GREEN = 0xff106955;
+    private static final int SELECTED = 0xffe1f1ea;
+    private static final int LINE = 0xffe0eae6;
     private static final int AXIS_DP = 38;
     private static final int HOUR_DP = 48;
     private static final Locale RU = Locale.forLanguageTag("ru");
@@ -42,6 +42,8 @@ final class WorkspaceCalendar {
     private final WorkspaceActivity activity;
     private CalendarPeriod.Mode mode = CalendarPeriod.Mode.MONTH;
     private LocalDate anchor = LocalDate.now();
+
+    void today() { anchor = LocalDate.now(); mode = CalendarPeriod.Mode.DAY; }
 
     record Event(JSONObject data, CalendarPeriod.EventTime time, int color, String calendar) {
         String title() {

@@ -38,6 +38,11 @@ final class WorkspaceIcon extends Drawable {
             case "previous" -> line(canvas, 14, 5, 7, 12, 14, 19);
             case "next" -> line(canvas, 10, 5, 17, 12, 10, 19);
             case "back" -> line(canvas, 13, 5, 6, 12, 13, 19, 6, 12, 21, 12);
+            case "refresh" -> {
+                canvas.drawArc(4, 4, 20, 20, -45, 300, false, stroke);
+                line(canvas, 13, 7, 18, 7, 18, 2);
+            }
+            case "home" -> line(canvas, 3, 10, 12, 3, 21, 10, 21, 21, 15, 21, 15, 14, 9, 14, 9, 21, 3, 21, 3, 10);
             case "mail" -> {
                 canvas.drawRoundRect(2, 5, 22, 19, 2, 2, stroke);
                 line(canvas, 3, 7, 12, 14, 21, 7);

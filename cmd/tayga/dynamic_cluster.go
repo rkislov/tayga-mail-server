@@ -285,6 +285,14 @@ func runClusterFrontend(ctx, parent context.Context, cancel context.CancelCauseF
 			})
 		}
 		s := &http.Server{Handler: publicHandler, ReadHeaderTimeout: 10 * time.Second, TLSConfig: publicTLS}
+		if sp.secure && cfg.HTTP.HTTP3 {
+			stop := tlsutil.EnableHTTP3(s, ln.Addr(), slog.Default())
+			defer func() {
+				drain, done := context.WithTimeout(context.Background(), 5*time.Second)
+				defer done()
+				stop(drain)
+			}()
+		}
 		servers = append(servers, s)
 		go func(ln net.Listener, s *http.Server, secure bool) {
 			var err error

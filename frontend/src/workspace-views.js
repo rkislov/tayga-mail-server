@@ -18,7 +18,38 @@
  const contactHeader=document.createElement('header');contactHeader.className='workspace-section-header';contactHeader.innerHTML='<h2>'+words('Контакты','Contacts')+'</h2>';contactHeader.append(create,search,refresh);if(contactSettings)contactHeader.append(contactSettings);
  const contactSubhead=contactList.querySelector('.mail-list-toolbar');contactSubhead.replaceChildren(bookTitle);bookTitle.removeAttribute('data-i18n');
  contacts.replaceChildren(contactHeader,contactGroups,contactList,contactReader);contacts.classList.add('workspace-with-header');
- contactGroups.querySelector('.pane-head strong').textContent=words('Адресные книги','Address books');contactGroups.querySelector('.pane-head strong').removeAttribute('data-i18n');
+ const bookHeading = contactGroups.querySelector('.pane-head strong');
+ bookHeading.textContent = words('Адресные книги','Address books');
+ bookHeading.removeAttribute('data-i18n');
+ contactGroups.id = 'contact-books';
+ const foldBooks = document.createElement('button');
+ foldBooks.type = 'button';
+ foldBooks.id = 'contact-books-toggle';
+ foldBooks.setAttribute('aria-controls', 'contact-books');
+ foldBooks.innerHTML = workspaceIcon('collapse');
+ bookHeading.after(foldBooks);
+ const compactBooks = matchMedia('(max-width:1200px)');
+ const booksKey = 'tayga.contacts.booksCollapsed';
+ let preference;
+ try {
+   const setting = localStorage.getItem(booksKey);
+   if (setting !== null) preference = setting === 'true';
+ } catch {}
+ function updateBookPanel() {
+   const collapsed = preference ?? compactBooks.matches;
+   contacts.classList.toggle('books-collapsed', collapsed);
+   foldBooks.setAttribute('aria-expanded', String(!collapsed));
+   foldBooks.title = collapsed ? words('Развернуть адресные книги','Expand address books') : words('Свернуть адресные книги','Collapse address books');
+   foldBooks.setAttribute('aria-label', foldBooks.title);
+ }
+ foldBooks.onclick = () => {
+   preference = !contacts.classList.contains('books-collapsed');
+   try { localStorage.setItem(booksKey, String(preference)); } catch {}
+   updateBookPanel();
+ };
+ compactBooks.addEventListener('change', updateBookPanel);
+ new MutationObserver(updateBookPanel).observe(document.documentElement, {attributes:true,attributeFilter:['lang']});
+ updateBookPanel();
  const editContact=action(words('Изменить','Edit'),'compose',()=>{const c=contactState.cards.find(c=>c.id===contactState.cardID);if(!c||c.readonly)return;contactState.editing=c;for(const [key,id] of [['fn','contact-fn'],['email','contact-email'],['tel','contact-tel'],['org','contact-org'],['note','contact-note']])$(id).value=c[key]||'';showContactCompose(true)});contactReader.querySelector('.workspace-contact-actions').append(editContact);
  // CALENDAR: title/date/event action above the mini-month, time grid and details.
  const calendar=$('app-calendar'),calGroups=calendar.querySelector('.mail-folders'),calList=calendar.querySelector('.cal-main-pane'),calReader=calendar.querySelector('.mail-read'),calNav=calendar.querySelector('.cal-month-nav');

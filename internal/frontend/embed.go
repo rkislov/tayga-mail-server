@@ -50,6 +50,7 @@ func Handler() http.Handler {
   <script src="`+mobileAsset("offline.js")+`"></script>
 </body>`,
 	).Replace(string(index)))
+	assets := encodedAssets(sub, index, mobileIndex)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/mobile":
@@ -58,19 +59,23 @@ func Handler() http.Handler {
 				target += "?" + r.URL.RawQuery
 			}
 			http.Redirect(w, r, target, http.StatusPermanentRedirect)
+			return
 		case "/mobile/":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
-			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(mobileIndex))
 		case "/mobile/manifest.webmanifest", "/manifest.webmanifest":
 			w.Header().Set("Content-Type", "application/manifest+json")
-			static.ServeHTTP(w, r)
 		case "/mobile/sw.js", "/mobile/launch.js", "/mobile/workspace.js", "/mobile/offline.js", "/mobile/workspace.css":
 			w.Header().Set("Cache-Control", "no-cache")
-			static.ServeHTTP(w, r)
-		default:
-			static.ServeHTTP(w, r)
 		}
+		if assets[r.URL.Path].serve(w, r) {
+			return
+		}
+		if r.URL.Path == "/mobile/" {
+			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(mobileIndex))
+			return
+		}
+		static.ServeHTTP(w, r)
 	})
 }
 
