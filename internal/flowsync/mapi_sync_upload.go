@@ -269,9 +269,6 @@ func (b *mapiROPBatch) acknowledgeSyncImport(ctx context.Context, entry mapiObje
 }
 
 func (b *mapiROPBatch) acknowledgeSyncChange(ctx context.Context, collector uint32, scope string, key uint64) {
-	b.acknowledgeSyncChangeFor(ctx, collector, scope, key, mapiSyncSeen)
-}
-func (b *mapiROPBatch) acknowledgeSyncChangeFor(ctx context.Context, collector uint32, scope string, key uint64, tag uint32) {
 	handle, exists := b.handles[collector]
 	if !exists || handle.sync == nil || !handle.sync.collector {
 		return
@@ -280,12 +277,20 @@ func (b *mapiROPBatch) acknowledgeSyncChangeFor(ctx context.Context, collector u
 	if err != nil {
 		return
 	}
+	b.acknowledgeSyncCounter(collector, mapiSyncSeen, current.Counter)
+}
+
+func (b *mapiROPBatch) acknowledgeSyncCounter(collector, tag uint32, counter uint64) {
+	handle, exists := b.handles[collector]
+	if !exists || handle.sync == nil || !handle.sync.collector {
+		return
+	}
 	state := *handle.sync
 	state.initial = maps.Clone(state.initial)
 	if state.initial == nil {
 		state.initial = make(mapiSyncState)
 	}
-	set := append(slices.Clone(state.initial[tag]), mapiIDRange{current.Counter, current.Counter})
+	set := append(slices.Clone(state.initial[tag]), mapiIDRange{counter, counter})
 	set = mapiNormalizeIDSet(set)
 	if len(set) > mapiSyncMaxRanges {
 		return

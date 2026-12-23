@@ -240,6 +240,7 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"139_external_calendar_invites.sqlite.sql",
 			"140_sip_retries.sqlite.sql",
 			"141_sip_recording_chunks.sqlite.sql",
+			"142_mapi_calendar_status.sqlite.sql",
 		}
 	case DialectPostgres:
 		files = []string{
@@ -369,6 +370,7 @@ func migrationPlan(ctx context.Context, db *sql.DB, dialect Dialect, apply bool)
 			"139_external_calendar_invites.postgres.sql",
 			"140_sip_retries.postgres.sql",
 			"141_sip_recording_chunks.postgres.sql",
+			"142_mapi_calendar_status.postgres.sql",
 		}
 	default:
 		return fmt.Errorf("unsupported dialect")

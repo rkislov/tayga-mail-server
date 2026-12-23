@@ -21,11 +21,12 @@ const (
 
 type associatedStore interface {
 	MAPIAssociatedItems(context.Context, string, string, uint64) ([]storage.MAPIAssociated, error)
-	SaveMAPIAssociated(context.Context, string, string, string, storage.MAPIAssociated) error
+	SaveMAPIAssociated(context.Context, string, string, string, storage.MAPIAssociated) (uint64, error)
 }
 type associatedEdit struct {
-	key    uint64
-	values map[uint32][]byte
+	key      uint64
+	readOnly bool
+	values   map[uint32][]byte
 }
 
 func (a *associatedEdit) size() int {
@@ -99,8 +100,46 @@ func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collect
 	return append(reply(0), make([]byte, 8)...)
 }
 
+// Private views have their own per-user, per-folder scope. They must never
+// enter the ordinary mail or PIM message cache.
+func (b *mapiROPBatch) openAssociated(ctx context.Context, output int, logon byte, folder mapiFolder, key, flags uint64) []byte {
+	reply := func(code uint32) []byte { return mapiROPResult(ropOpenMessage, output, code) }
+	db, ok := b.store.(associatedStore)
+	if !ok || folder.shared || key == 0 {
+		return reply(mapiNotFound)
+	}
+	scope := associatedScope(folder.fid)
+	rows, err := db.MAPIAssociatedItems(ctx, b.user.ID, scope, key)
+	if err != nil {
+		return reply(mapiCallFailed)
+	}
+	if len(rows) != 1 {
+		return reply(mapiNotFound)
+	}
+	row := rows[0]
+	edit := &associatedEdit{key: key, readOnly: flags&1 == 0}
+	if json.Unmarshal(row.Values, &edit.values) != nil || edit.values == nil || row.Counter == 0 {
+		return reply(mapiCallFailed)
+	}
+	if edit.size()+b.draftMemory(0) > mapiMaxDraftBytes {
+		return reply(mapiOutOfMemory)
+	}
+	receipt := &mapiImport{scope: scope, lineage: row.Lineage, before: storage.MAPISyncObserved{
+		ID: b.nativeReplicaID("associated", key), Counter: row.Counter,
+	}}
+	obj := mapiObject{kind: mapiAssociatedObject, logon: logon, folder: folder.fid, associated: edit, imported: receipt}
+	if status := b.addHandle(output, obj); status != 0 {
+		return reply(status)
+	}
+	// Empty subject prefix, normalized subject and recipient table.
+	return append(reply(0), 0, 1, 1, 0, 0, 0, 0, 0)
+}
+
 func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o mapiObject) []byte {
 	block := mapiReader{data: r.take(int(r.number(2)))}
+	if o.associated.readOnly || b.viewSaves[o.imported] != nil {
+		return mapiROPResult(ropSetProperties, index, mapiAccessDenied)
+	}
 	count := int(block.number(2))
 	if count > mapiMaxColumns || count > len(block.data)/4 {
 		return mapiROPResult(ropSetProperties, index, mapiBadROP)
@@ -135,9 +174,23 @@ func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o 
 	return append(mapiROPResult(ropSetProperties, index, 0), 0, 0)
 }
 
-func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObject) []byte {
+type associatedSave struct {
+	counter uint64
+	status  uint32
+}
+
+func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObject, readOnly bool) []byte {
 	a := o.associated
-	b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) uint32 {
+	if a.readOnly || o.imported == nil || b.viewSaves[o.imported] != nil {
+		return mapiROPResult(ropSaveChangesMessage, index, mapiAccessDenied)
+	}
+	if b.viewSaves == nil {
+		b.viewSaves = make(map[*mapiImport]*associatedSave)
+	}
+	saved := &associatedSave{}
+	b.viewSaves[o.imported] = saved
+	b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) (status uint32) {
+		defer func() { saved.status = status }()
 		db := b.store.(associatedStore)
 		raw, err := json.Marshal(a.values)
 		if err != nil || len(raw) > 1<<20 {
@@ -147,14 +200,21 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 		lock.Lock()
 		defer lock.Unlock()
 		record := storage.MAPIAssociated{Key: a.key, Counter: o.imported.before.Counter, Values: raw, Modified: time.Now().UnixMilli()}
-		err = db.SaveMAPIAssociated(b.withSyncImport(ctx, o), b.user.ID, o.imported.scope, o.imported.before.ID, record)
+		saved.counter, err = db.SaveMAPIAssociated(b.withSyncImport(ctx, o), b.user.ID, o.imported.scope, o.imported.before.ID, record)
 		if errors.Is(err, storage.ErrMessageChanged) {
 			return mapiSyncConflict
 		}
 		if err != nil {
 			return mapiCallFailed
 		}
-		b.acknowledgeSyncChangeFor(ctx, o.imported.collector, o.imported.scope, a.key, mapiSyncSeenFAI)
+		b.acknowledgeSyncCounter(o.imported.collector, mapiSyncSeenFAI, saved.counter)
+		if current, ok := b.handles[handle]; ok && current.imported == o.imported {
+			next, receipt := *a, *o.imported
+			next.readOnly = readOnly
+			receipt.before.Counter, receipt.create = saved.counter, nil
+			current.associated, current.imported = &next, &receipt
+			b.handles[handle] = current
+		}
 		return 0
 	}})
 	return binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), mapiReplicaID(a.key))

@@ -6,6 +6,10 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
+	"time"
+
+	"github.com/tayga/tms/internal/storage"
 )
 
 const (
@@ -194,4 +198,54 @@ func mapiReadFolderProperty(r *mapiReader, kind uint16) {
 			return
 		}
 	}
+}
+
+const (
+	mapiLocalCommitTimeMax = 0x670a0040
+	mapiDeletedCountTotal  = 0x670b0003
+	mapiContentUnreadCount = 0x36030003
+)
+
+func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag uint32) []byte {
+	if !b.folderAllowed(ctx, f) {
+		return nil
+	}
+	if value, ok := b.folderEdits[f.fid][tag]; ok {
+		return value
+	}
+	if tag == mapiContentUnreadCount {
+		// Calendar, contact, task and note records are always read in syncItems.
+		if f.kind != kindMail || f.mailbox == "" {
+			return mapiWords(0)
+		}
+		reader, ok := b.store.(storage.MailboxCountsReader)
+		if !ok {
+			return nil
+		}
+		counts, err := reader.CountMailboxMessages(ctx, []string{f.mailbox})
+		if err != nil {
+			return nil
+		}
+		unread := mapiWords(uint32(min(counts[f.mailbox].Unread, math.MaxInt32)))
+		b.stageFolderProperties(f.fid, map[uint32][]byte{tag: unread})
+		return unread
+	}
+	if f.kind != kindCalendar || f.shared || f.collection == "" {
+		return nil
+	}
+	reader, ok := b.store.(interface {
+		MAPICalendarStatus(context.Context, string, string) (time.Time, uint64, error)
+	})
+	if !ok {
+		return nil
+	}
+	changed, deleted, err := reader.MAPICalendarStatus(ctx, b.user.ID, f.collection)
+	if err != nil {
+		return nil
+	}
+	b.stageFolderProperties(f.fid, map[uint32][]byte{
+		mapiLocalCommitTimeMax: mapiFileTime(changed),
+		mapiDeletedCountTotal:  mapiWords(uint32(min(deleted, math.MaxInt32))),
+	})
+	return b.folderEdits[f.fid][tag]
 }
