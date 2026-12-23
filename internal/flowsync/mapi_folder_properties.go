@@ -230,16 +230,32 @@ func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag
 		b.stageFolderProperties(f.fid, map[uint32][]byte{tag: unread})
 		return unread
 	}
-	if f.kind != kindCalendar || f.shared || f.collection == "" {
+	if f.shared {
 		return nil
 	}
-	reader, ok := b.store.(interface {
-		MAPICalendarStatus(context.Context, string, string) (time.Time, uint64, error)
-	})
-	if !ok {
+	var changed time.Time
+	var deleted uint64
+	var err error
+	switch {
+	case f.kind == kindMail && f.mailbox != "":
+		reader, ok := b.store.(interface {
+			MAPIMailboxStatus(context.Context, string, string) (time.Time, uint64, error)
+		})
+		if !ok {
+			return nil
+		}
+		changed, deleted, err = reader.MAPIMailboxStatus(ctx, b.user.ID, f.mailbox)
+	case f.kind == kindCalendar && f.collection != "":
+		reader, ok := b.store.(interface {
+			MAPICalendarStatus(context.Context, string, string) (time.Time, uint64, error)
+		})
+		if !ok {
+			return nil
+		}
+		changed, deleted, err = reader.MAPICalendarStatus(ctx, b.user.ID, f.collection)
+	default:
 		return nil
 	}
-	changed, deleted, err := reader.MAPICalendarStatus(ctx, b.user.ID, f.collection)
 	if err != nil {
 		return nil
 	}

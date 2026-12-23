@@ -396,15 +396,42 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		t.Fatal("folder status changed during read")
 	}
 	release(calHandle)
-	unread, _ := call(mapiTestTags(0x07, 0, 0x36030003), inboxHandle)
-	success(unread, 7)
 	inboxBox, err := store.GetMailbox(ctx, owner.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	counts, err := store.(storage.MailboxCountsReader).CountMailboxMessages(ctx, []string{inboxBox.ID})
-	if err != nil || len(unread) != 11 || unread[6] != 0 || int(binary.LittleEndian.Uint32(unread[7:])) != counts[inboxBox.ID].Unread {
-		t.Fatalf("wrong inbox unread count %x, %v", unread, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxStatus := func(wantUnread int) (uint64, uint32) {
+		t.Helper()
+		row, _ := call(mapiTestTags(0x07, 0, 0x670a0040, 0x670b0003, 0x36030003), inboxHandle)
+		success(row, 7)
+		if len(row) != 23 || row[6] != 0 || int(binary.LittleEndian.Uint32(row[19:])) != wantUnread {
+			t.Fatalf("inbox folder status: %x, want %d unread", row, wantUnread)
+		}
+		return binary.LittleEndian.Uint64(row[7:]), binary.LittleEndian.Uint32(row[15:])
+	}
+	unread := counts[inboxBox.ID].Unread
+	beforeMail, oldCount := inboxStatus(unread)
+	msg, err := store.InsertMessage(ctx, &storage.Message{MailboxID: inboxBox.ID, FilePath: "test-inbox-status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterMail, addedCount := inboxStatus(unread + 1)
+	if beforeMail == 0 || afterMail <= beforeMail || addedCount != oldCount {
+		t.Fatal("wrong inbox delivery hints")
+	}
+	if err = store.DeleteMessage(ctx, msg.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, newCount := inboxStatus(unread)
+	if afterDelete <= afterMail || newCount != oldCount+1 {
+		t.Fatal("wrong inbox deletion hints")
+	}
+	if stable, count := inboxStatus(unread); stable != afterDelete || count != newCount {
+		t.Fatal("inbox status changed during read")
 	}
 	makeObject := func(i int, label string) (uint32, []byte) {
 		t.Helper()

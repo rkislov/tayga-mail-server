@@ -57,3 +57,17 @@ func (s *Store) MAPICalendarStatus(ctx context.Context, user, calendar string) (
 	}
 	return time.UnixMilli(changed), deleted, nil
 }
+
+// MAPIMailboxStatus reads a consistent pair of hints for a private mail folder.
+// A real deletion or move out changes deleted_total. An IMAP flag alone does not.
+func (s *Store) MAPIMailboxStatus(ctx context.Context, user, mailbox string) (time.Time, uint64, error) {
+	var changed int64
+	var deleted uint64
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT s.changed_us, s.deleted_total
+		FROM mailboxes m JOIN mapi_mailbox_status s ON s.mailbox_id=m.id
+		WHERE m.user_id=? AND m.id=?`), user, mailbox).Scan(&changed, &deleted)
+	if err != nil {
+		return time.Time{}, 0, mapErr(err)
+	}
+	return time.UnixMicro(changed), deleted, nil
+}
