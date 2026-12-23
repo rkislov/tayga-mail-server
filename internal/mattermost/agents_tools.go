@@ -161,7 +161,11 @@ func agentCurrentInstructions(custom string, tools []agentFunction, scheduled bo
 		"Настройки поведения и навыки агента в пределах серверных разрешений:\n" + custom
 }
 
-func (s *API) agentToolCompletion(r *http.Request, u *storage.User, c agentConfiguration, a agentDefinition, conv agentConversation, p agentProvider, messages []agentMessage, files *agentFiles) (string, []agentAction, error) {
+type agentTurnStats struct {
+	requests, searches, searchFailures int
+}
+
+func (s *API) agentToolCompletion(r *http.Request, u *storage.User, c agentConfiguration, a agentDefinition, conv agentConversation, p agentProvider, messages []agentMessage, files *agentFiles, stats *agentTurnStats) (string, []agentAction, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	imageProvider := agentImageProvider(c, a)
@@ -180,6 +184,7 @@ func (s *API) agentToolCompletion(r *http.Request, u *storage.User, c agentConfi
 	}
 	actions := []agentAction{}
 	for turn := 0; turn < 6; turn++ {
+		stats.requests++
 		reply, err := agentModelReply(ctx, p, messages, tools, client)
 		if err != nil {
 			return "", nil, err
@@ -218,7 +223,7 @@ func (s *API) agentToolCompletion(r *http.Request, u *storage.User, c agentConfi
 				latest := emptyAgentConfig()
 				ce := s.agentLoad(ctx, agentConfigKey(u), &latest)
 				if e != nil || actor.ID != u.ID || pe != nil || !policy.Enabled || ce != nil || latest.Version != c.Version {
-					return "", nil, errors.New("access changed")
+					return "", nil, errAgentAccessChanged
 				}
 				if strings.HasSuffix(call.Function.Name, "_draft") {
 					size := len(args["text"])
@@ -246,6 +251,12 @@ func (s *API) agentToolCompletion(r *http.Request, u *storage.User, c agentConfi
 						result, e = files.generateImage(ctx, *imageProvider, a.ImageModel, args)
 					default:
 						result, e = s.agentReadTool(ctx, u, c.Search, call.Function.Name, args)
+						if call.Function.Name == "web_search" {
+							stats.searches++
+							if e != nil {
+								stats.searchFailures++
+							}
+						}
 					}
 					if e != nil && (strings.HasPrefix(call.Function.Name, "web_file_") || call.Function.Name == "web_download" || call.Function.Name == "file_create" || call.Function.Name == "image_generate") {
 						result, e = map[string]string{"error": e.Error()}, nil
@@ -266,7 +277,7 @@ func (s *API) agentToolCompletion(r *http.Request, u *storage.User, c agentConfi
 			messages = append(messages, agentMessage{Role: "tool", Content: string(data), ToolCallID: id, Name: call.Function.Name})
 		}
 	}
-	return "", nil, errors.New("tool limit exceeded")
+	return "", nil, errAgentToolLimit
 }
 func (s *API) agentReadTool(ctx context.Context, u *storage.User, search agentSearchConfig, name string, args map[string]string) (any, error) {
 	for _, v := range args {

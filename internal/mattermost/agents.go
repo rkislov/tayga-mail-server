@@ -616,7 +616,9 @@ func (s *API) agentTurn(w http.ResponseWriter, r *http.Request, u *storage.User,
 		modelMessages := s.agentMessagesWithFiles(r.Context(), u, messages)
 		files := &agentFiles{}
 		stage := "completion"
-		answer, actions, providerErr := s.agentToolCompletion(r, u, c, *definition, conv, *provider, modelMessages, files)
+		started := time.Now()
+		var stats agentTurnStats
+		answer, actions, providerErr := s.agentToolCompletion(r, u, c, *definition, conv, *provider, modelMessages, files, &stats)
 		// Clear the persisted claim even when the request disconnects. No user text is
 		// committed on failure, so retries cannot leave duplicate unmatched messages.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
@@ -702,7 +704,9 @@ func (s *API) agentTurn(w http.ResponseWriter, r *http.Request, u *storage.User,
 			if providerErr != nil {
 				reason, status := agentFailureCategory(providerErr)
 				s.log.Info("agents audit", "event", "turn_failed", "tenant_id", u.TenantID, "domain_id", u.DomainID, "user_id", u.ID, "object_id", id,
-					"scheduled", scheduled, "stage", stage, "reason", reason, "provider_http", status)
+					"scheduled", scheduled, "stage", stage, "reason", reason, "provider_http", status,
+					"elapsed_ms", time.Since(started).Milliseconds(), "model_requests", stats.requests,
+					"search_requests", stats.searches, "search_failures", stats.searchFailures)
 				var rejection agentProviderError
 				message := "Модель не ответила. Проверьте подключение и настройки провайдера"
 				if errors.As(providerErr, &rejection) {
@@ -824,24 +828,47 @@ func agentModelReply(ctx context.Context, p agentProvider, messages []agentMessa
 		} `json:"choices"`
 	}
 	if json.Unmarshal(data, &result) != nil {
-		return agentMessage{}, errors.New("invalid model response")
+		return agentMessage{}, errInvalidModelResponse
 	}
 	reply := agentMessage{}
 	if p.Kind == "ollama" {
 		if !result.Done {
-			return agentMessage{}, errors.New("incomplete model response")
+			return agentMessage{}, errIncompleteModelResponse
 		}
 		reply = result.Message
 	} else if len(result.Choices) > 0 {
 		reply = result.Choices[0].Message
 	}
 	if (strings.TrimSpace(reply.Content) == "" && len(reply.ToolCalls) == 0) || len(reply.Content) > 64000 || len(reply.ToolCalls) > 8 {
-		return agentMessage{}, errors.New("invalid model response")
+		return agentMessage{}, errInvalidModelResponse
 	}
 	return reply, nil
 }
 
 const agentModelResponseLimit = 2 << 20
+
+var (
+	errAgentTransport          = errors.New("provider unavailable")
+	errAgentRead               = errors.New("provider response read failed")
+	errAgentTooLarge           = errors.New("provider response too large")
+	errInvalidModelResponse    = errors.New("invalid model response")
+	errIncompleteModelResponse = errors.New("incomplete model response")
+	errAgentToolLimit          = errors.New("tool limit exceeded")
+	errAgentAccessChanged      = errors.New("access changed")
+)
+
+// Discard transport details (including URLs) but retain the safe failure class.
+func agentIOFailure(err, fallback error) error {
+	var timeout interface{ Timeout() bool }
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		return context.DeadlineExceeded
+	default:
+		return fallback
+	}
+}
 
 func sendAgentProviderRequest(ctx context.Context, p agentProvider, endpoint string, body map[string]any, client *http.Client, limit int64) ([]byte, error) {
 	payload, err := json.Marshal(body)
@@ -860,15 +887,18 @@ func sendAgentProviderRequest(ctx context.Context, p agentProvider, endpoint str
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("provider unavailable")
+		return nil, agentIOFailure(err, errAgentTransport)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		return nil, readAgentProviderError(res)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || int64(len(data)) > limit {
-		return nil, errors.New("provider response too large")
+	if err != nil {
+		return nil, agentIOFailure(err, errAgentRead)
+	}
+	if int64(len(data)) > limit {
+		return nil, errAgentTooLarge
 	}
 	return data, nil
 }
@@ -907,7 +937,19 @@ func agentFailureCategory(err error) (string, int) {
 		return "timeout", 0
 	case errors.Is(err, context.Canceled):
 		return "cancelled", 0
-	case errors.As(err, &network):
+	case errors.Is(err, errAgentRead):
+		return "response_read", 0
+	case errors.Is(err, errAgentTooLarge):
+		return "response_too_large", 0
+	case errors.Is(err, errInvalidModelResponse):
+		return "invalid_response", 0
+	case errors.Is(err, errIncompleteModelResponse):
+		return "incomplete_response", 0
+	case errors.Is(err, errAgentToolLimit):
+		return "tool_limit", 0
+	case errors.Is(err, errAgentAccessChanged):
+		return "access_changed", 0
+	case errors.Is(err, errAgentTransport), errors.As(err, &network):
 		return "transport", 0
 	default:
 		return "other", 0
