@@ -43,6 +43,7 @@ type requestTrace struct {
 	MAPIPropertyReadsTruncated                         bool
 	MAPIPayloadStatus                                  string
 	MAPIFolderOpens                                    []string
+	MAPICopySources                                    []string
 	MAPIMessageOpenErrors                              []string
 	mapiReadTags                                       int
 	MAPIOperations                                     []string
@@ -220,6 +221,9 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if len(t.MAPIFolderOpens) > 0 {
 				fields = append(fields, "mapi_folder_opens", t.MAPIFolderOpens)
+			}
+			if len(t.MAPICopySources) > 0 {
+				fields = append(fields, "mapi_copy_sources", t.MAPICopySources)
 			}
 			if len(t.MAPIMessageOpenErrors) > 0 {
 				fields = append(fields, "mapi_message_open_errors", t.MAPIMessageOpenErrors)

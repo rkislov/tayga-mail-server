@@ -25,6 +25,7 @@ type associatedStore interface {
 }
 type associatedEdit struct {
 	key      uint64
+	modified time.Time
 	readOnly bool
 	values   map[uint32][]byte
 }
@@ -117,7 +118,7 @@ func (b *mapiROPBatch) openAssociated(ctx context.Context, output int, logon byt
 		return reply(mapiNotFound)
 	}
 	row := rows[0]
-	edit := &associatedEdit{key: key, readOnly: flags&1 == 0}
+	edit := &associatedEdit{key: key, modified: time.UnixMilli(row.Modified), readOnly: flags&1 == 0}
 	if json.Unmarshal(row.Values, &edit.values) != nil || edit.values == nil || row.Counter == 0 {
 		return reply(mapiCallFailed)
 	}
@@ -211,6 +212,7 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 		if current, ok := b.handles[handle]; ok && current.imported == o.imported {
 			next, receipt := *a, *o.imported
 			next.readOnly = readOnly
+			next.modified = time.UnixMilli(record.Modified)
 			receipt.before.Counter, receipt.create = saved.counter, nil
 			current.associated, current.imported = &next, &receipt
 			b.handles[handle] = current

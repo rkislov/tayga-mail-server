@@ -100,6 +100,7 @@ const (
 	mapiNotificationObjectKind
 	mapiCategoryObject
 	mapiAssociatedObject
+	mapiCopyObject
 )
 
 func (k mapiObjectKind) isTable() bool {
@@ -152,6 +153,7 @@ type mapiObject struct {
 	attachmentParent uint32
 	outAttachment    *mapiOutAttachment
 	sync             *mapiSyncContext
+	copySource       *mapiFastFragment
 	imported         *mapiImport
 	notification     *mapiNotificationRegistration
 }
@@ -407,6 +409,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.syncImportReadStates(r, index, object), 0
 	case ropSyncGetTransferState:
 		return b.syncTransferState(r, object), 0
+	case ropFastTransferCopyTo:
+		return b.fastTransferCopyTo(ctx, r, object), 0
 	case ropFastTransferGetBuffer:
 		return b.getSyncBuffer(ctx, r, handle, index, object, budget)
 	case ropGetHierarchyTable, ropGetContentsTable:
