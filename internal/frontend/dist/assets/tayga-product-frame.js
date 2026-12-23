@@ -89,6 +89,67 @@
       }
     };
   }
+  // Some pinned Playbooks builds supply English defaults even in Russian.
+  // Limit substitutions to the plugin's own controls and template gallery.
+  if (!desktop && locale === 'ru' && root && document.documentElement.dataset.taygaProduct === 'playbooks') {
+    const controls = new Map([
+      ['[data-testid="Runs"] [class^="HeaderName-"]', ['RUNS AND CHECKLISTS', 'ЗАПУСКИ И ЗАДАЧИ']],
+      ['[data-testid="my-runs-only"] span', ['Mine only', 'Только мои']],
+      ['[data-testid="include-checklists"] span', ['Include checklists', 'Списки задач']],
+      ['[data-testid="finished-runs"] span', ['Включить готовые', 'Завершённые']],
+      ['[data-testid="unfollow-playbook"]', ['Следующий', 'Вы подписаны']],
+      ['[data-testid="titlePlaybook"] .left p', ['Все сценарии, к которым ты можешь получить доступ, будут отображаться здесь.', 'Здесь собраны все доступные вам сценарии.']],
+      ['[class*="CreatePlaybookHeader-"] h1', ['Делайте больше с сценариями', 'Шаблоны сценариев']],
+      ['[class*="CreatePlaybookHeader-"] p', ['There are pre-built playbooks for a range of use cases and events. You can use a pre-built playbook as-is or customize it—then share it with your team.', 'Выберите готовый сценарий или настройте свой для команды.']],
+      ['[data-testid="add-a-checklist-button"]', ['Add a section', '+ Добавить раздел']],
+      ['[data-testid="rhs-title"]', ['Info', 'Сведения']],
+      ['[data-testid="run-finish-section"] button', ['Finish', 'Завершить']],
+      ['[data-testid="run-finish-section"] [class^="Text-"]', ['Пора закругляться?', 'Всё готово?']],
+      ['#playbookRunList>.text-center', ['Нет ни одного прогона, подходящего под эти фильтры.', 'По этим фильтрам запусков нет.']],
+    ]);
+    const templates = new Map([
+      ['Blank', ['Пустой сценарий', 'Начните с чистого листа и добавьте свои шаги.']],
+      ['Product Release', ['Выпуск продукта', 'Спланируйте выпуск от идеи до запуска.']],
+      ['Incident Resolution', ['Устранение инцидента', 'Распределите роли и согласуйте действия команды при сбое.']],
+      ['Customer Onboarding', ['Новый клиент', 'Проведите клиента от знакомства до начала работы.']],
+      ['Employee Onboarding', ['Новый сотрудник', 'Помогите коллеге освоиться в команде.']],
+      ['Feature Lifecycle', ['Разработка функции', 'Проследите путь функции от обсуждения до выпуска.']],
+      ['Bug Bash', ['Поиск ошибок', 'Организуйте совместное тестирование продукта.']],
+      ['Learn how to use playbooks', ['Знакомство со сценариями', 'Изучите основные возможности на примере.']],
+    ]);
+    function label(node, value) {
+      // Preserve React's node identity and event handlers.
+      const text = [...(node?.childNodes || [])].find(child => child.nodeType === Node.TEXT_NODE && child.data.trim());
+      if (text) text.data = value;
+    }
+    const galleryTitle = '[class^="SelectorGrid-"] [class^="Detail-"] h5';
+    const targets = [...controls.keys(), galleryTitle].join(',');
+    function localize(item) {
+      if (item.matches(galleryTitle)) {
+        const pair = templates.get(item.textContent);
+        if (!pair) return;
+        label(item, pair[0]);
+        label(item.parentElement.querySelector('p'), pair[1]);
+        return;
+      }
+      for (const [selector, [original, translated]] of controls) {
+        if (item.matches(selector) && item.textContent.trim().toLowerCase() === original.toLowerCase()) {
+          label(item, translated);
+          break;
+        }
+      }
+    }
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if (node.matches(targets)) localize(node);
+        node.querySelectorAll(targets).forEach(localize);
+      }
+    });
+    observer.observe(root, {childList:true, subtree:true});
+    window.addEventListener('pagehide', () => observer.disconnect(), {once:true});
+  }
+
   const fetchProduct = window.fetch.bind(window);
   const templates = new Map();
   const profiles = new Map();

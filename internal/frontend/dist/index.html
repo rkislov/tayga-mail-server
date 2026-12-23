@@ -8,7 +8,7 @@
   <script src="/mobile/launch.js"></script>
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.4.6-web.3" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.4.6-web.4" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -1323,7 +1323,16 @@ keep;</textarea>
               <label class="field-label"><span data-i18n="vks_meeting_name">Название встречи</span><input id="vks-title" class="field-input" required maxlength="120"></label>
               <label class="field-check hidden" id="vks-gomon-field"><input type="checkbox" id="vks-gomon"><span>Gomon · пилот до 20 участников, требуется вход в Gomon</span></label>
               <label class="field-check hidden" id="vks-webinar-field"><input type="checkbox" id="vks-webinar"><span data-i18n="vks_webinar_type">Вебинар</span></label>
-              <label class="field-label"><span id="vks-participants-label" data-i18n="vks_invite">Участники из вашего домена</span><input id="vks-participants" class="field-input" data-i18n-placeholder="vks_invite_hint" placeholder="Email через пробел или запятую"></label>
+              <div class="vks-people">
+                <label class="field-label" id="vks-participants-label" for="vks-participants" data-i18n="vks_invite">Участники</label>
+                <div class="vks-chips-box">
+                  <div id="vks-chips"></div>
+                  <input id="vks-participants" type="text" autocomplete="off" spellcheck="false" role="combobox" aria-controls="vks-suggestions" aria-autocomplete="list" aria-expanded="false" aria-describedby="vks-guest-info vks-people-status" data-i18n-placeholder="vks_invite_hint" placeholder="Имя, фамилия или email">
+                </div>
+                <div id="vks-suggestions" role="listbox" aria-labelledby="vks-participants-label" hidden></div>
+                <span id="vks-people-status" role="alert" hidden></span>
+                <small id="vks-guest-info"></small>
+              </div>
               <button class="btn-spray" type="submit" data-i18n="vks_create">Создать встречу</button>
             </form>
             <section class="communications-card vks-room-list" aria-labelledby="vks-meetings-title">
@@ -1694,6 +1703,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.4.6-web.3"></script>
+  <script src="/assets/app.js?v=1.4.6-web.4"></script>
 </body>
 </html>

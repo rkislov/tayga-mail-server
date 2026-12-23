@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/tayga/tms/internal/cluster"
 	"github.com/tayga/tms/internal/mmsettings"
+	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/vks"
 	"io"
 	"net/http"
@@ -190,7 +191,16 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 					items = append(items, m)
 				}
 			}
-			writeJSON(w, 200, map[string]any{"meetings": items, "provider": policy.Provider, "media_transport": cfg.Provider, "gomon_available": pilot, "gomon_default_for_web": pilot && cfg.Gomon.DefaultForWeb, "gomon_capacity": cfg.Gomon.Capacity(), "gomon_sso": cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)})
+			writeJSON(w, 200, map[string]any{
+				"meetings":              items,
+				"provider":              policy.Provider,
+				"media_transport":       cfg.Provider,
+				"guest_invitations":     s.calendarVideoMeetingBase(r.Context(), user) != nil,
+				"gomon_available":       pilot,
+				"gomon_default_for_web": pilot && cfg.Gomon.DefaultForWeb,
+				"gomon_capacity":        cfg.Gomon.Capacity(),
+				"gomon_sso":             cfg.Gomon.SSO && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID),
+			})
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -198,10 +208,11 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			Title        string   `json:"title"`
-			Participants []string `json:"participants"`
-			Webinar      bool     `json:"webinar"`
-			Gomon        bool     `json:"gomon"`
+			Title         string   `json:"title"`
+			Participants  []string `json:"participants"`
+			InviteByEmail bool     `json:"invite_by_email"`
+			Webinar       bool     `json:"webinar"`
+			Gomon         bool     `json:"gomon"`
 		}
 		if !decodeVKS(w, r, &req) {
 			return
@@ -224,7 +235,21 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			}
 			meetings.Policy.Provider = vks.ProviderGomon
 		}
+		if req.InviteByEmail && meetings.Policy.Provider == vks.ProviderSFU {
+			base := s.calendarVideoMeetingBase(r.Context(), user)
+			if base != nil {
+				meetings.GuestLink = func(room string) (string, string) {
+					record := storage.CalendarVideoMeeting{Room: room}
+					link := setCalendarGuestLink(base, &record, true)
+					return link, record.GuestTokenHash
+				}
+			}
+		}
 		meeting, e := meetings.CreateWithWebinar(r.Context(), user, req.Title, req.Participants, req.Webinar)
+		if errors.Is(e, vks.ErrInvitationUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": e.Error()})
+			return
+		}
 		if errors.Is(e, vks.ErrMeetingCreateConflict) {
 			writeJSON(w, 409, map[string]string{"error": "meeting_create_conflict"})
 			return

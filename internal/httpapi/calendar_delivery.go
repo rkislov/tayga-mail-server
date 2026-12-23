@@ -10,6 +10,7 @@ import (
 	"github.com/tayga/tms/internal/mailsearch"
 	"github.com/tayga/tms/internal/notify"
 	"github.com/tayga/tms/internal/storage"
+	"github.com/tayga/tms/internal/vks"
 )
 
 func (s *Server) runCalendarDeliveries(ctx context.Context) {
@@ -136,7 +137,7 @@ func (s *Server) deliverCalendarJob(ctx context.Context, job *storage.CalendarDe
 		}
 		if s.notify != nil && job.TargetMailbox != "Sent" {
 			ev := notify.Event{ID: job.ID, Kind: notify.KindCalendar, Title: job.Subject, Body: job.Sender, Href: "calendar", Mailbox: "INBOX", CreatedAt: time.Unix(0, job.CreatedAt).UTC()}
-			if job.Kind == "welcome" || job.MailScheduleID != "" || job.OriginJSON == storage.OutboundDSNOrigin {
+			if job.Kind == "welcome" || job.MailScheduleID != "" || job.OriginJSON == storage.OutboundDSNOrigin || job.OriginJSON == vks.InvitationOrigin {
 				ev.Kind = notify.KindMail
 				ev.Href = "mail"
 			}
