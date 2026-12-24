@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/tayga/tms/internal/storage"
@@ -206,6 +207,18 @@ const (
 	mapiContentUnreadCount = 0x36030003
 )
 
+func (b *mapiROPBatch) associatedStatus(ctx context.Context, fid uint64) (int, time.Time, bool) {
+	folder := b.tree.folders[fid]
+	reader, ok := b.store.(interface {
+		MAPIAssociatedStatus(context.Context, string, string) (int, time.Time, error)
+	})
+	if !ok || folder.shared || !b.folderAllowed(ctx, folder) {
+		return 0, time.Time{}, false
+	}
+	count, stamp, err := reader.MAPIAssociatedStatus(ctx, b.user.ID, associatedScope(fid))
+	return count, stamp, err == nil
+}
+
 func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag uint32) []byte {
 	if !b.folderAllowed(ctx, f) {
 		return nil
@@ -245,6 +258,20 @@ func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag
 			return nil
 		}
 		changed, deleted, err = reader.MAPIMailboxStatus(ctx, b.user.ID, f.mailbox)
+	case f.kind == kindMail && f.mailbox == "" && slices.Contains(b.tree.special[:], f.fid):
+		// An unmaterialized system folder has no regular messages. Its
+		// only changes can be to private configuration items.
+		_, last, ok := b.associatedStatus(ctx, f.fid)
+		if !ok {
+			return nil
+		}
+		changed = b.user.CreatedAt
+		if last.After(changed) {
+			changed = last
+		}
+		if changed.IsZero() {
+			return nil
+		}
 	case f.kind == kindTasks || f.kind == kindNotes && f.collection != "":
 		reader, ok := b.store.(interface {
 			MAPIPIMStatus(context.Context, string, string) (time.Time, uint64, error)
@@ -265,6 +292,14 @@ func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag
 			return nil
 		}
 		changed, deleted, err = reader.MAPICalendarStatus(ctx, b.user.ID, f.collection)
+	case f.kind == kindContacts && f.collection != "":
+		reader, ok := b.store.(interface {
+			MAPIAddressBookStatus(context.Context, string, string) (time.Time, uint64, error)
+		})
+		if !ok {
+			return nil
+		}
+		changed, deleted, err = reader.MAPIAddressBookStatus(ctx, b.user.ID, f.collection)
 	default:
 		return nil
 	}

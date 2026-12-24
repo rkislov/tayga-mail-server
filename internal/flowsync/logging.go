@@ -44,6 +44,7 @@ type requestTrace struct {
 	MAPIPayloadStatus                                  string
 	MAPIFolderOpens                                    []string
 	MAPICopySources                                    []string
+	MAPIMessageCreates                                 []string
 	MAPIMessageOpenErrors                              []string
 	mapiReadTags                                       int
 	MAPIOperations                                     []string
@@ -236,6 +237,9 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if len(t.MAPIHierarchyImports) > 0 {
 				fields = append(fields, "mapi_hierarchy_imports", t.MAPIHierarchyImports)
+			}
+			if len(t.MAPIMessageCreates) > 0 {
+				fields = append(fields, "mapi_message_creates", t.MAPIMessageCreates)
 			}
 			if len(t.MAPIMessageImports) > 0 {
 				fields = append(fields, "mapi_message_imports", t.MAPIMessageImports)

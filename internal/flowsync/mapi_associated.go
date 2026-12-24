@@ -39,6 +39,31 @@ func (a *associatedEdit) size() int {
 }
 func associatedScope(fid uint64) string { return "fai:" + mapiSyncScope(mapiSyncContents, fid) }
 
+// A private configuration item is not an envelope. It cannot reach the
+// draft writer or SMTP. Allocate its MID only when a validated Save commits.
+func (b *mapiROPBatch) createAssociated(ctx context.Context, output int, logon byte, fid uint64) []byte {
+	folder, ok := b.tree.folders[fid]
+	if !ok || folder.shared || !b.folderAllowed(ctx, folder) {
+		return mapiROPResult(ropCreateMessage, output, mapiAccessDenied)
+	}
+	if _, ok := b.store.(associatedStore); !ok {
+		return mapiROPResult(ropCreateMessage, output, mapiNotSupported)
+	}
+	if _, ok := b.store.(mapiReplicaStore); !ok {
+		return mapiROPResult(ropCreateMessage, output, mapiNotSupported)
+	}
+	obj := mapiObject{kind: mapiAssociatedObject, logon: logon, folder: fid,
+		associated: &associatedEdit{values: make(map[uint32][]byte)},
+		imported:   &mapiImport{scope: associatedScope(fid), lineage: []byte{}},
+	}
+	status := b.addHandle(output, obj)
+	out := mapiROPResult(ropCreateMessage, output, status)
+	if status == 0 {
+		out = append(out, 0)
+	}
+	return out
+}
+
 func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collector uint32, parent mapiObject, source, change []byte, lineage mapiPCL) []byte {
 	reply := func(code uint32) []byte { return mapiROPResult(ropSyncImportMessage, output, code) }
 	folder, ok := b.tree.folders[parent.folder]
@@ -117,23 +142,78 @@ func (b *mapiROPBatch) openAssociated(ctx context.Context, output int, logon byt
 	if len(rows) != 1 {
 		return reply(mapiNotFound)
 	}
-	row := rows[0]
-	edit := &associatedEdit{key: key, modified: time.UnixMilli(row.Modified), readOnly: flags&1 == 0}
-	if json.Unmarshal(row.Values, &edit.values) != nil || edit.values == nil || row.Counter == 0 {
+	obj, ok := b.associatedObject(folder.fid, logon, rows[0], flags&1 == 0)
+	if !ok {
 		return reply(mapiCallFailed)
 	}
-	if edit.size()+b.draftMemory(0) > mapiMaxDraftBytes {
+	if obj.associated.size()+b.draftMemory(0) > mapiMaxDraftBytes {
 		return reply(mapiOutOfMemory)
 	}
-	receipt := &mapiImport{scope: scope, lineage: row.Lineage, before: storage.MAPISyncObserved{
-		ID: b.nativeReplicaID("associated", key), Counter: row.Counter,
-	}}
-	obj := mapiObject{kind: mapiAssociatedObject, logon: logon, folder: folder.fid, associated: edit, imported: receipt}
 	if status := b.addHandle(output, obj); status != 0 {
 		return reply(status)
 	}
 	// Empty subject prefix, normalized subject and recipient table.
 	return append(reply(0), 0, 1, 1, 0, 0, 0, 0, 0)
+}
+
+func (b *mapiROPBatch) associatedObject(fid uint64, logon byte, row storage.MAPIAssociated, readOnly bool) (mapiObject, bool) {
+	edit := &associatedEdit{key: row.Key, modified: time.UnixMilli(row.Modified), readOnly: readOnly}
+	if row.Key == 0 || row.Counter == 0 || json.Unmarshal(row.Values, &edit.values) != nil || edit.values == nil {
+		return mapiObject{}, false
+	}
+	// A locally created item has no remote predecessor. SQLite can
+	// return a nil slice for an empty BLOB; the stored lineage is NOT NULL.
+	if row.Lineage == nil {
+		row.Lineage = []byte{}
+	}
+	receipt := &mapiImport{scope: associatedScope(fid), lineage: row.Lineage, before: storage.MAPISyncObserved{
+		ID: b.nativeReplicaID("associated", row.Key), Counter: row.Counter,
+	}}
+	return mapiObject{kind: mapiAssociatedObject, logon: logon, folder: fid, associated: edit, imported: receipt}, true
+}
+
+// Both table enumeration and OpenMessage use the same per-owner FAI scope.
+// No fallback to ordinary mail if a folder has no associated contents.
+func (b *mapiROPBatch) associatedRows(ctx context.Context, table mapiObject) ([]mapiObject, bool) {
+	folder, ok := b.tree.folders[table.folder]
+	if !ok || folder.shared || !b.folderAllowed(ctx, folder) {
+		return nil, false
+	}
+	db, ok := b.store.(associatedStore)
+	if !ok {
+		return nil, false
+	}
+	items, err := db.MAPIAssociatedItems(ctx, b.user.ID, associatedScope(folder.fid), 0)
+	if err != nil {
+		return nil, false
+	}
+	rows := make([]mapiObject, len(items))
+	for i, item := range items {
+		obj, ok := b.associatedObject(folder.fid, table.logon, item, true)
+		if !ok {
+			return nil, false
+		}
+		rows[i] = obj
+	}
+	return rows, true
+}
+
+func (a *associatedEdit) property(tag uint32) []byte {
+	if raw, ok := a.values[tag]; ok {
+		return raw
+	}
+	if uint16(tag) == 0x001e || uint16(tag) == 0x001f {
+		if raw, ok := a.values[tag^1]; ok {
+			var send byte
+			if uint16(tag) == 0x001f {
+				send = 8
+			}
+			if _, value, valid := mapiCopyStrings(tag^1, raw, send); valid {
+				return value
+			}
+		}
+	}
+	return nil
 }
 
 func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o mapiObject) []byte {
@@ -159,8 +239,11 @@ func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o 
 			continue
 		}
 		switch tag >> 16 {
-		case 0x65e0, 0x65e1, 0x65e2, 0x65e3, 0x674a, 0x67a4, 0x67aa, 0x3008, 0x0e08:
+		case 0x6748, 0x0fff, 0x0e09, 0x0ff6, 0x65e0, 0x65e1, 0x65e2, 0x65e3, 0x674a, 0x67a4, 0x67aa, 0x3008, 0x0e08:
 			continue
+		}
+		if uint16(tag) == 0x001e || uint16(tag) == 0x001f {
+			delete(next.values, tag^1) // One value per string property, regardless of wire encoding.
 		}
 		next.values[tag] = bytes.Clone(before[:len(before)-len(block.data)])
 	}
@@ -176,6 +259,7 @@ func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o 
 }
 
 type associatedSave struct {
+	key      uint64
 	modified time.Time
 	counter  uint64
 	status   uint32
@@ -189,9 +273,10 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 	if b.viewSaves == nil {
 		b.viewSaves = make(map[*mapiImport]*associatedSave)
 	}
-	saved := &associatedSave{modified: time.Now().Truncate(time.Millisecond)}
+	saved := &associatedSave{key: a.key, modified: time.Now().Truncate(time.Millisecond)}
 	b.viewSaves[o.imported] = saved
-	b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) (status uint32) {
+	answer := binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), 0)
+	b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) (status uint32) {
 		defer func() { saved.status = status }()
 		db := b.store.(associatedStore)
 		raw, err := json.Marshal(a.values)
@@ -201,17 +286,28 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 		lock := b.syncLock()
 		lock.Lock()
 		defer lock.Unlock()
-		record := storage.MAPIAssociated{Key: a.key, Counter: o.imported.before.Counter, Values: raw, Modified: saved.modified.UnixMilli()}
-		saved.counter, err = db.SaveMAPIAssociated(b.withSyncImport(ctx, o), b.user.ID, o.imported.scope, o.imported.before.ID, record)
+		receipt := *o.imported
+		if saved.key == 0 {
+			saved.key, err = b.store.(mapiReplicaStore).ReserveMAPIReplicaIDs(ctx, b.user.ID, 1)
+			if err != nil {
+				return mapiCallFailed
+			}
+			receipt.before.ID = b.nativeReplicaID("associated", saved.key)
+			receipt.create = &storage.MAPIReplicaImport{User: b.user.ID, Kind: "associated", ID: receipt.before.ID, Scope: receipt.scope, Key: saved.key, Read: true, Lineage: receipt.lineage}
+		}
+		record := storage.MAPIAssociated{Key: saved.key, Counter: receipt.before.Counter, Values: raw, Modified: saved.modified.UnixMilli()}
+		saved.counter, err = db.SaveMAPIAssociated(b.withSyncImport(ctx, mapiObject{imported: &receipt}), b.user.ID, receipt.scope, receipt.before.ID, record)
 		if errors.Is(err, storage.ErrMessageChanged) {
 			return mapiSyncConflict
 		}
 		if err != nil {
 			return mapiCallFailed
 		}
+		binary.LittleEndian.PutUint64(answer[7:], mapiReplicaID(saved.key))
 		b.acknowledgeSyncCounter(o.imported.collector, mapiSyncSeenFAI, saved.counter)
 		if current, ok := b.handles[handle]; ok && current.imported == o.imported {
-			next, receipt := *a, *o.imported
+			next := *a
+			next.key = saved.key
 			next.readOnly = readOnly
 			next.modified = time.UnixMilli(record.Modified)
 			receipt.before.Counter, receipt.create = saved.counter, nil
@@ -220,7 +316,7 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 		}
 		return 0
 	}})
-	return binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), mapiReplicaID(a.key))
+	return answer
 }
 
 func (b *mapiROPBatch) mergeAssociated(ctx context.Context, folder mapiFolder, s *mapiSyncContext, final *mapiSyncSnapshot) uint32 {

@@ -73,11 +73,21 @@ type mapiDraftStore interface {
 
 func (b *mapiROPBatch) createDraft(ctx context.Context, r *mapiReader, parent mapiObject, now time.Time) []byte {
 	output, codePage, folder, associated := int(r.number(1)), uint16(r.number(2)), r.number(8), r.number(1)
+	if trace := traceRequestFromContext(ctx); !r.bad && trace != nil && len(trace.MAPIMessageCreates) < 8 {
+		role := b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: folder})
+		trace.MAPIMessageCreates = append(trace.MAPIMessageCreates, fmt.Sprintf("%s:associated=%d", role, associated))
+	}
 	if parent.kind != mapiLogonObject && parent.kind != mapiFolderObject {
 		return mapiROPResult(ropCreateMessage, output, mapiInvalidObject)
 	}
-	if associated != 0 || parent.kind == mapiFolderObject && parent.folder != folder {
+	if parent.kind == mapiFolderObject && parent.folder != folder {
 		return mapiROPResult(ropCreateMessage, output, mapiAccessDenied)
+	}
+	if associated != 0 {
+		if associated != 1 {
+			return mapiROPResult(ropCreateMessage, output, mapiInvalidParameter)
+		}
+		return b.createAssociated(ctx, output, parent.logon, folder)
 	}
 	if collection := b.tree.folders[folder]; collection.kind != kindMail {
 		return b.createPIM(ctx, output, parent.logon, collection)

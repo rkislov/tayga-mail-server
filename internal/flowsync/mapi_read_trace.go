@@ -75,6 +75,12 @@ func (b *mapiROPBatch) propertyObjectRole(object mapiObject) string {
 			return "message_root"
 		case b.tree.special[4]:
 			return "inbox"
+		case b.tree.special[5]:
+			return "outbox"
+		case b.tree.special[6]:
+			return "sent_items"
+		case b.tree.special[7]:
+			return "deleted_items"
 		case b.tree.defaults[kindCalendar]:
 			return "default_calendar"
 		case b.tree.defaults[kindContacts]:

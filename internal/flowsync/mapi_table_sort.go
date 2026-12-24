@@ -132,7 +132,7 @@ func (b *mapiROPBatch) sortedTableSource(ctx context.Context, table mapiObject) 
 	}
 	folder := b.tree.folders[table.folder]
 	var source []mapiObject
-	if table.kind == mapiContentsObject && folder.kind == kindMail && folder.mailbox != "" {
+	if !table.faiTable && table.kind == mapiContentsObject && folder.kind == kindMail && folder.mailbox != "" {
 		total, ok := b.messageCount(ctx, table.folder)
 		if !ok || total > mapiMaxSortedRows {
 			return nil, false

@@ -209,7 +209,7 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		release(c)
 		release(f)
 	}
-	for _, label := range []string{"Tasks", "Notes"} {
+	for _, label := range []string{"Tasks", "Notes", "Contacts", "Outbox"} {
 		folder := open(mapiTestSyncFID(owner, "special", label))
 		row, _ := call(mapiTestTags(7, 0, 0x670a0040, 0x670b0003, 0x36030003, 0x36020003), folder)
 		success(row, 7)
@@ -585,10 +585,33 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	if !bytes.Contains(recycled, key(11)) || !bytes.Contains(recycled, mapiTestUTF16("Offline cached draft")) {
 		t.Fatalf("moved draft absent from Deleted Items: %x", recycled)
 	}
+	boxes, err := store.ListMailboxes(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trashID string
+	for _, box := range boxes {
+		if storage.SystemMailboxRole(box.Name) == "trash" {
+			trashID = box.ID
+		}
+	}
+	if trashID == "" {
+		t.Fatal("missing materialized Deleted Items")
+	}
+	reserved, _ := call(binary.LittleEndian.AppendUint32([]byte{0x7f, 0, 0}, 1), logon)
+	success(reserved, 0x7f)
+	if len(reserved) != 28 {
+		t.Fatalf("bad allocation %x", reserved)
+	}
+	var allocated [8]byte
+	allocated[0] = 1
+	copy(allocated[2:], reserved[22:])
+	verifyOfflineAppend(t, call, collector, trash, trashID, store, reserved[6:], foreignCK(97), binary.LittleEndian.Uint64(allocated[:]))
 	release(trash)
 	release(mover)
 	release(drafts)
 	verifyOfflineAppend(t, call, collector, open(id(1)), childBox.ID, store, key(13), foreignCK(92), id(13))
+	verifyMAPIViews(t, call, logon, inboxHandle, inbox, mapiTestSyncFID(owner, "special", "Outbox"), root)
 	release(parentB)
 	release(inboxHandle)
 	release(hierarchy)
@@ -826,4 +849,128 @@ func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []u
 	for _, id := range []uint32{h[1], upload, folder} {
 		call([]byte{1, 0, 0}, id)
 	}
+}
+
+func verifyMAPIViews(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), logon, folder uint32, inbox, outbox, other uint64) {
+	t.Helper()
+	code := func(out []byte, want uint32) {
+		t.Helper()
+		if len(out) < 6 || binary.LittleEndian.Uint32(out[2:]) != want {
+			t.Fatalf("want result %08x, got %x", want, out)
+		}
+	}
+	release := func(h uint32) { call([]byte{1, 0, 0}, h) }
+	limit, _ := call(mapiTestTags(7, 0, 0x666d0003), logon)
+	if len(limit) != 11 || limit[6] != 0 || binary.LittleEndian.Uint32(limit[7:]) != 32*1024 {
+		t.Fatalf("submission limit %x", limit)
+	}
+	rights, _ := call(mapiTestTags(7, 0, 0x0ff40003), folder)
+	if len(rights) != 11 || rights[6] != 0 || binary.LittleEndian.Uint32(rights[7:])&0x30 != 0x20 {
+		t.Fatalf("inbox create rights %x", rights)
+	}
+	transport, _ := call([]byte{0x6d, 0, 0}, logon)
+	code(transport, 0)
+	if len(transport) != 14 || binary.LittleEndian.Uint64(transport[6:]) != outbox {
+		t.Fatalf("transport folder: %x", transport)
+	}
+	invalid, _ := call([]byte{0x6d, 0, 0}, folder)
+	code(invalid, 0x4b9)
+	const class = "IPM.Configuration.TestView"
+	find := func(flags byte, want uint64) {
+		t.Helper()
+		req := append([]byte{0x05, 0, 0, 1, flags}, mapiTestTags(0x12, 1, 0x67480014, 0x674a0014, 0x001a001f)...)
+		req = append(req, 0x13, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0x40, 0, 8, 0x30, 1)
+		filter := append([]byte{4, 4, 0x1f, 0, 0x1a, 0, 0x1f, 0, 0x1a, 0}, mapiTestUTF16(class)...)
+		req = binary.LittleEndian.AppendUint16(append(req, 0x4f, 0, 1, 0), uint16(len(filter)))
+		req = append(append(req, filter...), 0, 0, 0)
+		out, h := call(req, folder, mapiTestUnused)
+		code(out, 0)
+		defer release(h[1])
+		if len(out) < 30 || out[24] != 0x4f {
+			t.Fatalf("contents/search: %x", out)
+		}
+		if want == 0 {
+			code(out[24:], 0x8004010f)
+			return
+		}
+		code(out[24:], 0)
+		expected := binary.LittleEndian.AppendUint64([]byte{0}, inbox)
+		expected = binary.LittleEndian.AppendUint64(expected, want)
+		expected = append(expected, mapiTestUTF16(class)...)
+		if len(out) < 33 || out[31] != 1 || !bytes.Equal(out[32:], expected) {
+			t.Fatalf("associated find row: %x", out)
+		}
+		read, _ := call([]byte{0x15, 0, 0, 0, 1, 1, 0}, h[1])
+		if len(read) < 9 || !bytes.Equal(read[9:], expected) {
+			t.Fatalf("associated query cursor: %x", read)
+		}
+	}
+	count := func() uint32 {
+		t.Helper()
+		row, _ := call(mapiTestTags(7, 0, 0x36170003), folder)
+		code(row, 0)
+		if len(row) != 11 || row[6] != 0 {
+			t.Fatalf("private count: %x", row)
+		}
+		return binary.LittleEndian.Uint32(row[7:])
+	}
+	before := count()
+	find(2, 0)
+	create := binary.LittleEndian.AppendUint64([]byte{6, 0, 0, 1, 0xff, 0x0f}, inbox)
+	denied, _ := call(append(bytes.Clone(create), 0), folder, mapiTestUnused)
+	code(denied, 0x80070005)
+	denied, _ = call(append(binary.LittleEndian.AppendUint64(bytes.Clone(create[:6]), other), 1), folder, mapiTestUnused)
+	code(denied, 0x80070005)
+	// Release table, create a private item and resolve a named property.
+	req := append([]byte{1, 0, 2}, append(create, 1)...)
+	req = append(req, 0x56, 0, 1, 0, 1, 0, 0, 2, 0x20, 6, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46, 0x0d, 0x82, 0, 0)
+	table, th := call([]byte{5, 0, 0, 1, 2}, folder, mapiTestUnused)
+	code(table, 0)
+	out, h := call(req, folder, mapiTestUnused, th[1])
+	code(out, 0)
+	if len(out) != 17 || out[6] != 0 || !bytes.Equal(out[7:], []byte{0x56, 1, 0, 0, 0, 0, 1, 0, 0x0d, 0x82}) {
+		t.Fatalf("new private item + name lookup: %x", out)
+	}
+	save := append(mapiTestTaggedText(1, 0x001a001f, class), 0x0c, 0, 0, 1, 2)
+	read := mapiTestTags(7, 1, 0x674a0014, 0x65e00102, 0x65e20102, 0x65e30102, 0x30080040)
+	out, _ = call(append(save, read...), folder, h[1])
+	if len(out) < 38 {
+		t.Fatalf("save private item: %x", out)
+	}
+	code(out[8:], 0)
+	mid := binary.LittleEndian.Uint64(out[15:])
+	if mid == 0 || out[29] != 0 || binary.LittleEndian.Uint64(out[30:]) != mid {
+		t.Fatalf("private MID: %x", out)
+	}
+	release(h[1])
+	find(2, mid)
+	find(0, 0)
+	find(0x22, 0)
+	open := binary.LittleEndian.AppendUint64([]byte{3, 0, 0, 1, 0xff, 0x0f}, inbox)
+	opened, oh := call(binary.LittleEndian.AppendUint64(append(open, 0), mid), logon, mapiTestUnused)
+	code(opened, 0)
+	again, _ := call(read, logon, oh[1])
+	if !bytes.Equal(again, out[23:]) {
+		t.Fatalf("reopened identity differs: %x versus %x", again, out[23:])
+	}
+	release(oh[1])
+	if count() != before+1 {
+		t.Fatal("private item count")
+	}
+	edit, eh := call(binary.LittleEndian.AppendUint64(append(open, 1), mid), logon, mapiTestUnused)
+	code(edit, 0)
+	update := append(mapiTestTaggedText(1, 0x0037001f, "new view"), 0x0c, 0, 0, 1, 2)
+	got, _ := call(update, logon, eh[1])
+	if len(got) != 23 || binary.LittleEndian.Uint64(got[15:]) != mid {
+		t.Fatalf("edit private item: %x", got)
+	}
+	code(got[8:], 0)
+	release(eh[1])
+	reopened, rh := call(binary.LittleEndian.AppendUint64(append(open, 0), mid), logon, mapiTestUnused)
+	code(reopened, 0)
+	got, _ = call(mapiTestTags(7, 1, 0x001a001e, 0x0037001e), logon, rh[1])
+	if len(got) < 7 || !bytes.Equal(got[6:], []byte("\x00"+class+"\x00new view\x00")) || count() != before+1 {
+		t.Fatalf("reopened text: %x", got)
+	}
+	release(rh[1])
 }

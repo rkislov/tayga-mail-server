@@ -52,7 +52,16 @@ func (b *mapiROPBatch) findRow(ctx context.Context, r *mapiReader, handle uint32
 	// Sort only once. The date index and unsorted tables can stream in pages.
 	var sorted []mapiObject
 	materialized := len(table.sort) > 0 && !b.dateOrder(table)
-	if materialized {
+	if table.faiTable && !materialized {
+		// Read one bounded snapshot for the whole search, including
+		// backward scans, rather than decoding every item on each page.
+		var ok bool
+		sorted, ok = b.associatedRows(ctx, table)
+		if !ok {
+			return reply(mapiCallFailed)
+		}
+		materialized = true
+	} else if materialized {
 		var ok bool
 		sorted, ok = b.sortedTableRows(ctx, table)
 		if !ok {

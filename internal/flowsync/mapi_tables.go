@@ -54,8 +54,15 @@ func (b *mapiROPBatch) openTable(ctx context.Context, r *mapiReader, op byte, fo
 		}
 	} else {
 		table.kind = mapiContentsObject
-		table.empty = flags&0x22 != 0 // Associated or soft-deleted items have no normal mail rows.
-		if !table.empty {
+		table.faiTable = flags&2 != 0
+		table.empty = flags&0x20 != 0 || table.faiTable && b.tree.folders[folder.folder].shared
+		if table.faiTable && !table.empty {
+			var ok bool
+			count, _, ok = b.associatedStatus(ctx, table.folder)
+			if !ok {
+				return mapiROPResult(op, output, mapiCallFailed)
+			}
+		} else if !table.empty {
 			var ok bool
 			count, ok = b.messageCount(ctx, table.folder)
 			if !ok {
@@ -115,6 +122,8 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 			var ok bool
 			if object.categories != nil {
 				_, total, _, ok = b.sortedTablePage(ctx, object, 0, true)
+			} else if object.faiTable {
+				total, _, ok = b.associatedStatus(ctx, object.folder)
 			} else {
 				total, ok = b.messageCount(ctx, object.folder)
 			}
@@ -237,6 +246,16 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	dateOrder := b.dateOrder(object)
 	if len(object.sort) != 0 && !dateOrder {
 		return b.sortedTablePage(ctx, object, count, forward)
+	}
+	if object.faiTable {
+		if object.empty {
+			return nil, 0, 0, true
+		}
+		items, ok := b.associatedRows(ctx, object)
+		if !ok {
+			return nil, 0, 0, false
+		}
+		return mapiTableRowsPage(items, object.position, count, forward)
 	}
 	if object.kind == mapiRulesTableObject {
 		rules, err := b.inboxRuleRows(ctx)
@@ -556,7 +575,7 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 			}
 		}
 	}
-	if saved := b.viewSaves[object.imported]; saved != nil && (slices.Contains(tags, fxChangeKey) || slices.Contains(tags, fxPredecessor) || slices.Contains(tags, fxModified)) {
+	if saved := b.viewSaves[object.imported]; saved != nil {
 		// Reserve the exact row size before any writes. The server allocates
 		// the fixed-width change key only when the preceding save commits.
 		answer := append(mapiROPResult(ropGetProperties, index, 0), b.propertyRow(ctx, object, tags, size, nil, nil)...)
@@ -673,7 +692,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	if object.kind == mapiCategoryObject {
 		return b.tableRowProperty(object, tag)
 	}
-	if object.kind == mapiMessageObject || object.kind == mapiPIMObject {
+	if object.kind == mapiMessageObject || object.kind == mapiPIMObject || object.kind == mapiAssociatedObject && object.associated.key != 0 {
 		if value := b.tableRowProperty(object, tag); value != nil {
 			return value
 		}
@@ -683,14 +702,20 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	switch tag >> 16 {
 	case 0x0ff4: // PidTagAccess
 		if kind == 3 {
-			if object.kind == mapiFolderObject && b.pimWritable(ctx, folder) {
-				return mapiWords(0x12)
+			if object.kind == mapiFolderObject {
+				var access uint32 = 2 // Read.
+				if b.pimWritable(ctx, folder) || b.mail != nil && b.draftFolder(object.folder) {
+					access |= 0x10 // Create normal contents.
+				}
+				_, storesViews := b.store.(associatedStore)
+				_, allocates := b.store.(mapiReplicaStore)
+				if storesViews && allocates && !folder.shared && b.folderAllowed(ctx, folder) {
+					access |= 0x20 // Create associated contents.
+				}
+				return mapiWords(access)
 			}
 			if object.pimEdit != nil && b.pimWritable(ctx, folder) {
 				return mapiWords(3)
-			}
-			if b.mail != nil && object.kind == mapiFolderObject && b.draftFolder(object.folder) {
-				return mapiWords(0x12) // Read and create messages.
 			}
 			if object.kind == mapiDraftObject && !object.draft.readOnly && !object.draft.submitted ||
 				object.kind == mapiAssociatedObject && !object.associated.readOnly {
@@ -742,6 +767,8 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 			return mapiBinaryProperty(nspiPermanentID(owner.dn(), owner.displayType()))
 		case 0x661c001e, 0x661c001f: // PidTagMailboxOwnerName
 			return mapiTextProperty(kind, owner.name())
+		case 0x666d0003: // PidTagMaximumSubmitMessageSize, in KiB.
+			return mapiWords(maxSubmissionMessageBytes / 1024)
 		case 0x67070102: // PR_USER_GUID
 			return mapiBinaryProperty(owner.objectGUID())
 		case 0x341d001f: // PR_SERVER_TYPE_DISPLAY_NAME
@@ -767,13 +794,34 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	case mapiDraftObject:
 		return b.draftProperty(object, tag)
 	case mapiAssociatedObject:
+		key := object.associated.key
+		if saved := b.viewSaves[object.imported]; saved != nil {
+			key = saved.key
+			// Reserve the same row width before commit allocates the real MID.
+			if key == 0 {
+				key = (1 << 48) - 1
+			}
+		}
+		if key == 0 && (tag == fxSourceKey || tag == 0x674a0014 || tag == 0x0fff0102 || tag == 0x0ff60102) {
+			return nil
+		}
 		switch tag {
+		case 0x67480014:
+			return binary.LittleEndian.AppendUint64(nil, object.folder)
+		case 0x0ff60102: // Stable row identity for a private contents table.
+			return mapiBinaryProperty(binary.LittleEndian.AppendUint64(nil, mapiReplicaID(key)))
+		case 0x0fff0102:
+			return mapiBinaryProperty(b.appendEntryReplica(b.storeEntryID(7, object.folder), mapiReplicaID(key)))
+		case 0x0e090102:
+			return mapiBinaryProperty(b.folderEntryID(object.folder))
+		case fxParentSource:
+			return mapiBinaryProperty(mapiXID(b.syncReplica(), mapiGlobalCounter(object.folder)))
 		case fxAssociated:
 			return []byte{1}
 		case fxSourceKey:
-			return mapiBinaryProperty(mapiXID(b.syncReplica(), object.associated.key))
+			return mapiBinaryProperty(mapiXID(b.syncReplica(), key))
 		case 0x674a0014:
-			return binary.LittleEndian.AppendUint64(nil, mapiReplicaID(object.associated.key))
+			return binary.LittleEndian.AppendUint64(nil, mapiReplicaID(key))
 		case fxChangeKey, fxPredecessor, fxModified:
 			if object.imported == nil || object.associated == nil {
 				return nil
@@ -806,7 +854,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 			}
 			return mapiBinaryProperty(pcl.marshal())
 		}
-		return object.associated.values[tag]
+		return object.associated.property(tag)
 	case mapiPIMObject:
 		if object.pimEdit != nil {
 			key := tag
@@ -863,6 +911,10 @@ func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, ta
 		return mapiWords(1)
 	case mapiContentUnreadCount, mapiLocalCommitTimeMax, mapiDeletedCountTotal:
 		return b.folderSyncProperty(ctx, folder, tag)
+	case 0x36170003: // PidTagAssociatedContentCount
+		if count, _, ok := b.associatedStatus(ctx, folder.fid); ok {
+			return mapiWords(uint32(count))
+		}
 	case 0x36020003: // PidTagContentCount
 		if count, ok := b.messageCount(ctx, folder.fid); ok {
 			return mapiWords(uint32(min(count, math.MaxUint32)))
@@ -986,6 +1038,6 @@ func mapiBinaryProperty(value []byte) []byte {
 }
 
 func (b *mapiROPBatch) dateOrder(object mapiObject) bool {
-	return object.categories == nil && object.kind == mapiContentsObject && b.tree.folders[object.folder].kind == kindMail && len(object.sort) == 1 &&
+	return !object.faiTable && object.categories == nil && object.kind == mapiContentsObject && b.tree.folders[object.folder].kind == kindMail && len(object.sort) == 1 &&
 		(object.sort[0].tag == 0x0e060040 || object.sort[0].tag == 0x00390040)
 }

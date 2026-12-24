@@ -326,6 +326,7 @@ func diagnosticCommand(protocol, command string) string {
 
 var diagnosticROPNames = map[byte]string{
 	ropLogon: "RopLogon", ropOpenFolder: "RopOpenFolder", ropCreateFolder: "RopCreateFolder",
+	ropGetTransportFolder: "RopGetTransportFolder", ropCreateMessage: "RopCreateMessage", ropIDsFromNames: "RopGetPropertyIdsFromNames",
 	ropGetHierarchyTable: "RopGetHierarchyTable", ropGetContentsTable: "RopGetContentsTable",
 	ropGetProperties: "RopGetPropertiesSpecific", ropSetProperties: "RopSetProperties", ropGetAddressTypes: "RopGetAddressTypes",
 	ropSortTable: "RopSortTable", ropQueryRows: "RopQueryRows", ropFindRow: "RopFindRow", ropExpandRow: "RopExpandRow", ropCollapseRow: "RopCollapseRow",

@@ -39,6 +39,7 @@ const (
 	ropGetHierarchyTable     = 0x04
 	ropGetContentsTable      = 0x05
 	ropCreateMessage         = 0x06
+	ropGetTransportFolder    = 0x6d
 	ropGetProperties         = 0x07
 	ropSetProperties         = 0x0a
 	ropSaveChangesMessage    = 0x0c
@@ -135,6 +136,7 @@ type mapiObject struct {
 	folder           uint64
 	depth            bool
 	empty            bool
+	faiTable         bool
 	columns          []uint32
 	sort             []mapiSortKey
 	categories       *mapiCategories
@@ -337,6 +339,12 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.openFolder(ctx, r, object), 0
 	case ropCreateFolder:
 		return b.createFolder(ctx, r, object), 0
+	case ropGetTransportFolder:
+		if object.kind != mapiLogonObject {
+			return mapiROPResult(op, index, mapiInvalidObject), 0
+		}
+		// The per-mailbox Outbox supports both SaveChanges and SubmitMessage.
+		return binary.LittleEndian.AppendUint64(mapiROPResult(op, index, 0), b.tree.special[5]), 0
 	case ropCreateMessage:
 		return b.createDraft(ctx, r, object, now), 0
 	case ropReloadCached:
