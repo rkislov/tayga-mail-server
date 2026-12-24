@@ -39,6 +39,8 @@ type mapiDraft struct {
 	from, fromSMTP, fromType                    string
 	created                                     time.Time
 	recipients                                  map[uint32]mapiRecipient
+	resetRecipients                             bool
+	rejectedRows                                map[uint32]bool // IDs discarded by an atomic ModifyRecipients failure
 	attachments                                 map[int]messageAttachment
 	nextAttachment                              int
 	stored                                      *storage.Message
@@ -48,8 +50,9 @@ type mapiDraft struct {
 }
 
 type mapiRecipient struct {
-	kind    byte
-	address mail.Address
+	kind           byte
+	address        mail.Address
+	otherTransport bool
 }
 
 type mapiDraftEffect struct {
@@ -159,6 +162,10 @@ func (d *mapiDraft) size() int {
 	return size
 }
 
+func (d *mapiDraft) invalidRecipients() bool {
+	return d.resetRecipients || len(d.rejectedRows) != 0
+}
+
 func (b *mapiROPBatch) draftWritable(handle uint32, object mapiObject) bool {
 	return object.kind == mapiDraftObject && !object.draft.readOnly && !object.draft.submitted && !b.pending[handle]
 }
@@ -186,6 +193,9 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	if b.hasUncommittedDraftStream(handle) || b.hasUncommittedAttachments(handle) {
 		return mapiROPResult(ropSaveChangesMessage, responseIndex, mapiAccessDenied)
 	}
+	if object.draft.invalidRecipients() {
+		return mapiROPResult(ropSaveChangesMessage, responseIndex, mapiInvalidRecipients)
+	}
 	readOnly := object.draft.importOnly || flags&0x01 != 0 && flags&0x02 == 0
 	b.queueDraft(mapiDraftEffect{handle: handle, object: object, readOnly: readOnly})
 	if readOnly {
@@ -195,32 +205,55 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	return binary.LittleEndian.AppendUint64(out, b.objectMessageID(object, object.draft.id))
 }
 
-func (b *mapiROPBatch) deferDraftSubmit(r *mapiReader, handle uint32, index int, object mapiObject) []byte {
-	flags := r.number(1)
-	if object.kind != mapiDraftObject {
-		return mapiROPResult(ropSubmitMessage, index, mapiInvalidObject)
+func (b *mapiROPBatch) deferDraftSubmit(r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
+	var flags uint64
+	if op == ropSubmitMessage {
+		flags = r.number(1)
 	}
-	if object.draft.importOnly {
-		return mapiROPResult(ropSubmitMessage, index, mapiAccessDenied)
+	reply := func(status uint32) []byte {
+		out := mapiROPResult(op, index, status)
+		if status == 0 && op == ropTransportSend {
+			out = append(out, 1) // NoPropertiesReturned
+		}
+		return out
+	}
+	if object.kind != mapiDraftObject {
+		return reply(mapiInvalidObject)
+	}
+	if object.draft.importOnly || object.imported != nil {
+		return reply(mapiAccessDenied)
 	}
 	if flags&^uint64(1) != 0 || b.sender == nil || b.sender.submit == nil {
-		return mapiROPResult(ropSubmitMessage, index, mapiNotSupported)
+		return reply(mapiNotSupported)
 	}
 	if object.draft.submitted {
-		return mapiROPResult(ropSubmitMessage, index, 0)
+		return reply(0)
 	}
 	if !b.draftWritable(handle, object) {
-		return mapiROPResult(ropSubmitMessage, index, mapiAccessDenied)
+		return reply(mapiAccessDenied)
 	}
 	if b.hasUncommittedDraftStream(handle) || b.hasUncommittedAttachments(handle) {
-		return mapiROPResult(ropSubmitMessage, index, mapiAccessDenied)
+		return reply(mapiAccessDenied)
 	}
+	// Do not hand off stale addresses after a failed recipient update,
+	// or resend to recipients handled by another transport.
+	if object.draft.invalidRecipients() {
+		return reply(mapiInvalidRecipients)
+	}
+	envelope := *object.draft
+	envelope.recipients = maps.Clone(envelope.recipients)
+	for id, entry := range envelope.recipients {
+		if entry.kind&0x80 != 0 || entry.otherTransport {
+			delete(envelope.recipients, id)
+		}
+	}
+	object.draft = &envelope
 	if len(object.draft.recipients) == 0 {
-		return mapiROPResult(ropSubmitMessage, index, mapiInvalidRecipients)
+		return reply(mapiInvalidRecipients)
 	}
 	b.blockDraft(handle)
 	b.queueDraft(mapiDraftEffect{handle: handle, object: object, submit: true})
-	return mapiROPResult(ropSubmitMessage, index, 0)
+	return reply(0)
 }
 
 func (b *mapiROPBatch) blockDraft(handle uint32) {
@@ -253,7 +286,7 @@ func (d *mapiDraft) encode(actor, from *storage.User, onBehalf bool) ([]byte, er
 	var addresses [3][]string
 	for _, id := range slices.Sorted(maps.Keys(d.recipients)) {
 		recipient := d.recipients[id]
-		index := recipient.kind - 1
+		index := (recipient.kind & 0x0f) - 1
 		addresses[index] = append(addresses[index], recipient.address.String())
 	}
 	for i, field := range []string{"To", "Cc", "Bcc"} {
@@ -649,7 +682,7 @@ func (b *mapiROPBatch) loadDraft(message *storage.Message, codePage uint16) (*ma
 			return nil, false
 		}
 		for _, address := range addresses {
-			draft.recipients[uint32(len(draft.recipients))] = mapiRecipient{byte(kind + 1), *address}
+			draft.recipients[uint32(len(draft.recipients))] = mapiRecipient{kind: byte(kind + 1), address: *address}
 		}
 	}
 	return draft, true

@@ -973,4 +973,5 @@ func verifyMAPIViews(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint3
 		t.Fatalf("reopened text: %x", got)
 	}
 	release(rh[1])
+	verifyOutlookStreams(t, call, logon, folder, inbox, mid)
 }

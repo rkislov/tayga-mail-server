@@ -112,17 +112,22 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 	if object.kind.isTable() && !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
 		return mapiROPResult(op, index, mapiAccessDenied)
 	}
-	switch object.kind {
-	case mapiHierarchyObject:
+	switch {
+	case object.restriction != nil || object.categories != nil:
+		var ok bool
+		_, total, _, ok = b.sortedTablePage(ctx, object, 0, true)
+		if !ok {
+			return mapiROPResult(op, index, mapiCallFailed)
+		}
+
+	case object.kind == mapiHierarchyObject:
 		if !object.empty {
 			total = len(b.visibleChildren(ctx, object.folder, object.depth))
 		}
-	case mapiContentsObject:
+	case object.kind == mapiContentsObject:
 		if !object.empty {
 			var ok bool
-			if object.categories != nil {
-				_, total, _, ok = b.sortedTablePage(ctx, object, 0, true)
-			} else if object.faiTable {
+			if object.faiTable {
 				total, _, ok = b.associatedStatus(ctx, object.folder)
 			} else {
 				total, ok = b.messageCount(ctx, object.folder)
@@ -131,7 +136,7 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 				return mapiROPResult(op, index, mapiCallFailed)
 			}
 		}
-	case mapiAttachmentTableObject:
+	case object.kind == mapiAttachmentTableObject:
 		if object.attachmentParent != 0 {
 			parent := b.handles[object.attachmentParent]
 			if parent.draft == nil {
@@ -145,7 +150,7 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 			return mapiROPResult(op, index, mapiNotFound)
 		}
 		total = len(content.Attachments)
-	case mapiRulesTableObject:
+	case object.kind == mapiRulesTableObject:
 		rules, err := b.inboxRuleRows(ctx)
 		if err != nil {
 			return mapiROPResult(op, index, mapiCallFailed)
@@ -244,7 +249,7 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	var rows []mapiObject
 	folder := b.tree.folders[object.folder]
 	dateOrder := b.dateOrder(object)
-	if len(object.sort) != 0 && !dateOrder {
+	if object.restriction != nil || len(object.sort) != 0 && !dateOrder {
 		return b.sortedTablePage(ctx, object, count, forward)
 	}
 	if object.faiTable {

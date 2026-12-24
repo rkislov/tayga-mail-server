@@ -6,6 +6,7 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 )
 
 func (b *mapiROPBatch) currentContent(ctx context.Context, object mapiObject) *messageContent {
@@ -110,8 +111,14 @@ func mapiAttachmentAt(content *messageContent, part int) *messageAttachment {
 
 func (b *mapiROPBatch) openStream(ctx context.Context, r *mapiReader, handle uint32, object mapiObject) []byte {
 	output, tag, mode := int(r.number(1)), uint32(r.number(4)), r.number(1)
-	if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject {
-		return b.openDraftStream(handle, output, tag, mode, object)
+	if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject || object.kind == mapiAssociatedObject {
+		result := b.openDraftStream(handle, output, tag, mode, object)
+		if object.kind == mapiAssociatedObject && !r.bad {
+			if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIViewStreams) < 8 {
+				trace.MAPIViewStreams = append(trace.MAPIViewStreams, fmt.Sprintf("0x%08x:mode=%d:0x%08x", tag, mode, binary.LittleEndian.Uint32(result[2:])))
+			}
+		}
+		return result
 	}
 	if object.kind == mapiPIMObject {
 		if mode != 0 {

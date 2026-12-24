@@ -18,7 +18,16 @@ type mapiDraftStream struct {
 
 func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mode uint64, object mapiObject) []byte {
 	isAttachment := object.kind == mapiOutAttachmentObject
-	if isAttachment && tag != 0x37010102 || !isAttachment && tag != 0x1000001f && tag != 0x10130102 {
+	if object.kind == mapiAssociatedObject {
+		switch uint16(tag) {
+		case 0x0102, 0x001e, 0x001f:
+		default:
+			return mapiROPResult(ropOpenStream, output, mapiNotSupported)
+		}
+		if mode != 0 && !associatedWritableTag(tag) {
+			return mapiROPResult(ropOpenStream, output, mapiAccessDenied)
+		}
+	} else if isAttachment && tag != 0x37010102 || !isAttachment && tag != 0x1000001f && tag != 0x10130102 {
 		return mapiROPResult(ropOpenStream, output, mapiNotFound)
 	}
 	if mode > 2 || mode != 0 && !b.streamWritable(parent, object) {
@@ -32,7 +41,18 @@ func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mo
 		}
 	}
 	var data []byte
-	if mode != 2 {
+	if object.kind == mapiAssociatedObject && mode != 2 {
+		data = object.associated.property(tag)
+		if data == nil && mode == 0 {
+			return mapiROPResult(ropOpenStream, output, mapiNotFound)
+		}
+		if data != nil && uint16(tag) == 0x0102 {
+			if len(data) < 2 || int(binary.LittleEndian.Uint16(data)) != len(data)-2 {
+				return mapiROPResult(ropOpenStream, output, mapiBadROP)
+			}
+			data = data[2:]
+		}
+	} else if mode != 2 {
 		switch tag {
 		case 0x1000001f:
 			data = mapiUnicode(nil, object.draft.text)
@@ -46,7 +66,7 @@ func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mo
 		return mapiROPResult(ropOpenStream, output, mapiOutOfMemory)
 	}
 	stream := &mapiDraftStream{parent: parent, data: data, writable: mode != 0, dirty: mode == 2}
-	status := b.addHandle(output, mapiObject{kind: mapiStreamObject, logon: object.logon, tag: tag, stream: stream})
+	status := b.addHandle(output, mapiObject{kind: mapiStreamObject, logon: object.logon, folder: object.folder, tag: tag, stream: stream})
 	out := mapiROPResult(ropOpenStream, output, status)
 	if status == 0 {
 		out = binary.LittleEndian.AppendUint32(out, uint32(len(data)))
@@ -55,6 +75,9 @@ func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mo
 }
 
 func (b *mapiROPBatch) streamWritable(handle uint32, object mapiObject) bool {
+	if object.kind == mapiAssociatedObject {
+		return object.associated != nil && !object.associated.readOnly && object.imported != nil && b.viewSaves[object.imported] == nil
+	}
 	if object.kind == mapiOutAttachmentObject {
 		return !object.empty && b.attachmentWritable(object)
 	}
@@ -89,7 +112,13 @@ func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, in
 	}
 	next := *object.stream
 	if op == ropCommitStream {
-		if draft.kind == mapiOutAttachmentObject {
+		if draft.kind == mapiAssociatedObject {
+			edit, status := b.commitAssociatedStream(parent, draft.associated, object.tag, next.data)
+			if status != 0 {
+				return mapiROPResult(op, index, status)
+			}
+			draft.associated = edit
+		} else if draft.kind == mapiOutAttachmentObject {
 			attachment := *draft.outAttachment
 			attachment.file.Data, attachment.dirty = next.data, true
 			if attachment.size()+b.draftMemory(parent) > mapiMaxDraftBytes {
@@ -109,7 +138,8 @@ func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, in
 		if op == ropWriteStream {
 			size = uint64(max(object.position+len(data), len(next.data)))
 		}
-		if size > uint64(max(0, mapiMaxDraftBytes-b.draftMemory(handle))) {
+		if size > uint64(max(0, mapiMaxDraftBytes-b.draftMemory(handle))) ||
+			(draft.kind == mapiAssociatedObject && uint16(object.tag) == 0x0102 && size > 65535) {
 			return mapiDraftStreamResult(op, index, mapiOutOfMemory, 0)
 		}
 		resized := make([]byte, int(size))

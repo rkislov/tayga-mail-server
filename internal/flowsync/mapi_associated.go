@@ -216,6 +216,18 @@ func (a *associatedEdit) property(tag uint32) []byte {
 	return nil
 }
 
+func associatedWritableTag(tag uint32) bool {
+	// Source identity, lineage, change numbers and visibility are server-owned.
+	if tag>>16 >= 0x4000 && tag>>16 < 0x4100 {
+		return false
+	}
+	switch tag >> 16 {
+	case 0x6748, 0x0fff, 0x0e09, 0x0ff6, 0x65e0, 0x65e1, 0x65e2, 0x65e3, 0x674a, 0x67a4, 0x67aa, 0x3008, 0x0e08:
+		return false
+	}
+	return true
+}
+
 func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o mapiObject) []byte {
 	block := mapiReader{data: r.take(int(r.number(2)))}
 	if o.associated.readOnly || b.viewSaves[o.imported] != nil {
@@ -234,12 +246,7 @@ func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o 
 		if block.bad {
 			return mapiROPResult(ropSetProperties, index, mapiNotSupported)
 		}
-		// Source identity, lineage, change numbers and visibility are server-owned.
-		if tag>>16 >= 0x4000 && tag>>16 < 0x4100 {
-			continue
-		}
-		switch tag >> 16 {
-		case 0x6748, 0x0fff, 0x0e09, 0x0ff6, 0x65e0, 0x65e1, 0x65e2, 0x65e3, 0x674a, 0x67a4, 0x67aa, 0x3008, 0x0e08:
+		if !associatedWritableTag(tag) {
 			continue
 		}
 		if uint16(tag) == 0x001e || uint16(tag) == 0x001f {
@@ -258,6 +265,41 @@ func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o 
 	return append(mapiROPResult(ropSetProperties, index, 0), 0, 0)
 }
 
+// CommitStream updates the private edit only. SaveChangesMessage persists it.
+func (b *mapiROPBatch) commitAssociatedStream(handle uint32, current *associatedEdit, tag uint32, data []byte) (*associatedEdit, uint32) {
+	next := *current
+	next.values = maps.Clone(current.values)
+	if uint16(tag) == 0x0102 {
+		if len(data) > 65535 {
+			return nil, mapiOutOfMemory
+		}
+		next.values[tag] = mapiBinaryProperty(data)
+	} else {
+		width := 1
+		if uint16(tag) == 0x001f {
+			width = 2
+		}
+		if len(data)%width != 0 {
+			return nil, mapiBadROP
+		}
+		terminator := make([]byte, width)
+		if !bytes.HasSuffix(data, terminator) {
+			data = append(bytes.Clone(data), terminator...)
+		}
+		r := mapiReader{data: data}
+		mapiDraftString(&r, width == 2, 1252)
+		if r.bad || len(r.data) != 0 {
+			return nil, mapiBadROP
+		}
+		delete(next.values, tag^1)
+		next.values[tag] = data
+	}
+	if len(next.values) > mapiMaxColumns || next.size() > 768<<10 || next.size()+b.draftMemory(handle) > mapiMaxDraftBytes {
+		return nil, mapiOutOfMemory
+	}
+	return &next, 0
+}
+
 type associatedSave struct {
 	key      uint64
 	modified time.Time
@@ -267,7 +309,7 @@ type associatedSave struct {
 
 func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObject, readOnly bool) []byte {
 	a := o.associated
-	if a.readOnly || o.imported == nil || b.viewSaves[o.imported] != nil {
+	if a.readOnly || o.imported == nil || b.viewSaves[o.imported] != nil || b.hasUncommittedDraftStream(handle) {
 		return mapiROPResult(ropSaveChangesMessage, index, mapiAccessDenied)
 	}
 	if b.viewSaves == nil {

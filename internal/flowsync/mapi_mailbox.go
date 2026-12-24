@@ -48,6 +48,7 @@ const (
 	ropReadRecipients        = 0x0f
 	ropSetColumns            = 0x12
 	ropSortTable             = 0x13
+	ropRestrict              = 0x14
 	ropQueryRows             = 0x15
 	ropFindRow               = 0x4f
 	ropQueryPosition         = 0x17
@@ -65,6 +66,7 @@ const (
 	ropWriteStream           = 0x2d
 	ropSetStreamSize         = 0x2f
 	ropSubmitMessage         = 0x32
+	ropTransportSend         = 0x4a
 	ropGetRulesTable         = 0x3f
 	ropModifyRules           = 0x41
 	ropLongTermID            = 0x43
@@ -139,6 +141,7 @@ type mapiObject struct {
 	faiTable         bool
 	columns          []uint32
 	sort             []mapiSortKey
+	restriction      *rowFilter
 	categories       *mapiCategories
 	category         *mapiCategory
 	categoryExpanded bool
@@ -325,7 +328,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 			delete(b.handles, handle)
 			if object.kind == mapiLogonObject {
 				b.releaseLogon(logon)
-			} else if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject {
+			} else if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject || object.kind == mapiAssociatedObject {
 				for id, child := range b.handles {
 					if child.stream != nil && child.stream.parent == handle || child.attachmentParent == handle {
 						delete(b.handles, id)
@@ -382,8 +385,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.modifyDraftRecipients(ctx, r, op, handle, index, object), 0
 	case ropReadRecipients:
 		return b.readDraftRecipients(r, index, object, budget)
-	case ropSubmitMessage:
-		return b.deferDraftSubmit(r, handle, index, object), 0
+	case ropSubmitMessage, ropTransportSend:
+		return b.deferDraftSubmit(r, op, handle, index, object), 0
 	case ropGetAddressTypes:
 		if object.kind != mapiLogonObject {
 			return mapiROPResult(op, index, mapiInvalidObject), 0
@@ -433,6 +436,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		object.columns = tags
 		b.handles[handle] = object
 		return append(mapiROPResult(op, index, 0), 0), 0 // TBLSTAT_COMPLETE
+	case ropRestrict:
+		return b.restrictTable(ctx, r, handle, index, object), 0
 	case ropSortTable:
 		return b.sortTable(ctx, r, handle, index, object), 0
 	case ropExpandRow, ropCollapseRow:
@@ -446,6 +451,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		if !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
 			return mapiROPResult(op, index, mapiAccessDenied), 0
 		}
+		object.restriction = nil
 		object.columns, object.sort, object.categories, object.position = nil, nil, nil, 0
 		b.handles[handle] = object
 		return mapiROPResult(op, index, 0), 0

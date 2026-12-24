@@ -47,6 +47,9 @@ func (b *mapiROPBatch) categorySignature(table mapiObject) uint64 {
 		key.WriteString("fai:")
 	}
 	fmt.Fprintf(&key, "%016x:%t:%d:", table.folder, table.empty, table.categories.levels)
+	if table.restriction != nil {
+		fmt.Fprintf(&key, "filter:%016x:", table.restriction.signature)
+	}
 	for _, sort := range table.sort {
 		fmt.Fprintf(&key, "%08x:%t:", sort.tag, sort.descending)
 	}
