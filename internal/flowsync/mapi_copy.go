@@ -39,7 +39,7 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, ob
 	if send&0x02 != 0 {
 		return reply(mapiNotSupported)
 	}
-	if object.associated == nil || object.imported == nil || object.imported.before.Counter == 0 || b.viewSaves[object.imported] != nil {
+	if object.associated == nil || object.imported == nil || object.imported.before.Counter == 0 || b.pendingSaves[object.imported] != nil {
 		return reply(mapiInvalidObject)
 	}
 	active := 0

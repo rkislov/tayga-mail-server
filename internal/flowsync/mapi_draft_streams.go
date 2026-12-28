@@ -76,7 +76,7 @@ func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mo
 
 func (b *mapiROPBatch) streamWritable(handle uint32, object mapiObject) bool {
 	if object.kind == mapiAssociatedObject {
-		return object.associated != nil && !object.associated.readOnly && object.imported != nil && b.viewSaves[object.imported] == nil
+		return object.associated != nil && !object.associated.readOnly && object.imported != nil && b.pendingSaves[object.imported] == nil
 	}
 	if object.kind == mapiOutAttachmentObject {
 		return !object.empty && b.attachmentWritable(object)

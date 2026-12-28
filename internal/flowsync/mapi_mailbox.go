@@ -159,6 +159,7 @@ type mapiObject struct {
 	pimID            string
 	pimEdit          *mapiPIMEdit
 	permission       *mapiPermission
+	includeFreeBusy  bool
 	rule             inboxRule
 	attachmentParent uint32
 	outAttachment    *mapiOutAttachment
@@ -198,7 +199,7 @@ type mapiROPBatch struct {
 	revisions       map[uint32]*storage.Message
 	pending         map[uint32]bool
 	directEX        map[uint32]string
-	viewSaves       map[*mapiImport]*associatedSave
+	pendingSaves    map[*mapiImport]*mapiSaveResult
 	visible         map[uint64]bool
 	pimIDs          map[uint64][]string
 	pimVersions     map[uint32]string

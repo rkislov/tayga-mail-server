@@ -241,7 +241,7 @@ func associatedWritableTag(tag uint32) bool {
 
 func (b *mapiROPBatch) setAssociated(r *mapiReader, handle uint32, index int, o mapiObject) []byte {
 	block := mapiReader{data: r.take(int(r.number(2)))}
-	if o.associated.readOnly || b.viewSaves[o.imported] != nil {
+	if o.associated.readOnly || b.pendingSaves[o.imported] != nil {
 		return mapiROPResult(ropSetProperties, index, mapiAccessDenied)
 	}
 	count := int(block.number(2))
@@ -311,7 +311,7 @@ func (b *mapiROPBatch) commitAssociatedStream(handle uint32, current *associated
 	return &next, 0
 }
 
-type associatedSave struct {
+type mapiSaveResult struct {
 	key      uint64
 	modified time.Time
 	counter  uint64
@@ -320,14 +320,14 @@ type associatedSave struct {
 
 func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObject, readOnly bool) []byte {
 	a := o.associated
-	if a.readOnly || o.imported == nil || b.viewSaves[o.imported] != nil || b.hasUncommittedDraftStream(handle) {
+	if a.readOnly || o.imported == nil || b.pendingSaves[o.imported] != nil || b.hasUncommittedDraftStream(handle) {
 		return mapiROPResult(ropSaveChangesMessage, index, mapiAccessDenied)
 	}
-	if b.viewSaves == nil {
-		b.viewSaves = make(map[*mapiImport]*associatedSave)
+	if b.pendingSaves == nil {
+		b.pendingSaves = make(map[*mapiImport]*mapiSaveResult)
 	}
-	saved := &associatedSave{key: a.key, modified: time.Now().Truncate(time.Millisecond)}
-	b.viewSaves[o.imported] = saved
+	saved := &mapiSaveResult{key: a.key, modified: time.Now().Truncate(time.Millisecond)}
+	b.pendingSaves[o.imported] = saved
 	answer := binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), 0)
 	b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) (status uint32) {
 		defer func() { saved.status = status }()

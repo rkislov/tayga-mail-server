@@ -218,6 +218,19 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		}
 		release(folder)
 	}
+	for _, label := range []string{"Calendar", "Contacts", "Tasks", "Notes"} {
+		folder := open(mapiTestSyncFID(owner, "special", label))
+		req := append([]byte{0x3e, 0, 0, 1, 2}, mapiTestTags(0x12, 1, 0x66710014, 0x6672001f, 0x66730003)...)
+		row, h := call(append(req, 0x15, 0, 1, 0, 1, 12, 0), folder, mapiTestUnused)
+		if len(row) < 23 || row[20] < 2 || !bytes.Contains(row, mapiTestUTF16("Default")) {
+			t.Fatalf("%s permissions %x", label, row)
+		}
+		success(row, 0x3e)
+		success(row[6:], 0x12)
+		success(row[13:], 0x15)
+		release(h[1])
+		release(folder)
+	}
 	checkView(inbox, 15, 80)
 	rootHandle := open(root)
 	hierarchy := collector(rootHandle, 0)
@@ -311,6 +324,16 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	success(ids, 0x07)
 	if len(ids) != 55 || binary.LittleEndian.Uint16(ids[7:]) != 46 {
 		t.Fatalf("canonical Tasks EntryID missing after inbox hierarchy upload: %x", ids)
+	}
+	replayInbox, _ := call(mapiTestHierarchyRequestWithProperties(inboxParent, inboxSource, foreignCK(20), nil, "Inbox", 10, inboxProperties), hierarchy)
+	if len(replayInbox) != 6 || binary.LittleEndian.Uint32(replayInbox[2:]) != 0x80040801 {
+		t.Fatalf("unchanged folder conflicts %x", replayInbox)
+	}
+	changedProperties := bytes.Clone(inboxProperties)
+	changedProperties[len(changedProperties)-1] ^= 1
+	conflictInbox, _ := call(mapiTestHierarchyRequestWithProperties(inboxParent, inboxSource, foreignCK(21), nil, "Inbox", 10, changedProperties), hierarchy)
+	if len(conflictInbox) != 6 || binary.LittleEndian.Uint32(conflictInbox[2:]) != 0x80040802 {
+		t.Fatalf("stale folder modification accepted %x", conflictInbox)
 	}
 	release(inboxMetadataHandle)
 	folderProps := mapiTestFolderTransfer(t, treeData, key(0))
@@ -634,6 +657,38 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	release(mover)
 	release(drafts)
 	verifyOfflineAppend(t, call, collector, open(id(1)), childBox.ID, store, key(13), foreignCK(92), id(13), false)
+	// Outlook creates a local synchronization log and reads its CK in one batch.
+	personal := open(id(1))
+	direct := append(binary.LittleEndian.AppendUint64([]byte{6, 0, 0, 1, 0xff, 0x0f}, id(1)), 0)
+	direct = append(direct, mapiTestTaggedText(1, 0x0037001f, "Personal sync record")...)
+	direct = append(direct, mapiTestTaggedText(1, 0x1000001f, "Fixture")...)
+	direct = append(direct, 0x0c, 0, 0, 1, 2)
+	direct = append(direct, mapiTestTags(7, 1, 0x65e20102)...)
+	saved, sh := call(direct, personal, mapiTestUnused)
+	if len(saved) != 69 || saved[44] != 0 || binary.LittleEndian.Uint16(saved[45:]) != 22 {
+		t.Fatalf("save and read CK %x", saved)
+	}
+	success(saved, 6)
+	success(saved[23:], 0x0c)
+	success(saved[38:], 7)
+	again, _ := call(mapiTestTags(7, 1, 0x65e20102), sh...)
+	if !bytes.Equal(again, saved[38:]) {
+		t.Fatalf("private CK on saved handle %x", again)
+	}
+	denied, _ := call([]byte{0x4a, 0, 1}, sh...)
+	if len(denied) != 6 || binary.LittleEndian.Uint32(denied[2:]) != 0x80070005 {
+		t.Fatalf("private record submitted %x", denied)
+	}
+	release(sh[1])
+	reopen := binary.LittleEndian.AppendUint64([]byte{3, 0, 0, 1, 0xff, 0x0f}, id(1))
+	opened, oh := call(binary.LittleEndian.AppendUint64(append(reopen, 0), binary.LittleEndian.Uint64(saved[30:])), logon, mapiTestUnused)
+	success(opened, 3)
+	readKey, _ := call(mapiTestTags(7, 1, 0x65e20102), oh...)
+	if !bytes.Equal(readKey, saved[38:]) {
+		t.Fatalf("private CK changed %x", readKey)
+	}
+	release(oh[1])
+	release(personal)
 	verifyMAPIViews(t, call, logon, inboxHandle, inbox, mapiTestSyncFID(owner, "special", "Outbox"), root)
 	release(parentB)
 	release(inboxHandle)

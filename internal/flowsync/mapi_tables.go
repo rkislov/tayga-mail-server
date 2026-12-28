@@ -593,7 +593,7 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 			}
 		}
 	}
-	if saved := b.viewSaves[object.imported]; saved != nil {
+	if saved := b.pendingSaves[object.imported]; saved != nil {
 		// Reserve the exact row size before any writes. The server allocates
 		// the fixed-width change key only when the preceding save commits.
 		answer := append(mapiROPResult(ropGetProperties, index, 0), b.propertyRow(ctx, object, tags, size, nil, nil)...)
@@ -807,16 +807,34 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	case mapiFolderObject:
 		return b.folderProperty(ctx, folder, tag)
 	case mapiMessageObject:
+		if tag == fxChangeKey {
+			return b.storedChangeKey(ctx, object.folder, object.message)
+		}
 		return b.messageProperty(object, tag)
 	case mapiAttachmentObject:
 		return b.attachmentProperty(ctx, object, tag)
 	case mapiOutAttachmentObject:
 		return mapiFileProperty(&object.outAttachment.file, object.part, tag)
 	case mapiDraftObject:
+		if object.draft.importOnly {
+			if saved := b.pendingSaves[object.imported]; saved != nil {
+				// Both are fixed-width. The row is rebuilt by getProperties
+				// after the preceding SaveChangesMessage has committed.
+				switch tag {
+				case fxChangeKey:
+					return mapiBinaryProperty(mapiXID(b.syncReplica(), saved.counter))
+				case 0x674a0014:
+					return binary.LittleEndian.AppendUint64(nil, mapiReplicaID(saved.key))
+				}
+			}
+			if tag == fxChangeKey && object.draft.stored != nil {
+				return b.storedChangeKey(ctx, object.folder, object.draft.stored)
+			}
+		}
 		return b.draftProperty(object, tag)
 	case mapiAssociatedObject:
 		key := object.associated.key
-		if saved := b.viewSaves[object.imported]; saved != nil {
+		if saved := b.pendingSaves[object.imported]; saved != nil {
 			key = saved.key
 			// Reserve the same row width before commit allocates the real MID.
 			if key == 0 {
@@ -848,7 +866,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 				return nil
 			}
 			counter, modified := object.imported.before.Counter, object.associated.modified
-			if saved := b.viewSaves[object.imported]; saved != nil {
+			if saved := b.pendingSaves[object.imported]; saved != nil {
 				counter, modified = saved.counter, saved.modified
 				// The pre-commit sizing pass needs a full-width local XID.
 				// getProperties rebuilds the row after the actual save.
@@ -985,6 +1003,19 @@ func (b *mapiROPBatch) appendEntryReplica(id []byte, objectID uint64) []byte {
 	id = mapiGUID(id, mapiStoreGUID(b.user, "replica"))
 	wire := binary.LittleEndian.AppendUint64(nil, objectID)
 	return append(append(id, wire[2:]...), 0, 0)
+}
+
+func (b *mapiROPBatch) storedChangeKey(ctx context.Context, folder uint64, msg *storage.Message) []byte {
+	store, ok := b.store.(mapiLineageStore)
+	if !ok || msg == nil || b.tree.folders[folder].shared {
+		return nil
+	}
+	scope := mapiSyncScope(mapiSyncContents, folder)
+	current, err := store.MAPISyncObserved(ctx, b.user.ID, scope, mapiGlobalCounter(b.messageID(msg.ID)))
+	if err != nil || current.ID != msg.ID || current.Counter == 0 || current.Revision != storage.MAPIMessageRevision(msg) {
+		return nil
+	}
+	return mapiBinaryProperty(mapiXID(b.syncReplica(), current.Counter))
 }
 
 func (b *mapiROPBatch) messageProperty(object mapiObject, tag uint32) []byte {

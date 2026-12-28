@@ -52,7 +52,7 @@ type mapiDraft struct {
 	stored                                      *storage.Message
 	codePage                                    uint16
 	sentCopy, deleteAfter, readOnly, submitted  bool
-	importOnly                                  bool // a new offline item in an ordinary private folder
+	importOnly                                  bool // append-only local or offline copy, never a transport submission
 }
 
 type mapiRecipient struct {
@@ -102,10 +102,14 @@ func (b *mapiROPBatch) createDraft(ctx context.Context, r *mapiReader, parent ma
 	if collection := b.tree.folders[folder]; collection.kind != kindMail {
 		return b.createPIM(ctx, output, parent.logon, collection)
 	}
-	if b.mail == nil || !b.draftFolder(folder) {
+	// Outlook creates ordinary local synchronization records via
+	// CreateMessage as well as importing offline copies via ICS. Allow
+	// only a new, non-submittable item in an existing private child folder.
+	appendOnly := b.appendFolder(b.tree.folders[folder]) && !slices.Contains(b.tree.special[:], folder)
+	if b.mail == nil || (!b.draftFolder(folder) && !appendOnly) {
 		return mapiROPResult(ropCreateMessage, output, mapiAccessDenied)
 	}
-	draft := &mapiDraft{id: storage.NewID(), created: now.UTC(), codePage: codePage}
+	draft := &mapiDraft{id: storage.NewID(), created: now.UTC(), codePage: codePage, importOnly: appendOnly}
 	object := mapiObject{kind: mapiDraftObject, logon: parent.logon, folder: folder, draft: draft}
 	status := b.addDraftHandle(output, object)
 	out := mapiROPResult(ropCreateMessage, output, status)
@@ -203,6 +207,9 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	if object.draft.invalidRecipients() {
 		return mapiROPResult(ropSaveChangesMessage, responseIndex, mapiInvalidRecipients)
 	}
+	if object.draft.importOnly && object.imported == nil {
+		return b.savePrivateCopy(responseIndex, input, handle, object)
+	}
 	readOnly := object.draft.importOnly || flags&0x01 != 0 && flags&0x02 == 0
 	b.queueDraft(mapiDraftEffect{handle: handle, object: object, readOnly: readOnly})
 	if readOnly {
@@ -210,6 +217,47 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	}
 	out := append(mapiROPResult(ropSaveChangesMessage, responseIndex, 0), byte(input))
 	return binary.LittleEndian.AppendUint64(out, b.objectMessageID(object, object.draft.id))
+}
+
+// Assign the MID only when Execute has validated the entire batch. The
+// import receipt commits the change number and the message atomically.
+func (b *mapiROPBatch) savePrivateCopy(index, input int, handle uint32, object mapiObject) []byte {
+	replicas, ok := b.store.(mapiReplicaStore)
+	versions, hasVersions := b.store.(mapiLineageStore)
+	if !ok || !hasVersions {
+		return mapiROPResult(ropSaveChangesMessage, index, mapiNotSupported)
+	}
+	b.blockDraft(handle)
+	scope := mapiSyncScope(mapiSyncContents, object.folder)
+	receipt := &mapiImport{scope: scope}
+	object.imported = receipt
+	b.handles[handle] = object
+	if b.pendingSaves == nil {
+		b.pendingSaves = make(map[*mapiImport]*mapiSaveResult)
+	}
+	saved := &mapiSaveResult{}
+	b.pendingSaves[receipt] = saved
+	answer := binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), 0)
+	b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) (status uint32) {
+		defer func() { saved.status = status }()
+		key, err := replicas.ReserveMAPIReplicaIDs(ctx, b.user.ID, 1)
+		if err != nil || key == 0 {
+			return mapiCallFailed
+		}
+		receipt.create = &storage.MAPIReplicaImport{User: b.user.ID, Kind: "message", ID: object.draft.id, Scope: scope, Key: key, Read: true, Lineage: []byte{}}
+		if code := b.commitDraft(ctx, mapiDraftEffect{handle: handle, object: object, readOnly: true}); code != 0 {
+			return code
+		}
+		saved.key = key
+		binary.LittleEndian.PutUint64(answer[7:], mapiReplicaID(key))
+		// A failure to read back the key must not turn a committed append
+		// into a failed save that the client would retry.
+		if current, err := versions.MAPISyncObserved(ctx, b.user.ID, scope, key); err == nil && current.ID == object.draft.id {
+			saved.counter = current.Counter
+		}
+		return 0
+	}})
+	return answer
 }
 
 func (b *mapiROPBatch) deferDraftSubmit(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {

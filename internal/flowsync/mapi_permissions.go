@@ -4,6 +4,8 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -29,16 +31,12 @@ func (b *mapiROPBatch) openPermissions(ctx context.Context, r *mapiReader, input
 	if folder.shared || !b.folderAllowed(ctx, folder) {
 		return reply(mapiAccessDenied)
 	}
-	if folder.kind != kindMail {
-		return reply(mapiNotSupported)
-	}
-	// Private mail folders have no free/busy bits, even with IncludeFreeBusy.
-	return reply(b.addHandle(output, mapiObject{kind: mapiPermissionsTableObject, logon: input.logon, folder: input.folder}))
+	return reply(b.addHandle(output, mapiObject{kind: mapiPermissionsTableObject, includeFreeBusy: flags&2 != 0, logon: input.logon, folder: input.folder}))
 }
 
 func (b *mapiROPBatch) permissionRows(ctx context.Context, table mapiObject) ([]mapiObject, bool) {
 	folder := b.tree.folders[table.folder]
-	if folder.shared || folder.kind != kindMail || !b.folderAllowed(ctx, folder) {
+	if folder.shared || !b.folderAllowed(ctx, folder) {
 		return nil, false
 	}
 	var rows []mapiObject
@@ -47,15 +45,55 @@ func (b *mapiROPBatch) permissionRows(ctx context.Context, table mapiObject) ([]
 	}
 	add(mapiPermission{name: "Default"})
 	add(mapiPermission{id: ^uint64(0), name: "Anonymous"})
-	if folder.mailbox == "" {
-		return rows, true
+	rights := make(map[string]uint32)
+	switch {
+	case folder.kind == kindMail && folder.mailbox != "":
+		entries, err := b.store.ListMailboxACL(ctx, folder.mailbox)
+		if err != nil {
+			return nil, false
+		}
+		for _, acl := range entries {
+			var mask uint32
+			if strings.ContainsRune(acl.Rights, 'l') {
+				mask |= 0x400
+			}
+			if strings.ContainsRune(acl.Rights, 'r') {
+				mask |= 1
+			}
+			if strings.ContainsRune(acl.Rights, 'i') {
+				mask |= 2
+			}
+			if strings.ContainsRune(acl.Rights, 'k') {
+				mask |= 0x80
+			}
+			if strings.ContainsRune(acl.Rights, 't') && strings.ContainsRune(acl.Rights, 'e') {
+				mask |= 0x40
+			}
+			rights[acl.GranteeUserID] = mask
+		}
+	case folder.kind == kindCalendar && folder.collection != "":
+		entries, err := b.store.ListCalendarACL(ctx, folder.collection)
+		if err != nil {
+			return nil, false
+		}
+		for _, acl := range entries {
+			if mask := mapiCollectionRights(acl.Rights, table.includeFreeBusy); mask != 0 {
+				rights[acl.GranteeUserID] = mask
+			}
+		}
+	case folder.kind == kindNotes && folder.collection != "":
+		entries, err := b.store.ListNoteFolderACL(ctx, folder.collection)
+		if err != nil {
+			return nil, false
+		}
+		for _, acl := range entries {
+			if mask := mapiCollectionRights(acl.Rights, false); mask != 0 {
+				rights[acl.GranteeUserID] = mask
+			}
+		}
 	}
-	entries, err := b.store.ListMailboxACL(ctx, folder.mailbox)
-	if err != nil {
-		return nil, false
-	}
-	for _, acl := range entries {
-		user, err := b.store.GetUserByID(ctx, acl.GranteeUserID)
+	for _, id := range slices.Sorted(maps.Keys(rights)) {
+		user, err := b.store.GetUserByID(ctx, id)
 		if err != nil || user == nil {
 			return nil, false
 		}
@@ -63,25 +101,7 @@ func (b *mapiROPBatch) permissionRows(ctx context.Context, table mapiObject) ([]
 			continue
 		}
 		e := nspiEntry{user: user}
-		p := mapiPermission{id: mapiObjectID(b.user, "permission", user.ID), name: e.name(), entry: nspiPermanentID(e.dn(), e.displayType())}
-		// Project only explicit IMAP grants. Do not infer folder ownership.
-		for _, right := range acl.Rights {
-			switch right {
-			case 'l':
-				p.rights |= 0x400 // FolderVisible
-			case 'r':
-				p.rights |= 1 // ReadAny
-			case 'i':
-				p.rights |= 2 // Create
-			case 'k':
-				p.rights |= 0x80 // CreateSubfolder
-			case 't':
-				if strings.ContainsRune(acl.Rights, 'e') {
-					p.rights |= 0x40 // DeleteAny
-				}
-			}
-		}
-		add(p)
+		add(mapiPermission{id: mapiObjectID(b.user, "permission", user.ID), name: e.name(), entry: nspiPermanentID(e.dn(), e.displayType()), rights: rights[id]})
 	}
 	return rows, true
 }
@@ -100,4 +120,22 @@ func (p *mapiPermission) property(tag uint32) []byte {
 		return mapiBinaryProperty(binary.LittleEndian.AppendUint64(nil, p.id))
 	}
 	return nil
+}
+
+// Collection sharing never confers mailbox ownership or ACL editing.
+func mapiCollectionRights(level string, includeFreeBusy bool) uint32 {
+	const read = 0x401 // Visible and ReadAny
+	var availability uint32
+	if includeFreeBusy {
+		availability = 0x1800
+	}
+	switch level {
+	case "write":
+		return read | 0x62 | availability // Create, EditAny, DeleteAny
+	case "read":
+		return read | availability
+	case "freebusy":
+		return availability & 0x800
+	}
+	return 0
 }
