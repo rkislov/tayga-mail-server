@@ -39,7 +39,7 @@ func TestMAPICopyScopeAndFlags(t *testing.T) {
 	check := func(folder uint64, flags uint32, send byte, want uint32) {
 		t.Helper()
 		r := mapiReader{data: append(append([]byte{1, 0}, mapiWords(flags)...), send, 0, 0)}
-		out := b.fastTransferCopyTo(t.Context(), &r, mapiObject{kind: mapiAssociatedObject, folder: folder})
+		out := b.fastTransferCopyTo(t.Context(), &r, ropFastTransferCopyTo, mapiObject{kind: mapiAssociatedObject, folder: folder})
 		if r.bad || len(r.data) != 0 || len(out) != 6 || binary.LittleEndian.Uint32(out[2:]) != want || len(b.handles) != 0 {
 			t.Fatalf("invalid CopyTo opened a handle or returned wrong status: %x", out)
 		}

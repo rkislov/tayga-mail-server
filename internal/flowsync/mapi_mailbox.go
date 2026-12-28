@@ -51,7 +51,10 @@ const (
 	ropRestrict              = 0x14
 	ropQueryRows             = 0x15
 	ropFindRow               = 0x4f
+	ropGetStatus             = 0x16
 	ropQueryPosition         = 0x17
+	ropSeekRowFractional     = 0x1a
+	ropAbort                 = 0x38
 	ropSeekRow               = 0x18
 	ropSeekRowBookmark       = 0x19
 	ropCreateBookmark        = 0x1b
@@ -64,6 +67,9 @@ const (
 	ropOpenStream            = 0x2b
 	ropReadStream            = 0x2c
 	ropWriteStream           = 0x2d
+	ropSeekStream            = 0x2e
+	ropGetStreamSize         = 0x5e
+	ropWriteAndCommitStream  = 0x90
 	ropSetStreamSize         = 0x2f
 	ropSubmitMessage         = 0x32
 	ropTransportSend         = 0x4a
@@ -432,8 +438,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.syncImportReadStates(r, index, object), 0
 	case ropSyncGetTransferState:
 		return b.syncTransferState(r, object), 0
-	case ropFastTransferCopyTo:
-		return b.fastTransferCopyTo(ctx, r, object), 0
+	case ropFastTransferCopyTo, ropFastTransferCopyProperties:
+		return b.fastTransferCopyTo(ctx, r, op, object), 0
 	case ropFastTransferGetBuffer:
 		return b.getSyncBuffer(ctx, r, handle, index, object, budget)
 	case ropGetHierarchyTable, ropGetContentsTable:
@@ -470,7 +476,11 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.findRow(ctx, r, handle, index, object, budget)
 	case ropQueryRows:
 		return b.queryRows(ctx, r, handle, index, object, budget)
-	case ropQueryPosition, ropSeekRow:
+	case ropQueryColumnsAll:
+		return b.queryColumnsAll(ctx, index, object, budget)
+	case ropGetStatus, ropAbort:
+		return b.tableStatus(ctx, op, index, object), 0
+	case ropQueryPosition, ropSeekRow, ropSeekRowFractional:
 		return b.tablePosition(ctx, r, op, handle, index, object), 0
 	case ropGetStoreState:
 		if object.kind != mapiLogonObject {
@@ -519,13 +529,21 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.openStream(ctx, r, handle, object), 0
 	case ropReadStream:
 		return b.readStream(ctx, r, handle, index, object, budget)
-	case ropWriteStream, ropSetStreamSize, ropCommitStream:
+	case ropGetStreamSize, ropSeekStream:
+		return b.streamPosition(ctx, r, op, handle, index, object), 0
+	case ropWriteStream, ropSetStreamSize, ropCommitStream, ropWriteAndCommitStream:
 		return b.editDraftStream(r, op, handle, index, object), 0
+	case ropGetPropertiesAll, ropGetPropertiesList:
+		return b.enumerateProperties(ctx, r, op, index, object, budget)
+	case ropDeleteProperties:
+		return b.deleteAssociatedProperties(ctx, r, handle, index, object), 0
 	case ropGetProperties:
 		size := int(r.number(2))
-		wantUnicode := uint16(r.number(2)) // String encoding follows the requested property type.
+		wantUnicode := uint16(r.number(2))
 		tags := mapiReadTags(r, int(r.number(2)))
 		return b.getProperties(ctx, index, object, tags, size, wantUnicode), 0
+	case ropQueryNamedProperties:
+		return b.queryNamedProperties(ctx, r, index, object, budget)
 	case ropIDsFromNames:
 		return b.idsFromNames(ctx, r, index, accessible), 0
 	case ropNamesFromIDs:

@@ -424,16 +424,33 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 	return answer
 }
 
-func (b *mapiROPBatch) mergeAssociated(ctx context.Context, folder mapiFolder, s *mapiSyncContext, final *mapiSyncSnapshot) uint32 {
-	if folder.shared {
-		return 0
+// Private metadata can carry an explicit PidTagMessageDeliveryTime.
+// For ordinary mail, modified already contains the mailbox delivery date.
+func (item *mapiSyncItem) deliveryTime() time.Time {
+	if raw := item.associated[0x0e060040]; len(raw) == 8 {
+		if delivered := mapiReadFileTime(raw); delivered != nil {
+			return *delivered
+		}
 	}
-	if b.tree.privateContents(folder.fid) {
-		if code := b.mergePropertyItems(ctx, folder, s, final, true); code != 0 {
+	return item.modified
+}
+
+func (b *mapiROPBatch) mergeAssociated(ctx context.Context, folder mapiFolder, s *mapiSyncContext, final *mapiSyncSnapshot) uint32 {
+	if !folder.shared {
+		if b.tree.privateContents(folder.fid) {
+			if code := b.mergePropertyItems(ctx, folder, s, final, true); code != 0 {
+				return code
+			}
+		}
+		if code := b.mergePropertyItems(ctx, folder, s, final, false); code != 0 {
 			return code
 		}
 	}
-	return b.mergePropertyItems(ctx, folder, s, final, false)
+	// MS-OXCFXICS 3.2.5.9.1.1 orders the combined download, including FAI.
+	if s.extra&mapiSyncDelivery != 0 {
+		slices.SortStableFunc(final.changes, func(a, b mapiSyncItem) int { return b.deliveryTime().Compare(a.deliveryTime()) })
+	}
+	return 0
 }
 
 func (b *mapiROPBatch) mergePropertyItems(ctx context.Context, folder mapiFolder, s *mapiSyncContext, final *mapiSyncSnapshot, normal bool) uint32 {

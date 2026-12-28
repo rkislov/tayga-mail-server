@@ -101,7 +101,36 @@ func (b *mapiROPBatch) messageCount(ctx context.Context, folder uint64) (int, bo
 	return page.Total, err == nil
 }
 
+// MS-OXCTABL 3.2.5.6-7. The table operations run synchronously, so
+// GetStatus reports completion and there is no asynchronous work to abort.
+func (b *mapiROPBatch) tableStatus(ctx context.Context, op byte, index int, object mapiObject) []byte {
+	if object.kind == 0 {
+		return mapiROPResult(op, index, mapiInvalidObject)
+	}
+	if !object.kind.isTable() || op == ropAbort && object.kind != mapiContentsObject && object.kind != mapiHierarchyObject {
+		return mapiROPResult(op, index, mapiNotSupported)
+	}
+	if !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
+		return mapiROPResult(op, index, mapiAccessDenied)
+	}
+	if op == ropAbort {
+		const unableToAbort = 0x80040114
+		return mapiROPResult(op, index, unableToAbort)
+	}
+	return append(mapiROPResult(op, index, 0), 0)
+}
+
 func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
+	var numerator, denominator uint64
+	if op == ropSeekRowFractional {
+		numerator, denominator = r.number(4), r.number(4)
+		if denominator == 0 {
+			return mapiROPResult(op, index, mapiInvalidParameter)
+		}
+		if object.kind != 0 && !object.kind.isTable() {
+			return mapiROPResult(op, index, mapiNotSupported)
+		}
+	}
 	var origin, countResult uint64
 	var count int64
 	if op == ropSeekRow {
@@ -174,6 +203,13 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 	if op == ropQueryPosition {
 		out = binary.LittleEndian.AppendUint32(out, uint32(min(position, math.MaxUint32)))
 		return binary.LittleEndian.AppendUint32(out, uint32(min(total, math.MaxUint32)))
+	}
+	if op == ropSeekRowFractional {
+		// MS-OXCTABL 3.2.5.11. Round to the nearest cursor boundary.
+		n := uint64(min(total, math.MaxUint32))
+		object.position = int((n*min(numerator, denominator) + denominator/2) / denominator)
+		b.handles[handle] = object
+		return out
 	}
 	switch origin {
 	case 0:
@@ -590,6 +626,14 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 		}
 		object.message = message
 		for _, tag := range tags {
+			if uint16(tag) == 0 {
+				for _, col := range mapiRowColumns(object.kind, kindMail) {
+					if col>>16 == tag>>16 {
+						tag = col
+						break
+					}
+				}
+			}
 			if object.kind == mapiMessageObject && (tag == 0x1000001f || tag == 0x10130102 || tag == 0x0e1b000b) ||
 				object.kind == mapiAttachmentObject && tag == 0x37010102 {
 				content = b.currentContent(ctx, object)
@@ -605,13 +649,13 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 		}
 		// Reserve the exact row size before any writes. The server allocates
 		// the fixed-width change key only when the preceding save commits.
-		answer := append(mapiROPResult(ropGetProperties, index, 0), b.propertyRow(ctx, object, tags, size, nil, nil)...)
+		answer := append(mapiROPResult(ropGetProperties, index, 0), b.typedPropertyRow(ctx, object, tags, size, nil, nil, wantUnicode != 0)...)
 		b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) uint32 {
 			if saved.status != 0 {
 				read.finish(saved.status, 6)
 				return saved.status
 			}
-			row := b.propertyRow(ctx, object, tags, size, nil, read)
+			row := b.typedPropertyRow(ctx, object, tags, size, nil, read, wantUnicode != 0)
 			if saved.counter == 0 || len(row) != len(answer)-6 {
 				read.finish(mapiCallFailed, 6)
 				return mapiCallFailed
@@ -628,7 +672,7 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 		}})
 		return answer
 	}
-	return respond(0, b.propertyRow(ctx, object, tags, size, content, read))
+	return respond(0, b.typedPropertyRow(ctx, object, tags, size, content, read, wantUnicode != 0))
 }
 
 func (b *mapiROPBatch) readBody(message *storage.Message) *messageContent {
@@ -656,15 +700,53 @@ func (b *mapiROPBatch) readMAPIBody(message *storage.Message, maxMessage int64) 
 }
 
 type mapiProperty struct {
-	wire []byte
-	err  uint32
+	actual uint16
+	wire   []byte
+	err    uint32
 }
 
 func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags []uint32, valueLimit int, content *messageContent, read *mapiPropertyRead) []byte {
+	return b.typedPropertyRow(ctx, object, tags, valueLimit, content, read, true)
+}
+
+func (b *mapiROPBatch) typedPropertyRow(ctx context.Context, object mapiObject, tags []uint32, valueLimit int, content *messageContent, read *mapiPropertyRead, unicode bool) []byte {
+	var candidates []uint32
 	values := make([]mapiProperty, len(tags))
 	flags := byte(0)
 	for i, tag := range tags {
-		value := b.property(ctx, object, tag)
+		if uint16(tag) == 0 {
+			if candidates == nil {
+				candidates = propertyCandidates(object)
+				if candidates == nil {
+					candidates = mapiRowColumns(object.kind, b.tree.folders[object.folder].kind)
+				}
+			}
+			// MS-OXCDATA 2.11.6 places the type before the optional row flag.
+			for _, candidate := range candidates {
+				if candidate>>16 == tag>>16 {
+					tag = candidate
+					break
+				}
+			}
+			values[i].actual = uint16(tag)
+		}
+		var value []byte
+		if uint16(tag) != 0 {
+			value = b.property(ctx, object, tag)
+		}
+		if values[i].actual != 0 && value != nil {
+			var send byte
+			if unicode {
+				send = 8
+			}
+			wireTag, converted, ok := mapiCopyStrings(tag, value, send)
+			if ok {
+				values[i].actual = uint16(wireTag)
+				value = converted
+			} else {
+				value = nil
+			}
+		}
 		tooLarge := false
 		const maxInlineProperty = 12 << 10
 		if object.kind == mapiAttachmentObject && tag == 0x37010102 {
@@ -702,6 +784,9 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 		default:
 			values[i].wire = value
 		}
+		if uint16(tags[i]) == 0 && values[i].err != 0 {
+			values[i].actual = 0x000a
+		}
 		read.property(i, values[i].err, len(values[i].wire))
 	}
 	if read != nil {
@@ -709,6 +794,9 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 	}
 	out := []byte{flags}
 	for _, value := range values {
+		if value.actual != 0 {
+			out = binary.LittleEndian.AppendUint16(out, value.actual)
+		}
 		if flags != 0 {
 			if value.err != 0 {
 				out = binary.LittleEndian.AppendUint32(append(out, 0x0a), value.err)

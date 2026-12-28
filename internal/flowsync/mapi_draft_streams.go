@@ -93,11 +93,18 @@ func (b *mapiROPBatch) hasUncommittedDraftStream(parent uint32) bool {
 	return false
 }
 
+func (b *mapiROPBatch) fitsStream(handle uint32, o mapiObject, size uint64) bool {
+	if size > uint64(max(0, mapiMaxDraftBytes-b.draftMemory(handle))) {
+		return false
+	}
+	return b.handles[o.stream.parent].kind != mapiAssociatedObject || uint16(o.tag) != 0x0102 || size <= 65535
+}
+
 func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
 	var data []byte
 	var size uint64
 	switch op {
-	case ropWriteStream:
+	case ropWriteStream, ropWriteAndCommitStream:
 		data = r.take(int(r.number(2)))
 	case ropSetStreamSize:
 		size = r.number(8)
@@ -111,46 +118,48 @@ func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, in
 		return mapiDraftStreamResult(op, index, mapiAccessDenied, 0)
 	}
 	next := *object.stream
-	if op == ropCommitStream {
-		if draft.kind == mapiAssociatedObject {
-			edit, status := b.commitAssociatedStream(parent, draft.associated, object.tag, next.data)
-			if status != 0 {
-				return mapiROPResult(op, index, status)
-			}
-			draft.associated = edit
-		} else if draft.kind == mapiOutAttachmentObject {
-			attachment := *draft.outAttachment
-			attachment.file.Data, attachment.dirty = next.data, true
-			if attachment.size()+b.draftMemory(parent) > mapiMaxDraftBytes {
-				return mapiROPResult(op, index, mapiOutOfMemory)
-			}
-			draft.outAttachment = &attachment
-		} else {
-			value, status := b.commitBodyStream(parent, draft, object.tag, next.data)
-			if status != 0 {
-				return mapiROPResult(op, index, status)
-			}
-			draft.draft = value
-		}
-		b.handles[parent] = draft
-		next.dirty = false
-	} else {
-		if op == ropWriteStream {
+	// MS-OXCPRPT 3.2.5.23. Keep the write and seek pointer local until
+	// the commit succeeds, even when validation of the property fails.
+	if op != ropCommitStream {
+		if op != ropSetStreamSize {
 			size = uint64(max(object.position+len(data), len(next.data)))
 		}
-		if size > uint64(max(0, mapiMaxDraftBytes-b.draftMemory(handle))) ||
-			(draft.kind == mapiAssociatedObject && uint16(object.tag) == 0x0102 && size > 65535) {
+		if !b.fitsStream(handle, object, size) {
 			return mapiDraftStreamResult(op, index, mapiOutOfMemory, 0)
 		}
 		resized := make([]byte, int(size))
 		copy(resized, next.data)
-		if op == ropWriteStream {
+		if op != ropSetStreamSize {
 			copy(resized[object.position:], data)
 			object.position += len(data)
 		} else {
 			object.position = min(object.position, len(resized))
 		}
 		next.data, next.dirty = resized, true
+	}
+	if op == ropCommitStream || op == ropWriteAndCommitStream {
+		if draft.kind == mapiAssociatedObject {
+			edit, status := b.commitAssociatedStream(parent, draft.associated, object.tag, next.data)
+			if status != 0 {
+				return mapiDraftStreamResult(op, index, status, 0)
+			}
+			draft.associated = edit
+		} else if draft.kind == mapiOutAttachmentObject {
+			attachment := *draft.outAttachment
+			attachment.file.Data, attachment.dirty = next.data, true
+			if attachment.size()+b.draftMemory(parent) > mapiMaxDraftBytes {
+				return mapiDraftStreamResult(op, index, mapiOutOfMemory, 0)
+			}
+			draft.outAttachment = &attachment
+		} else {
+			value, status := b.commitBodyStream(parent, draft, object.tag, next.data)
+			if status != 0 {
+				return mapiDraftStreamResult(op, index, status, 0)
+			}
+			draft.draft = value
+		}
+		b.handles[parent] = draft
+		next.dirty = false
 	}
 	object.stream = &next
 	b.handles[handle] = object
@@ -183,7 +192,7 @@ func (b *mapiROPBatch) commitBodyStream(parent uint32, draft mapiObject, tag uin
 
 func mapiDraftStreamResult(op byte, index int, status uint32, count int) []byte {
 	out := mapiROPResult(op, index, status)
-	if op == ropWriteStream {
+	if op == ropWriteStream || op == ropWriteAndCommitStream {
 		out = binary.LittleEndian.AppendUint16(out, uint16(count))
 	}
 	return out

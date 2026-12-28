@@ -511,6 +511,20 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 			if len(reverse) < 8 || !bytes.Equal(reverse[8:], lookup[6:]) {
 				t.Fatalf("reverse name lookup: %x", reverse)
 			}
+			// MS-OXCPRPT 3.2.5.6. Match sets by their wire GUID, retain the
+			// order of ids and names, and ignore unassigned flag bits.
+			queryNames := append([]byte{0x5f, 0, 0, 0x82, 1}, setGUID...)
+			q, _ := call(append(queryNames, 0x5f, 0, 0, 3, 0), handles[1])
+			wantQuery := append([]byte{0x5f, 0, 0, 0, 0, 0, 1, 0}, ids[10:]...)
+			wantQuery = append(wantQuery, labelName...)
+			wantQuery = append(wantQuery, 0x5f, 0, 0, 0, 0, 0, 0, 0)
+			if !bytes.Equal(q, wantQuery) {
+				t.Fatalf("filtered names %x", q)
+			}
+			q, _ = call(append([]byte{0x5f, 0, 0, 1, 1}, setGUID...), logon)
+			if len(q) != 8+6*(2+21) || binary.LittleEndian.Uint16(q[6:]) != 6 || !bytes.Equal(q[18:20], ids[8:10]) || !bytes.HasSuffix(q, lid) {
+				t.Fatalf("built-in and assigned LIDs %x", q)
+			}
 			storeNames := store.(interface {
 				MAPINames(context.Context, string) (map[uint16][]byte, error)
 			})
@@ -1209,9 +1223,32 @@ func verifyMAPIViews(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint3
 		code(opened, 0)
 		props := mapiTestTags(7, 1, 0x65e20102, 0x65e30102, 0x30080040, 0x0e0b0102, 0x001a001f)
 		props[5] = 0
-		row, _ := call(props, logon, reader[1])
+		// The F9 read path. Compare the independent encodings of identity,
+		// last modification time, class and lineage rather than just status.
+		copyReq := []byte{0x4d, 0, 1, 2, 0, 0, 0x20, 0, 0, 9, 0, 0, 0x4e, 0, 2, 0xbe, 0xba, 0xff, 0x7f}
+		fx, h := call(copyReq, logon, reader[1], mapiTestUnused)
+		code(fx, 0)
+		code(fx[6:], 0)
+		if len(fx) < 21 || binary.LittleEndian.Uint16(fx[12:]) != 3 || int(binary.LittleEndian.Uint16(fx[19:])) != len(fx)-21 {
+			t.Fatalf("invalid CopyTo %x", fx)
+		}
+		row, _ := call(append([]byte{1, 0, 2}, props...), h...)
 		if len(row) < 41 || row[6] != 0 || !bytes.HasSuffix(row, append([]byte{0, 0}, mapiTestUTF16(name)...)) {
 			t.Fatalf("incomplete F9 property row %s %x", name, row)
+		}
+		buf := fx[21:]
+		offset := 7
+		for _, tag := range []uint32{0x65e20102, 0x65e30102} {
+			value := mapiTestSyncBinary(t, buf, tag)
+			if offset+2+len(value) > len(row) || int(binary.LittleEndian.Uint16(row[offset:])) != len(value) || !bytes.Equal(row[offset+2:offset+2+len(value)], value) {
+				t.Fatalf("inconsistent property %x", tag)
+			}
+			offset += 2 + len(value)
+		}
+		if offset+10 > len(row) || !bytes.Contains(buf, append([]byte{0x40, 0, 8, 0x30}, row[offset:offset+8]...)) ||
+			!bytes.Equal(mapiTestSyncBinary(t, buf, 0x001a001f), row[offset+10:]) ||
+			!bytes.HasSuffix(buf, []byte{3, 0, 0x16, 0x40, 13, 0, 18, 14, 3, 0, 0x16, 0x40, 13, 0, 19, 14}) {
+			t.Fatalf("inconsistent F9 metadata: %x / %x", buf, row)
 		}
 		release(reader[1])
 	}

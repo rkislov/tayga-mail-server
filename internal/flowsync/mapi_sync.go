@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -22,18 +21,20 @@ const (
 	ropSyncStateEnd          = 0x77
 	ropSyncGetTransferState  = 0x82
 
-	mapiSyncContents  = 1
-	mapiSyncHierarchy = 2
-	mapiSyncUnicode   = 0x0001
-	mapiSyncNoDelete  = 0x0002
-	mapiSyncRead      = 0x0008
-	mapiSyncNormal    = 0x0020
-	mapiSyncOnly      = 0x0080
-	mapiSyncNoForeign = 0x0100
-	mapiSyncEID       = 1
-	mapiSyncSize      = 2
-	mapiSyncCN        = 4
-	mapiSyncDelivery  = 8
+	mapiSyncContents    = 1
+	mapiSyncHierarchy   = 2
+	mapiSyncUnicode     = 0x0001
+	mapiSyncNoDelete    = 0x0002
+	mapiSyncRead        = 0x0008
+	mapiSyncNormal      = 0x0020
+	mapiSyncOnly        = 0x0080
+	mapiSyncNoForeign   = 0x0100
+	mapiSyncReserved    = 0x1000
+	mapiSyncIgnoreOnFAI = 0x4000
+	mapiSyncEID         = 1
+	mapiSyncSize        = 2
+	mapiSyncCN          = 4
+	mapiSyncDelivery    = 8
 
 	mapiSyncGiven       = 0x40170003
 	mapiSyncSeen        = 0x67960102
@@ -56,6 +57,7 @@ type mapiSyncUpload struct {
 type mapiSyncContext struct {
 	kind        byte
 	flags       uint16
+	send        byte
 	extra       uint32
 	tags        []uint32
 	initial     mapiSyncState
@@ -114,12 +116,14 @@ func (b *mapiROPBatch) configureSync(r *mapiReader, object mapiObject) []byte {
 	switch {
 	case object.kind != mapiFolderObject:
 		return mapiROPResult(ropSyncConfigure, output, mapiInvalidObject)
-	case len(restriction) != 0:
+	case flags&mapiSyncReserved != 0:
+		return mapiROPResult(ropSyncConfigure, output, mapiInvalidParameter)
+	case len(restriction) != 0 || send&2 != 0:
 		return mapiROPResult(ropSyncConfigure, output, mapiNotSupported)
 	case kind != mapiSyncContents && kind != mapiSyncHierarchy, r.bad, send&1 != byte(flags&1):
 		return mapiROPResult(ropSyncConfigure, output, mapiBadROP)
 	}
-	s := &mapiSyncContext{kind: kind, flags: flags, extra: extra, tags: tags}
+	s := &mapiSyncContext{kind: kind, flags: flags, send: send, extra: extra, tags: tags}
 	return mapiROPResult(ropSyncConfigure, output, b.addSyncHandle(output, object, s))
 }
 
@@ -357,9 +361,6 @@ func (b *mapiROPBatch) syncItems(ctx context.Context, folder mapiFolder, s *mapi
 		}
 		if len(messages) > mapiSyncMaxObjects {
 			return nil, mapiOutOfMemory
-		}
-		if s.extra&mapiSyncDelivery != 0 {
-			slices.SortStableFunc(messages, func(a, b *storage.Message) int { return b.InternalDate.Compare(a.InternalDate) })
 		}
 		for _, msg := range messages {
 			if storage.HasFlag(msg.Flags, `\Deleted`) {

@@ -4,7 +4,6 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
-	"maps"
 	"math"
 	"net/mail"
 	"slices"
@@ -249,20 +248,17 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 	}
 	f.marker(fxMessage)
 	if item.associated != nil {
-		if !b.loadNames(ctx) {
+		filter := s
+		if !item.normalMetadata && s.flags&mapiSyncOnly != 0 && s.flags&mapiSyncIgnoreOnFAI != 0 {
+			filter = &mapiSyncContext{}
+		}
+		if !b.transferProperties(ctx, &f, filter, item.associated, s.send|byte(s.flags&mapiSyncUnicode)) {
 			return mapiFastFragment{}, mapiCallFailed
 		}
-		f.names = b.names.names
-		for _, tag := range slices.Sorted(maps.Keys(item.associated)) {
-			if !s.includes(tag) {
-				continue
-			}
-			if !f.associatedProperty(tag, item.associated[tag]) {
-				return mapiFastFragment{}, mapiCallFailed
-			}
-		}
+		f.emptyChildren(filter)
 	} else if item.pim != nil {
 		b.syncPIMProperties(&f, s, item, textKind)
+		f.emptyChildren(s)
 	} else if !b.syncMailProperties(&f, s, item, textKind) {
 		return mapiFastFragment{}, mapiCallFailed
 	}
@@ -294,9 +290,9 @@ func mapiXID(replica []byte, counter uint64) []byte {
 }
 
 func (s *mapiSyncContext) includes(tag uint32) bool {
+	kind := uint16(tag) &^ 0x1000
 	listed := slices.Contains(s.tags, tag) || slices.Contains(s.tags, tag&0xffff0000) ||
-		uint16(tag) == 0x001f && slices.Contains(s.tags, tag&0xffff0000|0x001e) ||
-		uint16(tag) == 0x001e && slices.Contains(s.tags, tag&0xffff0000|0x001f)
+		(kind == 0x001e || kind == 0x001f) && slices.Contains(s.tags, tag^1)
 	return listed == (s.flags&mapiSyncOnly != 0)
 }
 

@@ -228,3 +228,60 @@ func (b *mapiROPBatch) readStream(ctx context.Context, r *mapiReader, handle uin
 	b.handles[handle] = object
 	return out, 0
 }
+
+// MS-OXCPRPT 3.2.5.16 and 3.2.5.18. Check the signed displacement
+// before adding it. A rejected request must leave the cursor unchanged.
+func (b *mapiROPBatch) streamPosition(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, o mapiObject) []byte {
+	const (
+		seekError     = 0x80030019
+		invalidOrigin = 0x80030057
+	)
+	var origin uint64
+	var delta int64
+	if op == ropSeekStream {
+		origin, delta = r.number(1), int64(r.number(8))
+	}
+	if o.kind != mapiStreamObject {
+		return mapiROPResult(op, index, mapiInvalidObject)
+	}
+	value, ok := b.streamValue(ctx, o)
+	if !ok {
+		return mapiROPResult(op, index, mapiNotFound)
+	}
+	out := mapiROPResult(op, index, 0)
+	if op == ropGetStreamSize {
+		return binary.LittleEndian.AppendUint32(out, uint32(len(value)))
+	}
+	var base int64
+	switch origin {
+	case 0:
+	case 1:
+		base = int64(o.position)
+	case 2:
+		base = int64(len(value))
+	default:
+		return mapiROPResult(op, index, invalidOrigin)
+	}
+	if delta < -base || delta > 1<<31-base {
+		return mapiROPResult(op, index, seekError)
+	}
+	pos := uint64(base + delta)
+	if pos > uint64(len(value)) {
+		// Growing the stream is a write, subject to the same parent and
+		// allocation limits as SetStreamSize. Read-only data cannot grow.
+		if o.stream == nil || !o.stream.writable || !b.streamWritable(o.stream.parent, b.handles[o.stream.parent]) {
+			return mapiROPResult(op, index, mapiAccessDenied)
+		}
+		if !b.fitsStream(handle, o, pos) {
+			return mapiROPResult(op, index, mapiOutOfMemory)
+		}
+		next := *o.stream
+		next.data = make([]byte, int(pos))
+		copy(next.data, value)
+		next.dirty = true
+		o.stream = &next
+	}
+	o.position = int(pos)
+	b.handles[handle] = o
+	return binary.LittleEndian.AppendUint64(out, pos)
+}
