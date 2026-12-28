@@ -81,6 +81,10 @@ func (b *mapiROPBatch) messageCount(ctx context.Context, folder uint64) (int, bo
 	if !b.folderAllowed(ctx, f) {
 		return 0, false
 	}
+	if f.folderType == mapiSearchFolder {
+		rows, ok := b.searchContents(ctx, folder)
+		return len(rows), ok
+	}
 	if f.kind != kindMail {
 		ids, ok := b.pimIDsForFolder(ctx, f)
 		return len(ids), ok
@@ -93,12 +97,12 @@ func (b *mapiROPBatch) messageCount(ctx context.Context, folder uint64) (int, bo
 	if id == "" {
 		return 0, true
 	}
-	pager, ok := b.store.(storage.MessagePageReader)
+	pager, ok := b.store.(storage.MAPIMessageReader)
 	if !ok {
 		return 0, false
 	}
-	page, err := pager.ListMessagePage(ctx, id, 1, 0, false)
-	return page.Total, err == nil
+	counts, err := pager.CountMAPIMessages(ctx, id)
+	return counts.Total, err == nil
 }
 
 // MS-OXCTABL 3.2.5.6-7. The table operations run synchronously, so
@@ -298,6 +302,13 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	if object.restriction != nil || len(object.sort) != 0 && !dateOrder {
 		return b.sortedTablePage(ctx, object, count, forward)
 	}
+	if folder.folderType == mapiSearchFolder && object.kind == mapiContentsObject && !object.faiTable {
+		items, ok := b.searchContents(ctx, folder.fid)
+		if !ok {
+			return nil, 0, 0, false
+		}
+		return mapiTableRowsPage(items, object.position, count, forward)
+	}
 	if object.faiTable || object.kind == mapiContentsObject && b.tree.privateContents(object.folder) {
 		if object.empty {
 			return nil, 0, 0, true
@@ -403,7 +414,7 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	if folder.mailbox == "" {
 		return nil, 0, 0, true
 	}
-	pager, ok := b.store.(storage.MessagePageReader)
+	pager, ok := b.store.(storage.MAPIMessageReader)
 	if !ok {
 		return nil, 0, 0, false
 	}
@@ -412,14 +423,14 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 		start = max(start-count, 0)
 	}
 	ascending := dateOrder && !object.sort[0].descending
-	page, err := pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), start, ascending)
+	page, err := pager.ListMAPIMessagePage(ctx, folder.mailbox, max(count, 1), start, ascending)
 	if err != nil {
 		return nil, 0, 0, false
 	}
 	position := min(object.position, page.Total)
 	low, high := mapiPageBounds(position, count, forward, page.Total)
 	if !forward && page.Offset != low {
-		page, err = pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), low, ascending)
+		page, err = pager.ListMAPIMessagePage(ctx, folder.mailbox, max(count, 1), low, ascending)
 		if err != nil {
 			return nil, 0, 0, false
 		}
@@ -545,7 +556,7 @@ func (b *mapiROPBatch) openMessage(ctx context.Context, r *mapiReader, object ma
 	}
 	stage = "mail"
 	msg, err := b.store.GetMessageByID(ctx, ref.id)
-	if err != nil || msg.MailboxID != box.mailbox {
+	if err != nil || msg.MailboxID != box.mailbox || storage.HasFlag(msg.Flags, "\\Deleted") {
 		return mapiROPResult(ropOpenMessage, output, mapiNotFound)
 	}
 	opened := mapiObject{kind: mapiMessageObject, logon: object.logon, folder: folder, message: msg}
@@ -621,7 +632,7 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 	var content *messageContent
 	if object.kind == mapiMessageObject || object.kind == mapiAttachmentObject {
 		message, err := b.store.GetMessageByID(ctx, object.message.ID)
-		if err != nil || message.MailboxID != b.tree.folders[object.folder].mailbox {
+		if err != nil || message.MailboxID != b.tree.folders[object.folder].mailbox || storage.HasFlag(message.Flags, "\\Deleted") {
 			return respond(mapiNotFound, nil)
 		}
 		object.message = message
@@ -810,6 +821,13 @@ func (b *mapiROPBatch) typedPropertyRow(ctx context.Context, object mapiObject, 
 }
 
 func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint32) []byte {
+	if tag == 0x0e170003 && object.kind == mapiMessageObject && object.message != nil {
+		var v map[uint64]uint32
+		if _, code := b.localState(ctx, object.folder, localStatus, &v); code == 0 {
+			return mapiWords(v[b.messageID(object.message.ID)])
+		}
+		return nil
+	}
 	if object.kind == mapiCategoryObject {
 		return b.tableRowProperty(object, tag)
 	}

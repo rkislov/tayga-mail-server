@@ -50,6 +50,7 @@ type mapiNotification struct {
 }
 
 type mapiNotifications struct {
+	hub           *mapiHTTP
 	mu            sync.Mutex
 	registrations map[uint32]*mapiNotificationRegistration
 	pending       []mapiNotification

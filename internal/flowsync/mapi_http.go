@@ -236,6 +236,9 @@ func (h *mapiHTTP) serve(w http.ResponseWriter, r *http.Request, endpoint string
 		defer func() {
 			h.mu.Lock()
 			session.busy = false
+			if cookie, err := r.Cookie(mapiContextCookie); err == nil && h.sessions[cookie.Value] != session {
+				session.mailbox.releaseStreamLocks()
+			}
 			h.mu.Unlock()
 		}()
 		result = run(session)
@@ -285,12 +288,18 @@ func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage
 	h.mu.Lock()
 	if cookie, err := r.Cookie(mapiContextCookie); err == nil {
 		if existing, ok := h.sessions[cookie.Value]; ok && existing.belongsTo(user, endpoint) {
+			if !existing.busy {
+				existing.mailbox.releaseStreamLocks()
+			}
 			delete(h.sessions, cookie.Value)
 		}
 	}
 	count := 0
 	for key, existing := range h.sessions {
 		if !existing.expires.After(now) {
+			if !existing.busy {
+				existing.mailbox.releaseStreamLocks()
+			}
 			delete(h.sessions, key)
 		} else if existing.user == user.ID && existing.tenant == user.TenantID {
 			count++
@@ -302,7 +311,8 @@ func (h *mapiHTTP) connect(w http.ResponseWriter, r *http.Request, user *storage
 		return
 	}
 	h.sessions[token] = &mapiSession{
-		user: user.ID, tenant: user.TenantID, endpoint: endpoint,
+		notifications: mapiNotifications{hub: h},
+		user:          user.ID, tenant: user.TenantID, endpoint: endpoint,
 		sequence: sequence, expires: now.Add(mapiIdleTimeout), directory: directory,
 	}
 	h.mu.Unlock()
@@ -321,6 +331,9 @@ func (h *mapiHTTP) advance(w http.ResponseWriter, r *http.Request, user *storage
 	defer h.mu.Unlock()
 	session, ok := h.sessions[cookie.Value]
 	if !ok || !session.expires.After(now) {
+		if ok && !session.busy {
+			session.mailbox.releaseStreamLocks()
+		}
 		delete(h.sessions, cookie.Value)
 		return nil, mapiSessionNotFound
 	}
@@ -341,6 +354,9 @@ func (h *mapiHTTP) advance(w http.ResponseWriter, r *http.Request, user *storage
 		if session.waitCancel != nil {
 			session.waitDisconnected = operation == "Disconnect"
 			session.waitCancel()
+		}
+		if !session.busy {
+			session.mailbox.releaseStreamLocks()
 		}
 		delete(h.sessions, cookie.Value)
 		mapiSetCookie(w, endpoint, mapiContextCookie, "", -1)

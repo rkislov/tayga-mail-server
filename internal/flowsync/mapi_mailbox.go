@@ -141,6 +141,11 @@ type mapiFolderTree struct {
 }
 
 type mapiObject struct {
+	spooler     bool
+	fxVersion   [6]byte
+	perUser     *mapiPerUserWrite
+	destination *mapiFXDestination
+
 	// Only the logon handle owns this bounded set. It is updated at commit,
 	// never while decoding an unvalidated Execute.
 	trashImports     map[uint64]uint64
@@ -184,6 +189,7 @@ type mapiMessageRef struct {
 }
 
 type mapiMailboxSession struct {
+	locks      *lockSession
 	tree       *mapiFolderTree
 	handles    map[uint32]mapiObject
 	messages   map[uint64]mapiMessageRef
@@ -191,7 +197,8 @@ type mapiMailboxSession struct {
 }
 
 type mapiROPBatch struct {
-	names *mapiNameTable
+	notificationHub *mapiHTTP
+	names           *mapiNameTable
 	mapiMailboxSession
 	store           storage.Driver
 	user            *storage.User
@@ -218,6 +225,8 @@ type mapiROPBatch struct {
 }
 
 func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, mail *mailstore.Store, sender *mailSubmission, user *storage.User, input []byte, maxOutput uint32, now time.Time, notifier *mapiNotifications) []byte {
+	s.beginStreamActivity(now, user)
+	defer s.endStreamActivity()
 	if len(input) == 0 {
 		if notifier != nil && maxOutput >= mapiRPCHeaderSize+2 {
 			batch := mapiROPBatch{mapiMailboxSession: *s, store: store, user: user}
@@ -250,9 +259,18 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 		indices:  bytes.Clone(payload[ropEnd:]),
 		maxReply: int(min(maxOutput, mapiRPCMaxPayload+mapiRPCHeaderSize)) - mapiRPCHeaderSize - len(payload[ropEnd:]),
 	}
+	if notifier != nil {
+		batch.notificationHub = notifier.hub
+	}
 	if err := batch.loadReplicaMessages(ctx); err != nil {
 		return mapiWords(mapiCallFailed, 0)
 	}
+	locksCommitted := false
+	defer func() {
+		if !locksCommitted {
+			batch.finishLocks(false)
+		}
+	}()
 	request := mapiReader{data: payload[2:ropEnd]}
 	response := make([]byte, 2)
 	for operations := 0; len(request.data) != 0; operations++ {
@@ -269,7 +287,7 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:invalid", op))
 			case status != 0:
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:0x%08x", op, status))
-			case len(result) >= 6 && result[0] == op:
+			case len(result) >= 6 && (result[0] == op || op == ropGetMessageStatus && result[0] == ropSetMessageStatus):
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:0x%08x", op, binary.LittleEndian.Uint32(result[2:6])))
 			default:
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x", op))
@@ -297,6 +315,8 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 			return mapiWords(mapiCallFailed, 0)
 		}
 	}
+	batch.finishLocks(true)
+	locksCommitted = true
 	response = batch.commitWrites(ctx, response)
 	if notifier != nil {
 		response = notifier.drain(ctx, &batch, response, batch.maxReply)
@@ -345,7 +365,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 				b.releaseLogon(logon)
 			} else if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject || object.kind == mapiAssociatedObject {
 				for id, child := range b.handles {
-					if child.stream != nil && child.stream.parent == handle || child.attachmentParent == handle {
+					if child.stream != nil && child.stream.parent == handle || child.attachmentParent == handle || child.destination != nil && child.destination.parent == handle {
 						delete(b.handles, id)
 					}
 				}
@@ -488,13 +508,6 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		}
 		// Tayga does not expose Exchange mailbox maintenance state flags.
 		return binary.LittleEndian.AppendUint32(mapiROPResult(op, index, 0), 0), 0
-	case ropGetReceiveFolder:
-		r.ascii(255)
-		if object.kind != mapiLogonObject {
-			return mapiROPResult(op, index, mapiInvalidObject), 0
-		}
-		// In the absence of an explicit mapping, mail goes to the Inbox.
-		return append(binary.LittleEndian.AppendUint64(mapiROPResult(op, index, 0), b.tree.special[4]), 0), 0
 	case ropIDFromLongTermID:
 		return b.idFromLongTermID(r, index, object), 0
 	case ropSetReplicaMidsetDeleted:
@@ -549,9 +562,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 	case ropNamesFromIDs:
 		return b.namesFromIDs(ctx, r, index, accessible), 0
 	default:
-		// The size of an unsupported operation is unknown, so it cannot be
-		// skipped safely in a chain.
-		return nil, mapiNotSupported
+		return (&mapiCall{mapiROPBatch: b, ctx: ctx, r: r, op: op, index: index, handle: handle, object: object, budget: budget, now: now, logonID: logon}).dispatch()
 	}
 }
 

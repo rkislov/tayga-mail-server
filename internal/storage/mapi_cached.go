@@ -90,6 +90,13 @@ func (s *Store) DeleteMAPIMessages(ctx context.Context, actor, mailbox string, b
 		return err
 	}
 	defer tx.Rollback()
+	need := "t"
+	if hard {
+		need = "te"
+	}
+	if err := s.checkMAPIMailAccessTx(ctx, tx, mailbox, "", need); err != nil {
+		return err
+	}
 	deleted := make(map[string]bool, len(before))
 	for _, msg := range before {
 		if deleted[msg.ID] {

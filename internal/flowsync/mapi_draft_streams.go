@@ -41,25 +41,11 @@ func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mo
 		}
 	}
 	var data []byte
-	if object.kind == mapiAssociatedObject && mode != 2 {
-		data = object.associated.property(tag)
-		if data == nil && mode == 0 {
-			return mapiROPResult(ropOpenStream, output, mapiNotFound)
-		}
-		if data != nil && uint16(tag) == 0x0102 {
-			if len(data) < 2 || int(binary.LittleEndian.Uint16(data)) != len(data)-2 {
-				return mapiROPResult(ropOpenStream, output, mapiBadROP)
-			}
-			data = data[2:]
-		}
-	} else if mode != 2 {
-		switch tag {
-		case 0x1000001f:
-			data = mapiUnicode(nil, object.draft.text)
-		case 0x10130102:
-			data = []byte(object.draft.html)
-		case 0x37010102:
-			data = object.outAttachment.file.Data
+	if mode != 2 {
+		var code uint32
+		data, code = draftStreamData(object, tag)
+		if code != 0 && (mode == 0 || code != mapiNotFound) {
+			return mapiROPResult(ropOpenStream, output, code)
 		}
 	}
 	if len(data)+b.draftMemory(0) > mapiMaxDraftBytes {
@@ -74,6 +60,35 @@ func (b *mapiROPBatch) openDraftStream(parent uint32, output int, tag uint32, mo
 	return out
 }
 
+func draftStreamData(object mapiObject, tag uint32) ([]byte, uint32) {
+	var data []byte
+	if object.kind == 0 {
+		return nil, mapiInvalidObject
+	}
+	if object.kind == mapiAssociatedObject {
+		data = object.associated.property(tag)
+		if data == nil {
+			return nil, mapiNotFound
+		}
+		if uint16(tag) == 0x0102 {
+			if len(data) < 2 || int(binary.LittleEndian.Uint16(data)) != len(data)-2 {
+				return nil, mapiBadROP
+			}
+			data = data[2:]
+		}
+	} else {
+		switch tag {
+		case 0x1000001f:
+			data = mapiUnicode(nil, object.draft.text)
+		case 0x10130102:
+			data = []byte(object.draft.html)
+		case 0x37010102:
+			data = object.outAttachment.file.Data
+		}
+	}
+	return data, 0
+}
+
 func (b *mapiROPBatch) streamWritable(handle uint32, object mapiObject) bool {
 	if object.kind == mapiAssociatedObject {
 		return object.associated != nil && !object.associated.readOnly && object.imported != nil && b.pendingSaves[object.imported] == nil
@@ -85,6 +100,11 @@ func (b *mapiROPBatch) streamWritable(handle uint32, object mapiObject) bool {
 }
 
 func (b *mapiROPBatch) hasUncommittedDraftStream(parent uint32) bool {
+	for _, o := range b.handles {
+		if o.destination != nil && o.destination.parent == parent && len(o.destination.pending) > 0 {
+			return true
+		}
+	}
 	for _, handle := range b.handles {
 		if handle.stream != nil && handle.stream.parent == parent && handle.stream.dirty {
 			return true
@@ -109,6 +129,9 @@ func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, in
 	case ropSetStreamSize:
 		size = r.number(8)
 	}
+	if r.bad {
+		return mapiDraftStreamResult(op, index, mapiBadROP, 0)
+	}
 	if object.stream == nil || !object.stream.writable {
 		return mapiDraftStreamResult(op, index, mapiAccessDenied, 0)
 	}
@@ -116,6 +139,22 @@ func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, in
 	draft := b.handles[parent]
 	if !b.streamWritable(parent, draft) {
 		return mapiDraftStreamResult(op, index, mapiAccessDenied, 0)
+	}
+	lo, hi := uint64(min(object.position, len(object.stream.data))), uint64(object.position+len(data))
+	if op == ropSetStreamSize {
+		lo, hi = min(size, uint64(len(object.stream.data))), max(size, uint64(len(object.stream.data)))
+	}
+	if op == ropCommitStream || op == ropWriteAndCommitStream {
+		// Include the original tail, even after SetStreamSize or Create
+		// truncated the private stream before another session took a lock.
+		old, _ := draftStreamData(draft, object.tag)
+		lo, hi = 0, max(uint64(len(old)), uint64(len(object.stream.data)))
+		if op == ropWriteAndCommitStream {
+			hi = max(hi, uint64(object.position+len(data)))
+		}
+	}
+	if code := b.checkWriteRegion(object, lo, hi); code != 0 {
+		return mapiDraftStreamResult(op, index, code, 0)
 	}
 	next := *object.stream
 	// MS-OXCPRPT 3.2.5.23. Keep the write and seek pointer local until
@@ -158,11 +197,27 @@ func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, in
 			}
 			draft.draft = value
 		}
+		// WriteAndCommit can grow both the property and its stream. The
+		// property checks above accounted for the old stream size.
+		if len(next.data) > len(object.stream.data) {
+			var propertyBytes int
+			switch draft.kind {
+			case mapiAssociatedObject:
+				propertyBytes = draft.associated.size()
+			case mapiOutAttachmentObject:
+				propertyBytes = draft.outAttachment.size()
+			default:
+				propertyBytes = draft.draft.size()
+			}
+			if propertyBytes+b.draftMemory(parent)+len(next.data)-len(object.stream.data) > mapiMaxDraftBytes {
+				return mapiDraftStreamResult(op, index, mapiOutOfMemory, 0)
+			}
+		}
 		b.handles[parent] = draft
 		next.dirty = false
 	}
 	object.stream = &next
-	b.handles[handle] = object
+	b.replaceStream(handle, object)
 	return mapiDraftStreamResult(op, index, 0, len(data))
 }
 

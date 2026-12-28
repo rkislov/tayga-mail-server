@@ -167,6 +167,7 @@ func (b *mapiROPBatch) fitsDraft(handle uint32, draft *mapiDraft) bool {
 
 func (b *mapiROPBatch) draftMemory(except uint32) int {
 	size := 0
+	counted := map[*mapiDraftStream]bool{b.handles[except].stream: true}
 	for id, object := range b.handles {
 		if id == except {
 			continue
@@ -179,7 +180,8 @@ func (b *mapiROPBatch) draftMemory(except uint32) int {
 			size += object.pimEdit.size()
 		} else if object.outAttachment != nil {
 			size += object.outAttachment.size()
-		} else if object.stream != nil {
+		} else if object.stream != nil && !counted[object.stream] {
+			counted[object.stream] = true
 			size += len(object.stream.data)
 		}
 	}
@@ -530,6 +532,14 @@ func (b *mapiROPBatch) commitWrites(ctx context.Context, response []byte) []byte
 				trace.MAPIOperations[effect.logOperation-1] = fmt.Sprintf("0x%02x:0x%08x", result[0], status)
 			}
 			out = append(out, mapiROPResult(result[0], int(result[1]), status)...)
+			switch result[0] {
+			case ropDeleteFolder, ropDeleteMessages, ropMoveCopyMessages, ropMoveFolder, ropCopyFolder, ropEmptyFolder, ropSetReadFlags, ropHardDeleteMessages, ropHardDeleteMessagesAndSubfolders:
+				if len(effect.answer) > 6 {
+					out = append(out, effect.answer[6])
+				} else {
+					out = append(out, 0)
+				}
+			}
 		} else if effect.answer != nil {
 			out = append(out, effect.answer...)
 		} else {

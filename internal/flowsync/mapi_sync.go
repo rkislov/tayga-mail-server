@@ -118,7 +118,7 @@ func (b *mapiROPBatch) configureSync(r *mapiReader, object mapiObject) []byte {
 		return mapiROPResult(ropSyncConfigure, output, mapiInvalidObject)
 	case flags&mapiSyncReserved != 0:
 		return mapiROPResult(ropSyncConfigure, output, mapiInvalidParameter)
-	case len(restriction) != 0 || send&2 != 0:
+	case len(restriction) != 0:
 		return mapiROPResult(ropSyncConfigure, output, mapiNotSupported)
 	case kind != mapiSyncContents && kind != mapiSyncHierarchy, r.bad, send&1 != byte(flags&1):
 		return mapiROPResult(ropSyncConfigure, output, mapiBadROP)
@@ -394,6 +394,17 @@ func (b *mapiROPBatch) syncItems(ctx context.Context, folder mapiFolder, s *mapi
 	return items, 0
 }
 
+// Check the version that supplied these bytes, not just the current ACL.
+// The original object can disappear between two GetBuffer requests.
+func (b *mapiROPBatch) sharedVersionVisible(ctx context.Context, folder mapiFolder, id, revision string) bool {
+	if folder.mailbox != "" {
+		m, err := b.store.GetMessageByID(ctx, id)
+		return err == nil && m != nil && m.MailboxID == folder.mailbox && !storage.HasFlag(m.Flags, "\\Deleted") && storage.MAPIMessageRevision(m) == revision
+	}
+	record := b.loadPIM(ctx, folder, id)
+	return record != nil && record.version == revision
+}
+
 func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle uint32, index int, object mapiObject, budget int) ([]byte, uint32) {
 	limit := int(r.number(2))
 	if limit == 0xbabe {
@@ -404,7 +415,13 @@ func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle 
 		return nil, mapiBufferSmall
 	}
 	if object.kind == mapiCopyObject {
-		return b.getCopyBuffer(handle, index, object, min(limit, budget-header)), 0
+		if object.destination != nil {
+			return mapiSyncBufferResponse(index, mapiInvalidObject, 0, 0, 0, nil), 0
+		}
+		if object.folder != 0 && !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
+			return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil), 0
+		}
+		return b.getCopyBuffer(ctx, handle, index, object, min(limit, budget-header)), 0
 	}
 	if object.kind != mapiSyncObject || object.sync.collector || object.sync.upload.tag != 0 {
 		return mapiSyncBufferResponse(index, mapiInvalidObject, 0, 0, 0, nil), 0
@@ -452,11 +469,8 @@ func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle 
 		}
 		if s.kind == mapiSyncContents && s.next < len(s.snapshot.changes) {
 			item := s.snapshot.changes[s.next]
-			if item.folder.shared && item.pim != nil {
-				current := b.loadPIM(ctx, item.folder, item.id)
-				if current == nil || current.version != item.revision {
-					return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil), 0
-				}
+			if item.folder.shared && !b.sharedVersionVisible(ctx, item.folder, item.id, item.revision) {
+				return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil), 0
 			}
 		}
 		end := s.fragment.split(s.fragmentPos, limit-len(data))

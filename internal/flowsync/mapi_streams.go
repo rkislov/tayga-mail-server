@@ -213,17 +213,23 @@ func (b *mapiROPBatch) readStream(ctx context.Context, r *mapiReader, handle uin
 		return append(mapiROPResult(ropReadStream, index, mapiInvalidObject), 0, 0), 0
 	}
 	value, ok := b.streamValue(ctx, object)
-	if !ok || object.position > len(value) {
+	if !ok {
 		return append(mapiROPResult(ropReadStream, index, mapiNotFound), 0, 0), 0
 	}
 	const header = 8
-	available := min(int(count), len(value)-object.position)
+	// Truncation by another clone does not move this cursor.
+	available := int(min(count, uint64(max(0, len(value)-object.position))))
 	if budget < header || budget == header && available != 0 {
 		return nil, mapiBufferSmall
 	}
 	length := min(available, budget-header)
+	if code := b.checkReadRegion(object, length, count); code != 0 {
+		return append(mapiROPResult(ropReadStream, index, code), 0, 0), 0
+	}
 	out := binary.LittleEndian.AppendUint16(mapiROPResult(ropReadStream, index, 0), uint16(length))
-	out = append(out, value[object.position:object.position+length]...)
+	if length > 0 {
+		out = append(out, value[object.position:object.position+length]...)
+	}
 	object.position += length
 	b.handles[handle] = object
 	return out, 0
@@ -266,11 +272,14 @@ func (b *mapiROPBatch) streamPosition(ctx context.Context, r *mapiReader, op byt
 		return mapiROPResult(op, index, seekError)
 	}
 	pos := uint64(base + delta)
-	if pos > uint64(len(value)) {
+	if pos > uint64(len(value)) && !(origin == 1 && delta == 0) {
 		// Growing the stream is a write, subject to the same parent and
 		// allocation limits as SetStreamSize. Read-only data cannot grow.
 		if o.stream == nil || !o.stream.writable || !b.streamWritable(o.stream.parent, b.handles[o.stream.parent]) {
 			return mapiROPResult(op, index, mapiAccessDenied)
+		}
+		if code := b.checkWriteRegion(o, uint64(len(value)), pos); code != 0 {
+			return mapiROPResult(op, index, code)
 		}
 		if !b.fitsStream(handle, o, pos) {
 			return mapiROPResult(op, index, mapiOutOfMemory)
@@ -282,6 +291,6 @@ func (b *mapiROPBatch) streamPosition(ctx context.Context, r *mapiReader, op byt
 		o.stream = &next
 	}
 	o.position = int(pos)
-	b.handles[handle] = o
+	b.replaceStream(handle, o)
 	return binary.LittleEndian.AppendUint64(out, pos)
 }

@@ -234,6 +234,11 @@ func (s *Store) moveMessage(ctx context.Context, messageID, dstMailboxID string,
 		return nil, err
 	}
 	defer tx.Rollback()
+	if before != nil {
+		if err := s.checkMAPIMailAccessTx(ctx, tx, before.MailboxID, dstMailboxID, "te"); err != nil {
+			return nil, err
+		}
+	}
 	msg, err := s.messageForMove(ctx, tx, messageID)
 	if err != nil {
 		return nil, err

@@ -18,6 +18,9 @@ func TestMAPICopyStrings(t *testing.T) {
 		want    []byte
 	}{
 		{0x37001f, wide, 0, 0x37001e, narrow},
+		{0x37001f, wide, 2, 0x37001f, wide},
+		{0x37001e, narrow, 3, 0x37001e, narrow},
+		{0x37001e, narrow, 10, 0x37001f, wide},
 		{0x37001e, narrow, 1, 0x37001e, narrow},
 		{0x37001e, narrow, 9, 0x37001f, wide},
 		{0x37101e, append(mapiWords(2), append(narrow, 0)...), 8, 0x37101f, append(mapiWords(2), append(wide, 0, 0)...)},
@@ -46,6 +49,19 @@ func TestMAPICopyScopeAndFlags(t *testing.T) {
 	}
 	check(2, 0, 1, mapiAccessDenied)
 	check(1, 1, 1, mapiInvalidParameter)
-	check(1, 0, 3, mapiNotSupported)
+	check(1, 0, 3, mapiInvalidObject)
 	check(1, 0, 1, mapiInvalidObject)
+}
+
+func TestMAPICopyCodePages(t *testing.T) {
+	b := mapiROPBatch{}
+	f := mapiFastFragment{useCPID: true}
+	values := map[uint32][]byte{0x0037001f: mapiUnicode(nil, "Я"), 0x3001001e: {0xe9, 0}}
+	if !b.transferProperties(t.Context(), &f, &mapiSyncContext{}, values, 3) {
+		t.Fatal("ForUpload failed")
+	}
+	want := []byte{0xb0, 0x84, 0x37, 0, 4, 0, 0, 0, 0x2f, 4, 0, 0, 0xe4, 0x84, 1, 0x30, 2, 0, 0, 0, 0xe9, 0}
+	if !bytes.Equal(f.data, want) {
+		t.Fatalf("invalid CPID stream %x", f.data)
+	}
 }

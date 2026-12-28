@@ -235,15 +235,15 @@ func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag
 		if f.kind != kindMail || f.mailbox == "" {
 			return mapiWords(0)
 		}
-		reader, ok := b.store.(storage.MailboxCountsReader)
+		reader, ok := b.store.(storage.MAPIMessageReader)
 		if !ok {
 			return nil
 		}
-		counts, err := reader.CountMailboxMessages(ctx, []string{f.mailbox})
+		counts, err := reader.CountMAPIMessages(ctx, f.mailbox)
 		if err != nil {
 			return nil
 		}
-		unread := mapiWords(uint32(min(counts[f.mailbox].Unread, math.MaxInt32)))
+		unread := mapiWords(uint32(min(counts.Unread, math.MaxInt32)))
 		b.stageFolderProperties(f.fid, map[uint32][]byte{tag: unread})
 		return unread
 	}

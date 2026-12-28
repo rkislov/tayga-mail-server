@@ -21,6 +21,12 @@ func syncFixture(t testing.TB) (context.Context, storage.Driver, *storage.User, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	return syncFixtureWithStore(t, st, dir)
+}
+
+func syncFixtureWithStore(t testing.TB, st storage.Driver, dir string) (context.Context, storage.Driver, *storage.User, *easHandler, *storage.FlowSyncDevice, string) {
+	t.Helper()
+	ctx := t.Context()
 	tenant, err := st.CreateTenant(ctx, "test")
 	if err != nil {
 		t.Fatal(err)

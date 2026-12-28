@@ -712,6 +712,11 @@ func (s *Store) insertMessage(ctx context.Context, msg *Message, sourceID, remot
 		}
 	}
 
+	if copyFrom != "" {
+		if err := s.checkMAPIMailAccessTx(ctx, tx, copyFrom, msg.MailboxID, "r"); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := s.insertMessageTx(ctx, tx, msg, copyFrom); err != nil {
 		return nil, err
 	}

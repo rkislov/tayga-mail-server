@@ -105,7 +105,13 @@ func (s *Store) SaveMAPIAssociated(ctx context.Context, user, scope, id string, 
 // A concurrent edit aborts the whole batch. Keep the replica allocation
 // as a tombstone so a later upload cannot reuse the deleted identity.
 func (s *Store) DeleteMAPIPrivateContents(ctx context.Context, user, scope string, expected map[uint64]uint64) error {
-	if user == "" || !strings.HasPrefix(scope, "sys:") || len(expected) > 256 {
+	return s.deleteMAPIPropertyRows(ctx, user, scope, "sys:", expected)
+}
+func (s *Store) DeleteMAPIAssociated(ctx context.Context, user, scope string, expected map[uint64]uint64) error {
+	return s.deleteMAPIPropertyRows(ctx, user, scope, "fai:", expected)
+}
+func (s *Store) deleteMAPIPropertyRows(ctx context.Context, user, scope, prefix string, expected map[uint64]uint64) error {
+	if user == "" || !strings.HasPrefix(scope, prefix) || len(expected) > 256 {
 		return ErrUnauthorized
 	}
 	if len(expected) == 0 {

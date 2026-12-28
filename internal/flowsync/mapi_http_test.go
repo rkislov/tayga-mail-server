@@ -421,6 +421,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	if !bytes.Equal(rops, []byte{0x2c, 5, 0, 0, 0, 0, 5, 0, 3, 4, 5, 6, 7, 0x2c, 5, 0, 0, 0, 0, 0, 0}) {
 		t.Fatalf("remaining attachment stream and EOF = %x", rops)
 	}
+	verifyMAPIStoreAndTransfer(t, execute, handles, inboxID, messageID, subject)
 	verifyMAPISynchronization(t, execute, store, mail, owner, inbox, logonHandle, foldersRoot, inboxID, projectFolder, pim)
 	verifyMAPIWriting(t, execute, store, mail, owner, logonHandle, inboxID, &sendAttempts, submitted)
 	verifyMAPIDelegateSend(t, execute, store, owner, peer, logonHandle, outboxID, &sendAttempts, submitted)

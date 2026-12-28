@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 )
 
 const ropFastTransferCopyProperties = 0x69
@@ -46,9 +47,6 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, op
 	if flags&^valid != 0 {
 		return reply(mapiInvalidParameter)
 	}
-	if send&0x02 != 0 {
-		return reply(mapiNotSupported)
-	}
 	if object.associated == nil || object.imported == nil || object.imported.before.Counter == 0 || b.pendingSaves[object.imported] != nil {
 		return reply(mapiInvalidObject)
 	}
@@ -63,7 +61,7 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, op
 	}
 	// Keep an immutable snapshot. The client can release the input handle
 	// before requesting subsequent buffers.
-	var f mapiFastFragment
+	f := mapiFastFragment{useCPID: send&2 != 0}
 	view := object.associated
 	change := mapiXID(b.syncReplica(), object.imported.before.Counter)
 	pcl, ok := mapiReadPCL(object.imported.lineage)
@@ -133,7 +131,7 @@ func mapiCopyStrings(tag uint32, value []byte, send byte) (uint32, []byte, bool)
 	if kind != 0x001e && kind != 0x001f {
 		return tag, value, true
 	}
-	wide := send&8 != 0 || send&1 != 0 && kind == 0x001f
+	wide := send&8 != 0 || send&3 != 0 && kind == 0x001f
 	if wide == (kind == 0x001f) {
 		return tag, value, true
 	}
@@ -166,13 +164,22 @@ func mapiCopyStrings(tag uint32, value []byte, send byte) (uint32, []byte, bool)
 	return tag ^ 1, out, len(r.data) == 0
 }
 
-func (b *mapiROPBatch) getCopyBuffer(handle uint32, index int, object mapiObject, limit int) []byte {
+func (b *mapiROPBatch) getCopyBuffer(ctx context.Context, handle uint32, index int, object mapiObject, limit int) []byte {
 	f := object.copySource
 	if f == nil {
 		return mapiSyncBufferResponse(index, 0, 3, 1, 1, nil)
 	}
 	start := object.position
 	end := f.split(start, limit)
+	first := sort.Search(len(f.shared), func(i int) bool { return f.shared[i].end > start })
+	for _, span := range f.shared[first:] {
+		if span.start >= end {
+			break
+		}
+		if !b.sharedVersionVisible(ctx, b.tree.folders[object.folder], span.id, span.revision) {
+			return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil)
+		}
+	}
 	status, progress := uint16(1), 0
 	if end == len(f.data) {
 		status, progress = 3, 1

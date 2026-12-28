@@ -137,8 +137,8 @@ func (b *mapiROPBatch) sortedTableSource(ctx context.Context, table mapiObject) 
 		if !ok || total > mapiMaxSortedRows {
 			return nil, false
 		}
-		messages, err := b.store.ListMessages(ctx, folder.mailbox)
-		if err != nil || len(messages) > mapiMaxSortedRows {
+		messages, status := b.selectMail(ctx, folder, nil, true)
+		if status != 0 || len(messages) > mapiMaxSortedRows {
 			return nil, false
 		}
 		for _, message := range messages {
