@@ -83,9 +83,31 @@ type mapiDraftStore interface {
 
 func (b *mapiROPBatch) createDraft(ctx context.Context, r *mapiReader, parent mapiObject, now time.Time) []byte {
 	output, codePage, folder, associated := int(r.number(1)), uint16(r.number(2)), r.number(8), r.number(1)
-	if trace := traceRequestFromContext(ctx); !r.bad && trace != nil && len(trace.MAPIMessageCreates) < 8 {
+	if trace := traceRequestFromContext(ctx); !r.bad && b.tree != nil && trace != nil && len(trace.MAPIMessageCreates) < 8 {
 		role := b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: folder})
 		trace.MAPIMessageCreates = append(trace.MAPIMessageCreates, fmt.Sprintf("%s:associated=%d", role, associated))
+		// Log only storage categories, never names, IDs or message data.
+		target := b.tree.folders[folder]
+		category := "virtual"
+		switch {
+		case parent.kind == mapiFolderObject && parent.folder != folder:
+			category = "parent_mismatch"
+		case target.fid == 0:
+			category = "missing"
+		case target.shared:
+			category = "shared"
+		case target.folderType == mapiSearchFolder:
+			category = "search"
+		case b.tree.privateContents(folder):
+			category = "private_metadata"
+		case target.kind != kindMail:
+			category = "collection"
+		case b.draftFolder(folder):
+			category = "draft"
+		case target.mailbox != "":
+			category = "mail"
+		}
+		trace.MAPICreateTargets = append(trace.MAPICreateTargets, category)
 	}
 	if parent.kind != mapiLogonObject && parent.kind != mapiFolderObject {
 		return mapiROPResult(ropCreateMessage, output, mapiInvalidObject)
@@ -97,7 +119,10 @@ func (b *mapiROPBatch) createDraft(ctx context.Context, r *mapiReader, parent ma
 		if associated != 1 {
 			return mapiROPResult(ropCreateMessage, output, mapiInvalidParameter)
 		}
-		return b.createAssociated(ctx, output, parent.logon, folder)
+		return b.createPropertyItem(ctx, output, parent.logon, folder, false)
+	}
+	if b.tree.privateContents(folder) {
+		return b.createPropertyItem(ctx, output, parent.logon, folder, true)
 	}
 	if collection := b.tree.folders[folder]; collection.kind != kindMail {
 		return b.createPIM(ctx, output, parent.logon, collection)
@@ -207,10 +232,10 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	if object.draft.invalidRecipients() {
 		return mapiROPResult(ropSaveChangesMessage, responseIndex, mapiInvalidRecipients)
 	}
-	if object.draft.importOnly && object.imported == nil {
+	if object.draft.importOnly {
 		return b.savePrivateCopy(responseIndex, input, handle, object)
 	}
-	readOnly := object.draft.importOnly || flags&0x01 != 0 && flags&0x02 == 0
+	readOnly := flags&0x01 != 0 && flags&0x02 == 0
 	b.queueDraft(mapiDraftEffect{handle: handle, object: object, readOnly: readOnly})
 	if readOnly {
 		b.blockDraft(handle)
@@ -229,9 +254,15 @@ func (b *mapiROPBatch) savePrivateCopy(index, input int, handle uint32, object m
 	}
 	b.blockDraft(handle)
 	scope := mapiSyncScope(mapiSyncContents, object.folder)
-	receipt := &mapiImport{scope: scope}
-	object.imported = receipt
-	b.handles[handle] = object
+	receipt := object.imported
+	if receipt == nil {
+		receipt = &mapiImport{scope: scope}
+		object.imported = receipt
+		b.handles[handle] = object
+	} else if receipt.create == nil || receipt.scope != scope || receipt.create.Scope != scope ||
+		receipt.create.User != b.user.ID || receipt.create.Kind != "message" || receipt.create.ID != object.draft.id {
+		return mapiROPResult(ropSaveChangesMessage, index, mapiInvalidObject)
+	}
 	if b.pendingSaves == nil {
 		b.pendingSaves = make(map[*mapiImport]*mapiSaveResult)
 	}
@@ -240,11 +271,16 @@ func (b *mapiROPBatch) savePrivateCopy(index, input int, handle uint32, object m
 	answer := binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), 0)
 	b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) (status uint32) {
 		defer func() { saved.status = status }()
-		key, err := replicas.ReserveMAPIReplicaIDs(ctx, b.user.ID, 1)
-		if err != nil || key == 0 {
-			return mapiCallFailed
+		// Online CreateMessage needs an ID. ICS already supplied one, along
+		// with its predecessor list and the collector to acknowledge.
+		if receipt.create == nil {
+			key, err := replicas.ReserveMAPIReplicaIDs(ctx, b.user.ID, 1)
+			if err != nil || key == 0 {
+				return mapiCallFailed
+			}
+			receipt.create = &storage.MAPIReplicaImport{User: b.user.ID, Kind: "message", ID: object.draft.id, Scope: scope, Key: key, Read: true, Lineage: []byte{}}
 		}
-		receipt.create = &storage.MAPIReplicaImport{User: b.user.ID, Kind: "message", ID: object.draft.id, Scope: scope, Key: key, Read: true, Lineage: []byte{}}
+		key := receipt.create.Key
 		if code := b.commitDraft(ctx, mapiDraftEffect{handle: handle, object: object, readOnly: true}); code != 0 {
 			return code
 		}
@@ -252,7 +288,9 @@ func (b *mapiROPBatch) savePrivateCopy(index, input int, handle uint32, object m
 		binary.LittleEndian.PutUint64(answer[7:], mapiReplicaID(key))
 		// A failure to read back the key must not turn a committed append
 		// into a failed save that the client would retry.
-		if current, err := versions.MAPISyncObserved(ctx, b.user.ID, scope, key); err == nil && current.ID == object.draft.id {
+		record := b.revisions[handle]
+		if current, err := versions.MAPISyncObserved(ctx, b.user.ID, scope, key); err == nil && record != nil &&
+			current.ID == object.draft.id && current.Revision == storage.MAPIMessageRevision(record) {
 			saved.counter = current.Counter
 		}
 		return 0

@@ -45,6 +45,7 @@ type requestTrace struct {
 	MAPIFolderOpens                                    []string
 	MAPICopySources                                    []string
 	MAPIMessageCreates                                 []string
+	MAPIDeleteConflicts, MAPICreateTargets             []string
 	MAPIRecipientErrors                                []string
 	MAPITransportRows                                  []string
 	MAPIViewStreams                                    []string
@@ -249,6 +250,12 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if len(t.MAPIRecipientErrors) > 0 {
 				fields = append(fields, "mapi_recipient_errors", t.MAPIRecipientErrors)
+			}
+			if len(t.MAPIDeleteConflicts) > 0 {
+				fields = append(fields, "mapi_delete_conflicts", t.MAPIDeleteConflicts)
+			}
+			if len(t.MAPICreateTargets) > 0 {
+				fields = append(fields, "mapi_create_targets", t.MAPICreateTargets)
 			}
 			if len(t.MAPIMessageCreates) > 0 {
 				fields = append(fields, "mapi_message_creates", t.MAPIMessageCreates)

@@ -71,18 +71,19 @@ type mapiSyncContext struct {
 }
 
 type mapiSyncItem struct {
-	associated   map[uint32][]byte
-	id, revision string
-	objectID     uint64
-	folder       mapiFolder
-	message      *storage.Message
-	pim          *mapiPIMRecord
-	modified     time.Time
-	childFolders bool
-	inScope      bool
-	read         bool
-	change       uint64
-	lineage      []byte
+	associated     map[uint32][]byte
+	normalMetadata bool
+	id, revision   string
+	objectID       uint64
+	folder         mapiFolder
+	message        *storage.Message
+	pim            *mapiPIMRecord
+	modified       time.Time
+	childFolders   bool
+	inScope        bool
+	read           bool
+	change         uint64
+	lineage        []byte
 }
 
 type mapiSyncSnapshot struct {

@@ -85,6 +85,10 @@ func (b *mapiROPBatch) messageCount(ctx context.Context, folder uint64) (int, bo
 		ids, ok := b.pimIDsForFolder(ctx, f)
 		return len(ids), ok
 	}
+	if b.tree.privateContents(folder) {
+		count, _, ok := b.propertyItemStatus(ctx, folder, privateContentsScope(folder))
+		return count, ok
+	}
 	id := f.mailbox
 	if id == "" {
 		return 0, true
@@ -258,7 +262,7 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	if object.restriction != nil || len(object.sort) != 0 && !dateOrder {
 		return b.sortedTablePage(ctx, object, count, forward)
 	}
-	if object.faiTable {
+	if object.faiTable || object.kind == mapiContentsObject && b.tree.privateContents(object.folder) {
 		if object.empty {
 			return nil, 0, 0, true
 		}
@@ -594,6 +598,11 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 		}
 	}
 	if saved := b.pendingSaves[object.imported]; saved != nil {
+		var receipts map[uint64]uint64
+		if object.kind == mapiDraftObject && object.draft.importOnly && object.imported.collector != 0 &&
+			len(tags) == 1 && tags[0] == fxChangeKey {
+			receipts = b.trashImportsFor(object)
+		}
 		// Reserve the exact row size before any writes. The server allocates
 		// the fixed-width change key only when the preceding save commits.
 		answer := append(mapiROPResult(ropGetProperties, index, 0), b.propertyRow(ctx, object, tags, size, nil, nil)...)
@@ -608,6 +617,12 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 				return mapiCallFailed
 			}
 			copy(answer[6:], row)
+			if receipts != nil && saved.key != 0 && len(row) == 25 && row[0] == 0 && binary.LittleEndian.Uint16(row[1:]) == 22 {
+				if len(receipts) >= 256 {
+					clear(receipts)
+				}
+				receipts[saved.key] = saved.counter
+			}
 			read.finish(0, len(answer))
 			return 0
 		}})
@@ -732,6 +747,9 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 				_, allocates := b.store.(mapiReplicaStore)
 				if storesViews && allocates && !folder.shared && b.folderAllowed(ctx, folder) {
 					access |= 0x20 // Create associated contents.
+					if b.tree.privateContents(object.folder) {
+						access |= 0x10
+					}
 				}
 				return mapiWords(access)
 			}
@@ -856,6 +874,9 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 		case fxParentSource:
 			return mapiBinaryProperty(mapiXID(b.syncReplica(), mapiGlobalCounter(object.folder)))
 		case fxAssociated:
+			if object.associated.normal {
+				return []byte{0}
+			}
 			return []byte{1}
 		case fxSourceKey:
 			return mapiBinaryProperty(mapiXID(b.syncReplica(), key))

@@ -24,6 +24,7 @@ type associatedStore interface {
 	SaveMAPIAssociated(context.Context, string, string, string, storage.MAPIAssociated) (uint64, error)
 }
 type associatedEdit struct {
+	normal   bool // regular contents of a non-IPM folder, not an FAI row
 	key      uint64
 	modified time.Time
 	readOnly bool
@@ -39,9 +40,26 @@ func (a *associatedEdit) size() int {
 }
 func associatedScope(fid uint64) string { return "fai:" + mapiSyncScope(mapiSyncContents, fid) }
 
+// A regular row in a non-IPM folder is a property bag, not a MIME
+// message. Isolate it both from hidden items and the mail sync scope.
+func privateContentsScope(fid uint64) string { return "sys:" + mapiSyncScope(mapiSyncContents, fid) }
+
+func (tree *mapiFolderTree) privateContents(fid uint64) bool {
+	f := tree.folders[fid]
+	if fid == 0 || f.fid != fid || f.kind != kindMail || f.shared || f.mailbox != "" || f.folderType == mapiSearchFolder {
+		return false
+	}
+	switch fid {
+	case tree.special[8], tree.special[9], tree.special[11], tree.special[12]: // Common Views, Schedule, Views, Shortcuts
+		return true
+	}
+	// Only privately created generic folders outside the mail hierarchy.
+	return f.folderType == mapiGenericFolder && f.parent != 0 && f.parent != tree.special[3] && !slices.Contains(tree.special[:], fid)
+}
+
 // A private configuration item is not an envelope. It cannot reach the
 // draft writer or SMTP. Allocate its MID only when a validated Save commits.
-func (b *mapiROPBatch) createAssociated(ctx context.Context, output int, logon byte, fid uint64) []byte {
+func (b *mapiROPBatch) createPropertyItem(ctx context.Context, output int, logon byte, fid uint64, normal bool) []byte {
 	folder, ok := b.tree.folders[fid]
 	if !ok || folder.shared || !b.folderAllowed(ctx, folder) {
 		return mapiROPResult(ropCreateMessage, output, mapiAccessDenied)
@@ -52,9 +70,16 @@ func (b *mapiROPBatch) createAssociated(ctx context.Context, output int, logon b
 	if _, ok := b.store.(mapiReplicaStore); !ok {
 		return mapiROPResult(ropCreateMessage, output, mapiNotSupported)
 	}
+	scope := associatedScope(fid)
+	if normal {
+		if !b.tree.privateContents(fid) {
+			return mapiROPResult(ropCreateMessage, output, mapiAccessDenied)
+		}
+		scope = privateContentsScope(fid)
+	}
 	obj := mapiObject{kind: mapiAssociatedObject, logon: logon, folder: fid,
-		associated: &associatedEdit{values: make(map[uint32][]byte)},
-		imported:   &mapiImport{scope: associatedScope(fid), lineage: []byte{}},
+		associated: &associatedEdit{normal: normal, values: make(map[uint32][]byte)},
+		imported:   &mapiImport{scope: scope, lineage: []byte{}},
 	}
 	status := b.addHandle(output, obj)
 	out := mapiROPResult(ropCreateMessage, output, status)
@@ -64,7 +89,7 @@ func (b *mapiROPBatch) createAssociated(ctx context.Context, output int, logon b
 	return out
 }
 
-func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collector uint32, parent mapiObject, source, change []byte, lineage mapiPCL) []byte {
+func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collector uint32, parent mapiObject, source, change []byte, lineage mapiPCL, normal bool) []byte {
 	reply := func(code uint32) []byte { return mapiROPResult(ropSyncImportMessage, output, code) }
 	folder, ok := b.tree.folders[parent.folder]
 	if !ok || folder.shared {
@@ -75,6 +100,9 @@ func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collect
 		return reply(mapiNotSupported)
 	}
 	scope := associatedScope(parent.folder)
+	if normal {
+		scope = privateContentsScope(parent.folder)
+	}
 	key := mapiWireCounter(source[16:])
 	if key == 0 {
 		return reply(mapiBadROP)
@@ -85,7 +113,7 @@ func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collect
 	}
 	receipt := &mapiImport{collector: collector, scope: scope}
 	id := b.nativeReplicaID("associated", key)
-	edit := &associatedEdit{key: key, values: map[uint32][]byte{}}
+	edit := &associatedEdit{normal: normal, key: key, values: map[uint32][]byte{}}
 	if len(local) == 0 {
 		if _, code := b.newReplicaKey(ctx, source); code != 0 {
 			return reply(code)
@@ -126,7 +154,7 @@ func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collect
 	return append(reply(0), make([]byte, 8)...)
 }
 
-// Private views have their own per-user, per-folder scope. They must never
+// Private rows have per-user, per-folder, per-table scopes. They must never
 // enter the ordinary mail or PIM message cache.
 func (b *mapiROPBatch) openAssociated(ctx context.Context, output int, logon byte, folder mapiFolder, key, flags uint64) []byte {
 	reply := func(code uint32) []byte { return mapiROPResult(ropOpenMessage, output, code) }
@@ -139,10 +167,18 @@ func (b *mapiROPBatch) openAssociated(ctx context.Context, output int, logon byt
 	if err != nil {
 		return reply(mapiCallFailed)
 	}
+	normal := false
+	if len(rows) == 0 && b.tree.privateContents(folder.fid) {
+		normal = true
+		rows, err = db.MAPIAssociatedItems(ctx, b.user.ID, privateContentsScope(folder.fid), key)
+		if err != nil {
+			return reply(mapiCallFailed)
+		}
+	}
 	if len(rows) != 1 {
 		return reply(mapiNotFound)
 	}
-	obj, ok := b.associatedObject(folder.fid, logon, rows[0], flags&1 == 0)
+	obj, ok := b.associatedObject(folder.fid, logon, rows[0], flags&1 == 0, normal)
 	if !ok {
 		return reply(mapiCallFailed)
 	}
@@ -156,7 +192,7 @@ func (b *mapiROPBatch) openAssociated(ctx context.Context, output int, logon byt
 	return append(reply(0), 0, 1, 1, 0, 0, 0, 0, 0)
 }
 
-func (b *mapiROPBatch) associatedObject(fid uint64, logon byte, row storage.MAPIAssociated, readOnly bool) (mapiObject, bool) {
+func (b *mapiROPBatch) associatedObject(fid uint64, logon byte, row storage.MAPIAssociated, readOnly, normal bool) (mapiObject, bool) {
 	edit := &associatedEdit{key: row.Key, modified: time.UnixMilli(row.Modified), readOnly: readOnly}
 	if row.Key == 0 || row.Counter == 0 || json.Unmarshal(row.Values, &edit.values) != nil || edit.values == nil {
 		return mapiObject{}, false
@@ -166,13 +202,18 @@ func (b *mapiROPBatch) associatedObject(fid uint64, logon byte, row storage.MAPI
 	if row.Lineage == nil {
 		row.Lineage = []byte{}
 	}
-	receipt := &mapiImport{scope: associatedScope(fid), lineage: row.Lineage, before: storage.MAPISyncObserved{
+	edit.normal = normal
+	scope := associatedScope(fid)
+	if normal {
+		scope = privateContentsScope(fid)
+	}
+	receipt := &mapiImport{scope: scope, lineage: row.Lineage, before: storage.MAPISyncObserved{
 		ID: b.nativeReplicaID("associated", row.Key), Counter: row.Counter,
 	}}
 	return mapiObject{kind: mapiAssociatedObject, logon: logon, folder: fid, associated: edit, imported: receipt}, true
 }
 
-// Both table enumeration and OpenMessage use the same per-owner FAI scope.
+// Enumeration and OpenMessage use the same per-owner, per-table scope.
 // No fallback to ordinary mail if a folder has no associated contents.
 func (b *mapiROPBatch) associatedRows(ctx context.Context, table mapiObject) ([]mapiObject, bool) {
 	folder, ok := b.tree.folders[table.folder]
@@ -183,13 +224,20 @@ func (b *mapiROPBatch) associatedRows(ctx context.Context, table mapiObject) ([]
 	if !ok {
 		return nil, false
 	}
-	items, err := db.MAPIAssociatedItems(ctx, b.user.ID, associatedScope(folder.fid), 0)
+	scope := associatedScope(folder.fid)
+	if !table.faiTable {
+		if !b.tree.privateContents(folder.fid) {
+			return nil, false
+		}
+		scope = privateContentsScope(folder.fid)
+	}
+	items, err := db.MAPIAssociatedItems(ctx, b.user.ID, scope, 0)
 	if err != nil {
 		return nil, false
 	}
 	rows := make([]mapiObject, len(items))
 	for i, item := range items {
-		obj, ok := b.associatedObject(folder.fid, table.logon, item, true)
+		obj, ok := b.associatedObject(folder.fid, table.logon, item, true, !table.faiTable)
 		if !ok {
 			return nil, false
 		}
@@ -357,7 +405,11 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 			return mapiCallFailed
 		}
 		binary.LittleEndian.PutUint64(answer[7:], mapiReplicaID(saved.key))
-		b.acknowledgeSyncCounter(o.imported.collector, mapiSyncSeenFAI, saved.counter)
+		tag := uint32(mapiSyncSeenFAI)
+		if a.normal {
+			tag = mapiSyncSeen
+		}
+		b.acknowledgeSyncCounter(o.imported.collector, tag, saved.counter)
 		if current, ok := b.handles[handle]; ok && current.imported == o.imported {
 			next := *a
 			next.key = saved.key
@@ -376,21 +428,34 @@ func (b *mapiROPBatch) mergeAssociated(ctx context.Context, folder mapiFolder, s
 	if folder.shared {
 		return 0
 	}
+	if b.tree.privateContents(folder.fid) {
+		if code := b.mergePropertyItems(ctx, folder, s, final, true); code != 0 {
+			return code
+		}
+	}
+	return b.mergePropertyItems(ctx, folder, s, final, false)
+}
+
+func (b *mapiROPBatch) mergePropertyItems(ctx context.Context, folder mapiFolder, s *mapiSyncContext, final *mapiSyncSnapshot, normal bool) uint32 {
 	db, ok := b.store.(associatedStore)
 	if !ok {
 		return mapiNotSupported
 	}
-	rows, err := db.MAPIAssociatedItems(ctx, b.user.ID, associatedScope(folder.fid), 0)
+	scope, flag, tag := associatedScope(folder.fid), uint16(mapiSyncAssociated), uint32(mapiSyncSeenFAI)
+	if normal {
+		scope, flag, tag = privateContentsScope(folder.fid), mapiSyncNormal, mapiSyncSeen
+	}
+	rows, err := db.MAPIAssociatedItems(ctx, b.user.ID, scope, 0)
 	if err != nil {
 		return mapiCallFailed
 	}
 	ids := slices.Clone(final.state[mapiSyncGiven])
-	seen := slices.Clone(s.initial[mapiSyncSeenFAI])
+	seen := slices.Clone(s.initial[tag])
 	var protected mapiIDSet
 	for _, row := range rows {
 		id := mapiIDRange{row.Key, row.Key}
 		protected = append(protected, id)
-		if s.flags&mapiSyncAssociated == 0 {
+		if s.flags&flag == 0 {
 			if s.initial[mapiSyncGiven].has(row.Key) {
 				ids = append(ids, id)
 			}
@@ -398,19 +463,19 @@ func (b *mapiROPBatch) mergeAssociated(ctx context.Context, folder mapiFolder, s
 		}
 		ids = append(ids, id)
 		seen = append(seen, mapiIDRange{row.Counter, row.Counter})
-		if s.initial[mapiSyncGiven].has(row.Key) && s.initial[mapiSyncSeenFAI].has(row.Counter) {
+		if s.initial[mapiSyncGiven].has(row.Key) && s.initial[tag].has(row.Counter) {
 			continue
 		}
 		var props map[uint32][]byte
 		if json.Unmarshal(row.Values, &props) != nil || props == nil {
 			return mapiCallFailed
 		}
-		final.changes = append(final.changes, mapiSyncItem{folder: folder, objectID: mapiReplicaID(row.Key), change: row.Counter, lineage: row.Lineage, modified: time.UnixMilli(row.Modified), associated: props})
+		final.changes = append(final.changes, mapiSyncItem{folder: folder, objectID: mapiReplicaID(row.Key), change: row.Counter, lineage: row.Lineage, modified: time.UnixMilli(row.Modified), associated: props, normalMetadata: normal})
 	}
 	final.deleted = final.deleted.minus(mapiNormalizeIDSet(protected))
 	final.state[mapiSyncGiven] = mapiNormalizeIDSet(ids)
-	final.state[mapiSyncSeenFAI] = mapiNormalizeIDSet(seen)
-	if len(final.state[mapiSyncSeenFAI]) > mapiSyncMaxRanges || len(final.state[mapiSyncGiven]) > mapiSyncMaxRanges {
+	final.state[tag] = mapiNormalizeIDSet(seen)
+	if len(final.state[tag]) > mapiSyncMaxRanges || len(final.state[mapiSyncGiven]) > mapiSyncMaxRanges {
 		return mapiOutOfMemory
 	}
 	return 0

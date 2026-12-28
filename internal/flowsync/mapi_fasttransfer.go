@@ -229,7 +229,7 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 	f.property(fxModified, modified)
 	f.property(fxChangeKey, change)
 	f.property(fxPredecessor, predecessors)
-	if item.associated != nil {
+	if item.associated != nil && !item.normalMetadata {
 		f.property(fxAssociated, []byte{1})
 	} else {
 		f.property(fxAssociated, []byte{0})

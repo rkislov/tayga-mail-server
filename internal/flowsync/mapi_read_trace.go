@@ -109,6 +109,9 @@ func (b *mapiROPBatch) propertyObjectRole(object mapiObject) string {
 	case mapiDraftObject:
 		return "draft"
 	case mapiAssociatedObject:
+		if object.associated != nil && object.associated.normal {
+			return "private_metadata"
+		}
 		return "associated_message"
 	case mapiPIMObject:
 		return "calendar_contact_or_note_item"

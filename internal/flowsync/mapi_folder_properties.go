@@ -208,6 +208,10 @@ const (
 )
 
 func (b *mapiROPBatch) associatedStatus(ctx context.Context, fid uint64) (int, time.Time, bool) {
+	return b.propertyItemStatus(ctx, fid, associatedScope(fid))
+}
+
+func (b *mapiROPBatch) propertyItemStatus(ctx context.Context, fid uint64, scope string) (int, time.Time, bool) {
 	folder := b.tree.folders[fid]
 	reader, ok := b.store.(interface {
 		MAPIAssociatedStatus(context.Context, string, string) (int, time.Time, error)
@@ -215,7 +219,7 @@ func (b *mapiROPBatch) associatedStatus(ctx context.Context, fid uint64) (int, t
 	if !ok || folder.shared || !b.folderAllowed(ctx, folder) {
 		return 0, time.Time{}, false
 	}
-	count, stamp, err := reader.MAPIAssociatedStatus(ctx, b.user.ID, associatedScope(fid))
+	count, stamp, err := reader.MAPIAssociatedStatus(ctx, b.user.ID, scope)
 	return count, stamp, err == nil
 }
 
@@ -258,12 +262,20 @@ func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag
 			return nil
 		}
 		changed, deleted, err = reader.MAPIMailboxStatus(ctx, b.user.ID, f.mailbox)
-	case f.kind == kindMail && f.mailbox == "" && slices.Contains(b.tree.special[:], f.fid):
-		// An unmaterialized system folder has no regular messages. Its
-		// only changes can be to private configuration items.
+	case f.kind == kindMail && f.mailbox == "" && (slices.Contains(b.tree.special[:], f.fid) || b.tree.privateContents(f.fid)):
+		// Include both hidden and regular configuration items.
 		_, last, ok := b.associatedStatus(ctx, f.fid)
 		if !ok {
 			return nil
+		}
+		if b.tree.privateContents(f.fid) {
+			_, regular, ok := b.propertyItemStatus(ctx, f.fid, privateContentsScope(f.fid))
+			if !ok {
+				return nil
+			}
+			if regular.After(last) {
+				last = regular
+			}
 		}
 		changed = b.user.CreatedAt
 		if last.After(changed) {

@@ -135,6 +135,9 @@ type mapiFolderTree struct {
 }
 
 type mapiObject struct {
+	// Only the logon handle owns this bounded set. It is updated at commit,
+	// never while decoding an unvalidated Execute.
+	trashImports     map[uint64]uint64
 	associated       *associatedEdit
 	kind             mapiObjectKind
 	logon            byte
@@ -604,7 +607,7 @@ func (b *mapiROPBatch) logon(ctx context.Context, r *mapiReader, logon byte, ind
 	}
 	b.tree = tree
 	b.releaseLogon(logon)
-	if status := b.addHandle(index, mapiObject{kind: mapiLogonObject, logon: logon}); status != 0 {
+	if status := b.addHandle(index, mapiObject{kind: mapiLogonObject, logon: logon, trashImports: make(map[uint64]uint64)}); status != 0 {
 		return mapiROPResult(ropLogon, index, status)
 	}
 	out := append(mapiROPResult(ropLogon, index, 0), flags&7)
