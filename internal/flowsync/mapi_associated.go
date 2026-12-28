@@ -202,6 +202,17 @@ func (a *associatedEdit) property(tag uint32) []byte {
 	if raw, ok := a.values[tag]; ok {
 		return raw
 	}
+	// Outlook reads this optional binary value next to CK, PCL, last
+	// modification time and class when reconciling these FAI objects.
+	// Represent an absent payload as a zero-length binary, only on read.
+	// Never persist it or synthesise replica/change identifiers.
+	if tag == 0x0e0b0102 {
+		class := a.property(0x001a001f)
+		if bytes.Equal(class, mapiUnicode(nil, "IPM.Configuration.MessageListSettings")) ||
+			bytes.Equal(class, mapiUnicode(nil, "IPM.ExtendedRule.Message")) {
+			return mapiBinaryProperty(nil)
+		}
+	}
 	if uint16(tag) == 0x001e || uint16(tag) == 0x001f {
 		if raw, ok := a.values[tag^1]; ok {
 			var send byte

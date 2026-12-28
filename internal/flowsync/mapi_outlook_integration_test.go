@@ -107,7 +107,7 @@ func verifyOutlookStreams(t *testing.T, call func([]byte, ...uint32) ([]byte, []
 	call([]byte{1, 0, 1}, th...)
 }
 
-func verifyTransportSend(t *testing.T, execute func([]byte) []byte, logon uint32, outbox uint64, ownerID string, attempts *atomic.Int32, submitted <-chan mapiTestSubmission) {
+func verifyTransportSend(t *testing.T, execute func([]byte) []byte, logon uint32, outbox uint64, ownerID, ownerEmail string, attempts *atomic.Int32, submitted <-chan mapiTestSubmission) {
 	t.Helper()
 	call := func(req []byte, h ...uint32) ([]byte, []uint32) {
 		t.Helper()
@@ -189,4 +189,76 @@ func verifyTransportSend(t *testing.T, execute func([]byte) []byte, logon uint32
 		t.Fatal("no transport submission")
 	}
 	call([]byte{1, 0, 1}, h...)
+
+	// Fresh Outlook Outbox: two SetProps, ModifyRecipients, SetProps,
+	// TransportSend. No network traffic, all submissions hit the test sink.
+	localRow := bytes.Clone(already)
+	localRow[0] |= 0x80
+	// A row flagged for a provider in an earlier Execute never authorizes
+	// a later send. An explicit provider also wins over local EX resolution.
+	rowWithProvider := append(bytes.Clone(localRow[:len(localRow)-3]), 1, 0, 0, 1)
+	assigned := binary.LittleEndian.AppendUint32([]byte{0x0e, 0, 1, 1, 0}, 0x0e0f000b)
+	assigned = append(assigned, 1, 0, 1, 0, 0, 0, 1)
+	assigned = append(binary.LittleEndian.AppendUint16(assigned, uint16(len(rowWithProvider))), rowWithProvider...)
+	_, fresh := call(create, logon, mapiTestUnused)
+	before := attempts.Load()
+	blocked, _ := call(append(assigned, send...), fresh...)
+	if len(blocked) != 12 || binary.LittleEndian.Uint32(blocked[2:]) != 0 || binary.LittleEndian.Uint32(blocked[8:]) != 0x80040607 || attempts.Load() != before {
+		t.Fatalf("explicit transport assignment %x", blocked)
+	}
+	cached := binary.LittleEndian.AppendUint16([]byte{0x0e, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1}, uint16(len(localRow)))
+	changed, _ := call(append(cached, localRow...), fresh...)
+	blocked, _ = call(send, fresh...)
+	if !bytes.Equal(changed, []byte{0x0e, 1, 0, 0, 0, 0}) || len(blocked) != 6 || binary.LittleEndian.Uint32(blocked[2:]) != 0x80040607 || attempts.Load() != before {
+		t.Fatalf("cached EX handoff %x / %x", changed, blocked)
+	}
+	call([]byte{1, 0, 1}, fresh...)
+	for _, tc := range []struct {
+		name string
+		row  []byte
+		kind byte
+		ok   bool
+	}{
+		{"earlier delivery", localRow, 0x81, false},
+		{"other SMTP provider", other, 1, false},
+		{"deletion", nil, 1, false},
+		{"local EX handoff", localRow, 1, true},
+	} {
+		before := attempts.Load()
+		result, handles := call(create, logon, mapiTestUnused)
+		if len(result) != 7 || result[2] != 0 {
+			t.Fatalf("create %s: %x", tc.name, result)
+		}
+		change := binary.LittleEndian.AppendUint16([]byte{0x0e, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, tc.kind}, uint16(len(tc.row)))
+		change = append(change, tc.row...)
+		batch := append(mapiTestTaggedText(1, 0x0037001f, "fixture"), mapiTestTaggedText(1, 0x1000001f, "fixture")...)
+		batch = append(batch, change...)
+		batch = append(batch, mapiTestTaggedText(1, 0x0037001f, "fixture")...)
+		result, _ = call(append(batch, send...), handles...)
+		if len(result) < 36 || result[16] != 0x0e || binary.LittleEndian.Uint32(result[18:]) != 0 || result[30] != 0x4a {
+			t.Fatalf("handoff %s: %x", tc.name, result)
+		}
+		if !tc.ok {
+			if binary.LittleEndian.Uint32(result[32:]) != 0x80040607 || attempts.Load() != before {
+				t.Fatalf("unexpected submission %s %x", tc.name, result)
+			}
+		} else {
+			if len(result) != 37 || !bytes.Equal(result[30:], []byte{0x4a, 1, 0, 0, 0, 0, 1}) {
+				t.Fatalf("local send %x", result)
+			}
+			retry, _ := call(send, handles...)
+			if !bytes.Equal(retry, result[30:]) || attempts.Load() != before+1 {
+				t.Fatalf("non-idempotent handoff %x", retry)
+			}
+			select {
+			case msg := <-submitted:
+				if !slices.Equal(msg.recipients, []string{ownerEmail}) {
+					t.Fatalf("wrong local recipients %v", msg.recipients)
+				}
+			default:
+				t.Fatal("no local submission")
+			}
+		}
+		call([]byte{1, 0, 1}, handles...)
+	}
 }

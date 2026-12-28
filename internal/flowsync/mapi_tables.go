@@ -150,6 +150,12 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 			return mapiROPResult(op, index, mapiNotFound)
 		}
 		total = len(content.Attachments)
+	case object.kind == mapiPermissionsTableObject:
+		rows, ok := b.permissionRows(ctx, object)
+		if !ok {
+			return mapiROPResult(op, index, mapiCallFailed)
+		}
+		total = len(rows)
 	case object.kind == mapiRulesTableObject:
 		rules, err := b.inboxRuleRows(ctx)
 		if err != nil {
@@ -257,6 +263,13 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 			return nil, 0, 0, true
 		}
 		items, ok := b.associatedRows(ctx, object)
+		if !ok {
+			return nil, 0, 0, false
+		}
+		return mapiTableRowsPage(items, object.position, count, forward)
+	}
+	if object.kind == mapiPermissionsTableObject {
+		items, ok := b.permissionRows(ctx, object)
 		if !ok {
 			return nil, 0, 0, false
 		}
@@ -697,6 +710,9 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	if object.kind == mapiCategoryObject {
 		return b.tableRowProperty(object, tag)
 	}
+	if object.kind == mapiPermissionObject {
+		return object.permission.property(tag)
+	}
 	if object.kind == mapiMessageObject || object.kind == mapiPIMObject || object.kind == mapiAssociatedObject && object.associated.key != 0 {
 		if value := b.tableRowProperty(object, tag); value != nil {
 			return value
@@ -709,7 +725,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 		if kind == 3 {
 			if object.kind == mapiFolderObject {
 				var access uint32 = 2 // Read.
-				if b.pimWritable(ctx, folder) || b.mail != nil && b.draftFolder(object.folder) {
+				if b.pimWritable(ctx, folder) || b.mail != nil && (b.draftFolder(object.folder) || b.appendFolder(folder)) {
 					access |= 0x10 // Create normal contents.
 				}
 				_, storesViews := b.store.(associatedStore)
@@ -976,6 +992,9 @@ func (b *mapiROPBatch) messageProperty(object mapiObject, tag uint32) []byte {
 	kind := uint16(tag)
 	switch tag >> 16 {
 	case 0x001a:
+		if storage.HasFlag(msg.Flags, mapiNDRKeyword) {
+			return mapiTextProperty(kind, mapiNDRClass)
+		}
 		return mapiTextProperty(kind, "IPM.Note")
 	case 0x0037, 0x0e1d:
 		return mapiTextProperty(kind, msg.Subject)

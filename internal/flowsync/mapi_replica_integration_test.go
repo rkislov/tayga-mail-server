@@ -606,11 +606,34 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	var allocated [8]byte
 	allocated[0] = 1
 	copy(allocated[2:], reserved[22:])
-	verifyOfflineAppend(t, call, collector, trash, trashID, store, reserved[6:], foreignCK(97), binary.LittleEndian.Uint64(allocated[:]))
+	verifyOfflineAppend(t, call, collector, trash, trashID, store, reserved[6:], foreignCK(97), binary.LittleEndian.Uint64(allocated[:]), false)
+	reserved, _ = call(binary.LittleEndian.AppendUint32([]byte{0x7f, 0, 0}, 1), logon)
+	success(reserved, 0x7f)
+	if len(reserved) != 28 {
+		t.Fatalf("bad inbox allocation %x", reserved)
+	}
+	copy(allocated[2:], reserved[22:])
+	verifyOfflineAppend(t, call, collector, open(inbox), inboxBox.ID, store, reserved[6:], foreignCK(99), binary.LittleEndian.Uint64(allocated[:]), true)
+	// An unsaved Outbox message has no backing object. Return the ICS
+	// missing-source status so the client can append its local copy.
+	sentHandle := open(mapiTestSyncFID(owner, "special", "Sent Items"))
+	sentUpload := collector(sentHandle, 1)
+	outboxFID := mapiTestSyncFID(owner, "special", "Outbox")
+	outboxSource := append(bytes.Clone(guid), binary.LittleEndian.AppendUint64(nil, outboxFID)[2:]...)
+	missing := []byte{0x78, 0, 0}
+	for _, v := range [][]byte{outboxSource, key(15), nil, key(14), foreignCK(101)} {
+		missing = append(binary.LittleEndian.AppendUint32(missing, uint32(len(v))), v...)
+	}
+	moveResult, _ := call(missing, sentUpload)
+	if len(moveResult) != 6 || binary.LittleEndian.Uint32(moveResult[2:]) != 0x80040800 {
+		t.Fatalf("missing outbound item %x", moveResult)
+	}
+	release(sentUpload)
+	release(sentHandle)
 	release(trash)
 	release(mover)
 	release(drafts)
-	verifyOfflineAppend(t, call, collector, open(id(1)), childBox.ID, store, key(13), foreignCK(92), id(13))
+	verifyOfflineAppend(t, call, collector, open(id(1)), childBox.ID, store, key(13), foreignCK(92), id(13), false)
 	verifyMAPIViews(t, call, logon, inboxHandle, inbox, mapiTestSyncFID(owner, "special", "Outbox"), root)
 	release(parentB)
 	release(inboxHandle)
@@ -799,7 +822,7 @@ func verifyViewCopy(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32
 	}
 }
 
-func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), collector func(uint32, byte) uint32, folder uint32, box string, store storage.Driver, source, change []byte, mid uint64) {
+func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), collector func(uint32, byte) uint32, folder uint32, box string, store storage.Driver, source, change []byte, mid uint64, report bool) {
 	t.Helper()
 	upload := collector(folder, 1)
 	request := mapiTestReplicaChange(source, change, nil)
@@ -812,6 +835,15 @@ func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []u
 	}
 	row, h := call(request, upload, mapiTestUnused)
 	check(row, 0)
+	class := "IPM.Note"
+	if report {
+		class = "REPORT.IPM.Note.NDR"
+		fields := append(mapiTestTaggedText(1, 0x001a001f, class), mapiTestTaggedText(1, 0x0065001f, "postmaster@elsewhere.test")...)
+		row, _ = call(fields, upload, h[1])
+		if !bytes.Equal(row, []byte{0x0a, 1, 0, 0, 0, 0, 0, 0, 0x0a, 1, 0, 0, 0, 0, 0, 0}) {
+			t.Fatalf("report properties %x", row)
+		}
+	}
 	row, _ = call(mapiTestTaggedText(1, 0x0037001f, "Offline personal item"), upload, h[1])
 	check(row, 0)
 	row, _ = call([]byte{0x32, 0, 1, 0}, upload, h[1])
@@ -821,6 +853,10 @@ func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []u
 	check(row, 0)
 	if len(row) != 15 || binary.LittleEndian.Uint64(row[7:]) != mid {
 		t.Fatalf("wrong append MID %x", row)
+	}
+	row, _ = call(mapiTestTags(7, 1, 0x0e070003, 0x001a001f), upload, h[1])
+	if len(row) < 11 || row[6] != 0 || row[7]&8 != 0 || !bytes.Equal(row[11:], mapiTestUTF16(class)) {
+		t.Fatalf("imported report readback %x", row)
 	}
 	row, _ = call(save, upload, h[1])
 	check(row, 0x80070005)
@@ -837,6 +873,9 @@ func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []u
 	count := 0
 	for _, m := range items {
 		if m.Subject == "Offline personal item" {
+			if storage.HasFlag(m.Flags, "$TaygaNDR") != report {
+				t.Fatal("incorrect class for stored item")
+			}
 			count++
 			if storage.HasFlag(m.Flags, "\\Draft") {
 				t.Fatal("offline append stored as a draft")
@@ -865,9 +904,18 @@ func verifyMAPIViews(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint3
 		t.Fatalf("submission limit %x", limit)
 	}
 	rights, _ := call(mapiTestTags(7, 0, 0x0ff40003), folder)
-	if len(rights) != 11 || rights[6] != 0 || binary.LittleEndian.Uint32(rights[7:])&0x30 != 0x20 {
+	if len(rights) != 11 || rights[6] != 0 || binary.LittleEndian.Uint32(rights[7:])&0x30 != 0x30 {
 		t.Fatalf("inbox create rights %x", rights)
 	}
+	// A folder property read and permissions open share a single Execute.
+	perms := append(mapiTestTags(7, 0, 0x0ff40003), 0x3e, 0, 0, 1, 2)
+	perms = append(perms, mapiTestTags(0x12, 1, 0x66710014, 0x6672001f, 0x66730003, 0x0fff0102)...)
+	acl, ah := call(append(perms, 0x15, 0, 1, 0, 1, 8, 0), folder, mapiTestUnused)
+	if len(acl) < 33 || !bytes.Equal(acl[:11], rights) || acl[11] != 0x3e || acl[17] != 0x12 || acl[24] != 0x15 || acl[31] < 2 ||
+		!bytes.Contains(acl, mapiTestUTF16("Default")) || !bytes.Contains(acl, mapiTestUTF16("Anonymous")) {
+		t.Fatalf("folder ACL %x", acl)
+	}
+	release(ah[1])
 	transport, _ := call([]byte{0x6d, 0, 0}, logon)
 	code(transport, 0)
 	if len(transport) != 14 || binary.LittleEndian.Uint64(transport[6:]) != outbox {
@@ -974,4 +1022,24 @@ func verifyMAPIViews(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint3
 	}
 	release(rh[1])
 	verifyOutlookStreams(t, call, logon, folder, inbox, mid)
+	for _, name := range []string{"IPM.Configuration.MessageListSettings", "IPM.ExtendedRule.Message"} {
+		out, edit := call(append(bytes.Clone(create), 1), folder, mapiTestUnused)
+		code(out, 0)
+		save := append(mapiTestTaggedText(1, 0x001a001f, name), 0x0c, 0, 0, 1, 2)
+		out, _ = call(save, folder, edit[1])
+		if len(out) != 23 {
+			t.Fatalf("save %s %x", name, out)
+		}
+		code(out[8:], 0)
+		release(edit[1])
+		opened, reader := call(binary.LittleEndian.AppendUint64(append(bytes.Clone(open), 0), binary.LittleEndian.Uint64(out[15:])), logon, mapiTestUnused)
+		code(opened, 0)
+		props := mapiTestTags(7, 1, 0x65e20102, 0x65e30102, 0x30080040, 0x0e0b0102, 0x001a001f)
+		props[5] = 0
+		row, _ := call(props, logon, reader[1])
+		if len(row) < 41 || row[6] != 0 || !bytes.HasSuffix(row, append([]byte{0, 0}, mapiTestUTF16(name)...)) {
+			t.Fatalf("incomplete F9 property row %s %x", name, row)
+		}
+		release(reader[1])
+	}
 }

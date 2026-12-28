@@ -34,7 +34,13 @@ const (
 	mapiMessageChanged    = 0x80040109
 )
 
+// An IMAP keyword carries the report type through a move without relying
+// on a localized subject or treating an arbitrary header as authoritative.
+const mapiNDRKeyword = "$TaygaNDR"
+const mapiNDRClass = "REPORT.IPM.Note.NDR"
+
 type mapiDraft struct {
+	ndr                                         bool
 	id, subject, prefix, normalized, text, html string
 	from, fromSMTP, fromType                    string
 	created                                     time.Time
@@ -53,6 +59,7 @@ type mapiRecipient struct {
 	kind           byte
 	address        mail.Address
 	otherTransport bool
+	localEX        bool
 }
 
 type mapiDraftEffect struct {
@@ -205,7 +212,7 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	return binary.LittleEndian.AppendUint64(out, b.objectMessageID(object, object.draft.id))
 }
 
-func (b *mapiROPBatch) deferDraftSubmit(r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
+func (b *mapiROPBatch) deferDraftSubmit(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
 	var flags uint64
 	if op == ropSubmitMessage {
 		flags = r.number(1)
@@ -242,10 +249,27 @@ func (b *mapiROPBatch) deferDraftSubmit(r *mapiReader, op byte, handle uint32, i
 	}
 	envelope := *object.draft
 	envelope.recipients = maps.Clone(envelope.recipients)
+	direct := op == ropTransportSend && object.folder == b.tree.special[5] && envelope.stored == nil && len(envelope.recipients) == 1
+	delivered, reserved, handoff := 0, 0, false
 	for id, entry := range envelope.recipients {
-		if entry.kind&0x80 != 0 || entry.otherTransport {
+		switch {
+		case entry.kind&0x80 != 0:
+			delivered++
 			delete(envelope.recipients, id)
+		case entry.otherTransport:
+			reserved++
+			// A direct EX handoff can already carry the spooler's R bit.
+			// Never apply it to SMTP rows, saved drafts, a different batch,
+			// a mixed envelope, or an explicitly assigned provider.
+			if direct && entry.localEX && b.directEX[handle] == entry.address.Address {
+				handoff = true
+			} else {
+				delete(envelope.recipients, id)
+			}
 		}
+	}
+	if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPITransportRows) < 8 {
+		trace.MAPITransportRows = append(trace.MAPITransportRows, fmt.Sprintf("op=%02x total=%d delivered=%d reserved=%d local=%t eligible=%d", op, len(object.draft.recipients), delivered, reserved, handoff, len(envelope.recipients)))
 	}
 	object.draft = &envelope
 	if len(object.draft.recipients) == 0 {
@@ -528,6 +552,11 @@ func (b *mapiROPBatch) commitDraft(ctx context.Context, effect mapiDraftEffect) 
 }
 
 func (b *mapiROPBatch) draftSender(ctx context.Context, draft *mapiDraft) (*storage.User, bool, error) {
+	// Outlook can supply an Exchange system sender on a local failure
+	// report. Store this non-submittable copy as its authenticated owner.
+	if draft.importOnly && draft.ndr {
+		return b.user, false, nil
+	}
 	address := strings.TrimSpace(draft.fromSMTP)
 	if address == "" {
 		address = strings.TrimSpace(draft.from)
@@ -612,6 +641,9 @@ func (b *mapiROPBatch) persistDraft(ctx context.Context, fid uint64, draft *mapi
 		Flags: `\Draft \Seen`, InternalDate: draft.created}
 	if draft.importOnly {
 		record.Flags = "\\Seen"
+		if draft.ndr {
+			record.Flags += " " + mapiNDRKeyword
+		}
 	}
 	if before != nil {
 		record.Flags, record.UID, record.CreatedAt = before.Flags, before.UID, before.CreatedAt
@@ -693,6 +725,9 @@ func (b *mapiROPBatch) draftProperty(object mapiObject, tag uint32) []byte {
 	kind := uint16(tag)
 	switch tag >> 16 {
 	case 0x001a:
+		if draft.ndr {
+			return mapiTextProperty(kind, mapiNDRClass)
+		}
 		return mapiTextProperty(kind, "IPM.Note")
 	case 0x0037:
 		return mapiTextProperty(kind, draft.wireSubject())
@@ -723,6 +758,9 @@ func (b *mapiROPBatch) draftProperty(object mapiObject, tag uint32) []byte {
 			return mapiWords(4)
 		}
 		flags := uint32(9)
+		if draft.importOnly {
+			flags = 1
+		}
 		if len(draft.attachments) > 0 {
 			flags |= 0x10
 		}

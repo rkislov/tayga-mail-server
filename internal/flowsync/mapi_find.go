@@ -16,7 +16,7 @@ func (b *mapiROPBatch) restrictTable(ctx context.Context, r *mapiReader, handle 
 	raw := r.take(int(r.number(2)))
 	reply := func(code uint32) []byte { return mapiROPResult(ropRestrict, index, code) }
 	switch table.kind {
-	case mapiContentsObject, mapiHierarchyObject, mapiRulesTableObject:
+	case mapiContentsObject, mapiHierarchyObject, mapiRulesTableObject, mapiPermissionsTableObject:
 	case 0:
 		return reply(mapiInvalidObject)
 	default:
@@ -60,7 +60,7 @@ func (b *mapiROPBatch) findRow(ctx context.Context, r *mapiReader, handle uint32
 		return nil, mapiBadROP
 	}
 	switch table.kind {
-	case mapiContentsObject, mapiHierarchyObject, mapiRulesTableObject:
+	case mapiContentsObject, mapiHierarchyObject, mapiRulesTableObject, mapiPermissionsTableObject:
 	case 0:
 		return reply(mapiInvalidObject)
 	default:

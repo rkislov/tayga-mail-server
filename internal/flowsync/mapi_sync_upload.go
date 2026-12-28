@@ -89,14 +89,14 @@ func (pcl mapiPCL) marshal() []byte {
 	return out
 }
 
-// Sent and Deleted Items can receive a new offline copy, just like a
-// personal folder. Require an existing mailbox, a fresh replica key and
+// Allow new offline copies in Inbox (including local NDRs), Sent, Deleted
+// Items and personal folders. Require a mailbox, a fresh replica key and
 // an ownership check at commit. This does not allow editing delivered mail.
 func (b *mapiROPBatch) appendFolder(folder mapiFolder) bool {
 	if folder.kind != kindMail || folder.shared || folder.mailbox == "" || folder.fid == 0 || b.draftFolder(folder.fid) {
 		return false
 	}
-	return folder.fid == b.tree.special[6] || folder.fid == b.tree.special[7] ||
+	return folder.fid == b.tree.special[4] || folder.fid == b.tree.special[6] || folder.fid == b.tree.special[7] ||
 		!slices.Contains(b.tree.special[:], folder.fid)
 }
 

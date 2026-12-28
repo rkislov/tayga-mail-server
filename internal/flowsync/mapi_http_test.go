@@ -428,7 +428,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	verifyMAPIRules(t, execute, store, owner, logonHandle, inboxID, sentID)
 	verifyMAPIOfflineReplica(t, execute, store, mail, owner, logonHandle, foldersRoot, inboxID)
 	verifyMAPITableSorting(t, execute, store, owner, projectFolder, logonHandle)
-	verifyTransportSend(t, execute, logonHandle, outboxID, owner.ID, &sendAttempts, submitted)
+	verifyTransportSend(t, execute, logonHandle, outboxID, owner.ID, owner.Email, &sendAttempts, submitted)
 
 	register := binary.LittleEndian.AppendUint16([]byte{0x29, 0, 0, 1}, 0x001e)
 	register = binary.LittleEndian.AppendUint64(append(register, 0), inboxID)

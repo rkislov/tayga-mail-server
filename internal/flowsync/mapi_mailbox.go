@@ -67,6 +67,7 @@ const (
 	ropSetStreamSize         = 0x2f
 	ropSubmitMessage         = 0x32
 	ropTransportSend         = 0x4a
+	ropGetPermissionsTable   = 0x3e
 	ropGetRulesTable         = 0x3f
 	ropModifyRules           = 0x41
 	ropLongTermID            = 0x43
@@ -105,10 +106,12 @@ const (
 	mapiCategoryObject
 	mapiAssociatedObject
 	mapiCopyObject
+	mapiPermissionsTableObject
+	mapiPermissionObject
 )
 
 func (k mapiObjectKind) isTable() bool {
-	return k == mapiHierarchyObject || k == mapiContentsObject || k == mapiAttachmentTableObject || k == mapiRulesTableObject
+	return k == mapiHierarchyObject || k == mapiContentsObject || k == mapiAttachmentTableObject || k == mapiRulesTableObject || k == mapiPermissionsTableObject
 }
 
 type mapiFolder struct {
@@ -155,6 +158,7 @@ type mapiObject struct {
 	pim              *mapiPIMRecord
 	pimID            string
 	pimEdit          *mapiPIMEdit
+	permission       *mapiPermission
 	rule             inboxRule
 	attachmentParent uint32
 	outAttachment    *mapiOutAttachment
@@ -193,6 +197,7 @@ type mapiROPBatch struct {
 	effects         []mapiWriteEffect
 	revisions       map[uint32]*storage.Message
 	pending         map[uint32]bool
+	directEX        map[uint32]string
 	viewSaves       map[*mapiImport]*associatedSave
 	visible         map[uint64]bool
 	pimIDs          map[uint64][]string
@@ -386,7 +391,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 	case ropReadRecipients:
 		return b.readDraftRecipients(r, index, object, budget)
 	case ropSubmitMessage, ropTransportSend:
-		return b.deferDraftSubmit(r, op, handle, index, object), 0
+		return b.deferDraftSubmit(ctx, r, op, handle, index, object), 0
 	case ropGetAddressTypes:
 		if object.kind != mapiLogonObject {
 			return mapiROPResult(op, index, mapiInvalidObject), 0
@@ -395,6 +400,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		out := binary.LittleEndian.AppendUint16(mapiROPResult(op, index, 0), 2)
 		out = binary.LittleEndian.AppendUint16(out, uint16(len(addressTypes)))
 		return append(out, addressTypes...), 0
+	case ropGetPermissionsTable:
+		return b.openPermissions(ctx, r, object), 0
 	case ropGetRulesTable:
 		return b.openRules(r, object), 0
 	case ropModifyRules:
