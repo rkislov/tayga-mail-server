@@ -90,3 +90,6 @@ body:has(#viewer[open]){overflow:hidden}
 .shot img{position:absolute;inset:0;height:100%;object-fit:contain}
 .shot [hidden]{display:none}
 .shot span{place-self:center;z-index:1}
+
+.shot-links{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+@media(max-width:480px){.shot-links{width:100%;justify-content:space-between;font-size:14px}.shot-links a{padding:7px 0}}

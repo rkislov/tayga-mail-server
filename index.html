@@ -6,7 +6,7 @@
 <title>Тайга — сервер почты, телефонии и совместной работы</title>
 <meta name="description" content="Разверните корпоративную почту, календари, чаты, SIP-телефонию и видеовстречи в своей инфраструктуре. Интерфейс сервера, Android и мобильная веб-версия для iOS.">
 <meta property="og:image" content="https://rkislov.github.io/tayga-mail-server/forest.jpg">
-<link rel="icon" href="icon.png"><link rel="stylesheet" href="home.css?v=1411">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="home.css?v=1411-horizon">
 </head>
 <body>
 <header><div class="wrap bar">
@@ -34,16 +34,17 @@
 <section class="wrap tour" id="tour">
 <h2>Рабочее пространство в браузере</h2>
 <div class="choices" aria-label="Разделы платформы">
-<button aria-pressed="true" data-id="mail">Почта</button>
+<button aria-pressed="true" data-id="horizon-1.4.11">Главная</button>
+<button data-id="mail">Почта</button>
 <button data-id="calendar">Календарь</button>
 <button data-id="chat">Чаты</button>
 <button data-id="sip-phone">Телефон</button>
 <button data-id="meetings">Встречи</button>
 <button data-id="meeting-room">Видеосвязь</button>
 </div>
-<p class="explain" aria-live="polite">Ищите письма, разбирайте вложения и отвечайте из общих ящиков. Фильтры и автоответы работают на сервере.</p>
-<a class="shot" href="shots/mail.jpg"><img src="previews/mail.webp" alt="Почта в веб-интерфейсе Тайги" width="1600" height="1000" fetchpriority="high"><img src="previews/calendar.webp" alt="Календарь в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/chat.webp" alt="Чаты в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/call.webp" alt="Телефон в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/meetings.webp" alt="Встречи в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/meeting-room.webp" alt="Видеосвязь в веб-интерфейсе Тайги" width="1600" height="1000" hidden><span role="status" hidden></span></a>
-<div class="caption"><span>Демонстрационный стенд «Тайги»</span><a class="zoom" href="shots/mail.jpg">Увеличить ↗</a></div>
+<p class="explain" aria-live="polite">На главной видны новые письма, встречи на сегодня и задачи. Здесь же можно написать письмо, назначить встречу или добавить задачу.</p>
+<a class="shot" href="shots/horizon-1.4.11.jpg"><img src="previews/horizon-1.4.11.webp" alt="Стартовый экран «Горизонт» с входящими письмами, встречами и задачами" width="1600" height="1000" fetchpriority="high"><img src="previews/mail.webp" alt="Почта в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/calendar.webp" alt="Календарь в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/chat.webp" alt="Чаты в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/call.webp" alt="Телефон в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/meetings.webp" alt="Встречи в веб-интерфейсе Тайги" width="1600" height="1000" hidden><img src="previews/meeting-room.webp" alt="Видеосвязь в веб-интерфейсе Тайги" width="1600" height="1000" hidden><span role="status" hidden></span></a>
+<div class="caption"><span>Демонстрационный стенд «Тайги»</span><div class="shot-links"><a class="night-view" href="shots/horizon-1.4.11-dark.jpg" data-alt="Стартовый экран «Горизонт» в тёмной теме">Тёмная тема ↗</a><a class="zoom" href="shots/horizon-1.4.11.jpg">Увеличить ↗</a></div></div>
 </section>
 <div class="tint" id="server"><section class="wrap">
 <div class="label">Возможности сервера</div>
@@ -88,21 +89,22 @@
 <dialog id="viewer" aria-label="Просмотр снимка"><form method="dialog"><button aria-label="Закрыть">×</button></form><img alt=""></dialog>
 <script>
 const viewer = document.querySelector('#viewer');
-document.querySelectorAll('.features a,.screens a,.shot,.zoom').forEach(link => {
+document.querySelectorAll('.features a,.screens a,.shot,.zoom,.night-view').forEach(link => {
  link.addEventListener('click', event => {
    if (event.metaKey || event.ctrlKey || event.shiftKey || !viewer.showModal) return;
    event.preventDefault();
    const picture = viewer.querySelector('img');
    picture.removeAttribute('src');
    picture.src = link.href;
-   picture.alt = (link.querySelector('img:not([hidden])') || document.querySelector('.shot img:not([hidden])')).alt;
+   picture.alt = link.dataset.alt || (link.querySelector('img:not([hidden])') || document.querySelector('.shot img:not([hidden])')).alt;
    viewer.setAttribute('aria-label', picture.alt);
    viewer.showModal();
  });
 });
 viewer.addEventListener('click', event => { if (event.target === viewer) viewer.close(); });
 const descriptions = {
- mail: document.querySelector('.explain').textContent,
+ 'horizon-1.4.11': document.querySelector('.explain').textContent,
+ mail: 'Ищите письма, разбирайте вложения и отвечайте из общих ящиков. Фильтры и автоответы работают на сервере.',
  calendar: 'Сверяйте расписание команды, отправляйте приглашения и планируйте повторяющиеся события в общих календарях.',
  chat: 'Обсуждайте проекты в каналах, обменивайтесь файлами и находите нужные сообщения через поиск.',
  'sip-phone': 'Наберите внутренний номер прямо в браузере. Встроенный SIP-сервер соединит вас с офисным телефоном коллеги.',
@@ -128,6 +130,7 @@ document.querySelectorAll('.screens img, .shot img').forEach(img => {
 });
 function selectSlide(button, index) {
  const id = button.dataset.id;
+ document.querySelector('.night-view').hidden = id !== 'horizon-1.4.11';
  const url = 'shots/' + (id === 'sip-phone' ? 'call' : id) + '.jpg';
  buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
  document.querySelector('.explain').textContent = descriptions[id];
