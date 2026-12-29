@@ -6,7 +6,7 @@
 <title>Тайга — сервер почты, телефонии и совместной работы</title>
 <meta name="description" content="Разверните корпоративную почту, календари, чаты, SIP-телефонию и видеовстречи в своей инфраструктуре. Интерфейс сервера, Android и мобильная веб-версия для iOS.">
 <meta property="og:image" content="https://rkislov.github.io/tayga-mail-server/forest.jpg">
-<link rel="icon" href="icon.png"><link rel="stylesheet" href="home.css?v=gallery3">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="home.css?v=1411">
 </head>
 <body>
 <header><div class="wrap bar">
@@ -19,8 +19,18 @@
 <div class="label">Открытая платформа для организаций</div>
 <h1>Почта, чаты и звонки<br>на вашем сервере</h1>
 <p>Разверните «Тайгу» в своей сети или в облаке. Команда получит общее пространство для работы, а вы выберете, где хранить данные и кому давать доступ.</p>
-<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/releases/latest">Скачать сервер ↓</a><a href="#tour">Посмотреть интерфейс ↓</a></div>
+<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11">Скачать сервер 1.4.11 ↓</a><a href="#tour">Посмотреть интерфейс ↓</a></div>
 </div></div>
+<aside class="whats-new" aria-labelledby="latest-title">
+<div class="wrap release">
+<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true" fill="none">
+<circle cx="22" cy="22" r="22" fill="#cde8cd"/>
+<g stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 30H12a2 2 0 0 1-2-2V16a2 2 0 0 1 2-2h20a2 2 0 0 1 2 2v6"/><path d="m11 15 11 8 11-8m-7 14 3 3 6-7"/></g>
+</svg>
+<div><h2 id="latest-title">Тайга 1.4.11 · Outlook для Windows</h2>
+<p>Обновили синхронизацию представлений и контактов. В общих папках сервер повторно проверяет права делегата при передаче данных. <a href="https://github.com/rkislov/tayga-mail-server/blob/v1.4.11/docs/flowsync-rops.md">Возможности и ограничения экспериментального MAPI/HTTP</a></p></div>
+<a class="changes" href="https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11">Все изменения ↗</a>
+</div></aside>
 <section class="wrap tour" id="tour">
 <h2>Рабочее пространство в браузере</h2>
 <div class="choices" aria-label="Разделы платформы">
@@ -54,7 +64,7 @@
 <div class="label">Android 12 и новее</div><h3>Приложение для рабочего профиля</h3>
 <p>На экране «Сегодня» собраны встречи, последние письма и открытые задачи. Найдите нужный раздел через поиск в меню. Перед поездкой сохраните письма и записи для работы без сети.</p>
 <p>Настройте рабочий профиль Android Enterprise с блокировкой экрана. Адрес сервера и одноразовый код выдаст администратор.</p>
-<a href="privacy/">Политика конфиденциальности</a>
+<div class="app-links"><a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.11/tayga-workspace-android_1.4.11.apk" download>Скачать APK 0.1.7 ↓</a><a href="privacy/">Политика конфиденциальности</a></div>
 </div>
 <div class="screens">
 <a href="shots/android-today-017.png"><img width="390" height="845" src="previews/android-today-017.webp" alt="Сегодня · Android"><span>Сегодня</span></a>
@@ -72,7 +82,7 @@
 </div></div>
 </section>
 <div class="install"><section class="wrap" id="install"><div class="label">Развёртывание</div><h2>Запустите сервер «Тайги»</h2><p>Основной сервер написан на Go, веб-интерфейс встроен в него. Для новой установки понадобится PostgreSQL. Отдельный медиасервер можно подключить, когда команде потребуется видеосвязь.</p>
-<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/setup.md">Руководство по установке ↗</a><a href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/admin-guide.md">Администратору ↗</a></div></section></div>
+<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/setup.md">Руководство по установке ↗</a><a href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/admin-guide.md">Администратору ↗</a><a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.11/checksums.txt">Суммы SHA-256 ↓</a></div></section></div>
 </main>
 <footer class="wrap bar"><span>© Роман Кислов · Иллюстрация Алисы Кисловой</span><a href="privacy/">Политика конфиденциальности</a></footer>
 <dialog id="viewer" aria-label="Просмотр снимка"><form method="dialog"><button aria-label="Закрыть">×</button></form><img alt=""></dialog>
