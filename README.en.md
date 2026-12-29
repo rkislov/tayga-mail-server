@@ -9,7 +9,7 @@
 
 The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-gomon` SFU for WebRTC meetings and screen sharing.
 
-**Stable release 1.3.34.** This release adds Kerberos and SAML 2.0 sign-in, LDAP failover and session revocation, meeting gateway management and diagnostics for scheduled agent tasks. Screenshots were captured on an isolated demonstration instance of the 1.3.13 line. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.34) · [Release notes](docs/release-1.3.34.md) · [Installation](docs/setup.md).
+**Stable release 1.4.11.** This release improves view and contact synchronization in classic Outlook for Windows and checks delegate permissions during shared folder transfers. Screenshots were captured on an isolated demonstration instance of the 1.3.13 line. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11) · [Release notes](docs/release-1.4.11.md) · [Installation](docs/setup.md).
 
 [Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/gomon.md)
 
@@ -112,7 +112,7 @@ Operational features include Prometheus metrics, data migration and encrypted fu
 
 - **Mail applications:** SMTP, IMAP and POP3, with Autodiscover and Mozilla autoconfig for client setup.
 - **Calendars, contacts and files:** CalDAV, CardDAV and WebDAV.
-- **FlowSync:** an original implementation of a subset of ActiveSync and EWS. See the [compatibility document](docs/flowsync-compatibility.md) for supported operations and limitations; full Microsoft Exchange compatibility is not claimed.
+- **FlowSync** supports a subset of ActiveSync and EWS operations. Experimental MAPI/HTTP support is available for classic Outlook. See [client compatibility](docs/flowsync-compatibility.md) and [MAPI operations and limitations](docs/flowsync-rops.md).
 - **Thunderbird:** the Tayga extension is included in the [release](https://github.com/rkislov/tayga-mail-server/releases/latest), with a separate [guide](extensions/thunderbird-tayga/README.md).
 - **Telephony:** SIP phones and carrier trunks, with a WebRTC browser phone.
 - **Video:** native Gomon / LiveKit, with separately configured Jitsi Meet and Kontur Talk as alternative providers.
@@ -138,7 +138,7 @@ The following commands build the published stable version. Use the Go version sp
 ```bash
 git clone https://github.com/rkislov/tayga-mail-server.git
 cd tayga-mail-server
-git checkout v1.3.34
+git checkout v1.4.11
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
 # Separate media node for video meetings:
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-gomon ./cmd/tayga-gomon
@@ -154,7 +154,7 @@ To modify the interface, run `npm --prefix frontend ci` and `npm --prefix fronte
 - [Administrator guide](docs/admin-guide.md) — configuration and operation.
 - [Interface gallery](docs/screenshots/README.md) — personal workspace and administration.
 - [Platform components](docs/platform.md), [SIP](docs/sip.md) and [Gomon / LiveKit](docs/gomon.md) — architecture and release components.
-- [Stable release 1.3.34](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.34) and [roadmap](docs/roadmap.md).
+- [Stable release 1.4.11](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11) and [roadmap](docs/roadmap.md).
 - [Product comparison](docs/product-comparison.md) — a separate review with dates and sources.
 
 Most detailed guides are currently in Russian; the [architecture overview](docs/architecture.md) is in English. Screenshots show the running application with demonstration data. Roadmap items describe planned work, not features included in the current release.

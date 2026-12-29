@@ -9,7 +9,7 @@
 
 Основной прикладной сервер `tayga-mail` объединяет рабочие приложения и администрирование. FlowSync подключает совместимые почтовые и календарные клиенты. Встроенный SIP-сервер связывает телефоны и браузерный клиент, а отдельный медиасервер `tayga-gomon` обслуживает WebRTC-встречи и демонстрацию экрана.
 
-**Стабильный выпуск 1.3.34.** В выпуск вошли корпоративный вход через Kerberos и SAML 2.0, резервирование LDAP, управление шлюзами видеовстреч и диагностика заданий агента. Скриншоты сняты на отдельном демонстрационном стенде линии 1.3.13. [Выпуск на GitHub](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.34) · [Изменения](docs/release-1.3.34.md) · [Установка](docs/setup.md).
+**Стабильный выпуск 1.4.11.** Обновили синхронизацию представлений и контактов в классическом Outlook для Windows. Добавили проверку прав делегата при работе с общими папками. Скриншоты сняты на отдельном демонстрационном стенде линии 1.3.13. [Выпуск на GitHub](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11) · [Изменения](docs/release-1.4.11.md) · [Установка](docs/setup.md).
 
 [Обзор платформы и состав компонентов](docs/platform.md) · [SIP-телефония](docs/sip.md) · [Медиасервер и видеовстречи](docs/gomon.md)
 
@@ -114,7 +114,7 @@ SPF, DKIM, DMARC и ARC, TLS, политики доставки, огранич�
 
 - **Почтовые приложения:** SMTP, IMAP, POP3; Autodiscover и Mozilla autoconfig помогают с настройкой.
 - **Календари, контакты и файлы:** CalDAV, CardDAV и WebDAV.
-- **FlowSync:** собственная реализация части ActiveSync и EWS. Поддерживаемые операции и ограничения перечислены в [документе совместимости](docs/flowsync-compatibility.md); полная совместимость с Microsoft Exchange не заявляется.
+- **FlowSync** поддерживает часть операций ActiveSync и EWS. Для классического Outlook доступен экспериментальный MAPI/HTTP. См. [совместимость клиентов](docs/flowsync-compatibility.md) и [операции MAPI с ограничениями](docs/flowsync-rops.md).
 - **Thunderbird:** расширение Tayga доступно в [выпуске](https://github.com/rkislov/tayga-mail-server/releases/latest) и имеет отдельную [инструкцию](extensions/thunderbird-tayga/README.md).
 - **Телефония:** SIP-устройства и операторские транки, браузерный телефон через WebRTC.
 - **Видеосвязь:** Gomon и LiveKit; отдельно настраиваемые Jitsi Meet и Контур.Толк остаются альтернативными провайдерами.
@@ -140,7 +140,7 @@ SPF, DKIM, DMARC и ARC, TLS, политики доставки, огранич�
 ```bash
 git clone https://github.com/rkislov/tayga-mail-server.git
 cd tayga-mail-server
-git checkout v1.3.34
+git checkout v1.4.11
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
 # Отдельный узел для видеоконференций:
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-gomon ./cmd/tayga-gomon
@@ -156,7 +156,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-gomon ./cmd/tayga-gom
 - [Руководство администратора](docs/admin-guide.md) — настройка и эксплуатация.
 - [Галерея интерфейса](docs/screenshots/README.md) — пользовательские разделы и администрирование.
 - [Состав платформы](docs/platform.md), [SIP](docs/sip.md) и [Gomon / LiveKit](docs/gomon.md) — устройство платформы и состав выпуска.
-- [Стабильный выпуск 1.3.34](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.3.34) и [дорожная карта](docs/roadmap.md).
+- [Стабильный выпуск 1.4.11](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11) и [дорожная карта](docs/roadmap.md).
 - [Сравнение решений](docs/product-comparison.md) — отдельный обзор с указанием даты и источников.
 
 Скриншоты сделаны в работающем приложении на демонстрационных данных. Возможности в дорожной карте обозначают планы, а не состав текущего выпуска.
