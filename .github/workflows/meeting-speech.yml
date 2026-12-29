@@ -30,7 +30,9 @@ jobs:
           python -m venv "$RUNNER_TEMP/speech-env"
           py="$RUNNER_TEMP/speech-env/bin/python"
           torch=$(sed -n 's/^torch==//p' scripts/meeting-speech/requirements-gigaam.txt)
-          "$py" -m pip install --no-deps --index-url https://download.pytorch.org/whl/cpu "torch==$torch+cpu"
+          audio=$(sed -n 's/^torchaudio==//p' scripts/meeting-speech/requirements-gigaam.txt)
+          "$py" -m pip install --no-deps --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu \
+            "torch==$torch+cpu" "torchaudio==$audio+cpu"
           "$py" -I -B scripts/meeting-speech/install-gigaam.py
       - name: Check dialogue processing, ONNX export and INT8 inference
         run: |

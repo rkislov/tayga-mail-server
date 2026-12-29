@@ -21,9 +21,9 @@ set -eu
 : "${GOMON:?}" "${IMPORT:?}" "${SPEECH:?}"
 python3.12 -m venv "$SPEECH/env"
 py="$SPEECH/env/bin/python"
-# На Linux x86_64 без GPU можно заранее поставить сборку PyTorch для CPU.
-# Зависимости этой сборки установит и проверит install-gigaam.py.
-# "$py" -m pip install --index-url https://download.pytorch.org/whl/cpu --no-deps 'torch==2.13.0+cpu'
+# На Linux x86_64 без CUDA установите обе CPU-сборки до запуска установщика.
+# Зависимости этих сборок установит и проверит install-gigaam.py.
+# "$py" -m pip install --no-deps --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.13.0+cpu' 'torchaudio==2.11.1+cpu'
 "$py" -I -B scripts/meeting-speech/install-gigaam.py
 "$py" -I -B scripts/meeting-speech/check-gigaam.py
 "$py" -I scripts/meeting-speech/prepare-gigaam.py "$GOMON" "$IMPORT" "$SPEECH/asr" --shared-mic
