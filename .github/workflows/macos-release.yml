@@ -1,0 +1,51 @@
+name: macOS release check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/release-*.md'
+      - '.github/workflows/macos-release.yml'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-latest
+        default: macos-26-intel
+
+permissions:
+  contents: read
+
+jobs:
+  macos-release:
+    runs-on: ${{ inputs.runner == 'macos-latest' && 'macos-latest' || 'macos-26-intel' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build and run the native mail server version command
+        run: |
+          go version
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/tayga-mail" ./cmd/tayga
+          "$RUNNER_TEMP/tayga-mail" version
+          git diff --exit-code -- go.mod go.sum
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Test and build the native desktop client
+        working-directory: desktop
+        run: |
+          go mod download
+          go mod verify
+          go test -mod=readonly ./...
+          go vet -mod=readonly ./...
+          go build -mod=readonly -o "$RUNNER_TEMP/tayga-desktop" .
+          file "$RUNNER_TEMP/tayga-desktop"
+          git diff --exit-code -- go.mod go.sum
