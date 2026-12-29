@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the speech frontend, GigaAM exporter and INT8 runtime without weights."""
+import runpy
 import tempfile
 from pathlib import Path
 
@@ -10,7 +11,6 @@ import onnxruntime as ort
 import torch
 from gigaam.preprocess import FeatureExtractor
 from gigaam.utils import onnx_converter
-from onnxruntime.quantization import QuantType, quantize_dynamic
 
 
 def main():
@@ -32,13 +32,17 @@ def main():
             input_names=["features"], output_names=["output"],
         )
         onnx.checker.check_model(str(source))
-        quantize_dynamic(
-            str(source), str(quantized), op_types_to_quantize=["MatMul"],
-            weight_type=QuantType.QInt8,
-        )
+        fp32 = ort.InferenceSession(str(source), providers=["CPUExecutionProvider"])
+        original, = fp32.run(None, {"features": inputs.numpy()})
+        np.testing.assert_allclose(original, expected, rtol=1e-5, atol=1e-5, equal_nan=False)
+        prepare = runpy.run_path(str(Path(__file__).with_name("prepare-gigaam.py")))
+        prepare["quantize_stream_step"](source, quantized)
         onnx.checker.check_model(str(quantized))
-        if not any(n.op_type == "MatMulInteger" for n in onnx.load(quantized).graph.node):
-            raise RuntimeError("projection was not quantized")
+        graph = onnx.load(quantized).graph
+        weights = {item.name: item.data_type for item in graph.initializer}
+        products = [n for n in graph.node if n.op_type == "MatMulInteger"]
+        if not products or any(weights.get(n.input[1]) != onnx.TensorProto.UINT8 for n in products):
+            raise RuntimeError("expected unsigned 8-bit projection weights")
         runtime = ort.InferenceSession(str(quantized), providers=["CPUExecutionProvider"])
         output, = runtime.run(None, {"features": inputs.numpy()})
         np.testing.assert_allclose(output, expected, rtol=0.03, atol=0.1, equal_nan=False)
