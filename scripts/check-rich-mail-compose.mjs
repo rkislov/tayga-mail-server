@@ -9,6 +9,7 @@ try {
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('http://localhost/**',route=>{
   const url=new URL(route.request().url());
+  if(url.pathname.startsWith('/assets/dawn/') && url.pathname.endsWith('.woff2'))return route.fulfill({path:'internal/frontend/dist'+url.pathname,contentType:'font/woff2'});
   if(url.pathname.startsWith('/assets/ckeditor5/'))return route.fulfill({body:fs.readFileSync('internal/frontend/dist'+url.pathname),contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript'});
   return route.fulfill({body:'<!doctype html><html><head><meta charset="utf-8"></head><body>'+compose+'</body></html>',contentType:'text/html; charset=utf-8'});
  });
@@ -29,6 +30,7 @@ try {
  }
  ${app.slice(app.indexOf('function composeBodyEl('),app.indexOf('\n$("btn-mail-delete")'))}
  ${fs.readFileSync('frontend/src/mail-attachments.js','utf8')}
+ ${fs.readFileSync('frontend/src/mail-smime.js','utf8')}
  ${fs.readFileSync('frontend/src/rich-mail-editor.js','utf8')}
  openCompose({to:'reader@example.com',subject:'Photos',bodyHTML:'<p>Hello</p><table style="width:100%"><tbody><tr><td style="background-color:#eeeeee">Quoted cell</td></tr></tbody></table>'});
  `});
