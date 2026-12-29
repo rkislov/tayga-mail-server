@@ -18,7 +18,8 @@
 umask 077
 bench="$PWD/scripts/meeting-speech"
 py="$SPEECH/env/bin/python"
-"$py" -m pip install -r "$bench/requirements-apple.txt"
+"$py" -I -B "$bench/install-gigaam.py" --apple
+"$py" -I -B "$bench/check-gigaam.py"
 "$py" -I -B "$bench/prepare-gigaam.py" "$GOMON" "$IMPORT" "$SPEECH/batch" --shared-mic --apple
 run=$(mktemp -d /tmp/tayga-asr.XXXXXXXX)
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
