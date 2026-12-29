@@ -15,6 +15,17 @@ CHECKSUMS = {
     'v4_rnnt_raw_tokenizer.model': 'dcbe2598d1b374065091832970593a06065d498a43fbb1787de73e180d0556bc',
 }
 
+def quantize_stream_step(source, destination):
+    from onnxruntime.quantization import quantize_dynamic, QuantType
+
+    # Models may be exported on ARM and deployed on x86. With signed weights
+    # AVX2 can saturate intermediate 16-bit sums before MatMul accumulation.
+    quantize_dynamic(
+        str(source), str(destination), op_types_to_quantize=['MatMul'],
+        weight_type=QuantType.QUInt8,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('gomon', type=Path)
@@ -70,7 +81,6 @@ def main():
             raise ValueError('incomplete GigaAM streaming export')
         # Both call paths are streaming. Avoid a second 900 MB encoder in
         # each room and quantize only the matrix products in the stream step.
-        from onnxruntime.quantization import quantize_dynamic, QuantType
         manifest = json.loads((dst / 'streaming.json').read_text())
         if args.batch and not manifest.get('batched'):
             raise RuntimeError('missing dynamic batch axes')
@@ -79,7 +89,7 @@ def main():
             meta.write_text(json.dumps(manifest))
         step = dst / (manifest['model_name'] + '_stream_step.onnx')
         temp = dst / 'step-int8.onnx'
-        quantize_dynamic(str(step), str(temp), op_types_to_quantize=['MatMul'], weight_type=QuantType.QInt8)
+        quantize_stream_step(step, temp)
         temp.replace(step)
         if args.shared_mic:
             shutil.copyfile(diar, dst / 'speaker_models.py')

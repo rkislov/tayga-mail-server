@@ -7,6 +7,7 @@ try {
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('http://localhost/**',route=>{
   const url=new URL(route.request().url());
+  if(url.pathname.startsWith('/assets/dawn/') && url.pathname.endsWith('.woff2'))return route.fulfill({path:'internal/frontend/dist'+url.pathname,contentType:'font/woff2'});
   if(url.pathname.startsWith('/assets/ckeditor5/'))return route.fulfill({body:fs.readFileSync('internal/frontend/dist'+url.pathname),contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript'});
   return route.fulfill({body:'<!doctype html><html><body></body></html>',contentType:'text/html'});});
  await page.goto('http://localhost');
@@ -47,7 +48,7 @@ try {
  await body.fill('First visual body');
  await body.press('ControlOrMeta+a');
  await dialog.getByRole('button',{name:'Ссылка',exact:true}).click();
- const linkURL=dialog.getByRole('textbox',{name:'Ссылка URL',exact:true});
+ const linkURL=dialog.getByRole('textbox',{name:'URL-адрес ссылки',exact:true});
  await linkURL.fill('https://example.com/welcome');
  await linkURL.press('Enter');
  await page.waitForFunction(()=>document.querySelector('.welcome-rich-host .ck-editor__editable_root a')?.getAttribute('href')==='https://example.com/welcome');

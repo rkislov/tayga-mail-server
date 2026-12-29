@@ -9,11 +9,14 @@
 
 The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-gomon` SFU for WebRTC meetings and screen sharing.
 
-**Stable release 1.4.11.** This release improves view and contact synchronization in classic Outlook for Windows and checks delegate permissions during shared folder transfers. Screenshots were captured on an isolated demonstration instance of the 1.3.13 line. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11) · [Release notes](docs/release-1.4.11.md) · [Installation](docs/setup.md).
+**Stable release 1.4.11.** This release improves view and contact synchronization in classic Outlook for Windows and checks delegate permissions during shared folder transfers. The home screen shows version 1.4.11. The other web screenshots show version 1.3.13. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.11) · [Release notes](docs/release-1.4.11.md) · [Installation](docs/setup.md).
 
 [Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/gomon.md)
 
-![Tayga workspace — inbox and message reader](docs/screenshots/platform-2026-12-03/mail.jpg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/horizon-1.4.11-dark.jpg">
+  <img alt="Tayga Horizon home screen with the inbox, today’s meetings and tasks" src="docs/screenshots/horizon-1.4.11.jpg" width="1600">
+</picture>
 
 ## Why Tayga
 

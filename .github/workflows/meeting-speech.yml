@@ -1,0 +1,41 @@
+name: Meeting speech
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/meeting-speech/**'
+      - '.github/workflows/meeting-speech.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/meeting-speech/**'
+      - '.github/workflows/meeting-speech.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  gigaam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/meeting-speech/requirements-gigaam.txt
+      - name: Install GigaAM with CPU PyTorch
+        run: |
+          python -m venv "$RUNNER_TEMP/speech-env"
+          py="$RUNNER_TEMP/speech-env/bin/python"
+          torch=$(sed -n 's/^torch==//p' scripts/meeting-speech/requirements-gigaam.txt)
+          audio=$(sed -n 's/^torchaudio==//p' scripts/meeting-speech/requirements-gigaam.txt)
+          "$py" -m pip install --no-deps --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu \
+            "torch==$torch+cpu" "torchaudio==$audio+cpu"
+          "$py" -I -B scripts/meeting-speech/install-gigaam.py
+      - name: Check dialogue processing, ONNX export and INT8 inference
+        run: |
+          py="$RUNNER_TEMP/speech-env/bin/python"
+          "$py" -I -B -m unittest discover -s scripts/meeting-speech
+          "$py" -I -B scripts/meeting-speech/check-gigaam.py

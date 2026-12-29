@@ -14,13 +14,20 @@
 
 Для перевода русской речи используйте [RU → EN](https://argos-net.com/v1/translate-ru_en-1_9.argosmodel), [EN → ZH](https://argos-net.com/v1/translate-en_zh-1_9.argosmodel) и [EN → AR](https://argos-net.com/v1/translate-en_ar-1_0.argosmodel). Удалите префикс `translate-` в именах архивов. Подготовщики проверяют SHA-256 исходных весов, кода обработчиков Gomon и архивов перевода. Храните код и веса в каталоге, который служба может только читать.
 
+Новые модели используют беззнаковые 8-битные веса для матричных умножений потокового кодировщика. Это позволяет избежать переполнения промежуточных сумм на x86 с AVX2. Для применения изменения к ранее подготовленным моделям повторите экспорт в новый каталог.
+
+Для обновления создайте новое виртуальное окружение. Установщик проверяет SHA-256 исходников GigaAM, используемых в Gomon. В этой ревизии для ONNX задано ограничение `1.19.*`. Перед сборкой установщик меняет его на `1.22.*` только в метаданных временной копии. Точные версии зависимостей берутся из `requirements-gigaam.txt`. После установки выполняется `pip check`. Скрипт `check-gigaam.py` проверяет обработку синтетического сигнала, экспорт и запуск небольшой модели INT8 без скачивания весов.
+
 ```sh
 set -eu
 : "${GOMON:?}" "${IMPORT:?}" "${SPEECH:?}"
 python3.12 -m venv "$SPEECH/env"
 py="$SPEECH/env/bin/python"
-"$py" -m pip install -r scripts/meeting-speech/requirements-gigaam.txt
-"$py" -m pip check
+# На Linux x86_64 без CUDA установите обе CPU-сборки до запуска установщика.
+# Зависимости этих сборок установит и проверит install-gigaam.py.
+# "$py" -m pip install --no-deps --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.13.0+cpu' 'torchaudio==2.11.1+cpu'
+"$py" -I -B scripts/meeting-speech/install-gigaam.py
+"$py" -I -B scripts/meeting-speech/check-gigaam.py
 "$py" -I scripts/meeting-speech/prepare-gigaam.py "$GOMON" "$IMPORT" "$SPEECH/asr" --shared-mic
 "$py" -I scripts/meeting-speech/prepare-captions.py "$IMPORT" "$SPEECH/translations"
 cp scripts/meeting-speech/tayga-captions.py "$SPEECH/"

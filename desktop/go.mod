@@ -18,7 +18,7 @@ require (
 	github.com/yuin/goldmark v1.8.2
 	github.com/zaf/g711 v1.4.0
 	golang.org/x/crypto v0.58.0
-	golang.org/x/image v0.24.0
+	golang.org/x/image v0.47.0
 	golang.org/x/net v0.60.0
 )
 

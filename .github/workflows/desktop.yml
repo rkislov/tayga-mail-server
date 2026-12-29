@@ -1,0 +1,39 @@
+name: Desktop
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Verify the desktop module
+        run: |
+          go mod download
+          go mod verify
+      - name: Test and build the native client
+        run: |
+          go test -mod=readonly ./...
+          go vet -mod=readonly ./...
+          go build -mod=readonly -o "$RUNNER_TEMP/tayga-desktop" .
+          git diff --exit-code -- go.mod go.sum
