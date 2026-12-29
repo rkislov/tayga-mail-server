@@ -89,11 +89,15 @@ func (pcl mapiPCL) marshal() []byte {
 	return out
 }
 
-// Only support offline append to an existing personal mail folder. Virtual,
-// special and delegated folders must not become writable through an ICS handle.
+// Allow new offline copies in Inbox (including local NDRs), Sent, Deleted
+// Items and personal folders. Require a mailbox, a fresh replica key and
+// an ownership check at commit. This does not allow editing delivered mail.
 func (b *mapiROPBatch) appendFolder(folder mapiFolder) bool {
-	return folder.kind == kindMail && !folder.shared && folder.mailbox != "" && folder.fid != 0 &&
-		!slices.Contains(b.tree.special[:], folder.fid) && !b.draftFolder(folder.fid)
+	if folder.kind != kindMail || folder.shared || folder.mailbox == "" || folder.fid == 0 || b.draftFolder(folder.fid) {
+		return false
+	}
+	return folder.fid == b.tree.special[4] || folder.fid == b.tree.special[6] || folder.fid == b.tree.special[7] ||
+		!slices.Contains(b.tree.special[:], folder.fid)
 }
 
 func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, collector uint32, object mapiObject, now time.Time) (response []byte) {
@@ -142,8 +146,8 @@ func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, col
 	if !bytes.Equal(key[:16], replica) {
 		return reply(mapiNotSupported)
 	}
-	if flags&0x10 != 0 {
-		return b.importAssociated(ctx, output, collector, object, key, change, lineage)
+	if flags&0x10 != 0 || b.tree.privateContents(object.folder) {
+		return b.importAssociated(ctx, output, collector, object, key, change, lineage, flags&0x10 == 0)
 	}
 	folder := b.tree.folders[object.folder]
 	store, ok := b.store.(mapiLineageStore)

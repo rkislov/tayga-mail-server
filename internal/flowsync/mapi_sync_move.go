@@ -63,23 +63,9 @@ func (b *mapiROPBatch) commitSyncMove(ctx context.Context, sourceFID, srcKey, ds
 		return mapiCallFailed
 	}
 	from, dst := tree.folders[sourceFID], tree.folders[destinationFID]
-	if from.fid == 0 || dst.fid == 0 || from == dst || from.shared || dst.shared || from.mailbox == "" ||
+	if from.fid == 0 || dst.fid == 0 || from == dst || from.shared || dst.shared ||
 		from.kind != kindMail || dst.kind != kindMail || dst.fid == tree.special[5] {
 		return mapiAccessDenied
-	}
-	if dst.mailbox == "" {
-		if dst.fid != tree.special[7] || b.mail == nil {
-			return mapiAccessDenied
-		}
-		path, err := b.mail.EnsureFolder(b.user.Email, "Trash")
-		if err != nil {
-			return mapiCallFailed
-		}
-		box, err := b.store.EnsureMailbox(ctx, b.user.ID, "Trash", path)
-		if err != nil {
-			return mapiCallFailed
-		}
-		dst.mailbox = box.ID
 	}
 	already, err := replicaStore.MAPIReplicaObject(ctx, b.user.ID, dstKey)
 	if err == nil {
@@ -93,6 +79,11 @@ func (b *mapiROPBatch) commitSyncMove(ctx context.Context, sourceFID, srcKey, ds
 	}
 	if !errors.Is(err, storage.ErrNotFound) {
 		return mapiCallFailed
+	}
+	// Outlook can report a move after a direct send without ever saving
+	// the source in Outbox. A missing source needs a copy, not an ACL change.
+	if from.mailbox == "" {
+		return mapiSyncObjectGone
 	}
 	allocated, err := replicaStore.MAPIReplicaKeyAllocated(ctx, b.user.ID, dstKey)
 	if err != nil {
@@ -125,6 +116,26 @@ func (b *mapiROPBatch) commitSyncMove(ctx context.Context, sourceFID, srcKey, ds
 	chain := client.marshal()
 	if len(chain) > mapiMaxPCLBytes-25 {
 		return mapiOutOfMemory
+	}
+	if dst.mailbox == "" {
+		name := "Trash"
+		if dst.fid == tree.special[6] {
+			name = "Sent"
+		} else if dst.fid != tree.special[7] {
+			return mapiAccessDenied
+		}
+		if b.mail == nil {
+			return mapiAccessDenied
+		}
+		path, err := b.mail.EnsureFolder(b.user.Email, name)
+		if err != nil {
+			return mapiCallFailed
+		}
+		box, err := b.store.EnsureMailbox(ctx, b.user.ID, name, path)
+		if err != nil {
+			return mapiCallFailed
+		}
+		dst.mailbox = box.ID
 	}
 	receipt := storage.MAPIReplicaImport{
 		User: b.user.ID, Kind: "message", ID: current.ID, Key: dstKey, SourceKey: srcKey,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,13 +210,26 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		release(c)
 		release(f)
 	}
-	for _, label := range []string{"Tasks", "Notes"} {
+	for _, label := range []string{"Tasks", "Notes", "Contacts", "Outbox"} {
 		folder := open(mapiTestSyncFID(owner, "special", label))
 		row, _ := call(mapiTestTags(7, 0, 0x670a0040, 0x670b0003, 0x36030003, 0x36020003), folder)
 		success(row, 7)
 		if len(row) != 27 || row[6] != 0 || binary.LittleEndian.Uint64(row[7:]) == 0 {
 			t.Fatalf("%s status: %x", label, row)
 		}
+		release(folder)
+	}
+	for _, label := range []string{"Calendar", "Contacts", "Tasks", "Notes"} {
+		folder := open(mapiTestSyncFID(owner, "special", label))
+		req := append([]byte{0x3e, 0, 0, 1, 2}, mapiTestTags(0x12, 1, 0x66710014, 0x6672001f, 0x66730003)...)
+		row, h := call(append(req, 0x15, 0, 1, 0, 1, 12, 0), folder, mapiTestUnused)
+		if len(row) < 23 || row[20] < 2 || !bytes.Contains(row, mapiTestUTF16("Default")) {
+			t.Fatalf("%s permissions %x", label, row)
+		}
+		success(row, 0x3e)
+		success(row[6:], 0x12)
+		success(row[13:], 0x15)
+		release(h[1])
 		release(folder)
 	}
 	checkView(inbox, 15, 80)
@@ -311,6 +325,16 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	success(ids, 0x07)
 	if len(ids) != 55 || binary.LittleEndian.Uint16(ids[7:]) != 46 {
 		t.Fatalf("canonical Tasks EntryID missing after inbox hierarchy upload: %x", ids)
+	}
+	replayInbox, _ := call(mapiTestHierarchyRequestWithProperties(inboxParent, inboxSource, foreignCK(20), nil, "Inbox", 10, inboxProperties), hierarchy)
+	if len(replayInbox) != 6 || binary.LittleEndian.Uint32(replayInbox[2:]) != 0x80040801 {
+		t.Fatalf("unchanged folder conflicts %x", replayInbox)
+	}
+	changedProperties := bytes.Clone(inboxProperties)
+	changedProperties[len(changedProperties)-1] ^= 1
+	conflictInbox, _ := call(mapiTestHierarchyRequestWithProperties(inboxParent, inboxSource, foreignCK(21), nil, "Inbox", 10, changedProperties), hierarchy)
+	if len(conflictInbox) != 6 || binary.LittleEndian.Uint32(conflictInbox[2:]) != 0x80040802 {
+		t.Fatalf("stale folder modification accepted %x", conflictInbox)
 	}
 	release(inboxMetadataHandle)
 	folderProps := mapiTestFolderTransfer(t, treeData, key(0))
@@ -487,6 +511,20 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 			if len(reverse) < 8 || !bytes.Equal(reverse[8:], lookup[6:]) {
 				t.Fatalf("reverse name lookup: %x", reverse)
 			}
+			// MS-OXCPRPT 3.2.5.6. Match sets by their wire GUID, retain the
+			// order of ids and names, and ignore unassigned flag bits.
+			queryNames := append([]byte{0x5f, 0, 0, 0x82, 1}, setGUID...)
+			q, _ := call(append(queryNames, 0x5f, 0, 0, 3, 0), handles[1])
+			wantQuery := append([]byte{0x5f, 0, 0, 0, 0, 0, 1, 0}, ids[10:]...)
+			wantQuery = append(wantQuery, labelName...)
+			wantQuery = append(wantQuery, 0x5f, 0, 0, 0, 0, 0, 0, 0)
+			if !bytes.Equal(q, wantQuery) {
+				t.Fatalf("filtered names %x", q)
+			}
+			q, _ = call(append([]byte{0x5f, 0, 0, 1, 1}, setGUID...), logon)
+			if len(q) != 8+6*(2+21) || binary.LittleEndian.Uint16(q[6:]) != 6 || !bytes.Equal(q[18:20], ids[8:10]) || !bytes.HasSuffix(q, lid) {
+				t.Fatalf("built-in and assigned LIDs %x", q)
+			}
 			storeNames := store.(interface {
 				MAPINames(context.Context, string) (map[uint16][]byte, error)
 			})
@@ -585,10 +623,195 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 	if !bytes.Contains(recycled, key(11)) || !bytes.Contains(recycled, mapiTestUTF16("Offline cached draft")) {
 		t.Fatalf("moved draft absent from Deleted Items: %x", recycled)
 	}
+	boxes, err := store.ListMailboxes(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trashID string
+	for _, box := range boxes {
+		if storage.SystemMailboxRole(box.Name) == "trash" {
+			trashID = box.ID
+		}
+	}
+	if trashID == "" {
+		t.Fatal("missing materialized Deleted Items")
+	}
+	reserved, _ := call(binary.LittleEndian.AppendUint32([]byte{0x7f, 0, 0}, 1), logon)
+	success(reserved, 0x7f)
+	if len(reserved) != 28 {
+		t.Fatalf("bad allocation %x", reserved)
+	}
+	var allocated [8]byte
+	allocated[0] = 1
+	copy(allocated[2:], reserved[22:])
+	verifyOfflineAppend(t, call, collector, trash, trashID, store, reserved[6:], foreignCK(97), binary.LittleEndian.Uint64(allocated[:]), false)
+	// Outlook opens a different collector before emptying Deleted Items.
+	// An unrelated item not covered by this collector's state still prevents
+	// the entire batch from committing, even after an acknowledged append.
+	reopenedTrash := open(trashFID)
+	deleteCollector := collector(reopenedTrash, 1)
+	mixed, _ := call(mapiTestReplicaDelete(2, reserved[6:], key(11)), deleteCollector)
+	if len(mixed) != 6 || binary.LittleEndian.Uint32(mixed[2:]) != 0x80040802 {
+		t.Fatalf("unseen delete accepted %x", mixed)
+	}
+	trashRows, err := store.ListMessages(ctx, trashID)
+	if err != nil || !slices.ContainsFunc(trashRows, func(m *storage.Message) bool { return m.Subject == "Offline personal item" }) {
+		t.Fatalf("partial deletion of mixed batch %v", err)
+	}
+	// A receipt is not a wildcard for future revisions of the same MID.
+	for _, msg := range trashRows {
+		if msg.Subject != "Offline personal item" {
+			continue
+		}
+		if err := store.UpdateMessageFlags(ctx, msg.ID, msg.Flags+" \\Flagged"); err != nil {
+			t.Fatal(err)
+		}
+		staleDelete, _ := call(mapiTestReplicaDelete(2, reserved[6:]), deleteCollector)
+		if len(staleDelete) != 6 || binary.LittleEndian.Uint32(staleDelete[2:]) != 0x80040802 {
+			t.Fatalf("changed upload was deleted %x", staleDelete)
+		}
+		if err := store.UpdateMessageFlags(ctx, msg.ID, msg.Flags); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		removed, _ := call(mapiTestReplicaDelete(2, reserved[6:]), deleteCollector)
+		success(removed, 0x74)
+	}
+	trashRows, err = store.ListMessages(ctx, trashID)
+	if err != nil || slices.ContainsFunc(trashRows, func(m *storage.Message) bool { return m.Subject == "Offline personal item" }) {
+		t.Fatalf("acknowledged append not deleted %v", err)
+	}
+	release(deleteCollector)
+	release(reopenedTrash)
+	reserved, _ = call(binary.LittleEndian.AppendUint32([]byte{0x7f, 0, 0}, 1), logon)
+	success(reserved, 0x7f)
+	if len(reserved) != 28 {
+		t.Fatalf("bad inbox allocation %x", reserved)
+	}
+	copy(allocated[2:], reserved[22:])
+	verifyOfflineAppend(t, call, collector, open(inbox), inboxBox.ID, store, reserved[6:], foreignCK(99), binary.LittleEndian.Uint64(allocated[:]), true)
+	// An unsaved Outbox message has no backing object. Return the ICS
+	// missing-source status so the client can append its local copy.
+	sentHandle := open(mapiTestSyncFID(owner, "special", "Sent Items"))
+	sentUpload := collector(sentHandle, 1)
+	outboxFID := mapiTestSyncFID(owner, "special", "Outbox")
+	outboxSource := append(bytes.Clone(guid), binary.LittleEndian.AppendUint64(nil, outboxFID)[2:]...)
+	missing := []byte{0x78, 0, 0}
+	for _, v := range [][]byte{outboxSource, key(15), nil, key(14), foreignCK(101)} {
+		missing = append(binary.LittleEndian.AppendUint32(missing, uint32(len(v))), v...)
+	}
+	moveResult, _ := call(missing, sentUpload)
+	if len(moveResult) != 6 || binary.LittleEndian.Uint32(moveResult[2:]) != 0x80040800 {
+		t.Fatalf("missing outbound item %x", moveResult)
+	}
+	release(sentUpload)
+	release(sentHandle)
 	release(trash)
 	release(mover)
 	release(drafts)
-	verifyOfflineAppend(t, call, collector, open(id(1)), childBox.ID, store, key(13), foreignCK(92), id(13))
+	verifyOfflineAppend(t, call, collector, open(id(1)), childBox.ID, store, key(13), foreignCK(92), id(13), false)
+	// Outlook creates a local synchronization log and reads its CK in one batch.
+	personal := open(id(1))
+	direct := append(binary.LittleEndian.AppendUint64([]byte{6, 0, 0, 1, 0xff, 0x0f}, id(1)), 0)
+	direct = append(direct, mapiTestTaggedText(1, 0x0037001f, "Personal sync record")...)
+	direct = append(direct, mapiTestTaggedText(1, 0x1000001f, "Fixture")...)
+	direct = append(direct, 0x0c, 0, 0, 1, 2)
+	direct = append(direct, mapiTestTags(7, 1, 0x65e20102)...)
+	saved, sh := call(direct, personal, mapiTestUnused)
+	if len(saved) != 69 || saved[44] != 0 || binary.LittleEndian.Uint16(saved[45:]) != 22 {
+		t.Fatalf("save and read CK %x", saved)
+	}
+	success(saved, 6)
+	success(saved[23:], 0x0c)
+	success(saved[38:], 7)
+	again, _ := call(mapiTestTags(7, 1, 0x65e20102), sh...)
+	if !bytes.Equal(again, saved[38:]) {
+		t.Fatalf("private CK on saved handle %x", again)
+	}
+	denied, _ := call([]byte{0x4a, 0, 1}, sh...)
+	if len(denied) != 6 || binary.LittleEndian.Uint32(denied[2:]) != 0x80070005 {
+		t.Fatalf("private record submitted %x", denied)
+	}
+	release(sh[1])
+	reopen := binary.LittleEndian.AppendUint64([]byte{3, 0, 0, 1, 0xff, 0x0f}, id(1))
+	opened, oh := call(binary.LittleEndian.AppendUint64(append(reopen, 0), binary.LittleEndian.Uint64(saved[30:])), logon, mapiTestUnused)
+	success(opened, 3)
+	readKey, _ := call(mapiTestTags(7, 1, 0x65e20102), oh...)
+	if !bytes.Equal(readKey, saved[38:]) {
+		t.Fatalf("private CK changed %x", readKey)
+	}
+	release(oh[1])
+	release(personal)
+
+	// A non-FAI Outlook view in the non-IPM subtree is not a mail
+	// delivery. It must remain distinct from the hidden contents table.
+	viewsFID := mapiTestSyncFID(owner, "special", "Common Views")
+	views := open(viewsFID)
+	config := append(binary.LittleEndian.AppendUint64([]byte{6, 0, 0, 1, 0xff, 0x0f}, viewsFID), 0)
+	config = append(config, mapiTestTaggedText(1, 0x001a001f, "IPM.Microsoft.FolderDesign.NamedView")...)
+	config = append(config, mapiTestTaggedText(1, 0x0037001f, "View fixture")...)
+	config = append(config, 0x0c, 0, 0, 1, 2)
+	config = append(config, mapiTestTags(7, 1, 0x65e20102)...)
+	createdView, vh := call(config, logon, mapiTestUnused)
+	success(createdView, 6)
+	if len(createdView) != 69 || createdView[44] != 0 || binary.LittleEndian.Uint16(createdView[45:]) != 22 {
+		t.Fatalf("private view save %x", createdView)
+	}
+	success(createdView[23:], 0x0c)
+	success(createdView[38:], 7)
+	viewMID := binary.LittleEndian.Uint64(createdView[30:])
+	noMail, _ := call([]byte{0x4a, 0, 1}, vh...)
+	if len(noMail) < 6 || binary.LittleEndian.Uint32(noMail[2:]) == 0 {
+		t.Fatalf("attempted to mail a view %x", noMail)
+	}
+	release(vh[1])
+	viewOpen := binary.LittleEndian.AppendUint64([]byte{3, 0, 0, 1, 0xff, 0x0f}, viewsFID)
+	readView, openedView := call(binary.LittleEndian.AppendUint64(append(viewOpen, 0), viewMID), logon, mapiTestUnused)
+	success(readView, 3)
+	propsView, _ := call(mapiTestTags(7, 1, 0x67aa000b, 0x0037001f, 0x65e20102), openedView...)
+	if len(propsView) < 8 || propsView[6] != 0 || propsView[7] != 0 || !bytes.Contains(propsView, mapiTestUTF16("View fixture")) || !bytes.HasSuffix(propsView, createdView[45:]) {
+		t.Fatalf("private view readback %x", propsView)
+	}
+	release(openedView[1])
+	for _, flag := range []byte{0, 2} {
+		table, tabHandles := call([]byte{5, 0, 0, 1, flag}, views, mapiTestUnused)
+		success(table, 5)
+		if len(table) != 10 || binary.LittleEndian.Uint32(table[6:]) != uint32(1-flag/2) {
+			t.Fatalf("private table %d: %x", flag, table)
+		}
+		release(tabHandles[1])
+	}
+	viewData, viewState := getState(views, 1, nil)
+	if !bytes.Contains(viewData, mapiTestUTF16("View fixture")) {
+		t.Fatalf("missing private item in normal sync %x", viewData)
+	}
+	if unchanged, _ := getState(views, 1, viewState); bytes.Contains(unchanged, mapiTestUTF16("View fixture")) {
+		t.Fatal("repeated private change")
+	}
+	viewDelete := collector(views, 1)
+	viewSource := mapiTestSyncBinary(t, viewData, 0x65e00102)
+	viewRemove := mapiTestReplicaDelete(2, viewSource)
+	if reply, _ := call(viewRemove, viewDelete); len(reply) != 6 || binary.LittleEndian.Uint32(reply[2:]) != 0x80040802 {
+		t.Fatalf("unseen view delete %x", reply)
+	}
+	mapiTestUploadCheckpoint(t, call, viewDelete, viewState)
+	for range 2 {
+		reply, _ := call(viewRemove, viewDelete)
+		success(reply, 0x74)
+	}
+	release(viewDelete)
+	afterRemoval, _ := getState(views, 1, nil)
+	if bytes.Contains(afterRemoval, mapiTestUTF16("View fixture")) {
+		t.Fatal("deleted view reappeared")
+	}
+	release(views)
+	searchFID := mapiTestSyncFID(owner, "special", "Search")
+	searchAttempt, _ := call(append(binary.LittleEndian.AppendUint64([]byte{6, 0, 0, 1, 0xff, 0x0f}, searchFID), 0), logon, mapiTestUnused)
+	if len(searchAttempt) != 6 || binary.LittleEndian.Uint32(searchAttempt[2:]) != 0x80070005 {
+		t.Fatalf("search folder accepted a message %x", searchAttempt)
+	}
+	verifyMAPIViews(t, call, logon, inboxHandle, inbox, mapiTestSyncFID(owner, "special", "Outbox"), root)
 	release(parentB)
 	release(inboxHandle)
 	release(hierarchy)
@@ -776,7 +999,7 @@ func verifyViewCopy(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32
 	}
 }
 
-func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), collector func(uint32, byte) uint32, folder uint32, box string, store storage.Driver, source, change []byte, mid uint64) {
+func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), collector func(uint32, byte) uint32, folder uint32, box string, store storage.Driver, source, change []byte, mid uint64, report bool) {
 	t.Helper()
 	upload := collector(folder, 1)
 	request := mapiTestReplicaChange(source, change, nil)
@@ -789,15 +1012,38 @@ func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []u
 	}
 	row, h := call(request, upload, mapiTestUnused)
 	check(row, 0)
+	class := "IPM.Note"
+	if report {
+		class = "REPORT.IPM.Note.NDR"
+		fields := append(mapiTestTaggedText(1, 0x001a001f, class), mapiTestTaggedText(1, 0x0065001f, "postmaster@elsewhere.test")...)
+		row, _ = call(fields, upload, h[1])
+		if !bytes.Equal(row, []byte{0x0a, 1, 0, 0, 0, 0, 0, 0, 0x0a, 1, 0, 0, 0, 0, 0, 0}) {
+			t.Fatalf("report properties %x", row)
+		}
+	}
 	row, _ = call(mapiTestTaggedText(1, 0x0037001f, "Offline personal item"), upload, h[1])
 	check(row, 0)
 	row, _ = call([]byte{0x32, 0, 1, 0}, upload, h[1])
 	check(row, 0x80070005)
 	save := []byte{0x0c, 0, 0, 1, 2}
-	row, _ = call(save, upload, h[1])
+	// Outlook saves and requests PidTagChangeKey in the same Execute.
+	keyRequest := mapiTestTags(7, 1, 0x65e20102)
+	row, _ = call(append(bytes.Clone(save), keyRequest...), upload, h[1])
 	check(row, 0)
-	if len(row) != 15 || binary.LittleEndian.Uint64(row[7:]) != mid {
+	if len(row) < 15 || binary.LittleEndian.Uint64(row[7:]) != mid {
 		t.Fatalf("wrong append MID %x", row)
+	}
+	if len(row) != 46 || row[15] != 7 || row[21] != 0 || binary.LittleEndian.Uint16(row[22:]) != 22 ||
+		!bytes.Equal(row[24:40], source[:16]) || bytes.Equal(row[40:], make([]byte, 6)) {
+		t.Fatalf("no change key after offline append %x", row)
+	}
+	after, _ := call(keyRequest, upload, h[1])
+	if !bytes.Equal(row[15:], after) {
+		t.Fatalf("change key differs on saved handle %x vs %x", row[15:], after)
+	}
+	row, _ = call(mapiTestTags(7, 1, 0x0e070003, 0x001a001f), upload, h[1])
+	if len(row) < 11 || row[6] != 0 || row[7]&8 != 0 || !bytes.Equal(row[11:], mapiTestUTF16(class)) {
+		t.Fatalf("imported report readback %x", row)
 	}
 	row, _ = call(save, upload, h[1])
 	check(row, 0x80070005)
@@ -814,6 +1060,9 @@ func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []u
 	count := 0
 	for _, m := range items {
 		if m.Subject == "Offline personal item" {
+			if storage.HasFlag(m.Flags, "$TaygaNDR") != report {
+				t.Fatal("incorrect class for stored item")
+			}
 			count++
 			if storage.HasFlag(m.Flags, "\\Draft") {
 				t.Fatal("offline append stored as a draft")
@@ -825,5 +1074,182 @@ func verifyOfflineAppend(t *testing.T, call func([]byte, ...uint32) ([]byte, []u
 	}
 	for _, id := range []uint32{h[1], upload, folder} {
 		call([]byte{1, 0, 0}, id)
+	}
+}
+
+func verifyMAPIViews(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32), logon, folder uint32, inbox, outbox, other uint64) {
+	t.Helper()
+	code := func(out []byte, want uint32) {
+		t.Helper()
+		if len(out) < 6 || binary.LittleEndian.Uint32(out[2:]) != want {
+			t.Fatalf("want result %08x, got %x", want, out)
+		}
+	}
+	release := func(h uint32) { call([]byte{1, 0, 0}, h) }
+	limit, _ := call(mapiTestTags(7, 0, 0x666d0003), logon)
+	if len(limit) != 11 || limit[6] != 0 || binary.LittleEndian.Uint32(limit[7:]) != 32*1024 {
+		t.Fatalf("submission limit %x", limit)
+	}
+	rights, _ := call(mapiTestTags(7, 0, 0x0ff40003), folder)
+	if len(rights) != 11 || rights[6] != 0 || binary.LittleEndian.Uint32(rights[7:])&0x30 != 0x30 {
+		t.Fatalf("inbox create rights %x", rights)
+	}
+	// A folder property read and permissions open share a single Execute.
+	perms := append(mapiTestTags(7, 0, 0x0ff40003), 0x3e, 0, 0, 1, 2)
+	perms = append(perms, mapiTestTags(0x12, 1, 0x66710014, 0x6672001f, 0x66730003, 0x0fff0102)...)
+	acl, ah := call(append(perms, 0x15, 0, 1, 0, 1, 8, 0), folder, mapiTestUnused)
+	if len(acl) < 33 || !bytes.Equal(acl[:11], rights) || acl[11] != 0x3e || acl[17] != 0x12 || acl[24] != 0x15 || acl[31] < 2 ||
+		!bytes.Contains(acl, mapiTestUTF16("Default")) || !bytes.Contains(acl, mapiTestUTF16("Anonymous")) {
+		t.Fatalf("folder ACL %x", acl)
+	}
+	release(ah[1])
+	transport, _ := call([]byte{0x6d, 0, 0}, logon)
+	code(transport, 0)
+	if len(transport) != 14 || binary.LittleEndian.Uint64(transport[6:]) != outbox {
+		t.Fatalf("transport folder: %x", transport)
+	}
+	invalid, _ := call([]byte{0x6d, 0, 0}, folder)
+	code(invalid, 0x4b9)
+	const class = "IPM.Configuration.TestView"
+	find := func(flags byte, want uint64) {
+		t.Helper()
+		req := append([]byte{0x05, 0, 0, 1, flags}, mapiTestTags(0x12, 1, 0x67480014, 0x674a0014, 0x001a001f)...)
+		req = append(req, 0x13, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0x40, 0, 8, 0x30, 1)
+		filter := append([]byte{4, 4, 0x1f, 0, 0x1a, 0, 0x1f, 0, 0x1a, 0}, mapiTestUTF16(class)...)
+		req = binary.LittleEndian.AppendUint16(append(req, 0x4f, 0, 1, 0), uint16(len(filter)))
+		req = append(append(req, filter...), 0, 0, 0)
+		out, h := call(req, folder, mapiTestUnused)
+		code(out, 0)
+		defer release(h[1])
+		if len(out) < 30 || out[24] != 0x4f {
+			t.Fatalf("contents/search: %x", out)
+		}
+		if want == 0 {
+			code(out[24:], 0x8004010f)
+			return
+		}
+		code(out[24:], 0)
+		expected := binary.LittleEndian.AppendUint64([]byte{0}, inbox)
+		expected = binary.LittleEndian.AppendUint64(expected, want)
+		expected = append(expected, mapiTestUTF16(class)...)
+		if len(out) < 33 || out[31] != 1 || !bytes.Equal(out[32:], expected) {
+			t.Fatalf("associated find row: %x", out)
+		}
+		read, _ := call([]byte{0x15, 0, 0, 0, 1, 1, 0}, h[1])
+		if len(read) < 9 || !bytes.Equal(read[9:], expected) {
+			t.Fatalf("associated query cursor: %x", read)
+		}
+	}
+	count := func() uint32 {
+		t.Helper()
+		row, _ := call(mapiTestTags(7, 0, 0x36170003), folder)
+		code(row, 0)
+		if len(row) != 11 || row[6] != 0 {
+			t.Fatalf("private count: %x", row)
+		}
+		return binary.LittleEndian.Uint32(row[7:])
+	}
+	before := count()
+	find(2, 0)
+	create := binary.LittleEndian.AppendUint64([]byte{6, 0, 0, 1, 0xff, 0x0f}, inbox)
+	denied, _ := call(append(bytes.Clone(create), 0), folder, mapiTestUnused)
+	code(denied, 0x80070005)
+	denied, _ = call(append(binary.LittleEndian.AppendUint64(bytes.Clone(create[:6]), other), 1), folder, mapiTestUnused)
+	code(denied, 0x80070005)
+	// Release table, create a private item and resolve a named property.
+	req := append([]byte{1, 0, 2}, append(create, 1)...)
+	req = append(req, 0x56, 0, 1, 0, 1, 0, 0, 2, 0x20, 6, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46, 0x0d, 0x82, 0, 0)
+	table, th := call([]byte{5, 0, 0, 1, 2}, folder, mapiTestUnused)
+	code(table, 0)
+	out, h := call(req, folder, mapiTestUnused, th[1])
+	code(out, 0)
+	if len(out) != 17 || out[6] != 0 || !bytes.Equal(out[7:], []byte{0x56, 1, 0, 0, 0, 0, 1, 0, 0x0d, 0x82}) {
+		t.Fatalf("new private item + name lookup: %x", out)
+	}
+	save := append(mapiTestTaggedText(1, 0x001a001f, class), 0x0c, 0, 0, 1, 2)
+	read := mapiTestTags(7, 1, 0x674a0014, 0x65e00102, 0x65e20102, 0x65e30102, 0x30080040)
+	out, _ = call(append(save, read...), folder, h[1])
+	if len(out) < 38 {
+		t.Fatalf("save private item: %x", out)
+	}
+	code(out[8:], 0)
+	mid := binary.LittleEndian.Uint64(out[15:])
+	if mid == 0 || out[29] != 0 || binary.LittleEndian.Uint64(out[30:]) != mid {
+		t.Fatalf("private MID: %x", out)
+	}
+	release(h[1])
+	find(2, mid)
+	find(0, 0)
+	find(0x22, 0)
+	open := binary.LittleEndian.AppendUint64([]byte{3, 0, 0, 1, 0xff, 0x0f}, inbox)
+	opened, oh := call(binary.LittleEndian.AppendUint64(append(open, 0), mid), logon, mapiTestUnused)
+	code(opened, 0)
+	again, _ := call(read, logon, oh[1])
+	if !bytes.Equal(again, out[23:]) {
+		t.Fatalf("reopened identity differs: %x versus %x", again, out[23:])
+	}
+	release(oh[1])
+	if count() != before+1 {
+		t.Fatal("private item count")
+	}
+	edit, eh := call(binary.LittleEndian.AppendUint64(append(open, 1), mid), logon, mapiTestUnused)
+	code(edit, 0)
+	update := append(mapiTestTaggedText(1, 0x0037001f, "new view"), 0x0c, 0, 0, 1, 2)
+	got, _ := call(update, logon, eh[1])
+	if len(got) != 23 || binary.LittleEndian.Uint64(got[15:]) != mid {
+		t.Fatalf("edit private item: %x", got)
+	}
+	code(got[8:], 0)
+	release(eh[1])
+	reopened, rh := call(binary.LittleEndian.AppendUint64(append(open, 0), mid), logon, mapiTestUnused)
+	code(reopened, 0)
+	got, _ = call(mapiTestTags(7, 1, 0x001a001e, 0x0037001e), logon, rh[1])
+	if len(got) < 7 || !bytes.Equal(got[6:], []byte("\x00"+class+"\x00new view\x00")) || count() != before+1 {
+		t.Fatalf("reopened text: %x", got)
+	}
+	release(rh[1])
+	verifyOutlookStreams(t, call, logon, folder, inbox, mid)
+	for _, name := range []string{"IPM.Configuration.MessageListSettings", "IPM.ExtendedRule.Message"} {
+		out, edit := call(append(bytes.Clone(create), 1), folder, mapiTestUnused)
+		code(out, 0)
+		save := append(mapiTestTaggedText(1, 0x001a001f, name), 0x0c, 0, 0, 1, 2)
+		out, _ = call(save, folder, edit[1])
+		if len(out) != 23 {
+			t.Fatalf("save %s %x", name, out)
+		}
+		code(out[8:], 0)
+		release(edit[1])
+		opened, reader := call(binary.LittleEndian.AppendUint64(append(bytes.Clone(open), 0), binary.LittleEndian.Uint64(out[15:])), logon, mapiTestUnused)
+		code(opened, 0)
+		props := mapiTestTags(7, 1, 0x65e20102, 0x65e30102, 0x30080040, 0x0e0b0102, 0x001a001f)
+		props[5] = 0
+		// The F9 read path. Compare the independent encodings of identity,
+		// last modification time, class and lineage rather than just status.
+		copyReq := []byte{0x4d, 0, 1, 2, 0, 0, 0x20, 0, 0, 9, 0, 0, 0x4e, 0, 2, 0xbe, 0xba, 0xff, 0x7f}
+		fx, h := call(copyReq, logon, reader[1], mapiTestUnused)
+		code(fx, 0)
+		code(fx[6:], 0)
+		if len(fx) < 21 || binary.LittleEndian.Uint16(fx[12:]) != 3 || int(binary.LittleEndian.Uint16(fx[19:])) != len(fx)-21 {
+			t.Fatalf("invalid CopyTo %x", fx)
+		}
+		row, _ := call(append([]byte{1, 0, 2}, props...), h...)
+		if len(row) < 41 || row[6] != 0 || !bytes.HasSuffix(row, append([]byte{0, 0}, mapiTestUTF16(name)...)) {
+			t.Fatalf("incomplete F9 property row %s %x", name, row)
+		}
+		buf := fx[21:]
+		offset := 7
+		for _, tag := range []uint32{0x65e20102, 0x65e30102} {
+			value := mapiTestSyncBinary(t, buf, tag)
+			if offset+2+len(value) > len(row) || int(binary.LittleEndian.Uint16(row[offset:])) != len(value) || !bytes.Equal(row[offset+2:offset+2+len(value)], value) {
+				t.Fatalf("inconsistent property %x", tag)
+			}
+			offset += 2 + len(value)
+		}
+		if offset+10 > len(row) || !bytes.Contains(buf, append([]byte{0x40, 0, 8, 0x30}, row[offset:offset+8]...)) ||
+			!bytes.Equal(mapiTestSyncBinary(t, buf, 0x001a001f), row[offset+10:]) ||
+			!bytes.HasSuffix(buf, []byte{3, 0, 0x16, 0x40, 13, 0, 18, 14, 3, 0, 0x16, 0x40, 13, 0, 19, 14}) {
+			t.Fatalf("inconsistent F9 metadata: %x / %x", buf, row)
+		}
+		release(reader[1])
 	}
 }

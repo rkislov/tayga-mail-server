@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"maps"
 	"net/mail"
 	"slices"
@@ -146,7 +147,12 @@ func (b *mapiROPBatch) applyDraftProperty(draft *mapiDraft, tag uint32, value ma
 		case 0x1000:
 			draft.text = value.text
 		case 0x001a:
-			if !strings.EqualFold(value.text, "IPM.Note") {
+			switch {
+			case strings.EqualFold(value.text, "IPM.Note"):
+				draft.ndr = false
+			case draft.importOnly && strings.EqualFold(value.text, mapiNDRClass):
+				draft.ndr = true
+			default:
 				return mapiNotSupported
 			}
 		case 0x0064: // PidTagSentRepresentingAddressType
@@ -190,7 +196,10 @@ func (b *mapiROPBatch) modifyDraftRecipients(ctx context.Context, r *mapiReader,
 			return mapiROPResult(op, index, mapiAccessDenied)
 		}
 		next := *object.draft
+		delete(b.directEX, handle)
 		next.recipients = nil
+		next.rejectedRows = nil
+		next.resetRecipients = false
 		object.draft = &next
 		b.handles[handle] = object
 		return mapiROPResult(op, index, 0)
@@ -206,43 +215,80 @@ func (b *mapiROPBatch) modifyDraftRecipients(ctx context.Context, r *mapiReader,
 		next = *object.draft
 		next.recipients = make(map[uint32]mapiRecipient, len(next.recipients)+count)
 		maps.Copy(next.recipients, object.draft.recipients)
+		next.rejectedRows = maps.Clone(next.rejectedRows)
 	}
 	status := uint32(0)
+	touched := make([]uint32, 0, count)
 	for range count {
 		id, kind := uint32(r.number(4)), byte(r.number(1))
 		row := r.take(int(r.number(2)))
 		if r.bad {
 			return nil
 		}
+		touched = append(touched, id)
 		if !writable || status != 0 {
 			continue
 		}
+		delete(next.rejectedRows, id)
 		if len(row) == 0 {
 			delete(next.recipients, id)
 			continue
 		}
-		address, ok := b.readDraftRecipient(ctx, mapiReader{data: row}, tags, next.codePage)
-		if !ok || kind < 1 || kind > 3 {
+		entry, ok := b.readDraftRecipient(ctx, mapiReader{data: row}, tags, next.codePage)
+		// RecipientType also carries resend (0x10) and already delivered (0x80).
+		if !ok || kind&^0x93 != 0 || kind&3 == 0 {
+			if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIRecipientErrors) < 8 {
+				var flags uint16
+				if len(row) >= 2 {
+					flags = binary.LittleEndian.Uint16(row)
+				}
+				trace.MAPIRecipientErrors = append(trace.MAPIRecipientErrors, fmt.Sprintf("kind=%02x flags=%04x columns=%d parsed=%t", kind, flags, len(tags), ok))
+			}
 			status = mapiInvalidRecipients
 			continue
 		}
-		next.recipients[id] = mapiRecipient{kind: kind, address: address}
+		entry.kind = kind
+		next.recipients[id] = entry
 	}
 	if !writable {
 		return mapiROPResult(op, index, mapiAccessDenied)
 	}
+	if status == 0 && (len(next.recipients) > mapiMaxRecipients || !b.fitsDraft(handle, &next)) {
+		status = mapiOutOfMemory
+	}
 	if status != 0 {
+		prior := *object.draft
+		prior.rejectedRows = make(map[uint32]bool)
+		maps.Copy(prior.rejectedRows, object.draft.rejectedRows)
+		for _, id := range touched {
+			if !prior.rejectedRows[id] && len(prior.rejectedRows) >= mapiMaxRecipients {
+				// Bound repeated failures. Only RemoveAllRecipients can reset this state.
+				prior.resetRecipients = true
+				break
+			}
+			prior.rejectedRows[id] = true
+		}
+		object.draft = &prior
+		b.handles[handle] = object
 		return mapiROPResult(op, index, status)
 	}
-	if len(next.recipients) > mapiMaxRecipients || !b.fitsDraft(handle, &next) {
-		return mapiROPResult(op, index, mapiOutOfMemory)
+	// Keep handoff eligibility inside this Execute batch. Never reuse
+	// the exception for a cached row, a deletion or a mixed recipient list.
+	delete(b.directEX, handle)
+	if count == 1 && len(next.recipients) == 1 {
+		if entry := next.recipients[touched[0]]; entry.localEX && entry.otherTransport && entry.kind == 1 {
+			if b.directEX == nil {
+				b.directEX = make(map[uint32]string)
+			}
+			b.directEX[handle] = entry.address.Address
+		}
 	}
 	object.draft = &next
 	b.handles[handle] = object
 	return mapiROPResult(op, index, 0)
 }
 
-func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tags []uint32, codePage uint16) (mail.Address, bool) {
+func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tags []uint32, codePage uint16) (mapiRecipient, bool) {
 	flags := r.number(2)
 	var dn, addr, name, addrType string
 	switch flags & 7 {
@@ -251,15 +297,27 @@ func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tag
 			addrType = r.ascii(64)
 		}
 	case 1:
-		if offset := r.number(1); offset != 0 {
-			return mail.Address{}, false
-		}
+		prefix := int(r.number(1))
 		r.take(1) // Display type.
 		dn = r.ascii(1024)
+		// Accept a shortened local DN only if the prefix advertised at
+		// Connect reconstructs an exact local directory name.
+		if prefix != 0 {
+			if prefix > len(mapiRecipientPrefix) {
+				return mapiRecipient{}, false
+			}
+			dn = mapiRecipientPrefix[:prefix] + dn
+			if !strings.HasPrefix(strings.ToLower(dn), strings.ToLower(mapiRecipientPrefix)) {
+				return mapiRecipient{}, false
+			}
+		}
+		if dn == "" {
+			return mapiRecipient{}, false
+		}
 	case 3:
 		addrType = "SMTP"
 	default:
-		return mail.Address{}, false
+		return mapiRecipient{}, false
 	}
 	wide := flags&0x0200 != 0
 	if flags&0x0008 != 0 {
@@ -276,13 +334,14 @@ func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tag
 	}
 	count := int(r.number(2))
 	if r.bad || count > len(tags) {
-		return mail.Address{}, false
+		return mapiRecipient{}, false
 	}
-	var smtp string
+	var smtp, searchSMTP string
+	var assigned bool
 	if count > 0 || len(r.data) != 0 {
 		rowFlag := r.number(1)
 		if rowFlag > 1 {
-			return mail.Address{}, false
+			return mapiRecipient{}, false
 		}
 		for _, tag := range tags[:count] {
 			kind := uint16(tag)
@@ -298,12 +357,12 @@ func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tag
 					continue
 				case 0:
 				default:
-					return mail.Address{}, false
+					return mapiRecipient{}, false
 				}
 			}
 			value := mapiReadDraftValue(&r, kind, codePage)
 			if r.bad {
-				return mail.Address{}, false
+				return mapiRecipient{}, false
 			}
 			switch tag >> 16 {
 			case 0x3001:
@@ -318,41 +377,62 @@ func (b *mapiROPBatch) readDraftRecipient(ctx context.Context, r mapiReader, tag
 				if addr == "" {
 					addr = value.text
 				}
+			case 0x0e0f: // PR_RESPONSIBILITY explicitly set by another provider.
+				assigned = assigned || kind == 0x000b && len(value.raw) == 1 && value.raw[0] != 0
 			case 0x39fe:
 				smtp = value.text
+			case 0x300b:
+				if kind == 0x0102 && len(value.raw) > 5 && strings.EqualFold(string(value.raw[:5]), "SMTP:") {
+					searchSMTP = strings.TrimSuffix(string(value.raw[5:]), "\x00")
+				}
 			}
 		}
 	}
 	if r.bad || len(r.data) != 0 {
-		return mail.Address{}, false
+		return mapiRecipient{}, false
 	}
 	if dn == "" && strings.EqualFold(addrType, "EX") {
 		dn = addr
 	}
-	if dn != "" {
+	if smtp == "" && (addr == "" || dn != "") {
+		smtp = searchSMTP
+	}
+	// A foreign legacyExchangeDN cannot be resolved by the local GAL.
+	// A local DN must still pass directory visibility and tenant checks.
+	remote := strings.HasPrefix(strings.ToLower(dn), "/o=") && !strings.HasPrefix(strings.ToLower(dn), "/o=tayga/")
+	if remote && smtp != "" {
+		addr = smtp
+	} else if dn != "" {
 		gal, err := domainGALEnabled(ctx, b.store, b.user)
 		if err != nil {
-			return mail.Address{}, false
+			return mapiRecipient{}, false
 		}
 		if addr, err = mapiDirectoryRecipientAddress(ctx, b.store, b.user, dn, gal); err != nil || addr == "" {
-			return mail.Address{}, false
+			return mapiRecipient{}, false
 		}
 	} else if smtp != "" {
 		addr = smtp
 	} else if addrType != "" && !strings.EqualFold(addrType, "SMTP") {
-		return mail.Address{}, false
+		return mapiRecipient{}, false
 	}
 	if len(addr) > 1024 || len(name) > 1024 || strings.ContainsAny(addr+name, "\r\n\x00") {
-		return mail.Address{}, false
+		return mapiRecipient{}, false
 	}
 	parsed, err := mail.ParseAddress(addr)
 	if err != nil || !strings.ContainsRune(parsed.Address, '@') {
-		return mail.Address{}, false
+		return mapiRecipient{}, false
 	}
 	if name != "" {
 		parsed.Name = name
 	}
-	return *parsed, true
+	entry := mapiRecipient{address: *parsed, otherTransport: flags&0x80 != 0 || assigned}
+	// Only an exact, resolved EX user in this directory can be the
+	// target of the Outlook spooler's direct local handoff.
+	localID, local := strings.CutPrefix(strings.ToLower(dn), strings.ToLower(mapiRecipientPrefix))
+	if local && flags&7 == 1 && !assigned && !strings.HasPrefix(localID, "group:") && (smtp == "" || strings.EqualFold(smtp, parsed.Address)) {
+		entry.localEX = true
+	}
+	return entry, true
 }
 
 func (b *mapiROPBatch) readDraftRecipients(r *mapiReader, index int, object mapiObject, budget int) ([]byte, uint32) {
@@ -377,6 +457,9 @@ func appendDraftRecipientRows(out []byte, draft *mapiDraft, first uint32, budget
 		}
 		entry := draft.recipients[id]
 		flags := uint16(0x020b) // Unicode SMTP with an email address.
+		if entry.otherTransport {
+			flags |= 0x80
+		}
 		if entry.address.Name != "" {
 			flags |= 0x0010
 		}

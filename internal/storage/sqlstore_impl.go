@@ -712,10 +712,24 @@ func (s *Store) insertMessage(ctx context.Context, msg *Message, sourceID, remot
 		}
 	}
 
+	if copyFrom != "" {
+		if err := s.checkMAPIMailAccessTx(ctx, tx, copyFrom, msg.MailboxID, "r"); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := s.insertMessageTx(ctx, tx, msg, copyFrom); err != nil {
 		return nil, err
 	}
 	if _, importing := ctx.Value(mapiReplicaImportContext{}).(MAPIReplicaImport); importing {
+		// Compare the same representation that GetMessageByID will return.
+		// PostgreSQL stores timestamps at microsecond precision, so hashing
+		// the original Go time can immediately invalidate a new change key.
+		q := s.rebind(`SELECT ` + msgCols + ` FROM messages WHERE id = ?`)
+		stored, err := s.scanMessage(tx.QueryRowContext(ctx, q, msg.ID))
+		if err != nil {
+			return nil, err
+		}
+		*msg = *stored
 		if err := s.recordMAPIReplicaTx(ctx, tx, msg.ID, MAPIMessageRevision(msg)); err != nil {
 			return nil, err
 		}

@@ -6,6 +6,7 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 )
 
 func (b *mapiROPBatch) currentContent(ctx context.Context, object mapiObject) *messageContent {
@@ -110,8 +111,14 @@ func mapiAttachmentAt(content *messageContent, part int) *messageAttachment {
 
 func (b *mapiROPBatch) openStream(ctx context.Context, r *mapiReader, handle uint32, object mapiObject) []byte {
 	output, tag, mode := int(r.number(1)), uint32(r.number(4)), r.number(1)
-	if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject {
-		return b.openDraftStream(handle, output, tag, mode, object)
+	if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject || object.kind == mapiAssociatedObject {
+		result := b.openDraftStream(handle, output, tag, mode, object)
+		if object.kind == mapiAssociatedObject && !r.bad {
+			if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIViewStreams) < 8 {
+				trace.MAPIViewStreams = append(trace.MAPIViewStreams, fmt.Sprintf("0x%08x:mode=%d:0x%08x", tag, mode, binary.LittleEndian.Uint32(result[2:])))
+			}
+		}
+		return result
 	}
 	if object.kind == mapiPIMObject {
 		if mode != 0 {
@@ -206,18 +213,84 @@ func (b *mapiROPBatch) readStream(ctx context.Context, r *mapiReader, handle uin
 		return append(mapiROPResult(ropReadStream, index, mapiInvalidObject), 0, 0), 0
 	}
 	value, ok := b.streamValue(ctx, object)
-	if !ok || object.position > len(value) {
+	if !ok {
 		return append(mapiROPResult(ropReadStream, index, mapiNotFound), 0, 0), 0
 	}
 	const header = 8
-	available := min(int(count), len(value)-object.position)
+	// Truncation by another clone does not move this cursor.
+	available := int(min(count, uint64(max(0, len(value)-object.position))))
 	if budget < header || budget == header && available != 0 {
 		return nil, mapiBufferSmall
 	}
 	length := min(available, budget-header)
+	if code := b.checkReadRegion(object, length, count); code != 0 {
+		return append(mapiROPResult(ropReadStream, index, code), 0, 0), 0
+	}
 	out := binary.LittleEndian.AppendUint16(mapiROPResult(ropReadStream, index, 0), uint16(length))
-	out = append(out, value[object.position:object.position+length]...)
+	if length > 0 {
+		out = append(out, value[object.position:object.position+length]...)
+	}
 	object.position += length
 	b.handles[handle] = object
 	return out, 0
+}
+
+// MS-OXCPRPT 3.2.5.16 and 3.2.5.18. Check the signed displacement
+// before adding it. A rejected request must leave the cursor unchanged.
+func (b *mapiROPBatch) streamPosition(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, o mapiObject) []byte {
+	const (
+		seekError     = 0x80030019
+		invalidOrigin = 0x80030057
+	)
+	var origin uint64
+	var delta int64
+	if op == ropSeekStream {
+		origin, delta = r.number(1), int64(r.number(8))
+	}
+	if o.kind != mapiStreamObject {
+		return mapiROPResult(op, index, mapiInvalidObject)
+	}
+	value, ok := b.streamValue(ctx, o)
+	if !ok {
+		return mapiROPResult(op, index, mapiNotFound)
+	}
+	out := mapiROPResult(op, index, 0)
+	if op == ropGetStreamSize {
+		return binary.LittleEndian.AppendUint32(out, uint32(len(value)))
+	}
+	var base int64
+	switch origin {
+	case 0:
+	case 1:
+		base = int64(o.position)
+	case 2:
+		base = int64(len(value))
+	default:
+		return mapiROPResult(op, index, invalidOrigin)
+	}
+	if delta < -base || delta > 1<<31-base {
+		return mapiROPResult(op, index, seekError)
+	}
+	pos := uint64(base + delta)
+	if pos > uint64(len(value)) && !(origin == 1 && delta == 0) {
+		// Growing the stream is a write, subject to the same parent and
+		// allocation limits as SetStreamSize. Read-only data cannot grow.
+		if o.stream == nil || !o.stream.writable || !b.streamWritable(o.stream.parent, b.handles[o.stream.parent]) {
+			return mapiROPResult(op, index, mapiAccessDenied)
+		}
+		if code := b.checkWriteRegion(o, uint64(len(value)), pos); code != 0 {
+			return mapiROPResult(op, index, code)
+		}
+		if !b.fitsStream(handle, o, pos) {
+			return mapiROPResult(op, index, mapiOutOfMemory)
+		}
+		next := *o.stream
+		next.data = make([]byte, int(pos))
+		copy(next.data, value)
+		next.dirty = true
+		o.stream = &next
+	}
+	o.position = int(pos)
+	b.replaceStream(handle, o)
+	return binary.LittleEndian.AppendUint64(out, pos)
 }

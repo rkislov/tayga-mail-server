@@ -43,7 +43,13 @@ type mapiCategory struct {
 
 func (b *mapiROPBatch) categorySignature(table mapiObject) uint64 {
 	var key strings.Builder
+	if table.faiTable {
+		key.WriteString("fai:")
+	}
 	fmt.Fprintf(&key, "%016x:%t:%d:", table.folder, table.empty, table.categories.levels)
+	if table.restriction != nil {
+		fmt.Fprintf(&key, "filter:%016x:", table.restriction.signature)
+	}
 	for _, sort := range table.sort {
 		fmt.Fprintf(&key, "%08x:%t:", sort.tag, sort.descending)
 	}
@@ -244,6 +250,8 @@ func (b *mapiROPBatch) tableRowInstanceID(object mapiObject) uint64 {
 		return object.category.id
 	case mapiMessageObject:
 		return b.messageID(object.message.ID)
+	case mapiAssociatedObject:
+		return mapiReplicaID(object.associated.key)
 	case mapiPIMObject:
 		return b.messageID(object.pimID)
 	default:

@@ -421,6 +421,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	if !bytes.Equal(rops, []byte{0x2c, 5, 0, 0, 0, 0, 5, 0, 3, 4, 5, 6, 7, 0x2c, 5, 0, 0, 0, 0, 0, 0}) {
 		t.Fatalf("remaining attachment stream and EOF = %x", rops)
 	}
+	verifyMAPIStoreAndTransfer(t, execute, handles, inboxID, messageID, subject)
 	verifyMAPISynchronization(t, execute, store, mail, owner, inbox, logonHandle, foldersRoot, inboxID, projectFolder, pim)
 	verifyMAPIWriting(t, execute, store, mail, owner, logonHandle, inboxID, &sendAttempts, submitted)
 	verifyMAPIDelegateSend(t, execute, store, owner, peer, logonHandle, outboxID, &sendAttempts, submitted)
@@ -428,6 +429,7 @@ func verifyFlowSyncMAPIHTTP(t *testing.T, store storage.Driver) {
 	verifyMAPIRules(t, execute, store, owner, logonHandle, inboxID, sentID)
 	verifyMAPIOfflineReplica(t, execute, store, mail, owner, logonHandle, foldersRoot, inboxID)
 	verifyMAPITableSorting(t, execute, store, owner, projectFolder, logonHandle)
+	verifyTransportSend(t, execute, logonHandle, outboxID, owner.ID, owner.Email, &sendAttempts, submitted)
 
 	register := binary.LittleEndian.AppendUint16([]byte{0x29, 0, 0, 1}, 0x001e)
 	register = binary.LittleEndian.AppendUint64(append(register, 0), inboxID)

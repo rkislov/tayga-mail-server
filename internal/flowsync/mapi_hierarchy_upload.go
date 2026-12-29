@@ -52,7 +52,10 @@ func (b *mapiROPBatch) syncImportHierarchy(ctx context.Context, r *mapiReader, i
 	count := int(r.number(2))
 	// Log only property tags, counts, and the stage at which decoding stopped.
 	trace := mapiHierarchyImportTrace{HierarchyCount: count, Stage: "hierarchy"}
-	if request := traceRequestFromContext(ctx); request != nil && len(request.MAPIHierarchyImports) < 8 {
+	request := traceRequestFromContext(ctx)
+	traceIndex := -1
+	if request != nil && len(request.MAPIHierarchyImports) < 8 {
+		traceIndex = len(request.MAPIHierarchyImports)
 		defer func() { request.MAPIHierarchyImports = append(request.MAPIHierarchyImports, trace) }()
 	}
 	if count != 6 {
@@ -155,7 +158,13 @@ func (b *mapiROPBatch) syncImportHierarchy(ctx context.Context, r *mapiReader, i
 		lock := b.syncLock()
 		lock.Lock()
 		defer lock.Unlock()
-		return b.commitSyncHierarchy(ctx, object.folder, collector, update)
+		// Commit follows decoding of all ROPs. Keep only a reason and a
+		// property tag for conflicts, never folder names or field values.
+		code := b.commitSyncHierarchy(ctx, object.folder, collector, update, &trace)
+		if traceIndex >= 0 {
+			request.MAPIHierarchyImports[traceIndex].Stage = trace.Stage
+		}
+		return code
 	}})
 	trace.Stage = "accepted"
 	return append(reply(0), make([]byte, 8)...)
@@ -177,7 +186,7 @@ func mapiTreeContains(tree *mapiFolderTree, anchor, fid uint64) bool {
 	return false
 }
 
-func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, collector uint32, change mapiHierarchyChange) uint32 {
+func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, collector uint32, change mapiHierarchyChange, trace *mapiHierarchyImportTrace) uint32 {
 	store, ok := b.store.(mapiHierarchyStore)
 	versions, hasVersions := b.store.(mapiLineageStore)
 	if !ok || !hasVersions || b.mail == nil {
@@ -231,9 +240,37 @@ func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, c
 	}
 	sameLocation := real.parent == parent.fid && (real.name == change.name ||
 		protectedEWSMailbox(real.name) && strings.EqualFold(real.name, change.name))
+	// A cached client may replay an identical snapshot with an old PCL,
+	// including after changes to children. There is no write to arbitrate
+	// when the parent, name and every accepted property already match.
+	unchanged := func() bool {
+		if !sameLocation {
+			trace.Stage = "conflict_location"
+			return false
+		}
+		// Only compare persisted values. The batch may have staged other
+		// writes to this folder that have not yet been committed.
+		props, ok := b.store.(mapiFolderPropertyStore)
+		if !ok && len(change.properties) > 0 {
+			trace.Stage = "conflict_no_store"
+			return false
+		}
+		for tag, want := range change.properties {
+			got, err := props.MAPIFolderProperty(ctx, b.user.ID, real.fid, tag)
+			if err != nil || got == nil || !bytes.Equal(got, want) {
+				trace.Stage = fmt.Sprintf("conflict_property_0x%08x", tag)
+				return false
+			}
+		}
+		trace.Stage = "unchanged"
+		return true
+	}
 	existing, err := versions.MAPISyncObserved(ctx, b.user.ID, scope, mapiGlobalCounter(real.fid))
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
+			if unchanged() {
+				return mapiSyncIgnore
+			}
 			return mapiSyncConflict
 		}
 		return mapiCallFailed
@@ -247,6 +284,9 @@ func (b *mapiROPBatch) commitSyncHierarchy(ctx context.Context, anchor uint64, c
 	}
 	hasChildren := mapiHasChildFolders(tree, real.fid)
 	if existing.Revision != tree.hierarchyRevision(real, hasChildren) || !change.client.includesAll(server) {
+		if unchanged() {
+			return mapiSyncIgnore
+		}
 		return mapiSyncConflict
 	}
 	chain := change.client.marshal()

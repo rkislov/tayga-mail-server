@@ -167,6 +167,9 @@ func (s *Store) ApplyMAPIReadStates(ctx context.Context, userID, mailboxID strin
 			return err
 		}
 	}
+	if err := s.checkMAPIMailAccessTx(ctx, tx, mailboxID, "", "s"); err != nil {
+		return err
+	}
 	list := `SELECT m.flags FROM messages m JOIN mailboxes b ON b.id=m.mailbox_id
 		WHERE m.id=? AND b.id=? AND b.user_id=?`
 	if s.dialect == DialectPostgres {

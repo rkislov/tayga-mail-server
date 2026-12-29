@@ -16,6 +16,22 @@ type mapiDeleteStore interface {
 	DeleteMAPIContact(context.Context, *storage.AddressObject) error
 }
 
+// Outlook may open a fresh collector before its next download. Only a
+// new Deleted Items import whose exact change key was returned to this
+// logon can supplement the uploaded CN set. Never infer it from the MID
+// alone or from imported items in other folders.
+func (b *mapiROPBatch) trashImportsFor(o mapiObject) map[uint64]uint64 {
+	if b.tree == nil || o.folder == 0 || o.folder != b.tree.special[7] {
+		return nil
+	}
+	for _, obj := range b.handles {
+		if obj.kind == mapiLogonObject && obj.logon == o.logon {
+			return obj.trashImports
+		}
+	}
+	return nil
+}
+
 func (b *mapiROPBatch) syncImportDeletes(r *mapiReader, index int, object mapiObject) []byte {
 	flags, props := byte(r.number(1)), r.number(2)
 	if props != 1 || r.number(4) != 0x00001102 {
@@ -72,9 +88,52 @@ func (b *mapiROPBatch) syncImportDeletes(r *mapiReader, index int, object mapiOb
 		return reply(mapiNotSupported)
 	}
 	seen := object.sync.initial[mapiSyncSeen]
+	receipts := b.trashImportsFor(object)
 	b.effects = append(b.effects, mapiWriteEffect{apply: func(ctx context.Context) uint32 {
+		conflict := func(reason string) uint32 {
+			if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPIDeleteConflicts) < 8 {
+				trace.MAPIDeleteConflicts = append(trace.MAPIDeleteConflicts, reason)
+			}
+			return mapiSyncConflict
+		}
+		if folder.kind == kindMail {
+			lock := b.syncLock()
+			lock.Lock()
+			defer lock.Unlock()
+		}
 		if folder.shared || !mapiCheckFolderAccess(ctx, b.store, b.user, folder) {
 			return mapiAccessDenied
+		}
+		if b.tree.privateContents(folder.fid) {
+			db, ok := b.store.(interface {
+				DeleteMAPIPrivateContents(context.Context, string, string, map[uint64]uint64) error
+			})
+			if !ok {
+				return mapiNotSupported
+			}
+			scope := privateContentsScope(folder.fid)
+			expected := make(map[uint64]uint64)
+			for _, key := range keys {
+				version, err := revisions.MAPISyncObserved(ctx, b.user.ID, scope, key)
+				if errors.Is(err, storage.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return mapiCallFailed
+				}
+				if !seen.has(version.Counter) {
+					return conflict("private_version_not_seen")
+				}
+				expected[key] = version.Counter
+			}
+			err := db.DeleteMAPIPrivateContents(ctx, b.user.ID, scope, expected)
+			if errors.Is(err, storage.ErrMessageChanged) {
+				return conflict("private_concurrent_update")
+			}
+			if err != nil {
+				return mapiCallFailed
+			}
+			return 0
 		}
 		scope := mapiSyncScope(mapiSyncContents, folder.fid)
 		var messages []*storage.Message
@@ -95,8 +154,11 @@ func (b *mapiROPBatch) syncImportDeletes(r *mapiReader, index int, object mapiOb
 				if err != nil {
 					return mapiCallFailed
 				}
-				if !seen.has(remote.Counter) || storage.MAPIMessageRevision(msg) != remote.Revision {
-					return mapiSyncConflict
+				if storage.MAPIMessageRevision(msg) != remote.Revision {
+					return conflict("revision_changed")
+				}
+				if !seen.has(remote.Counter) && (remote.Counter == 0 || receipts[key] != remote.Counter) {
+					return conflict("version_not_seen")
 				}
 				messages = append(messages, msg)
 				continue
@@ -115,10 +177,13 @@ func (b *mapiROPBatch) syncImportDeletes(r *mapiReader, index int, object mapiOb
 		hard := flags&0x02 != 0
 		err := store.DeleteMAPIMessages(ctx, b.user.ID, folder.mailbox, messages, hard)
 		if errors.Is(err, storage.ErrMessageChanged) {
-			return mapiSyncConflict
+			return conflict("concurrent_update")
 		}
 		if err != nil {
 			return mapiCallFailed
+		}
+		for _, key := range keys {
+			delete(receipts, key)
 		}
 		if hard && b.mail != nil {
 			for _, msg := range messages {

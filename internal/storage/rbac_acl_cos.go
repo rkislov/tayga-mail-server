@@ -343,6 +343,16 @@ func (s *Store) ListMailboxACL(ctx context.Context, mailboxID string) ([]*Mailbo
 	return out, rows.Err()
 }
 
+func delegateMailboxRights(d *MailboxDelegate, name string) string {
+	if d.CanManageMail || name == "INBOX" && d.EWSInboxPermission == "Editor" {
+		return "lrswipcdkxt"
+	}
+	if d.CanRead || name == "INBOX" && d.EWSInboxPermission == "Reviewer" {
+		return "lrs"
+	}
+	return ""
+}
+
 func (s *Store) MailboxRightsForUser(ctx context.Context, mailboxID, userID string) (string, error) {
 	mb, err := s.GetMailboxByID(ctx, mailboxID)
 	if err != nil {
@@ -355,11 +365,8 @@ func (s *Store) MailboxRightsForUser(ctx context.Context, mailboxID, userID stri
 		actor, ae := s.GetUserByID(ctx, userID)
 		owner, oe := s.GetUserByID(ctx, mb.UserID)
 		if ae == nil && oe == nil && actor.Enabled && owner.Enabled && actor.TenantID == owner.TenantID {
-			if d.CanManageMail || mb.Name == "INBOX" && d.EWSInboxPermission == "Editor" {
-				return "lrswipcdkxt", nil
-			}
-			if d.CanRead || mb.Name == "INBOX" && d.EWSInboxPermission == "Reviewer" {
-				return "lrs", nil
+			if rights := delegateMailboxRights(d, mb.Name); rights != "" {
+				return rights, nil
 			}
 		}
 	}

@@ -4,8 +4,10 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
+	"strings"
 )
 
 // MAPIAssociated is opaque, per-owner folder metadata. It has no MIME
@@ -97,4 +99,54 @@ func (s *Store) SaveMAPIAssociated(ctx context.Context, user, scope, id string, 
 		return 0, err
 	}
 	return counter, nil
+}
+
+// DeleteMAPIPrivateContents removes only normal rows of a non-IPM folder.
+// A concurrent edit aborts the whole batch. Keep the replica allocation
+// as a tombstone so a later upload cannot reuse the deleted identity.
+func (s *Store) DeleteMAPIPrivateContents(ctx context.Context, user, scope string, expected map[uint64]uint64) error {
+	return s.deleteMAPIPropertyRows(ctx, user, scope, "sys:", expected)
+}
+func (s *Store) DeleteMAPIAssociated(ctx context.Context, user, scope string, expected map[uint64]uint64) error {
+	return s.deleteMAPIPropertyRows(ctx, user, scope, "fai:", expected)
+}
+func (s *Store) deleteMAPIPropertyRows(ctx context.Context, user, scope, prefix string, expected map[uint64]uint64) error {
+	if user == "" || !strings.HasPrefix(scope, prefix) || len(expected) > 256 {
+		return ErrUnauthorized
+	}
+	if len(expected) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for key, counter := range expected {
+		var id string
+		err = tx.QueryRowContext(ctx, s.rebind(`DELETE FROM mapi_sync_versions
+			WHERE user_id=? AND scope=? AND object_key=? AND content_counter=? RETURNING object_id`), user, scope, key, counter).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrMessageChanged
+		}
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM mapi_associated WHERE user_id=? AND scope=? AND object_key=?`), user, scope, key)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return ErrMessageChanged
+		}
+		res, err = tx.ExecContext(ctx, s.rebind(`UPDATE mapi_replica_objects SET active=FALSE
+			WHERE user_id=? AND object_key=? AND native_id=? AND kind='associated' AND active`), user, key, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return ErrMessageChanged
+		}
+	}
+	return tx.Commit()
 }

@@ -9,6 +9,45 @@ import (
 	"slices"
 )
 
+// MS-OXCTABL 2.2.2.4. Replace the restriction only after parsing the
+// complete block. Evaluate synchronously even if TBL_ASYNC is allowed.
+func (b *mapiROPBatch) restrictTable(ctx context.Context, r *mapiReader, handle uint32, index int, table mapiObject) []byte {
+	flags := r.number(1)
+	raw := r.take(int(r.number(2)))
+	reply := func(code uint32) []byte { return mapiROPResult(ropRestrict, index, code) }
+	switch table.kind {
+	case mapiContentsObject, mapiHierarchyObject, mapiRulesTableObject, mapiPermissionsTableObject:
+	case 0:
+		return reply(mapiInvalidObject)
+	default:
+		return reply(mapiNotSupported)
+	}
+	if !b.folderAllowed(ctx, b.tree.folders[table.folder]) {
+		return reply(mapiAccessDenied)
+	}
+	if r.bad || flags > 1 {
+		return reply(mapiInvalidParameter)
+	}
+	table.restriction = nil
+	if len(raw) > 0 {
+		nodes := 128
+		data := mapiReader{data: slices.Clone(raw)}
+		filter := readRowFilter(&data, &nodes, 0)
+		if filter == nil || data.bad || len(data.data) != 0 {
+			return reply(mapiInvalidParameter)
+		}
+		filter.signature = mapiObjectID(b.user, "table restriction", string(raw))
+		table.restriction = filter
+	}
+	table.position = 0
+	if old := table.categories; old != nil {
+		table.categories = &mapiCategories{levels: old.levels, expanded: old.expanded, aggregate: old.aggregate, nextBookmark: old.nextBookmark}
+		table.categories.signature = b.categorySignature(table)
+	}
+	b.handles[handle] = table
+	return append(reply(0), 0)
+}
+
 // MS-OXCTABL 3.2.5.14. A match positions the cursor ON the row, even
 // when the response buffer only has room for HasRowData=false.
 func (b *mapiROPBatch) findRow(ctx context.Context, r *mapiReader, handle uint32, index int, table mapiObject, budget int) ([]byte, uint32) {
@@ -21,7 +60,7 @@ func (b *mapiROPBatch) findRow(ctx context.Context, r *mapiReader, handle uint32
 		return nil, mapiBadROP
 	}
 	switch table.kind {
-	case mapiContentsObject, mapiHierarchyObject, mapiRulesTableObject:
+	case mapiContentsObject, mapiHierarchyObject, mapiRulesTableObject, mapiPermissionsTableObject:
 	case 0:
 		return reply(mapiInvalidObject)
 	default:
@@ -51,8 +90,17 @@ func (b *mapiROPBatch) findRow(ctx context.Context, r *mapiReader, handle uint32
 	var changed byte
 	// Sort only once. The date index and unsorted tables can stream in pages.
 	var sorted []mapiObject
-	materialized := len(table.sort) > 0 && !b.dateOrder(table)
-	if materialized {
+	materialized := table.restriction != nil || len(table.sort) > 0 && !b.dateOrder(table)
+	if table.faiTable && !materialized {
+		// Read one bounded snapshot for the whole search, including
+		// backward scans, rather than decoding every item on each page.
+		var ok bool
+		sorted, ok = b.associatedRows(ctx, table)
+		if !ok {
+			return reply(mapiCallFailed)
+		}
+		materialized = true
+	} else if materialized {
 		var ok bool
 		sorted, ok = b.sortedTableRows(ctx, table)
 		if !ok {
@@ -129,10 +177,11 @@ func (b *mapiROPBatch) findRow(ctx context.Context, r *mapiReader, handle uint32
 // RestrictionData in a mailbox ROP uses 16-bit counts and tagged property
 // values, unlike the address book. Keep nested filters within the ROP slice.
 type rowFilter struct {
-	op, rel  byte
-	tag, arg uint32
-	value    mapiSortValue
-	children []*rowFilter
+	signature uint64
+	op, rel   byte
+	tag, arg  uint32
+	value     mapiSortValue
+	children  []*rowFilter
 }
 
 func readRowFilter(r *mapiReader, left *int, depth int) *rowFilter {

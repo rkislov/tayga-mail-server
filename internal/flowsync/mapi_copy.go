@@ -6,21 +6,32 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 )
 
-// MS-OXCFXICS 2.2.3.1.1.1. Unlike synchronization, CopyTo on a
+const ropFastTransferCopyProperties = 0x69
+
+// MS-OXCFXICS 2.2.3.1.1.1 and 2.2.3.1.1.2. Unlike synchronization, CopyTo on a
 // message produces messageContent without an ICS envelope or sync state.
-func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, object mapiObject) []byte {
+func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, op byte, object mapiObject) []byte {
 	output, level := int(r.number(1)), r.number(1)
-	flags, send := uint32(r.number(4)), byte(r.number(1))
-	exclude := mapiReadTags(r, int(r.number(2)))
-	reply := func(code uint32) []byte { return mapiROPResult(ropFastTransferCopyTo, output, code) }
+	width, valid := 4, uint32(0x260e)
+	var filter mapiSyncContext
+	list := "excluded"
+	if op == ropFastTransferCopyProperties {
+		width, valid = 1, 0x0e
+		filter.flags = mapiSyncOnly
+		list = "included"
+	}
+	flags, send := uint32(r.number(width)), byte(r.number(1))
+	filter.tags = mapiReadTags(r, int(r.number(2)))
+	reply := func(code uint32) []byte { return mapiROPResult(op, output, code) }
 	if r.bad || output >= len(b.indices)/4 {
 		return reply(mapiBadROP)
 	}
 	if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPICopySources) < mapiMaxLoggedReads {
-		trace.MAPICopySources = append(trace.MAPICopySources, fmt.Sprintf("%s:level=%d:flags=0x%08x:send=0x%02x:excluded=%d",
-			b.propertyObjectRole(object), level, flags, send, len(exclude)))
+		trace.MAPICopySources = append(trace.MAPICopySources, fmt.Sprintf("%s:level=%d:flags=0x%08x:send=0x%02x:%s=%d",
+			b.propertyObjectRole(object), level, flags, send, list, len(filter.tags)))
 	}
 	if object.kind == 0 {
 		return reply(mapiInvalidObject)
@@ -33,13 +44,10 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, ob
 	}
 	// Support BestBody and the documented ignored bits. Server-to-server
 	// uploads use a separate code page encoding.
-	if flags&^(0x2000|0x060e) != 0 {
+	if flags&^valid != 0 {
 		return reply(mapiInvalidParameter)
 	}
-	if send&0x02 != 0 {
-		return reply(mapiNotSupported)
-	}
-	if object.associated == nil || object.imported == nil || object.imported.before.Counter == 0 || b.viewSaves[object.imported] != nil {
+	if object.associated == nil || object.imported == nil || object.imported.before.Counter == 0 || b.pendingSaves[object.imported] != nil {
 		return reply(mapiInvalidObject)
 	}
 	active := 0
@@ -53,32 +61,16 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, ob
 	}
 	// Keep an immutable snapshot. The client can release the input handle
 	// before requesting subsequent buffers.
-	var f mapiFastFragment
-	filter := mapiSyncContext{tags: exclude}
+	f := mapiFastFragment{useCPID: send&2 != 0}
 	view := object.associated
 	change := mapiXID(b.syncReplica(), object.imported.before.Counter)
 	pcl, ok := mapiReadPCL(object.imported.lineage)
 	if !ok || !pcl.include(change) {
 		return reply(mapiCallFailed)
 	}
-	for _, tag := range slices.Sorted(maps.Keys(view.values)) {
-		id := uint16(tag >> 16)
-		// MS-OXCFXICS 3.2.5.12 excludes provider-internal properties.
-		if id >= 0x6600 && id <= 0x67ff || !filter.includes(tag) {
-			continue
-		}
-		if id >= 0x8000 && f.names == nil {
-			if !b.loadNames(ctx) {
-				return reply(mapiCallFailed)
-			}
-			f.names = b.names.names
-		}
-		tag, value, ok := mapiCopyStrings(tag, view.values[tag], send)
-		if !ok || !f.associatedProperty(tag, value) {
-			return reply(mapiCallFailed)
-		}
+	if !b.transferProperties(ctx, &f, &filter, view.values, send) {
+		return reply(mapiCallFailed)
 	}
-	f.names = nil
 	if filter.includes(fxModified) {
 		f.property(fxModified, mapiFileTime(view.modified))
 	}
@@ -92,15 +84,44 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, ob
 		f.property(fxPredecessor, pcl.marshal())
 	}
 	if level == 0 {
-		// Private views have empty child collections. Distinguish an empty
-		// collection from one the caller excluded (MS-OXCFXICS 3.2.5.10).
-		for _, tag := range []uint32{fxRecipients, fxAttachments} {
-			if filter.includes(tag) {
-				f.property(fxDeleteProp, mapiWords(tag))
-			}
-		}
+		f.emptyChildren(&filter)
 	}
 	return reply(b.addHandle(output, mapiObject{kind: mapiCopyObject, logon: object.logon, folder: object.folder, copySource: &f}))
+}
+
+// Copy and ICS must serialize the same metadata with the same filters.
+// User-supplied properties never override the server-owned change header.
+func (b *mapiROPBatch) transferProperties(ctx context.Context, f *mapiFastFragment, filter *mapiSyncContext, values map[uint32][]byte, send byte) bool {
+	for _, tag := range slices.Sorted(maps.Keys(values)) {
+		id := uint16(tag >> 16)
+		// MS-OXCFXICS 2.2.4.3.20 and 3.2.5.12. Property errors are
+		// results of individual reads and must not enter a transfer.
+		if uint16(tag) == 0x000a || id >= 0x6600 && id <= 0x67ff || !filter.includes(tag) {
+			continue
+		}
+		if id >= 0x8000 && f.names == nil {
+			if !b.loadNames(ctx) {
+				return false
+			}
+			f.names = b.names.names
+		}
+		tag, value, ok := mapiCopyStrings(tag, values[tag], send)
+		if !ok || !f.associatedProperty(tag, value) {
+			return false
+		}
+	}
+	f.names = nil
+	return true
+}
+
+// MS-OXCFXICS 3.2.5.10. A filtered collection must not clear the client
+// copy. An included but empty one must explicitly replace it.
+func (f *mapiFastFragment) emptyChildren(filter *mapiSyncContext) {
+	for _, tag := range []uint32{fxRecipients, fxAttachments} {
+		if filter.includes(tag) {
+			f.property(fxDeleteProp, mapiWords(tag))
+		}
+	}
 }
 
 // The associated-property reader uses Windows-1252 for String8. Unicode
@@ -110,7 +131,7 @@ func mapiCopyStrings(tag uint32, value []byte, send byte) (uint32, []byte, bool)
 	if kind != 0x001e && kind != 0x001f {
 		return tag, value, true
 	}
-	wide := send&8 != 0 || send&1 != 0 && kind == 0x001f
+	wide := send&8 != 0 || send&3 != 0 && kind == 0x001f
 	if wide == (kind == 0x001f) {
 		return tag, value, true
 	}
@@ -143,13 +164,22 @@ func mapiCopyStrings(tag uint32, value []byte, send byte) (uint32, []byte, bool)
 	return tag ^ 1, out, len(r.data) == 0
 }
 
-func (b *mapiROPBatch) getCopyBuffer(handle uint32, index int, object mapiObject, limit int) []byte {
+func (b *mapiROPBatch) getCopyBuffer(ctx context.Context, handle uint32, index int, object mapiObject, limit int) []byte {
 	f := object.copySource
 	if f == nil {
 		return mapiSyncBufferResponse(index, 0, 3, 1, 1, nil)
 	}
 	start := object.position
 	end := f.split(start, limit)
+	first := sort.Search(len(f.shared), func(i int) bool { return f.shared[i].end > start })
+	for _, span := range f.shared[first:] {
+		if span.start >= end {
+			break
+		}
+		if !b.sharedVersionVisible(ctx, b.tree.folders[object.folder], span.id, span.revision) {
+			return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil)
+		}
+	}
 	status, progress := uint16(1), 0
 	if end == len(f.data) {
 		status, progress = 3, 1

@@ -326,9 +326,13 @@ func diagnosticCommand(protocol, command string) string {
 
 var diagnosticROPNames = map[byte]string{
 	ropLogon: "RopLogon", ropOpenFolder: "RopOpenFolder", ropCreateFolder: "RopCreateFolder",
+	ropGetTransportFolder: "RopGetTransportFolder", ropCreateMessage: "RopCreateMessage", ropIDsFromNames: "RopGetPropertyIdsFromNames",
 	ropGetHierarchyTable: "RopGetHierarchyTable", ropGetContentsTable: "RopGetContentsTable",
 	ropGetProperties: "RopGetPropertiesSpecific", ropSetProperties: "RopSetProperties", ropGetAddressTypes: "RopGetAddressTypes",
-	ropSortTable: "RopSortTable", ropQueryRows: "RopQueryRows", ropFindRow: "RopFindRow", ropExpandRow: "RopExpandRow", ropCollapseRow: "RopCollapseRow",
+	ropOpenStream: "RopOpenStream", ropWriteStream: "RopWriteStream", ropSetStreamSize: "RopSetStreamSize", ropCommitStream: "RopCommitStream",
+	ropGetPermissionsTable: "RopGetPermissionsTable",
+	ropModifyRecipients:    "RopModifyRecipients", ropSubmitMessage: "RopSubmitMessage", ropTransportSend: "RopTransportSend",
+	ropRestrict: "RopRestrict", ropSortTable: "RopSortTable", ropQueryRows: "RopQueryRows", ropFindRow: "RopFindRow", ropExpandRow: "RopExpandRow", ropCollapseRow: "RopCollapseRow",
 	ropRegisterNotification: "RopRegisterNotification", ropFastTransferGetBuffer: "RopFastTransferSourceGetBuffer",
 	ropFastTransferCopyTo: "RopFastTransferSourceCopyTo",
 	ropSyncConfigure:      "RopSynchronizationConfigure", ropSyncImportMessage: "RopSynchronizationImportMessageChange",

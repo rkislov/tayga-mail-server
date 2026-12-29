@@ -54,8 +54,15 @@ func (b *mapiROPBatch) openTable(ctx context.Context, r *mapiReader, op byte, fo
 		}
 	} else {
 		table.kind = mapiContentsObject
-		table.empty = flags&0x22 != 0 // Associated or soft-deleted items have no normal mail rows.
-		if !table.empty {
+		table.faiTable = flags&2 != 0
+		table.empty = flags&0x20 != 0 || table.faiTable && b.tree.folders[folder.folder].shared
+		if table.faiTable && !table.empty {
+			var ok bool
+			count, _, ok = b.associatedStatus(ctx, table.folder)
+			if !ok {
+				return mapiROPResult(op, output, mapiCallFailed)
+			}
+		} else if !table.empty {
 			var ok bool
 			count, ok = b.messageCount(ctx, table.folder)
 			if !ok {
@@ -74,23 +81,60 @@ func (b *mapiROPBatch) messageCount(ctx context.Context, folder uint64) (int, bo
 	if !b.folderAllowed(ctx, f) {
 		return 0, false
 	}
+	if f.folderType == mapiSearchFolder {
+		rows, ok := b.searchContents(ctx, folder)
+		return len(rows), ok
+	}
 	if f.kind != kindMail {
 		ids, ok := b.pimIDsForFolder(ctx, f)
 		return len(ids), ok
+	}
+	if b.tree.privateContents(folder) {
+		count, _, ok := b.propertyItemStatus(ctx, folder, privateContentsScope(folder))
+		return count, ok
 	}
 	id := f.mailbox
 	if id == "" {
 		return 0, true
 	}
-	pager, ok := b.store.(storage.MessagePageReader)
+	pager, ok := b.store.(storage.MAPIMessageReader)
 	if !ok {
 		return 0, false
 	}
-	page, err := pager.ListMessagePage(ctx, id, 1, 0, false)
-	return page.Total, err == nil
+	counts, err := pager.CountMAPIMessages(ctx, id)
+	return counts.Total, err == nil
+}
+
+// MS-OXCTABL 3.2.5.6-7. The table operations run synchronously, so
+// GetStatus reports completion and there is no asynchronous work to abort.
+func (b *mapiROPBatch) tableStatus(ctx context.Context, op byte, index int, object mapiObject) []byte {
+	if object.kind == 0 {
+		return mapiROPResult(op, index, mapiInvalidObject)
+	}
+	if !object.kind.isTable() || op == ropAbort && object.kind != mapiContentsObject && object.kind != mapiHierarchyObject {
+		return mapiROPResult(op, index, mapiNotSupported)
+	}
+	if !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
+		return mapiROPResult(op, index, mapiAccessDenied)
+	}
+	if op == ropAbort {
+		const unableToAbort = 0x80040114
+		return mapiROPResult(op, index, unableToAbort)
+	}
+	return append(mapiROPResult(op, index, 0), 0)
 }
 
 func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
+	var numerator, denominator uint64
+	if op == ropSeekRowFractional {
+		numerator, denominator = r.number(4), r.number(4)
+		if denominator == 0 {
+			return mapiROPResult(op, index, mapiInvalidParameter)
+		}
+		if object.kind != 0 && !object.kind.isTable() {
+			return mapiROPResult(op, index, mapiNotSupported)
+		}
+	}
 	var origin, countResult uint64
 	var count int64
 	if op == ropSeekRow {
@@ -105,16 +149,23 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 	if object.kind.isTable() && !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
 		return mapiROPResult(op, index, mapiAccessDenied)
 	}
-	switch object.kind {
-	case mapiHierarchyObject:
+	switch {
+	case object.restriction != nil || object.categories != nil:
+		var ok bool
+		_, total, _, ok = b.sortedTablePage(ctx, object, 0, true)
+		if !ok {
+			return mapiROPResult(op, index, mapiCallFailed)
+		}
+
+	case object.kind == mapiHierarchyObject:
 		if !object.empty {
 			total = len(b.visibleChildren(ctx, object.folder, object.depth))
 		}
-	case mapiContentsObject:
+	case object.kind == mapiContentsObject:
 		if !object.empty {
 			var ok bool
-			if object.categories != nil {
-				_, total, _, ok = b.sortedTablePage(ctx, object, 0, true)
+			if object.faiTable {
+				total, _, ok = b.associatedStatus(ctx, object.folder)
 			} else {
 				total, ok = b.messageCount(ctx, object.folder)
 			}
@@ -122,7 +173,7 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 				return mapiROPResult(op, index, mapiCallFailed)
 			}
 		}
-	case mapiAttachmentTableObject:
+	case object.kind == mapiAttachmentTableObject:
 		if object.attachmentParent != 0 {
 			parent := b.handles[object.attachmentParent]
 			if parent.draft == nil {
@@ -136,7 +187,13 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 			return mapiROPResult(op, index, mapiNotFound)
 		}
 		total = len(content.Attachments)
-	case mapiRulesTableObject:
+	case object.kind == mapiPermissionsTableObject:
+		rows, ok := b.permissionRows(ctx, object)
+		if !ok {
+			return mapiROPResult(op, index, mapiCallFailed)
+		}
+		total = len(rows)
+	case object.kind == mapiRulesTableObject:
 		rules, err := b.inboxRuleRows(ctx)
 		if err != nil {
 			return mapiROPResult(op, index, mapiCallFailed)
@@ -150,6 +207,13 @@ func (b *mapiROPBatch) tablePosition(ctx context.Context, r *mapiReader, op byte
 	if op == ropQueryPosition {
 		out = binary.LittleEndian.AppendUint32(out, uint32(min(position, math.MaxUint32)))
 		return binary.LittleEndian.AppendUint32(out, uint32(min(total, math.MaxUint32)))
+	}
+	if op == ropSeekRowFractional {
+		// MS-OXCTABL 3.2.5.11. Round to the nearest cursor boundary.
+		n := uint64(min(total, math.MaxUint32))
+		object.position = int((n*min(numerator, denominator) + denominator/2) / denominator)
+		b.handles[handle] = object
+		return out
 	}
 	switch origin {
 	case 0:
@@ -235,8 +299,32 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	var rows []mapiObject
 	folder := b.tree.folders[object.folder]
 	dateOrder := b.dateOrder(object)
-	if len(object.sort) != 0 && !dateOrder {
+	if object.restriction != nil || len(object.sort) != 0 && !dateOrder {
 		return b.sortedTablePage(ctx, object, count, forward)
+	}
+	if folder.folderType == mapiSearchFolder && object.kind == mapiContentsObject && !object.faiTable {
+		items, ok := b.searchContents(ctx, folder.fid)
+		if !ok {
+			return nil, 0, 0, false
+		}
+		return mapiTableRowsPage(items, object.position, count, forward)
+	}
+	if object.faiTable || object.kind == mapiContentsObject && b.tree.privateContents(object.folder) {
+		if object.empty {
+			return nil, 0, 0, true
+		}
+		items, ok := b.associatedRows(ctx, object)
+		if !ok {
+			return nil, 0, 0, false
+		}
+		return mapiTableRowsPage(items, object.position, count, forward)
+	}
+	if object.kind == mapiPermissionsTableObject {
+		items, ok := b.permissionRows(ctx, object)
+		if !ok {
+			return nil, 0, 0, false
+		}
+		return mapiTableRowsPage(items, object.position, count, forward)
 	}
 	if object.kind == mapiRulesTableObject {
 		rules, err := b.inboxRuleRows(ctx)
@@ -326,7 +414,7 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 	if folder.mailbox == "" {
 		return nil, 0, 0, true
 	}
-	pager, ok := b.store.(storage.MessagePageReader)
+	pager, ok := b.store.(storage.MAPIMessageReader)
 	if !ok {
 		return nil, 0, 0, false
 	}
@@ -335,14 +423,14 @@ func (b *mapiROPBatch) tablePage(ctx context.Context, object mapiObject, count i
 		start = max(start-count, 0)
 	}
 	ascending := dateOrder && !object.sort[0].descending
-	page, err := pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), start, ascending)
+	page, err := pager.ListMAPIMessagePage(ctx, folder.mailbox, max(count, 1), start, ascending)
 	if err != nil {
 		return nil, 0, 0, false
 	}
 	position := min(object.position, page.Total)
 	low, high := mapiPageBounds(position, count, forward, page.Total)
 	if !forward && page.Offset != low {
-		page, err = pager.ListMessagePage(ctx, folder.mailbox, max(count, 1), low, ascending)
+		page, err = pager.ListMAPIMessagePage(ctx, folder.mailbox, max(count, 1), low, ascending)
 		if err != nil {
 			return nil, 0, 0, false
 		}
@@ -468,7 +556,7 @@ func (b *mapiROPBatch) openMessage(ctx context.Context, r *mapiReader, object ma
 	}
 	stage = "mail"
 	msg, err := b.store.GetMessageByID(ctx, ref.id)
-	if err != nil || msg.MailboxID != box.mailbox {
+	if err != nil || msg.MailboxID != box.mailbox || storage.HasFlag(msg.Flags, "\\Deleted") {
 		return mapiROPResult(ropOpenMessage, output, mapiNotFound)
 	}
 	opened := mapiObject{kind: mapiMessageObject, logon: object.logon, folder: folder, message: msg}
@@ -544,11 +632,19 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 	var content *messageContent
 	if object.kind == mapiMessageObject || object.kind == mapiAttachmentObject {
 		message, err := b.store.GetMessageByID(ctx, object.message.ID)
-		if err != nil || message.MailboxID != b.tree.folders[object.folder].mailbox {
+		if err != nil || message.MailboxID != b.tree.folders[object.folder].mailbox || storage.HasFlag(message.Flags, "\\Deleted") {
 			return respond(mapiNotFound, nil)
 		}
 		object.message = message
 		for _, tag := range tags {
+			if uint16(tag) == 0 {
+				for _, col := range mapiRowColumns(object.kind, kindMail) {
+					if col>>16 == tag>>16 {
+						tag = col
+						break
+					}
+				}
+			}
 			if object.kind == mapiMessageObject && (tag == 0x1000001f || tag == 0x10130102 || tag == 0x0e1b000b) ||
 				object.kind == mapiAttachmentObject && tag == 0x37010102 {
 				content = b.currentContent(ctx, object)
@@ -556,27 +652,38 @@ func (b *mapiROPBatch) getProperties(ctx context.Context, index int, object mapi
 			}
 		}
 	}
-	if saved := b.viewSaves[object.imported]; saved != nil && (slices.Contains(tags, fxChangeKey) || slices.Contains(tags, fxPredecessor) || slices.Contains(tags, fxModified)) {
+	if saved := b.pendingSaves[object.imported]; saved != nil {
+		var receipts map[uint64]uint64
+		if object.kind == mapiDraftObject && object.draft.importOnly && object.imported.collector != 0 &&
+			len(tags) == 1 && tags[0] == fxChangeKey {
+			receipts = b.trashImportsFor(object)
+		}
 		// Reserve the exact row size before any writes. The server allocates
 		// the fixed-width change key only when the preceding save commits.
-		answer := append(mapiROPResult(ropGetProperties, index, 0), b.propertyRow(ctx, object, tags, size, nil, nil)...)
+		answer := append(mapiROPResult(ropGetProperties, index, 0), b.typedPropertyRow(ctx, object, tags, size, nil, nil, wantUnicode != 0)...)
 		b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) uint32 {
 			if saved.status != 0 {
 				read.finish(saved.status, 6)
 				return saved.status
 			}
-			row := b.propertyRow(ctx, object, tags, size, nil, read)
+			row := b.typedPropertyRow(ctx, object, tags, size, nil, read, wantUnicode != 0)
 			if saved.counter == 0 || len(row) != len(answer)-6 {
 				read.finish(mapiCallFailed, 6)
 				return mapiCallFailed
 			}
 			copy(answer[6:], row)
+			if receipts != nil && saved.key != 0 && len(row) == 25 && row[0] == 0 && binary.LittleEndian.Uint16(row[1:]) == 22 {
+				if len(receipts) >= 256 {
+					clear(receipts)
+				}
+				receipts[saved.key] = saved.counter
+			}
 			read.finish(0, len(answer))
 			return 0
 		}})
 		return answer
 	}
-	return respond(0, b.propertyRow(ctx, object, tags, size, content, read))
+	return respond(0, b.typedPropertyRow(ctx, object, tags, size, content, read, wantUnicode != 0))
 }
 
 func (b *mapiROPBatch) readBody(message *storage.Message) *messageContent {
@@ -604,15 +711,53 @@ func (b *mapiROPBatch) readMAPIBody(message *storage.Message, maxMessage int64) 
 }
 
 type mapiProperty struct {
-	wire []byte
-	err  uint32
+	actual uint16
+	wire   []byte
+	err    uint32
 }
 
 func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags []uint32, valueLimit int, content *messageContent, read *mapiPropertyRead) []byte {
+	return b.typedPropertyRow(ctx, object, tags, valueLimit, content, read, true)
+}
+
+func (b *mapiROPBatch) typedPropertyRow(ctx context.Context, object mapiObject, tags []uint32, valueLimit int, content *messageContent, read *mapiPropertyRead, unicode bool) []byte {
+	var candidates []uint32
 	values := make([]mapiProperty, len(tags))
 	flags := byte(0)
 	for i, tag := range tags {
-		value := b.property(ctx, object, tag)
+		if uint16(tag) == 0 {
+			if candidates == nil {
+				candidates = propertyCandidates(object)
+				if candidates == nil {
+					candidates = mapiRowColumns(object.kind, b.tree.folders[object.folder].kind)
+				}
+			}
+			// MS-OXCDATA 2.11.6 places the type before the optional row flag.
+			for _, candidate := range candidates {
+				if candidate>>16 == tag>>16 {
+					tag = candidate
+					break
+				}
+			}
+			values[i].actual = uint16(tag)
+		}
+		var value []byte
+		if uint16(tag) != 0 {
+			value = b.property(ctx, object, tag)
+		}
+		if values[i].actual != 0 && value != nil {
+			var send byte
+			if unicode {
+				send = 8
+			}
+			wireTag, converted, ok := mapiCopyStrings(tag, value, send)
+			if ok {
+				values[i].actual = uint16(wireTag)
+				value = converted
+			} else {
+				value = nil
+			}
+		}
 		tooLarge := false
 		const maxInlineProperty = 12 << 10
 		if object.kind == mapiAttachmentObject && tag == 0x37010102 {
@@ -650,6 +795,9 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 		default:
 			values[i].wire = value
 		}
+		if uint16(tags[i]) == 0 && values[i].err != 0 {
+			values[i].actual = 0x000a
+		}
 		read.property(i, values[i].err, len(values[i].wire))
 	}
 	if read != nil {
@@ -657,6 +805,9 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 	}
 	out := []byte{flags}
 	for _, value := range values {
+		if value.actual != 0 {
+			out = binary.LittleEndian.AppendUint16(out, value.actual)
+		}
 		if flags != 0 {
 			if value.err != 0 {
 				out = binary.LittleEndian.AppendUint32(append(out, 0x0a), value.err)
@@ -670,10 +821,20 @@ func (b *mapiROPBatch) propertyRow(ctx context.Context, object mapiObject, tags 
 }
 
 func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint32) []byte {
+	if tag == 0x0e170003 && object.kind == mapiMessageObject && object.message != nil {
+		var v map[uint64]uint32
+		if _, code := b.localState(ctx, object.folder, localStatus, &v); code == 0 {
+			return mapiWords(v[b.messageID(object.message.ID)])
+		}
+		return nil
+	}
 	if object.kind == mapiCategoryObject {
 		return b.tableRowProperty(object, tag)
 	}
-	if object.kind == mapiMessageObject || object.kind == mapiPIMObject {
+	if object.kind == mapiPermissionObject {
+		return object.permission.property(tag)
+	}
+	if object.kind == mapiMessageObject || object.kind == mapiPIMObject || object.kind == mapiAssociatedObject && object.associated.key != 0 {
 		if value := b.tableRowProperty(object, tag); value != nil {
 			return value
 		}
@@ -683,14 +844,23 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	switch tag >> 16 {
 	case 0x0ff4: // PidTagAccess
 		if kind == 3 {
-			if object.kind == mapiFolderObject && b.pimWritable(ctx, folder) {
-				return mapiWords(0x12)
+			if object.kind == mapiFolderObject {
+				var access uint32 = 2 // Read.
+				if b.pimWritable(ctx, folder) || b.mail != nil && (b.draftFolder(object.folder) || b.appendFolder(folder)) {
+					access |= 0x10 // Create normal contents.
+				}
+				_, storesViews := b.store.(associatedStore)
+				_, allocates := b.store.(mapiReplicaStore)
+				if storesViews && allocates && !folder.shared && b.folderAllowed(ctx, folder) {
+					access |= 0x20 // Create associated contents.
+					if b.tree.privateContents(object.folder) {
+						access |= 0x10
+					}
+				}
+				return mapiWords(access)
 			}
 			if object.pimEdit != nil && b.pimWritable(ctx, folder) {
 				return mapiWords(3)
-			}
-			if b.mail != nil && object.kind == mapiFolderObject && b.draftFolder(object.folder) {
-				return mapiWords(0x12) // Read and create messages.
 			}
 			if object.kind == mapiDraftObject && !object.draft.readOnly && !object.draft.submitted ||
 				object.kind == mapiAssociatedObject && !object.associated.readOnly {
@@ -742,6 +912,8 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 			return mapiBinaryProperty(nspiPermanentID(owner.dn(), owner.displayType()))
 		case 0x661c001e, 0x661c001f: // PidTagMailboxOwnerName
 			return mapiTextProperty(kind, owner.name())
+		case 0x666d0003: // PidTagMaximumSubmitMessageSize, in KiB.
+			return mapiWords(maxSubmissionMessageBytes / 1024)
 		case 0x67070102: // PR_USER_GUID
 			return mapiBinaryProperty(owner.objectGUID())
 		case 0x341d001f: // PR_SERVER_TYPE_DISPLAY_NAME
@@ -759,27 +931,69 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 	case mapiFolderObject:
 		return b.folderProperty(ctx, folder, tag)
 	case mapiMessageObject:
+		if tag == fxChangeKey {
+			return b.storedChangeKey(ctx, object.folder, object.message)
+		}
 		return b.messageProperty(object, tag)
 	case mapiAttachmentObject:
 		return b.attachmentProperty(ctx, object, tag)
 	case mapiOutAttachmentObject:
 		return mapiFileProperty(&object.outAttachment.file, object.part, tag)
 	case mapiDraftObject:
+		if object.draft.importOnly {
+			if saved := b.pendingSaves[object.imported]; saved != nil {
+				// Both are fixed-width. The row is rebuilt by getProperties
+				// after the preceding SaveChangesMessage has committed.
+				switch tag {
+				case fxChangeKey:
+					return mapiBinaryProperty(mapiXID(b.syncReplica(), saved.counter))
+				case 0x674a0014:
+					return binary.LittleEndian.AppendUint64(nil, mapiReplicaID(saved.key))
+				}
+			}
+			if tag == fxChangeKey && object.draft.stored != nil {
+				return b.storedChangeKey(ctx, object.folder, object.draft.stored)
+			}
+		}
 		return b.draftProperty(object, tag)
 	case mapiAssociatedObject:
+		key := object.associated.key
+		if saved := b.pendingSaves[object.imported]; saved != nil {
+			key = saved.key
+			// Reserve the same row width before commit allocates the real MID.
+			if key == 0 {
+				key = (1 << 48) - 1
+			}
+		}
+		if key == 0 && (tag == fxSourceKey || tag == 0x674a0014 || tag == 0x0fff0102 || tag == 0x0ff60102) {
+			return nil
+		}
 		switch tag {
+		case 0x67480014:
+			return binary.LittleEndian.AppendUint64(nil, object.folder)
+		case 0x0ff60102: // Stable row identity for a private contents table.
+			return mapiBinaryProperty(binary.LittleEndian.AppendUint64(nil, mapiReplicaID(key)))
+		case 0x0fff0102:
+			return mapiBinaryProperty(b.appendEntryReplica(b.storeEntryID(7, object.folder), mapiReplicaID(key)))
+		case 0x0e090102:
+			return mapiBinaryProperty(b.folderEntryID(object.folder))
+		case fxParentSource:
+			return mapiBinaryProperty(mapiXID(b.syncReplica(), mapiGlobalCounter(object.folder)))
 		case fxAssociated:
+			if object.associated.normal {
+				return []byte{0}
+			}
 			return []byte{1}
 		case fxSourceKey:
-			return mapiBinaryProperty(mapiXID(b.syncReplica(), object.associated.key))
+			return mapiBinaryProperty(mapiXID(b.syncReplica(), key))
 		case 0x674a0014:
-			return binary.LittleEndian.AppendUint64(nil, mapiReplicaID(object.associated.key))
+			return binary.LittleEndian.AppendUint64(nil, mapiReplicaID(key))
 		case fxChangeKey, fxPredecessor, fxModified:
 			if object.imported == nil || object.associated == nil {
 				return nil
 			}
 			counter, modified := object.imported.before.Counter, object.associated.modified
-			if saved := b.viewSaves[object.imported]; saved != nil {
+			if saved := b.pendingSaves[object.imported]; saved != nil {
 				counter, modified = saved.counter, saved.modified
 				// The pre-commit sizing pass needs a full-width local XID.
 				// getProperties rebuilds the row after the actual save.
@@ -806,7 +1020,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 			}
 			return mapiBinaryProperty(pcl.marshal())
 		}
-		return object.associated.values[tag]
+		return object.associated.property(tag)
 	case mapiPIMObject:
 		if object.pimEdit != nil {
 			key := tag
@@ -863,6 +1077,10 @@ func (b *mapiROPBatch) folderProperty(ctx context.Context, folder mapiFolder, ta
 		return mapiWords(1)
 	case mapiContentUnreadCount, mapiLocalCommitTimeMax, mapiDeletedCountTotal:
 		return b.folderSyncProperty(ctx, folder, tag)
+	case 0x36170003: // PidTagAssociatedContentCount
+		if count, _, ok := b.associatedStatus(ctx, folder.fid); ok {
+			return mapiWords(uint32(count))
+		}
 	case 0x36020003: // PidTagContentCount
 		if count, ok := b.messageCount(ctx, folder.fid); ok {
 			return mapiWords(uint32(min(count, math.MaxUint32)))
@@ -914,11 +1132,27 @@ func (b *mapiROPBatch) appendEntryReplica(id []byte, objectID uint64) []byte {
 	return append(append(id, wire[2:]...), 0, 0)
 }
 
+func (b *mapiROPBatch) storedChangeKey(ctx context.Context, folder uint64, msg *storage.Message) []byte {
+	store, ok := b.store.(mapiLineageStore)
+	if !ok || msg == nil || b.tree.folders[folder].shared {
+		return nil
+	}
+	scope := mapiSyncScope(mapiSyncContents, folder)
+	current, err := store.MAPISyncObserved(ctx, b.user.ID, scope, mapiGlobalCounter(b.messageID(msg.ID)))
+	if err != nil || current.ID != msg.ID || current.Counter == 0 || current.Revision != storage.MAPIMessageRevision(msg) {
+		return nil
+	}
+	return mapiBinaryProperty(mapiXID(b.syncReplica(), current.Counter))
+}
+
 func (b *mapiROPBatch) messageProperty(object mapiObject, tag uint32) []byte {
 	msg := object.message
 	kind := uint16(tag)
 	switch tag >> 16 {
 	case 0x001a:
+		if storage.HasFlag(msg.Flags, mapiNDRKeyword) {
+			return mapiTextProperty(kind, mapiNDRClass)
+		}
 		return mapiTextProperty(kind, "IPM.Note")
 	case 0x0037, 0x0e1d:
 		return mapiTextProperty(kind, msg.Subject)
@@ -986,6 +1220,6 @@ func mapiBinaryProperty(value []byte) []byte {
 }
 
 func (b *mapiROPBatch) dateOrder(object mapiObject) bool {
-	return object.categories == nil && object.kind == mapiContentsObject && b.tree.folders[object.folder].kind == kindMail && len(object.sort) == 1 &&
+	return !object.faiTable && object.categories == nil && object.kind == mapiContentsObject && b.tree.folders[object.folder].kind == kindMail && len(object.sort) == 1 &&
 		(object.sort[0].tag == 0x0e060040 || object.sort[0].tag == 0x00390040)
 }

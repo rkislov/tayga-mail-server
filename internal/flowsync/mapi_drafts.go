@@ -34,22 +34,32 @@ const (
 	mapiMessageChanged    = 0x80040109
 )
 
+// An IMAP keyword carries the report type through a move without relying
+// on a localized subject or treating an arbitrary header as authoritative.
+const mapiNDRKeyword = "$TaygaNDR"
+const mapiNDRClass = "REPORT.IPM.Note.NDR"
+
 type mapiDraft struct {
+	ndr                                         bool
 	id, subject, prefix, normalized, text, html string
 	from, fromSMTP, fromType                    string
 	created                                     time.Time
 	recipients                                  map[uint32]mapiRecipient
+	resetRecipients                             bool
+	rejectedRows                                map[uint32]bool // IDs discarded by an atomic ModifyRecipients failure
 	attachments                                 map[int]messageAttachment
 	nextAttachment                              int
 	stored                                      *storage.Message
 	codePage                                    uint16
 	sentCopy, deleteAfter, readOnly, submitted  bool
-	importOnly                                  bool // a new offline item in an ordinary private folder
+	importOnly                                  bool // append-only local or offline copy, never a transport submission
 }
 
 type mapiRecipient struct {
-	kind    byte
-	address mail.Address
+	kind           byte
+	address        mail.Address
+	otherTransport bool
+	localEX        bool
 }
 
 type mapiDraftEffect struct {
@@ -73,19 +83,58 @@ type mapiDraftStore interface {
 
 func (b *mapiROPBatch) createDraft(ctx context.Context, r *mapiReader, parent mapiObject, now time.Time) []byte {
 	output, codePage, folder, associated := int(r.number(1)), uint16(r.number(2)), r.number(8), r.number(1)
+	if trace := traceRequestFromContext(ctx); !r.bad && b.tree != nil && trace != nil && len(trace.MAPIMessageCreates) < 8 {
+		role := b.propertyObjectRole(mapiObject{kind: mapiFolderObject, folder: folder})
+		trace.MAPIMessageCreates = append(trace.MAPIMessageCreates, fmt.Sprintf("%s:associated=%d", role, associated))
+		// Log only storage categories, never names, IDs or message data.
+		target := b.tree.folders[folder]
+		category := "virtual"
+		switch {
+		case parent.kind == mapiFolderObject && parent.folder != folder:
+			category = "parent_mismatch"
+		case target.fid == 0:
+			category = "missing"
+		case target.shared:
+			category = "shared"
+		case target.folderType == mapiSearchFolder:
+			category = "search"
+		case b.tree.privateContents(folder):
+			category = "private_metadata"
+		case target.kind != kindMail:
+			category = "collection"
+		case b.draftFolder(folder):
+			category = "draft"
+		case target.mailbox != "":
+			category = "mail"
+		}
+		trace.MAPICreateTargets = append(trace.MAPICreateTargets, category)
+	}
 	if parent.kind != mapiLogonObject && parent.kind != mapiFolderObject {
 		return mapiROPResult(ropCreateMessage, output, mapiInvalidObject)
 	}
-	if associated != 0 || parent.kind == mapiFolderObject && parent.folder != folder {
+	if parent.kind == mapiFolderObject && parent.folder != folder {
 		return mapiROPResult(ropCreateMessage, output, mapiAccessDenied)
+	}
+	if associated != 0 {
+		if associated != 1 {
+			return mapiROPResult(ropCreateMessage, output, mapiInvalidParameter)
+		}
+		return b.createPropertyItem(ctx, output, parent.logon, folder, false)
+	}
+	if b.tree.privateContents(folder) {
+		return b.createPropertyItem(ctx, output, parent.logon, folder, true)
 	}
 	if collection := b.tree.folders[folder]; collection.kind != kindMail {
 		return b.createPIM(ctx, output, parent.logon, collection)
 	}
-	if b.mail == nil || !b.draftFolder(folder) {
+	// Outlook creates ordinary local synchronization records via
+	// CreateMessage as well as importing offline copies via ICS. Allow
+	// only a new, non-submittable item in an existing private child folder.
+	appendOnly := b.appendFolder(b.tree.folders[folder]) && !slices.Contains(b.tree.special[:], folder)
+	if b.mail == nil || (!b.draftFolder(folder) && !appendOnly) {
 		return mapiROPResult(ropCreateMessage, output, mapiAccessDenied)
 	}
-	draft := &mapiDraft{id: storage.NewID(), created: now.UTC(), codePage: codePage}
+	draft := &mapiDraft{id: storage.NewID(), created: now.UTC(), codePage: codePage, importOnly: appendOnly}
 	object := mapiObject{kind: mapiDraftObject, logon: parent.logon, folder: folder, draft: draft}
 	status := b.addDraftHandle(output, object)
 	out := mapiROPResult(ropCreateMessage, output, status)
@@ -118,6 +167,7 @@ func (b *mapiROPBatch) fitsDraft(handle uint32, draft *mapiDraft) bool {
 
 func (b *mapiROPBatch) draftMemory(except uint32) int {
 	size := 0
+	counted := map[*mapiDraftStream]bool{b.handles[except].stream: true}
 	for id, object := range b.handles {
 		if id == except {
 			continue
@@ -130,7 +180,8 @@ func (b *mapiROPBatch) draftMemory(except uint32) int {
 			size += object.pimEdit.size()
 		} else if object.outAttachment != nil {
 			size += object.outAttachment.size()
-		} else if object.stream != nil {
+		} else if object.stream != nil && !counted[object.stream] {
+			counted[object.stream] = true
 			size += len(object.stream.data)
 		}
 	}
@@ -147,6 +198,10 @@ func (d *mapiDraft) size() int {
 		size += len(file.Name) + len(file.ContentType) + len(file.ContentID) + len(file.Data)
 	}
 	return size
+}
+
+func (d *mapiDraft) invalidRecipients() bool {
+	return d.resetRecipients || len(d.rejectedRows) != 0
 }
 
 func (b *mapiROPBatch) draftWritable(handle uint32, object mapiObject) bool {
@@ -176,7 +231,13 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	if b.hasUncommittedDraftStream(handle) || b.hasUncommittedAttachments(handle) {
 		return mapiROPResult(ropSaveChangesMessage, responseIndex, mapiAccessDenied)
 	}
-	readOnly := object.draft.importOnly || flags&0x01 != 0 && flags&0x02 == 0
+	if object.draft.invalidRecipients() {
+		return mapiROPResult(ropSaveChangesMessage, responseIndex, mapiInvalidRecipients)
+	}
+	if object.draft.importOnly {
+		return b.savePrivateCopy(responseIndex, input, handle, object)
+	}
+	readOnly := flags&0x01 != 0 && flags&0x02 == 0
 	b.queueDraft(mapiDraftEffect{handle: handle, object: object, readOnly: readOnly})
 	if readOnly {
 		b.blockDraft(handle)
@@ -185,32 +246,126 @@ func (b *mapiROPBatch) deferDraftSave(ctx context.Context, r *mapiReader, logon 
 	return binary.LittleEndian.AppendUint64(out, b.objectMessageID(object, object.draft.id))
 }
 
-func (b *mapiROPBatch) deferDraftSubmit(r *mapiReader, handle uint32, index int, object mapiObject) []byte {
-	flags := r.number(1)
-	if object.kind != mapiDraftObject {
-		return mapiROPResult(ropSubmitMessage, index, mapiInvalidObject)
+// Assign the MID only when Execute has validated the entire batch. The
+// import receipt commits the change number and the message atomically.
+func (b *mapiROPBatch) savePrivateCopy(index, input int, handle uint32, object mapiObject) []byte {
+	replicas, ok := b.store.(mapiReplicaStore)
+	versions, hasVersions := b.store.(mapiLineageStore)
+	if !ok || !hasVersions {
+		return mapiROPResult(ropSaveChangesMessage, index, mapiNotSupported)
 	}
-	if object.draft.importOnly {
-		return mapiROPResult(ropSubmitMessage, index, mapiAccessDenied)
+	b.blockDraft(handle)
+	scope := mapiSyncScope(mapiSyncContents, object.folder)
+	receipt := object.imported
+	if receipt == nil {
+		receipt = &mapiImport{scope: scope}
+		object.imported = receipt
+		b.handles[handle] = object
+	} else if receipt.create == nil || receipt.scope != scope || receipt.create.Scope != scope ||
+		receipt.create.User != b.user.ID || receipt.create.Kind != "message" || receipt.create.ID != object.draft.id {
+		return mapiROPResult(ropSaveChangesMessage, index, mapiInvalidObject)
+	}
+	if b.pendingSaves == nil {
+		b.pendingSaves = make(map[*mapiImport]*mapiSaveResult)
+	}
+	saved := &mapiSaveResult{}
+	b.pendingSaves[receipt] = saved
+	answer := binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), 0)
+	b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) (status uint32) {
+		defer func() { saved.status = status }()
+		// Online CreateMessage needs an ID. ICS already supplied one, along
+		// with its predecessor list and the collector to acknowledge.
+		if receipt.create == nil {
+			key, err := replicas.ReserveMAPIReplicaIDs(ctx, b.user.ID, 1)
+			if err != nil || key == 0 {
+				return mapiCallFailed
+			}
+			receipt.create = &storage.MAPIReplicaImport{User: b.user.ID, Kind: "message", ID: object.draft.id, Scope: scope, Key: key, Read: true, Lineage: []byte{}}
+		}
+		key := receipt.create.Key
+		if code := b.commitDraft(ctx, mapiDraftEffect{handle: handle, object: object, readOnly: true}); code != 0 {
+			return code
+		}
+		saved.key = key
+		binary.LittleEndian.PutUint64(answer[7:], mapiReplicaID(key))
+		// A failure to read back the key must not turn a committed append
+		// into a failed save that the client would retry.
+		record := b.revisions[handle]
+		if current, err := versions.MAPISyncObserved(ctx, b.user.ID, scope, key); err == nil && record != nil &&
+			current.ID == object.draft.id && current.Revision == storage.MAPIMessageRevision(record) {
+			saved.counter = current.Counter
+		}
+		return 0
+	}})
+	return answer
+}
+
+func (b *mapiROPBatch) deferDraftSubmit(ctx context.Context, r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
+	var flags uint64
+	if op == ropSubmitMessage {
+		flags = r.number(1)
+	}
+	reply := func(status uint32) []byte {
+		out := mapiROPResult(op, index, status)
+		if status == 0 && op == ropTransportSend {
+			out = append(out, 1) // NoPropertiesReturned
+		}
+		return out
+	}
+	if object.kind != mapiDraftObject {
+		return reply(mapiInvalidObject)
+	}
+	if object.draft.importOnly || object.imported != nil {
+		return reply(mapiAccessDenied)
 	}
 	if flags&^uint64(1) != 0 || b.sender == nil || b.sender.submit == nil {
-		return mapiROPResult(ropSubmitMessage, index, mapiNotSupported)
+		return reply(mapiNotSupported)
 	}
 	if object.draft.submitted {
-		return mapiROPResult(ropSubmitMessage, index, 0)
+		return reply(0)
 	}
 	if !b.draftWritable(handle, object) {
-		return mapiROPResult(ropSubmitMessage, index, mapiAccessDenied)
+		return reply(mapiAccessDenied)
 	}
 	if b.hasUncommittedDraftStream(handle) || b.hasUncommittedAttachments(handle) {
-		return mapiROPResult(ropSubmitMessage, index, mapiAccessDenied)
+		return reply(mapiAccessDenied)
 	}
+	// Do not hand off stale addresses after a failed recipient update,
+	// or resend to recipients handled by another transport.
+	if object.draft.invalidRecipients() {
+		return reply(mapiInvalidRecipients)
+	}
+	envelope := *object.draft
+	envelope.recipients = maps.Clone(envelope.recipients)
+	direct := op == ropTransportSend && object.folder == b.tree.special[5] && envelope.stored == nil && len(envelope.recipients) == 1
+	delivered, reserved, handoff := 0, 0, false
+	for id, entry := range envelope.recipients {
+		switch {
+		case entry.kind&0x80 != 0:
+			delivered++
+			delete(envelope.recipients, id)
+		case entry.otherTransport:
+			reserved++
+			// A direct EX handoff can already carry the spooler's R bit.
+			// Never apply it to SMTP rows, saved drafts, a different batch,
+			// a mixed envelope, or an explicitly assigned provider.
+			if direct && entry.localEX && b.directEX[handle] == entry.address.Address {
+				handoff = true
+			} else {
+				delete(envelope.recipients, id)
+			}
+		}
+	}
+	if trace := traceRequestFromContext(ctx); trace != nil && len(trace.MAPITransportRows) < 8 {
+		trace.MAPITransportRows = append(trace.MAPITransportRows, fmt.Sprintf("op=%02x total=%d delivered=%d reserved=%d local=%t eligible=%d", op, len(object.draft.recipients), delivered, reserved, handoff, len(envelope.recipients)))
+	}
+	object.draft = &envelope
 	if len(object.draft.recipients) == 0 {
-		return mapiROPResult(ropSubmitMessage, index, mapiInvalidRecipients)
+		return reply(mapiInvalidRecipients)
 	}
 	b.blockDraft(handle)
 	b.queueDraft(mapiDraftEffect{handle: handle, object: object, submit: true})
-	return mapiROPResult(ropSubmitMessage, index, 0)
+	return reply(0)
 }
 
 func (b *mapiROPBatch) blockDraft(handle uint32) {
@@ -243,7 +398,7 @@ func (d *mapiDraft) encode(actor, from *storage.User, onBehalf bool) ([]byte, er
 	var addresses [3][]string
 	for _, id := range slices.Sorted(maps.Keys(d.recipients)) {
 		recipient := d.recipients[id]
-		index := recipient.kind - 1
+		index := (recipient.kind & 0x0f) - 1
 		addresses[index] = append(addresses[index], recipient.address.String())
 	}
 	for i, field := range []string{"To", "Cc", "Bcc"} {
@@ -377,6 +532,14 @@ func (b *mapiROPBatch) commitWrites(ctx context.Context, response []byte) []byte
 				trace.MAPIOperations[effect.logOperation-1] = fmt.Sprintf("0x%02x:0x%08x", result[0], status)
 			}
 			out = append(out, mapiROPResult(result[0], int(result[1]), status)...)
+			switch result[0] {
+			case ropDeleteFolder, ropDeleteMessages, ropMoveCopyMessages, ropMoveFolder, ropCopyFolder, ropEmptyFolder, ropSetReadFlags, ropHardDeleteMessages, ropHardDeleteMessagesAndSubfolders:
+				if len(effect.answer) > 6 {
+					out = append(out, effect.answer[6])
+				} else {
+					out = append(out, 0)
+				}
+			}
 		} else if effect.answer != nil {
 			out = append(out, effect.answer...)
 		} else {
@@ -485,6 +648,11 @@ func (b *mapiROPBatch) commitDraft(ctx context.Context, effect mapiDraftEffect) 
 }
 
 func (b *mapiROPBatch) draftSender(ctx context.Context, draft *mapiDraft) (*storage.User, bool, error) {
+	// Outlook can supply an Exchange system sender on a local failure
+	// report. Store this non-submittable copy as its authenticated owner.
+	if draft.importOnly && draft.ndr {
+		return b.user, false, nil
+	}
 	address := strings.TrimSpace(draft.fromSMTP)
 	if address == "" {
 		address = strings.TrimSpace(draft.from)
@@ -569,6 +737,9 @@ func (b *mapiROPBatch) persistDraft(ctx context.Context, fid uint64, draft *mapi
 		Flags: `\Draft \Seen`, InternalDate: draft.created}
 	if draft.importOnly {
 		record.Flags = "\\Seen"
+		if draft.ndr {
+			record.Flags += " " + mapiNDRKeyword
+		}
 	}
 	if before != nil {
 		record.Flags, record.UID, record.CreatedAt = before.Flags, before.UID, before.CreatedAt
@@ -639,7 +810,7 @@ func (b *mapiROPBatch) loadDraft(message *storage.Message, codePage uint16) (*ma
 			return nil, false
 		}
 		for _, address := range addresses {
-			draft.recipients[uint32(len(draft.recipients))] = mapiRecipient{byte(kind + 1), *address}
+			draft.recipients[uint32(len(draft.recipients))] = mapiRecipient{kind: byte(kind + 1), address: *address}
 		}
 	}
 	return draft, true
@@ -650,6 +821,9 @@ func (b *mapiROPBatch) draftProperty(object mapiObject, tag uint32) []byte {
 	kind := uint16(tag)
 	switch tag >> 16 {
 	case 0x001a:
+		if draft.ndr {
+			return mapiTextProperty(kind, mapiNDRClass)
+		}
 		return mapiTextProperty(kind, "IPM.Note")
 	case 0x0037:
 		return mapiTextProperty(kind, draft.wireSubject())
@@ -680,6 +854,9 @@ func (b *mapiROPBatch) draftProperty(object mapiObject, tag uint32) []byte {
 			return mapiWords(4)
 		}
 		flags := uint32(9)
+		if draft.importOnly {
+			flags = 1
+		}
 		if len(draft.attachments) > 0 {
 			flags |= 0x10
 		}

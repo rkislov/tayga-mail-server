@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -22,18 +21,20 @@ const (
 	ropSyncStateEnd          = 0x77
 	ropSyncGetTransferState  = 0x82
 
-	mapiSyncContents  = 1
-	mapiSyncHierarchy = 2
-	mapiSyncUnicode   = 0x0001
-	mapiSyncNoDelete  = 0x0002
-	mapiSyncRead      = 0x0008
-	mapiSyncNormal    = 0x0020
-	mapiSyncOnly      = 0x0080
-	mapiSyncNoForeign = 0x0100
-	mapiSyncEID       = 1
-	mapiSyncSize      = 2
-	mapiSyncCN        = 4
-	mapiSyncDelivery  = 8
+	mapiSyncContents    = 1
+	mapiSyncHierarchy   = 2
+	mapiSyncUnicode     = 0x0001
+	mapiSyncNoDelete    = 0x0002
+	mapiSyncRead        = 0x0008
+	mapiSyncNormal      = 0x0020
+	mapiSyncOnly        = 0x0080
+	mapiSyncNoForeign   = 0x0100
+	mapiSyncReserved    = 0x1000
+	mapiSyncIgnoreOnFAI = 0x4000
+	mapiSyncEID         = 1
+	mapiSyncSize        = 2
+	mapiSyncCN          = 4
+	mapiSyncDelivery    = 8
 
 	mapiSyncGiven       = 0x40170003
 	mapiSyncSeen        = 0x67960102
@@ -56,6 +57,7 @@ type mapiSyncUpload struct {
 type mapiSyncContext struct {
 	kind        byte
 	flags       uint16
+	send        byte
 	extra       uint32
 	tags        []uint32
 	initial     mapiSyncState
@@ -71,18 +73,19 @@ type mapiSyncContext struct {
 }
 
 type mapiSyncItem struct {
-	associated   map[uint32][]byte
-	id, revision string
-	objectID     uint64
-	folder       mapiFolder
-	message      *storage.Message
-	pim          *mapiPIMRecord
-	modified     time.Time
-	childFolders bool
-	inScope      bool
-	read         bool
-	change       uint64
-	lineage      []byte
+	associated     map[uint32][]byte
+	normalMetadata bool
+	id, revision   string
+	objectID       uint64
+	folder         mapiFolder
+	message        *storage.Message
+	pim            *mapiPIMRecord
+	modified       time.Time
+	childFolders   bool
+	inScope        bool
+	read           bool
+	change         uint64
+	lineage        []byte
 }
 
 type mapiSyncSnapshot struct {
@@ -113,12 +116,14 @@ func (b *mapiROPBatch) configureSync(r *mapiReader, object mapiObject) []byte {
 	switch {
 	case object.kind != mapiFolderObject:
 		return mapiROPResult(ropSyncConfigure, output, mapiInvalidObject)
+	case flags&mapiSyncReserved != 0:
+		return mapiROPResult(ropSyncConfigure, output, mapiInvalidParameter)
 	case len(restriction) != 0:
 		return mapiROPResult(ropSyncConfigure, output, mapiNotSupported)
 	case kind != mapiSyncContents && kind != mapiSyncHierarchy, r.bad, send&1 != byte(flags&1):
 		return mapiROPResult(ropSyncConfigure, output, mapiBadROP)
 	}
-	s := &mapiSyncContext{kind: kind, flags: flags, extra: extra, tags: tags}
+	s := &mapiSyncContext{kind: kind, flags: flags, send: send, extra: extra, tags: tags}
 	return mapiROPResult(ropSyncConfigure, output, b.addSyncHandle(output, object, s))
 }
 
@@ -357,9 +362,6 @@ func (b *mapiROPBatch) syncItems(ctx context.Context, folder mapiFolder, s *mapi
 		if len(messages) > mapiSyncMaxObjects {
 			return nil, mapiOutOfMemory
 		}
-		if s.extra&mapiSyncDelivery != 0 {
-			slices.SortStableFunc(messages, func(a, b *storage.Message) int { return b.InternalDate.Compare(a.InternalDate) })
-		}
 		for _, msg := range messages {
 			if storage.HasFlag(msg.Flags, `\Deleted`) {
 				continue
@@ -392,6 +394,17 @@ func (b *mapiROPBatch) syncItems(ctx context.Context, folder mapiFolder, s *mapi
 	return items, 0
 }
 
+// Check the version that supplied these bytes, not just the current ACL.
+// The original object can disappear between two GetBuffer requests.
+func (b *mapiROPBatch) sharedVersionVisible(ctx context.Context, folder mapiFolder, id, revision string) bool {
+	if folder.mailbox != "" {
+		m, err := b.store.GetMessageByID(ctx, id)
+		return err == nil && m != nil && m.MailboxID == folder.mailbox && !storage.HasFlag(m.Flags, "\\Deleted") && storage.MAPIMessageRevision(m) == revision
+	}
+	record := b.loadPIM(ctx, folder, id)
+	return record != nil && record.version == revision
+}
+
 func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle uint32, index int, object mapiObject, budget int) ([]byte, uint32) {
 	limit := int(r.number(2))
 	if limit == 0xbabe {
@@ -402,7 +415,13 @@ func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle 
 		return nil, mapiBufferSmall
 	}
 	if object.kind == mapiCopyObject {
-		return b.getCopyBuffer(handle, index, object, min(limit, budget-header)), 0
+		if object.destination != nil {
+			return mapiSyncBufferResponse(index, mapiInvalidObject, 0, 0, 0, nil), 0
+		}
+		if object.folder != 0 && !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
+			return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil), 0
+		}
+		return b.getCopyBuffer(ctx, handle, index, object, min(limit, budget-header)), 0
 	}
 	if object.kind != mapiSyncObject || object.sync.collector || object.sync.upload.tag != 0 {
 		return mapiSyncBufferResponse(index, mapiInvalidObject, 0, 0, 0, nil), 0
@@ -450,11 +469,8 @@ func (b *mapiROPBatch) getSyncBuffer(ctx context.Context, r *mapiReader, handle 
 		}
 		if s.kind == mapiSyncContents && s.next < len(s.snapshot.changes) {
 			item := s.snapshot.changes[s.next]
-			if item.folder.shared && item.pim != nil {
-				current := b.loadPIM(ctx, item.folder, item.id)
-				if current == nil || current.version != item.revision {
-					return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil), 0
-				}
+			if item.folder.shared && !b.sharedVersionVisible(ctx, item.folder, item.id, item.revision) {
+				return mapiSyncBufferResponse(index, mapiAccessDenied, 0, 0, 0, nil), 0
 			}
 		}
 		end := s.fragment.split(s.fragmentPos, limit-len(data))

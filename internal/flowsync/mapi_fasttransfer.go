@@ -4,7 +4,6 @@ package flowsync
 import (
 	"context"
 	"encoding/binary"
-	"maps"
 	"math"
 	"net/mail"
 	"slices"
@@ -44,10 +43,19 @@ type mapiFastAtom struct {
 	variable bool
 }
 
+// Shared objects can leave a folder or become private while the receiver
+// fetches a multi-part copy. Keep only the identity for each byte interval.
+type mapiSharedRange struct {
+	start, end   int
+	id, revision string
+}
+
 type mapiFastFragment struct {
-	names map[uint16][]byte
-	data  []byte
-	atoms []mapiFastAtom
+	useCPID bool
+	shared  []mapiSharedRange
+	names   map[uint16][]byte
+	data    []byte
+	atoms   []mapiFastAtom
 }
 
 func (f *mapiFastFragment) add(value []byte, variable bool) {
@@ -65,7 +73,18 @@ func (f *mapiFastFragment) property(tag uint32, value []byte) {
 	if value == nil {
 		return
 	}
-	definition := mapiWords(tag)
+	// MS-OXCFXICS 2.2.4.1.1.1 and 3.2.5.10. Only change the type
+	// on the wire. The local type still determines the value framing.
+	wireTag := tag
+	if f.useCPID {
+		switch uint16(tag) {
+		case 0x001f:
+			wireTag = tag&0xffff0000 | (0x8000 + 1200)
+		case 0x001e:
+			wireTag = tag&0xffff0000 | (0x8000 + 1252)
+		}
+	}
+	definition := mapiWords(wireTag)
 	if id := uint16(tag >> 16); id >= 0x8000 {
 		set := mapiNamedSet(id)
 		if name := f.names[id]; len(name) >= 18 {
@@ -168,7 +187,7 @@ func (b *mapiROPBatch) syncFinalFragment(s *mapiSyncContext) mapiFastFragment {
 }
 
 func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContext, item mapiSyncItem) (mapiFastFragment, uint32) {
-	var f mapiFastFragment
+	f := mapiFastFragment{useCPID: s.send&2 != 0}
 	replica := b.syncReplica()
 	source := mapiXID(replica, mapiGlobalCounter(item.objectID))
 	change := mapiXID(replica, item.change)
@@ -178,7 +197,7 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 	}
 	predecessors := pcl.marshal()
 	textKind := uint32(0x001f)
-	if s.flags&mapiSyncUnicode == 0 {
+	if s.flags&mapiSyncUnicode == 0 && s.send&0x0a == 0 {
 		textKind = 0x001e
 	}
 	f.marker(fxChange)
@@ -229,7 +248,7 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 	f.property(fxModified, modified)
 	f.property(fxChangeKey, change)
 	f.property(fxPredecessor, predecessors)
-	if item.associated != nil {
+	if item.associated != nil && !item.normalMetadata {
 		f.property(fxAssociated, []byte{1})
 	} else {
 		f.property(fxAssociated, []byte{0})
@@ -249,20 +268,17 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 	}
 	f.marker(fxMessage)
 	if item.associated != nil {
-		if !b.loadNames(ctx) {
+		filter := s
+		if !item.normalMetadata && s.flags&mapiSyncOnly != 0 && s.flags&mapiSyncIgnoreOnFAI != 0 {
+			filter = &mapiSyncContext{}
+		}
+		if !b.transferProperties(ctx, &f, filter, item.associated, s.send|byte(s.flags&mapiSyncUnicode)) {
 			return mapiFastFragment{}, mapiCallFailed
 		}
-		f.names = b.names.names
-		for _, tag := range slices.Sorted(maps.Keys(item.associated)) {
-			if !s.includes(tag) {
-				continue
-			}
-			if !f.associatedProperty(tag, item.associated[tag]) {
-				return mapiFastFragment{}, mapiCallFailed
-			}
-		}
+		f.emptyChildren(filter)
 	} else if item.pim != nil {
 		b.syncPIMProperties(&f, s, item, textKind)
+		f.emptyChildren(s)
 	} else if !b.syncMailProperties(&f, s, item, textKind) {
 		return mapiFastFragment{}, mapiCallFailed
 	}
@@ -294,9 +310,9 @@ func mapiXID(replica []byte, counter uint64) []byte {
 }
 
 func (s *mapiSyncContext) includes(tag uint32) bool {
+	kind := uint16(tag) &^ 0x1000
 	listed := slices.Contains(s.tags, tag) || slices.Contains(s.tags, tag&0xffff0000) ||
-		uint16(tag) == 0x001f && slices.Contains(s.tags, tag&0xffff0000|0x001e) ||
-		uint16(tag) == 0x001e && slices.Contains(s.tags, tag&0xffff0000|0x001f)
+		(kind == 0x001e || kind == 0x001f) && slices.Contains(s.tags, tag^1)
 	return listed == (s.flags&mapiSyncOnly != 0)
 }
 

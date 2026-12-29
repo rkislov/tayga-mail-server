@@ -39,6 +39,7 @@ const (
 	ropGetHierarchyTable     = 0x04
 	ropGetContentsTable      = 0x05
 	ropCreateMessage         = 0x06
+	ropGetTransportFolder    = 0x6d
 	ropGetProperties         = 0x07
 	ropSetProperties         = 0x0a
 	ropSaveChangesMessage    = 0x0c
@@ -47,9 +48,13 @@ const (
 	ropReadRecipients        = 0x0f
 	ropSetColumns            = 0x12
 	ropSortTable             = 0x13
+	ropRestrict              = 0x14
 	ropQueryRows             = 0x15
 	ropFindRow               = 0x4f
+	ropGetStatus             = 0x16
 	ropQueryPosition         = 0x17
+	ropSeekRowFractional     = 0x1a
+	ropAbort                 = 0x38
 	ropSeekRow               = 0x18
 	ropSeekRowBookmark       = 0x19
 	ropCreateBookmark        = 0x1b
@@ -62,8 +67,13 @@ const (
 	ropOpenStream            = 0x2b
 	ropReadStream            = 0x2c
 	ropWriteStream           = 0x2d
+	ropSeekStream            = 0x2e
+	ropGetStreamSize         = 0x5e
+	ropWriteAndCommitStream  = 0x90
 	ropSetStreamSize         = 0x2f
 	ropSubmitMessage         = 0x32
+	ropTransportSend         = 0x4a
+	ropGetPermissionsTable   = 0x3e
 	ropGetRulesTable         = 0x3f
 	ropModifyRules           = 0x41
 	ropLongTermID            = 0x43
@@ -102,10 +112,12 @@ const (
 	mapiCategoryObject
 	mapiAssociatedObject
 	mapiCopyObject
+	mapiPermissionsTableObject
+	mapiPermissionObject
 )
 
 func (k mapiObjectKind) isTable() bool {
-	return k == mapiHierarchyObject || k == mapiContentsObject || k == mapiAttachmentTableObject || k == mapiRulesTableObject
+	return k == mapiHierarchyObject || k == mapiContentsObject || k == mapiAttachmentTableObject || k == mapiRulesTableObject || k == mapiPermissionsTableObject
 }
 
 type mapiFolder struct {
@@ -129,14 +141,24 @@ type mapiFolderTree struct {
 }
 
 type mapiObject struct {
+	spooler     bool
+	fxVersion   [6]byte
+	perUser     *mapiPerUserWrite
+	destination *mapiFXDestination
+
+	// Only the logon handle owns this bounded set. It is updated at commit,
+	// never while decoding an unvalidated Execute.
+	trashImports     map[uint64]uint64
 	associated       *associatedEdit
 	kind             mapiObjectKind
 	logon            byte
 	folder           uint64
 	depth            bool
 	empty            bool
+	faiTable         bool
 	columns          []uint32
 	sort             []mapiSortKey
+	restriction      *rowFilter
 	categories       *mapiCategories
 	category         *mapiCategory
 	categoryExpanded bool
@@ -150,6 +172,8 @@ type mapiObject struct {
 	pim              *mapiPIMRecord
 	pimID            string
 	pimEdit          *mapiPIMEdit
+	permission       *mapiPermission
+	includeFreeBusy  bool
 	rule             inboxRule
 	attachmentParent uint32
 	outAttachment    *mapiOutAttachment
@@ -165,6 +189,7 @@ type mapiMessageRef struct {
 }
 
 type mapiMailboxSession struct {
+	locks      *lockSession
 	tree       *mapiFolderTree
 	handles    map[uint32]mapiObject
 	messages   map[uint64]mapiMessageRef
@@ -172,7 +197,8 @@ type mapiMailboxSession struct {
 }
 
 type mapiROPBatch struct {
-	names *mapiNameTable
+	notificationHub *mapiHTTP
+	names           *mapiNameTable
 	mapiMailboxSession
 	store           storage.Driver
 	user            *storage.User
@@ -188,7 +214,8 @@ type mapiROPBatch struct {
 	effects         []mapiWriteEffect
 	revisions       map[uint32]*storage.Message
 	pending         map[uint32]bool
-	viewSaves       map[*mapiImport]*associatedSave
+	directEX        map[uint32]string
+	pendingSaves    map[*mapiImport]*mapiSaveResult
 	visible         map[uint64]bool
 	pimIDs          map[uint64][]string
 	pimVersions     map[uint32]string
@@ -198,6 +225,8 @@ type mapiROPBatch struct {
 }
 
 func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, mail *mailstore.Store, sender *mailSubmission, user *storage.User, input []byte, maxOutput uint32, now time.Time, notifier *mapiNotifications) []byte {
+	s.beginStreamActivity(now, user)
+	defer s.endStreamActivity()
 	if len(input) == 0 {
 		if notifier != nil && maxOutput >= mapiRPCHeaderSize+2 {
 			batch := mapiROPBatch{mapiMailboxSession: *s, store: store, user: user}
@@ -230,9 +259,18 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 		indices:  bytes.Clone(payload[ropEnd:]),
 		maxReply: int(min(maxOutput, mapiRPCMaxPayload+mapiRPCHeaderSize)) - mapiRPCHeaderSize - len(payload[ropEnd:]),
 	}
+	if notifier != nil {
+		batch.notificationHub = notifier.hub
+	}
 	if err := batch.loadReplicaMessages(ctx); err != nil {
 		return mapiWords(mapiCallFailed, 0)
 	}
+	locksCommitted := false
+	defer func() {
+		if !locksCommitted {
+			batch.finishLocks(false)
+		}
+	}()
 	request := mapiReader{data: payload[2:ropEnd]}
 	response := make([]byte, 2)
 	for operations := 0; len(request.data) != 0; operations++ {
@@ -249,7 +287,7 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:invalid", op))
 			case status != 0:
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:0x%08x", op, status))
-			case len(result) >= 6 && result[0] == op:
+			case len(result) >= 6 && (result[0] == op || op == ropGetMessageStatus && result[0] == ropSetMessageStatus):
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x:0x%08x", op, binary.LittleEndian.Uint32(result[2:6])))
 			default:
 				trace.MAPIOperations = append(trace.MAPIOperations, fmt.Sprintf("0x%02x", op))
@@ -277,6 +315,8 @@ func (s *mapiMailboxSession) execute(ctx context.Context, store storage.Driver, 
 			return mapiWords(mapiCallFailed, 0)
 		}
 	}
+	batch.finishLocks(true)
+	locksCommitted = true
 	response = batch.commitWrites(ctx, response)
 	if notifier != nil {
 		response = notifier.drain(ctx, &batch, response, batch.maxReply)
@@ -323,9 +363,9 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 			delete(b.handles, handle)
 			if object.kind == mapiLogonObject {
 				b.releaseLogon(logon)
-			} else if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject {
+			} else if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject || object.kind == mapiAssociatedObject {
 				for id, child := range b.handles {
-					if child.stream != nil && child.stream.parent == handle || child.attachmentParent == handle {
+					if child.stream != nil && child.stream.parent == handle || child.attachmentParent == handle || child.destination != nil && child.destination.parent == handle {
 						delete(b.handles, id)
 					}
 				}
@@ -337,6 +377,12 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.openFolder(ctx, r, object), 0
 	case ropCreateFolder:
 		return b.createFolder(ctx, r, object), 0
+	case ropGetTransportFolder:
+		if object.kind != mapiLogonObject {
+			return mapiROPResult(op, index, mapiInvalidObject), 0
+		}
+		// The per-mailbox Outbox supports both SaveChanges and SubmitMessage.
+		return binary.LittleEndian.AppendUint64(mapiROPResult(op, index, 0), b.tree.special[5]), 0
 	case ropCreateMessage:
 		return b.createDraft(ctx, r, object, now), 0
 	case ropReloadCached:
@@ -374,8 +420,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.modifyDraftRecipients(ctx, r, op, handle, index, object), 0
 	case ropReadRecipients:
 		return b.readDraftRecipients(r, index, object, budget)
-	case ropSubmitMessage:
-		return b.deferDraftSubmit(r, handle, index, object), 0
+	case ropSubmitMessage, ropTransportSend:
+		return b.deferDraftSubmit(ctx, r, op, handle, index, object), 0
 	case ropGetAddressTypes:
 		if object.kind != mapiLogonObject {
 			return mapiROPResult(op, index, mapiInvalidObject), 0
@@ -384,6 +430,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		out := binary.LittleEndian.AppendUint16(mapiROPResult(op, index, 0), 2)
 		out = binary.LittleEndian.AppendUint16(out, uint16(len(addressTypes)))
 		return append(out, addressTypes...), 0
+	case ropGetPermissionsTable:
+		return b.openPermissions(ctx, r, object), 0
 	case ropGetRulesTable:
 		return b.openRules(r, object), 0
 	case ropModifyRules:
@@ -410,8 +458,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.syncImportReadStates(r, index, object), 0
 	case ropSyncGetTransferState:
 		return b.syncTransferState(r, object), 0
-	case ropFastTransferCopyTo:
-		return b.fastTransferCopyTo(ctx, r, object), 0
+	case ropFastTransferCopyTo, ropFastTransferCopyProperties:
+		return b.fastTransferCopyTo(ctx, r, op, object), 0
 	case ropFastTransferGetBuffer:
 		return b.getSyncBuffer(ctx, r, handle, index, object, budget)
 	case ropGetHierarchyTable, ropGetContentsTable:
@@ -425,6 +473,8 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		object.columns = tags
 		b.handles[handle] = object
 		return append(mapiROPResult(op, index, 0), 0), 0 // TBLSTAT_COMPLETE
+	case ropRestrict:
+		return b.restrictTable(ctx, r, handle, index, object), 0
 	case ropSortTable:
 		return b.sortTable(ctx, r, handle, index, object), 0
 	case ropExpandRow, ropCollapseRow:
@@ -438,6 +488,7 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		if !b.folderAllowed(ctx, b.tree.folders[object.folder]) {
 			return mapiROPResult(op, index, mapiAccessDenied), 0
 		}
+		object.restriction = nil
 		object.columns, object.sort, object.categories, object.position = nil, nil, nil, 0
 		b.handles[handle] = object
 		return mapiROPResult(op, index, 0), 0
@@ -445,7 +496,11 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.findRow(ctx, r, handle, index, object, budget)
 	case ropQueryRows:
 		return b.queryRows(ctx, r, handle, index, object, budget)
-	case ropQueryPosition, ropSeekRow:
+	case ropQueryColumnsAll:
+		return b.queryColumnsAll(ctx, index, object, budget)
+	case ropGetStatus, ropAbort:
+		return b.tableStatus(ctx, op, index, object), 0
+	case ropQueryPosition, ropSeekRow, ropSeekRowFractional:
 		return b.tablePosition(ctx, r, op, handle, index, object), 0
 	case ropGetStoreState:
 		if object.kind != mapiLogonObject {
@@ -453,13 +508,6 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		}
 		// Tayga does not expose Exchange mailbox maintenance state flags.
 		return binary.LittleEndian.AppendUint32(mapiROPResult(op, index, 0), 0), 0
-	case ropGetReceiveFolder:
-		r.ascii(255)
-		if object.kind != mapiLogonObject {
-			return mapiROPResult(op, index, mapiInvalidObject), 0
-		}
-		// In the absence of an explicit mapping, mail goes to the Inbox.
-		return append(binary.LittleEndian.AppendUint64(mapiROPResult(op, index, 0), b.tree.special[4]), 0), 0
 	case ropIDFromLongTermID:
 		return b.idFromLongTermID(r, index, object), 0
 	case ropSetReplicaMidsetDeleted:
@@ -494,21 +542,27 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		return b.openStream(ctx, r, handle, object), 0
 	case ropReadStream:
 		return b.readStream(ctx, r, handle, index, object, budget)
-	case ropWriteStream, ropSetStreamSize, ropCommitStream:
+	case ropGetStreamSize, ropSeekStream:
+		return b.streamPosition(ctx, r, op, handle, index, object), 0
+	case ropWriteStream, ropSetStreamSize, ropCommitStream, ropWriteAndCommitStream:
 		return b.editDraftStream(r, op, handle, index, object), 0
+	case ropGetPropertiesAll, ropGetPropertiesList:
+		return b.enumerateProperties(ctx, r, op, index, object, budget)
+	case ropDeleteProperties:
+		return b.deleteAssociatedProperties(ctx, r, handle, index, object), 0
 	case ropGetProperties:
 		size := int(r.number(2))
-		wantUnicode := uint16(r.number(2)) // String encoding follows the requested property type.
+		wantUnicode := uint16(r.number(2))
 		tags := mapiReadTags(r, int(r.number(2)))
 		return b.getProperties(ctx, index, object, tags, size, wantUnicode), 0
+	case ropQueryNamedProperties:
+		return b.queryNamedProperties(ctx, r, index, object, budget)
 	case ropIDsFromNames:
 		return b.idsFromNames(ctx, r, index, accessible), 0
 	case ropNamesFromIDs:
 		return b.namesFromIDs(ctx, r, index, accessible), 0
 	default:
-		// The size of an unsupported operation is unknown, so it cannot be
-		// skipped safely in a chain.
-		return nil, mapiNotSupported
+		return (&mapiCall{mapiROPBatch: b, ctx: ctx, r: r, op: op, index: index, handle: handle, object: object, budget: budget, now: now, logonID: logon}).dispatch()
 	}
 }
 
@@ -582,7 +636,7 @@ func (b *mapiROPBatch) logon(ctx context.Context, r *mapiReader, logon byte, ind
 	}
 	b.tree = tree
 	b.releaseLogon(logon)
-	if status := b.addHandle(index, mapiObject{kind: mapiLogonObject, logon: logon}); status != 0 {
+	if status := b.addHandle(index, mapiObject{kind: mapiLogonObject, logon: logon, trashImports: make(map[uint64]uint64)}); status != 0 {
 		return mapiROPResult(ropLogon, index, status)
 	}
 	out := append(mapiROPResult(ropLogon, index, 0), flags&7)

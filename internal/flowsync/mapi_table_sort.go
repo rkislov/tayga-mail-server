@@ -132,13 +132,13 @@ func (b *mapiROPBatch) sortedTableSource(ctx context.Context, table mapiObject) 
 	}
 	folder := b.tree.folders[table.folder]
 	var source []mapiObject
-	if table.kind == mapiContentsObject && folder.kind == kindMail && folder.mailbox != "" {
+	if !table.faiTable && table.kind == mapiContentsObject && folder.kind == kindMail && folder.mailbox != "" {
 		total, ok := b.messageCount(ctx, table.folder)
 		if !ok || total > mapiMaxSortedRows {
 			return nil, false
 		}
-		messages, err := b.store.ListMessages(ctx, folder.mailbox)
-		if err != nil || len(messages) > mapiMaxSortedRows {
+		messages, status := b.selectMail(ctx, folder, nil, true)
+		if status != 0 || len(messages) > mapiMaxSortedRows {
 			return nil, false
 		}
 		for _, message := range messages {
@@ -149,6 +149,7 @@ func (b *mapiROPBatch) sortedTableSource(ctx context.Context, table mapiObject) 
 		}
 	} else {
 		unsorted := table
+		unsorted.restriction = nil
 		unsorted.sort, unsorted.categories, unsorted.position = nil, nil, 0
 		var total int
 		var ok bool
@@ -158,6 +159,18 @@ func (b *mapiROPBatch) sortedTableSource(ctx context.Context, table mapiObject) 
 		}
 	}
 
+	if table.restriction != nil {
+		matched := source[:0]
+		for _, obj := range source {
+			if ctx.Err() != nil {
+				return nil, false
+			}
+			if table.restriction.matches(b, ctx, obj) {
+				matched = append(matched, obj)
+			}
+		}
+		source = matched
+	}
 	rows := make([]mapiSortedRow, len(source))
 	for i, object := range source {
 		row := mapiSortedRow{object: object, keys: make([]mapiSortValue, len(table.sort))}

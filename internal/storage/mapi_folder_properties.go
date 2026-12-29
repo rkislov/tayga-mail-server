@@ -72,6 +72,34 @@ func (s *Store) MAPIMailboxStatus(ctx context.Context, user, mailbox string) (ti
 	return time.UnixMicro(changed), deleted, nil
 }
 
+// MAPIAssociatedStatus avoids loading the serialized properties just to
+// open a table or read the count of private configuration items.
+func (s *Store) MAPIAssociatedStatus(ctx context.Context, user, scope string) (int, time.Time, error) {
+	var count int
+	var last int64
+	err := s.db.QueryRowContext(ctx, s.rebind("SELECT count(*),coalesce(max(modified_ms),0) FROM mapi_associated WHERE user_id=? AND scope=?"), user, scope).Scan(&count, &last)
+	if err != nil {
+		return 0, time.Time{}, mapErr(err)
+	}
+	if count == 0 {
+		return 0, time.Time{}, nil
+	}
+	return count, time.UnixMilli(last), nil
+}
+
+// MAPIAddressBookStatus returns change and deletion hints for a private address book.
+func (s *Store) MAPIAddressBookStatus(ctx context.Context, user, addressbook string) (time.Time, uint64, error) {
+	var changed int64
+	var deleted uint64
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT s.changed_us, s.deleted_total
+		FROM addressbooks m JOIN mapi_addressbook_status s ON s.addressbook_id=m.id
+		WHERE m.user_id=? AND m.id=?`), user, addressbook).Scan(&changed, &deleted)
+	if err != nil {
+		return time.Time{}, 0, mapErr(err)
+	}
+	return time.UnixMicro(changed), deleted, nil
+}
+
 // MAPIPIMStatus returns the caller's task list when noteFolder is empty.
 // The note branch checks ownership even if the caller has a shared handle.
 func (s *Store) MAPIPIMStatus(ctx context.Context, user, noteFolder string) (time.Time, uint64, error) {
