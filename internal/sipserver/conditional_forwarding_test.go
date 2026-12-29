@@ -22,7 +22,7 @@ func TestSIPConditionalForwardingPostgres(t *testing.T) {
 
 func testSIPConditionalForwarding(t *testing.T, store storage.Driver) {
 	server, tenant, domain := callbackTestServer(t, store)
-	caller, _ := callbackTestPhone(t, server, store, tenant, domain, "101")
+	caller, callerUser := callbackTestPhone(t, server, store, tenant, domain, "101")
 	line, owner := callbackTestPhone(t, server, store, tenant, domain, "102")
 	busyTarget, busyUser := callbackTestPhone(t, server, store, tenant, domain, "103")
 	noAnswerTarget, noAnswerUser := callbackTestPhone(t, server, store, tenant, domain, "104")
@@ -99,6 +99,8 @@ func testSIPConditionalForwarding(t *testing.T, store storage.Driver) {
 	attempt(busyTarget, 603)
 	bye := caller.request(sip.BYE)
 	caller.send(sip.NewResponseFromRequest(bye, 200, "OK", nil))
+	// The IVR releases the caller only after processing the BYE response.
+	waitSIPIdle(t, server, callerUser.ID)
 
 	// A deliberate rejection does not activate either condition.
 	req = dial(caller, "102")
