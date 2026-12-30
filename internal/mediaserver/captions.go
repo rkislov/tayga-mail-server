@@ -353,6 +353,8 @@ func (h *captionRoom) capture(now time.Time, stages []*peer) {
 	r.enqueue(f)
 }
 
+const captionTrackStride = 36 + voiceSamples*2*5
+
 // Each tick contains up to 5 × 8 different sources. Silence pads the
 // unoccupied 20 ms frames, so a change of speaker never shifts the clock.
 type captionBatch struct {
@@ -363,11 +365,10 @@ type captionBatch struct {
 }
 
 func (b *captionBatch) push(f captionFrame, start time.Time, mask byte) []byte {
-	const stride = 36 + voiceSamples*2*5
 	if b.ticks == 0 {
 		b.first = f.at
 		b.tracks = make(map[string]int)
-		b.data = make([]byte, 6, 6+len(f.tracks)*stride)
+		b.data = make([]byte, 6, 6+len(f.tracks)*captionTrackStride)
 	}
 	for _, t := range f.tracks {
 		if len(t.id) > 36 || t.id == "" {
@@ -377,7 +378,7 @@ func (b *captionBatch) push(f captionFrame, start time.Time, mask byte) []byte {
 		if !exists {
 			offset = len(b.data)
 			b.tracks[t.id] = offset
-			b.data = append(b.data, make([]byte, stride)...)
+			b.data = append(b.data, make([]byte, captionTrackStride)...)
 			copy(b.data[offset:offset+36], t.id)
 		}
 		off := offset + 36 + b.ticks*voiceSamples*2

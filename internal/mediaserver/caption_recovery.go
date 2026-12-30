@@ -134,46 +134,121 @@ func (c *captionConnection) exchange(pcm []byte) ([]byte, string) {
 	return w.scan.Bytes(), ""
 }
 
-// Keep only a short, uncommitted single-microphone phrase in RAM. The packet
-// builder allocates fresh data for each tick. Never replay a final, splice
-// concurrent microphones, or let a long utterance grow the buffer indefinitely.
+// Keep up to eight seconds of uncommitted audio. Each 100 ms tick can
+// include up to 40 distinct tracks during rapid microphone changes. Cap
+// the aggregate separately at eight continuous microphones (~6 MiB).
+const (
+	replayTicks  = 80
+	replayBlocks = 8 * replayTicks
+)
+
+type captionPhrase struct {
+	first, last uint32
+	clipped     bool
+}
+
 type captionPrefix struct {
 	packets [][]byte
-	speaker string
-	last    uint32
-	multi   bool
-	gap     bool
+	tracks  map[string]captionPhrase
+	blocks  int
 }
 
 func (p *captionPrefix) accept(pcm []byte, replies []captionResult, source string) {
 	ms := binary.LittleEndian.Uint32(pcm[2:])
-	if pcm[1] > 0 {
-		id := strings.TrimRight(string(pcm[6:42]), "\x00")
-		if pcm[1] > 1 || (p.speaker != "" && id != p.speaker) {
-			p.multi = true
-			p.gap = true
-		}
-		p.speaker, p.last = id, ms
+	if pcm[1] > 0 && p.tracks == nil {
+		p.tracks = make(map[string]captionPhrase)
 	}
-	// Translations can arrive after the next utterance has begun.
+	// capture has already excluded Opus comfort noise. An open microphone
+	// sending only silence must not extend another track's active phrase.
+	for off := 6; off < len(pcm); off += captionTrackStride {
+		id := strings.TrimRight(string(pcm[off:off+36]), "\x00")
+		t, ok := p.tracks[id]
+		if !ok {
+			t.first = ms
+		}
+		t.last = ms
+		p.tracks[id] = t
+	}
 	for _, r := range replies {
-		if r.GapMS > 0 || (r.Final && r.Speaker == p.speaker && r.Lines[source] != "" && !p.multi) {
+		if r.GapMS > 0 {
 			*p = captionPrefix{}
 			return
 		}
+		// The source final is synchronous. Translations of that phrase
+		// may arrive when a new one has already started on the same mic.
+		if r.Final && r.Lines[source] != "" {
+			delete(p.tracks, r.Speaker)
+		}
 	}
-	if ms-p.last >= 2000 && pcm[1] == 0 {
+	if len(p.tracks) == 0 {
 		*p = captionPrefix{}
-	}
-	if p.speaker == "" {
-		return
-	}
-	if p.gap || len(p.packets) >= 80 {
-		p.gap = true
-		p.packets = nil
 		return
 	}
 	p.packets = append(p.packets, pcm)
+	p.blocks += cap(pcm) / captionTrackStride
+	// Eviction invalidates only phrases which actually began before
+	// the retained window. Do not replay a truncated tail as a new phrase.
+	start := 0
+	for len(p.packets)-start > replayTicks || p.blocks > replayBlocks {
+		p.blocks -= cap(p.packets[start]) / captionTrackStride
+		start++
+	}
+	kept := binary.LittleEndian.Uint32(p.packets[start][2:])
+	oldest := ms
+	usable := false
+	for id, t := range p.tracks {
+		if ms-t.last >= 2000 {
+			delete(p.tracks, id)
+			continue
+		}
+		if t.clipped {
+			continue
+		}
+		if t.first < kept || ms-t.first >= replayTicks*100 {
+			t.clipped = true
+			p.tracks[id] = t
+			continue
+		}
+		oldest = min(oldest, t.first)
+		usable = true
+	}
+	if !usable {
+		p.packets = nil
+		p.blocks = 0
+		return
+	}
+	for binary.LittleEndian.Uint32(p.packets[start][2:]) < oldest {
+		p.blocks -= cap(p.packets[start]) / captionTrackStride
+		start++
+	}
+	clear(p.packets[:start])
+	p.packets = p.packets[start:]
+}
+
+// Each packet belongs exclusively to this connection. Filter it in place
+// on recovery, retaining the original clock and silence ticks. A speaker
+// may have finished several turns while a different one was still talking.
+func (p *captionPrefix) replay() ([][]byte, bool) {
+	gap := false
+	for _, t := range p.tracks {
+		gap = gap || t.clipped
+	}
+	for i, pcm := range p.packets {
+		ms := binary.LittleEndian.Uint32(pcm[2:])
+		out := pcm[:6]
+		out[1] = 0
+		for off := 6; off < len(pcm); off += captionTrackStride {
+			id := strings.TrimRight(string(pcm[off:off+36]), "\x00")
+			if t, ok := p.tracks[id]; ok && !t.clipped && ms >= t.first {
+				out = append(out, pcm[off:off+captionTrackStride]...)
+				out[1]++
+			}
+		}
+		p.packets[i] = out
+	}
+	packets := p.packets
+	*p = captionPrefix{}
+	return packets, gap
 }
 
 // The unacknowledged packet follows any replayed prefix. Process replies
@@ -188,14 +263,14 @@ func (c *captionConnection) send(pcm []byte, delivery *captionDelivery, accept f
 			if !c.connect(reason) {
 				return false
 			}
-			if c.prefix.gap {
+			packets, gap := c.prefix.replay()
+			if gap {
 				stamp := int64(binary.LittleEndian.Uint32(current[2:]))
 				if !delivery.put(captionResult{Millis: stamp, interrupted: true, Final: true}) {
 					return false
 				}
 			}
-			todo = append(c.prefix.packets, todo...)
-			c.prefix = captionPrefix{}
+			todo = append(packets, todo...)
 			continue
 		}
 		if !accept(current, data) {

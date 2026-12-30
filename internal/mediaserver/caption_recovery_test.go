@@ -3,6 +3,7 @@ package mediaserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -39,44 +40,68 @@ func TestCaptionRecoveryBudget(t *testing.T) {
 	}
 }
 
+func replayTick(ms uint32, ids ...string) []byte {
+	pcm := make([]byte, 6+len(ids)*captionTrackStride)
+	pcm[0], pcm[1] = 1, byte(len(ids))
+	binary.LittleEndian.PutUint32(pcm[2:], ms)
+	for i, id := range ids {
+		block := pcm[6+i*captionTrackStride:]
+		copy(block, id)
+		block[36] = id[0]
+	}
+	return pcm
+}
+
 func TestCaptionReplayBoundaries(t *testing.T) {
 	var history captionPrefix
-	frame := func(ms uint32, speaker string) []byte {
-		b := make([]byte, 42)
-		binary.LittleEndian.PutUint32(b[2:], ms)
-		b[1] = 1
-		copy(b[6:], speaker)
-		return b
-	}
-	history.accept(frame(100, "alice"), nil, "ru")
-	history.accept(frame(200, "alice"), []captionResult{{Speaker: "alice", Final: true, Lines: map[string]string{"ru": "один"}}}, "ru")
-	if len(history.packets) != 0 || history.gap {
+	final := []captionResult{{Speaker: "alice", Final: true, Lines: map[string]string{"ru": "один"}}}
+	history.accept(replayTick(100, "alice"), nil, "ru")
+	history.accept(replayTick(200, "alice"), final, "ru")
+	if packets, gap := history.replay(); gap || len(packets) != 0 {
 		t.Fatal("replaying a final")
 	}
-	history.accept(frame(300, "alice"), nil, "ru")
-	history.accept(frame(400, "alice"), []captionResult{{Speaker: "alice", Final: true, Lines: map[string]string{"en": "one"}}}, "ru")
+	history.accept(replayTick(300, "alice"), nil, "ru")
+	history.accept(replayTick(400, "alice"), []captionResult{{Speaker: "alice", Final: true, Lines: map[string]string{"en": "one"}}}, "ru")
 	if len(history.packets) != 2 {
 		t.Fatal("late translation discarded the next utterance")
 	}
-	history.accept(frame(500, "bob"), nil, "ru")
-	if len(history.packets) != 0 || !history.gap {
-		t.Fatal("replaying overlapping speakers")
+	history.accept(replayTick(500, "bob"), nil, "ru")
+	for i := range 20 {
+		history.accept(replayTick(600+uint32(i)*100), nil, "ru")
 	}
-	silence := frame(2600, "")
-	silence[1] = 0
-	history.accept(silence, nil, "ru")
-	if history.gap || len(history.packets) != 0 {
+	if packets, gap := history.replay(); gap || len(packets) != 0 {
 		t.Fatal("did not reset at silence boundary")
 	}
-	for i := range 81 {
-		history.accept(frame(2600+uint32(i)*100, "bob"), nil, "ru")
+	for i := range replayTicks {
+		history.accept(replayTick(2600+uint32(i)*100, "alice"), nil, "ru")
 	}
-	if len(history.packets) != 0 || !history.gap {
-		t.Fatal("long phrase buffer must be bounded")
+	history.accept(replayTick(10600, "alice", "bob"), nil, "ru")
+	history.accept(replayTick(10700, "alice", "charlie", "bob"), nil, "ru")
+	packets, gap := history.replay()
+	if !gap || len(packets) != 2 || !bytes.Equal(packets[0], replayTick(10600, "bob")) ||
+		!bytes.Equal(packets[1], replayTick(10700, "charlie", "bob")) {
+		t.Fatal("clipped phrase must not mask other microphones")
 	}
-	history.accept(frame(10800, "bob"), []captionResult{{Speaker: "bob", Final: true, Lines: map[string]string{"ru": "два"}}}, "ru")
-	if history.gap {
-		t.Fatal("lost clean boundary after long utterance")
+	history.accept(replayTick(10800, "alice"), []captionResult{{GapMS: 100}}, "ru")
+	if packets, gap := history.replay(); gap || len(packets) != 0 {
+		t.Fatal("replayed across a gap")
+	}
+}
+
+func TestCaptionReplayMemoryBudget(t *testing.T) {
+	var history captionPrefix
+	var ids [40]string
+	for i := range ids {
+		ids[i] = fmt.Sprintf("speaker-%02d", i)
+	}
+	for i := range 17 {
+		history.accept(replayTick(uint32(i)*100, ids[:]...), nil, "ru")
+		if history.blocks > replayBlocks {
+			t.Fatal("too much retained audio")
+		}
+	}
+	if packets, gap := history.replay(); !gap || len(packets) != 0 {
+		t.Fatal("partial phrases after exceeding the room budget")
 	}
 }
 
@@ -125,10 +150,29 @@ func TestCaptionReplayAfterEOF(t *testing.T) {
 	h.running.Store(r)
 	done := make(chan struct{})
 	go func() { defer close(done); h.work(r) }()
-	for i := range 20 {
-		r.enqueue(captionFrame{at: r.started.Add(time.Duration(i) * 20 * time.Millisecond), tracks: []captionTrack{{id: "alice", pcm: voiceFrame{int16(i + 1)}}}})
+	// All microphones send every 20 ms, even in silence. A finishes her
+	// first turn and starts a second while B continues and C interrupts.
+	stages := []*peer{{id: "a"}, {id: "b"}, {id: "c"}}
+	sample := func(id byte, frame int) int16 { return 1000*int16('d'-id) + int16(frame) }
+	live := []string{"ab", "b", "bc", "abc", "abc", "ac"}
+	for tick, speaking := range live {
+		for i := range 5 {
+			frame := tick*5 + i
+			for _, p := range stages {
+				value := int16(2)
+				if strings.Contains(speaking, p.id) {
+					value = sample(p.id[0], frame)
+				}
+				p.voice.queue = make([]int16, voiceSamples)
+				for j := range p.voice.queue {
+					p.voice.queue[j] = value
+				}
+				p.voice.take()
+			}
+			h.capture(r.started.Add(time.Duration(frame)*20*time.Millisecond), stages)
+		}
 	}
-	for pass, want := range [][]int{{0, 100, 200}, {100, 200, 300}} {
+	for pass, want := range [][]string{live[:5], {"b", "b", "bc", "abc", "abc", "ac"}} {
 		l.(*net.UnixListener).SetDeadline(time.Now().Add(5 * time.Second))
 		conn, err := l.Accept()
 		if err != nil {
@@ -136,19 +180,30 @@ func TestCaptionReplayAfterEOF(t *testing.T) {
 		}
 		conn.SetDeadline(time.Now().Add(4 * time.Second))
 		fmt.Fprintln(conn, "ready ru 1")
-		for _, ms := range want {
+		for tick, ids := range want {
 			b, err := readCaptionPacket(conn)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(b) != 9642 || int(binary.LittleEndian.Uint32(b[2:])) != ms || b[42] != byte(1+ms/20) {
-				t.Fatal("wrong replay timestamp or samples", ms)
+			if int(b[1]) != len(ids) || int(binary.LittleEndian.Uint32(b[2:])) != tick*100 {
+				t.Fatal("wrong replay timestamp or track count", pass, tick)
 			}
-			if pass == 0 && ms == 200 {
+			for j := range ids {
+				block := b[6+j*captionTrackStride:]
+				if block[0] != ids[j] {
+					t.Fatal("wrong speaker", pass, tick, j)
+				}
+				for i := range 5 {
+					if got := int16(binary.LittleEndian.Uint16(block[36+i*voiceSamples*2:])); got != sample(ids[j], tick*5+i) {
+						t.Fatal("mixed or shifted audio", pass, tick, j, i)
+					}
+				}
+			}
+			if pass == 0 && tick == 4 {
 				break
 			}
-			if ms == 0 {
-				fmt.Fprintln(conn, `[{"ms":0,"speaker":"alice","final":true,"lines":{"ru":"один"}}]`)
+			if pass == 0 && tick == 1 {
+				fmt.Fprintln(conn, `[{"ms":0,"speaker":"a","final":true,"lines":{"ru":"один"}}]`)
 			} else {
 				fmt.Fprintln(conn, "[]")
 			}

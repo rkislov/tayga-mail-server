@@ -930,3 +930,67 @@ test('live transcript binds final phrases to participants, handles summaries and
   assert.ok(panel.hidden);
   assert.doesNotMatch(panel.textContent,/Решение|Согласовали/);
 });
+
+test('overlapping captions expire per microphone, preserve recovery notices and clear on language change', async t => {
+  const {pc,el} = await fixture(t,{size:4,captions:true});
+  const line = el('caption-line'), select = el('caption-language'), panel = el('live-transcript');
+  const w = line.ownerDocument.defaultView;
+  const timers = new Map();
+  let now = 0, serial = 0;
+  w.setTimeout = (fn, delay) => {
+    timers.set(++serial, {fn, deadline:now+delay});
+    return serial;
+  };
+  w.clearTimeout = id => timers.delete(id);
+  const advance = ms => {
+    now += ms;
+    for (const [id,timer] of timers) {
+      if (timer.deadline > now) continue;
+      timers.delete(id);
+      timer.fn();
+    }
+  };
+  const receive = event => pc.caption.onmessage({data:JSON.stringify({lang:'ru',...event})});
+  const texts = () => Array.from(line.querySelectorAll('.meeting-caption-text'), node => node.textContent);
+  const status = select.parentNode.querySelector('small');
+  receive({state:'loading'});
+  assert.equal(status.textContent,'meetings_captions_loading');
+  receive({state:'ready',active:true});
+  receive({speaker:'id1',text:'Один',final:true});
+  receive({speaker:'id2',text:'Черновик'});
+  receive({speaker:'id3',text:'Три'});
+  assert.deepEqual(texts(),['Один','Черновик','Три']);
+  assert.deepEqual(Array.from(line.querySelectorAll('bdi'),node=>node.textContent),['Member 1','Member 2','Member 3']);
+  advance(1000);
+  receive({state:'loading',active:true});
+  assert.equal(status.textContent,'meetings_captions_recovering');
+  receive({state:'ready',active:true});
+  assert.equal(status.textContent,'meetings_captions_live');
+  receive({text:'Восстановлено',final:true});
+  receive({speaker:'id2',voice:1,text:'Два',final:true});
+  assert.deepEqual(texts(),['Один','Два','Три']);
+  assert.equal(panel.querySelectorAll('li').length,3);
+  advance(3500);
+  assert.deepEqual(texts(),['Два','Три']);
+  assert.match(line.textContent,/Восстановлено/);
+  advance(1000);
+  assert.deepEqual(texts(),['Три']);
+  assert.doesNotMatch(line.textContent,/Восстановлено/);
+  advance(1000);
+  assert.ok(line.hidden);
+  for (const speaker of ['id1','id2','id3']) receive({speaker,text:'Позже'});
+  select.value='en';
+  select.onchange();
+  assert.ok(line.hidden);
+  assert.equal(timers.size,0);
+  assert.equal(panel.querySelectorAll('li').length,3);
+  receive({speaker:'id2',text:'Опоздало'});
+  assert.ok(line.hidden);
+  receive({speaker:'id2',lang:'en',text:'Hello'});
+  assert.deepEqual(texts(),['Hello']);
+  select.value='off';
+  select.onchange();
+  assert.equal(timers.size,0);
+  assert.equal(line.textContent,'');
+  assert.equal(panel.querySelectorAll('li').length,0);
+});

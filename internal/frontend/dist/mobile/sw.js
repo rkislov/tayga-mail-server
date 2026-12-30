@@ -1,8 +1,8 @@
 // Only public, versioned Workspace assets belong in Cache Storage.
 const prefix = 'tayga-workspace-shell-';
-const cacheName = prefix + '1ce215ec8001d1ecbb49';
+const cacheName = prefix + 'a3c162e02de8fa867b05';
 const start = '/mobile/';
-const assets = ["/mobile/icon-180.png","/mobile/icon-192.png","/mobile/icon-512.png","/mobile/launch.js","/mobile/manifest.webmanifest","/mobile/offline.js?v=05cd6851fbe8567d","/mobile/workspace.css?v=38d28859600f75dd","/mobile/workspace.js?v=ab4c6247327151b5","/assets/favicon.svg?v=1.0.5","/assets/app.css?v=1.4.8","/assets/ckeditor5/ckeditor5.css","/assets/markdown-it.js?v=15.0.3","/assets/app.js?v=1.4.8","/assets/dawn/day.webp","/assets/dawn/night.webp","/assets/dawn/onest-cyrillic.woff2","/assets/dawn/onest-latin.woff2"];
+const assets = ["/mobile/icon-180.png","/mobile/icon-192.png","/mobile/icon-512.png","/mobile/launch.js","/mobile/manifest.webmanifest","/mobile/offline.js?v=05cd6851fbe8567d","/mobile/workspace.css?v=38d28859600f75dd","/mobile/workspace.js?v=ab4c6247327151b5","/assets/favicon.svg?v=1.0.5","/assets/app.css?v=1.4.13-cc2","/assets/ckeditor5/ckeditor5.css","/assets/markdown-it.js?v=15.0.3","/assets/app.js?v=1.4.13-cc2","/assets/dawn/day.webp","/assets/dawn/night.webp","/assets/dawn/onest-cyrillic.woff2","/assets/dawn/onest-latin.woff2"];
 const paths = new Set(assets);
 
 self.addEventListener('install', event => {
