@@ -19,7 +19,7 @@
 <div class="label">Открытая платформа для организаций</div>
 <h1>Почта, чаты и звонки<br>на вашем сервере</h1>
 <p>Разверните «Тайгу» в своей сети или в облаке. Команда получит общее пространство для работы, а вы выберете, где хранить данные и кому давать доступ.</p>
-<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.13">Скачать сервер 1.4.13 ↓</a><a href="#tour">Посмотреть интерфейс ↓</a></div>
+<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.14">Скачать сервер 1.4.14 ↓</a><a href="#tour">Посмотреть интерфейс ↓</a></div>
 </div></div>
 <aside class="whats-new" aria-labelledby="latest-title">
 <div class="wrap release">
@@ -27,9 +27,12 @@
 <circle cx="22" cy="22" r="22" fill="#cde8cd"/>
 <g stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10h10l6 6v16a2 2 0 0 1-2 2H15a2 2 0 0 1-2-2V12a2 2 0 0 1 2-2ZM25 10v6h6M18 16h3m-3 5h8"/><path d="m18 27 2.5 2.5L26 24"/></g>
 </svg>
-<div><h2 id="latest-title">Тайга 1.4.13 · Автоматический протокол видеовстреч</h2>
-<p>После остановки записи «Тайга» готовит стенограмму и протокол с решениями и поручениями. Для каждого поручения она ищет в разговоре ответственного и срок. <a href="https://github.com/rkislov/tayga-mail-server/blob/v1.4.13/docs/meeting-speech.md">Как настроить обработку записей ↗</a></p></div>
-<a class="changes" href="https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.13">Все изменения ↗</a>
+<div><h2 id="latest-title">Тайга 1.4.14 · Субтитры для нескольких участников</h2>
+<p>Если участники перебивают друг друга, «Тайга» показывает до трёх строк субтитров одновременно. Сервер заранее прогревает модель и при сбое пытается восстановить связь с распознавателем. После остановки записи сервер завершает стенограмму. На черновик протокола он выделяет ещё до трёх минут. <a href="https://github.com/rkislov/tayga-mail-server/blob/v1.4.14/docs/meeting-captions-nodes.md">Настройка субтитров ↗</a> · <a href="https://github.com/rkislov/tayga-mail-server/blob/v1.4.14/docs/meeting-speech.md">Обработка записей ↗</a></p>
+<details lang="en"><summary>Release notes in English</summary>
+<p>When people talk over each other, Tayga can display up to three lines of captions at once. The server warms up the speech model in advance and tries to reconnect if recognition fails. Once recording stops, the server finishes the transcript and allows up to three additional minutes to draft the meeting minutes.</p>
+</details></div>
+<a class="changes" href="https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.14">Все изменения ↗</a>
 </div></aside>
 <section class="wrap tour" id="tour">
 <h2>Рабочее пространство в браузере</h2>
@@ -55,7 +58,7 @@
 <div><h3>Файлы и документы</h3><p>Создавайте общие папки, назначайте права и восстанавливайте предыдущие версии файлов. Подключайте хранилище по WebDAV.</p><a href="shots/files.png"><img loading="lazy" src="shots/files.png" alt="Файлы и предварительный просмотр документа"></a></div>
 <div><h3>Чаты и интеграции</h3><p>Создавайте открытые и закрытые каналы. Подключайте ботов через совместимые методы API Mattermost и настраивайте ИИ-агентов с локальными моделями Ollama.</p><a href="shots/chat.jpg"><img loading="lazy" src="shots/chat.jpg" alt="Переписка в командном канале"></a></div>
 <div><h3>Офисная телефония</h3><p>Объедините SIP-телефоны и браузерные звонки. Назначайте внутренние номера, настраивайте маршруты и переводите вызовы коллегам.</p><a href="shots/call.jpg"><img loading="lazy" src="shots/call.jpg" alt="Браузерный телефон во время разговора"></a></div>
-<div><h3>Собственная видеосвязь</h3><p>Проводите видеовстречи и вебинары на своём сервере Tayga SFU. Приглашайте гостей через зал ожидания и показывайте экран. Настройте распознавание речи, чтобы получать стенограммы и протоколы встреч.</p><a href="shots/meeting-room.jpg"><img loading="lazy" src="shots/meeting-room.jpg" alt="Видеовстреча с двумя участниками"></a></div>
+<div><h3>Собственная видеосвязь</h3><p>Проводите видеовстречи и вебинары на своём сервере Tayga SFU. Приглашайте гостей через зал ожидания и показывайте экран. Включите распознавание речи, чтобы читать субтитры и получать стенограмму и черновик протокола с решениями и поручениями.</p><a href="shots/meeting-room.jpg"><img loading="lazy" src="shots/meeting-room.jpg" alt="Видеовстреча с двумя участниками"></a></div>
 </div>
 </section></div>
 <section class="wrap phones">
@@ -65,7 +68,7 @@
 <div class="label">Android 12 и новее</div><h3>Приложение для рабочего профиля</h3>
 <p>На экране «Сегодня» собраны встречи, последние письма и открытые задачи. Найдите нужный раздел через поиск в меню. Перед поездкой сохраните письма и записи для работы без сети.</p>
 <p>В APK включена отладка. Используйте тестовый профиль Android Enterprise с блокировкой экрана. Адрес сервера и одноразовый код выдаст администратор.</p>
-<div class="app-links"><a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.13/tayga-workspace-android_1.4.13.apk" download>Тестовый APK 0.1.7 ↓</a><a href="privacy/">Политика конфиденциальности</a></div>
+<div class="app-links"><a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.14/tayga-workspace-android_1.4.14.apk" download>Тестовый APK 0.1.7 ↓</a><a href="privacy/">Политика конфиденциальности</a></div>
 </div>
 <div class="screens">
 <a href="shots/android-today-017.png"><img width="390" height="845" src="previews/android-today-017.webp" alt="Сегодня · Android"><span>Сегодня</span></a>
@@ -83,7 +86,7 @@
 </div></div>
 </section>
 <div class="install"><section class="wrap" id="install"><div class="label">Развёртывание</div><h2>Запустите сервер «Тайги»</h2><p>Основной сервер написан на Go, веб-интерфейс встроен в него. Для новой установки понадобится PostgreSQL. Отдельный медиасервер можно подключить, когда команде потребуется видеосвязь.</p>
-<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/setup.md">Руководство по установке ↗</a><a href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/admin-guide.md">Администратору ↗</a><a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.13/checksums.txt">Суммы SHA-256 ↓</a></div></section></div>
+<div class="links"><a class="btn" href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/setup.md">Руководство по установке ↗</a><a href="https://github.com/rkislov/tayga-mail-server/blob/main/docs/admin-guide.md">Администратору ↗</a><a href="https://github.com/rkislov/tayga-mail-server/releases/download/v1.4.14/checksums.txt">Суммы SHA-256 ↓</a></div></section></div>
 </main>
 <footer class="wrap bar"><span>© Роман Кислов · Иллюстрация Алисы Кисловой</span><a href="privacy/">Политика конфиденциальности</a></footer>
 <dialog id="viewer" aria-label="Просмотр снимка"><form method="dialog"><button aria-label="Закрыть">×</button></form><img alt=""></dialog>
