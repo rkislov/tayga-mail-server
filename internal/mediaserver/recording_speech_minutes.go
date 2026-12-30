@@ -87,7 +87,15 @@ func namedDocuments(ctx context.Context, job *recordJob, lines []speechLine, nam
 
 	people := participantNames(names)
 	rows := minuteRows(lines, people)
-	choices := selectMinutes(ctx, model, rows)
+	var choices map[int]minuteChoice
+	if job.store != nil && job.store.classifier != "" {
+		// A separate offline classifier only affects the archive. Do not
+		// send meeting text to another provider when it fails.
+		choices = classifyArchive(ctx, job.store.classifier, rows)
+		model = ""
+	} else {
+		choices = selectMinutes(ctx, model, rows)
+	}
 	sections := make([][]string, len(minuteSections)+1)
 	var highlights []string
 	var assisted, unassigned, undated int

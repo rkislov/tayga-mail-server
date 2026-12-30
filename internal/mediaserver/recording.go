@@ -20,17 +20,17 @@ import (
 
 type roomRecorder struct{ current atomic.Pointer[recordJob] }
 type recordStore struct {
-	summaryModel        string
-	speech, speechModel string
-	wakeReplica         chan struct{}
-	compressAudio       bool
-	width, height, kbps int
-	dir, ffmpeg         string
-	limit, retention    time.Duration
-	jobs                sync.WaitGroup
-	ctx                 context.Context
-	cancel              context.CancelFunc
-	slots               chan struct{}
+	summaryModel, classifier string
+	speech, speechModel      string
+	wakeReplica              chan struct{}
+	compressAudio            bool
+	width, height, kbps      int
+	dir, ffmpeg              string
+	limit, retention         time.Duration
+	jobs                     sync.WaitGroup
+	ctx                      context.Context
+	cancel                   context.CancelFunc
+	slots                    chan struct{}
 }
 
 type recordFrame struct {
@@ -67,6 +67,15 @@ func openRecordStore(options Options) (*recordStore, error) {
 	}
 	if err := validateGigaAM(options.RecordSpeech, options.RecordSpeechModel); err != nil {
 		return nil, err
+	}
+	if options.RecordClassifier != "" {
+		if options.RecordSpeech == "" || !filepath.IsAbs(options.RecordClassifier) {
+			return nil, errors.New("recording classifier requires speech and an absolute executable")
+		}
+		st, err := os.Stat(options.RecordClassifier)
+		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 {
+			return nil, errors.New("recording classifier unavailable")
+		}
 	}
 	if options.RecordDir == "" {
 		if options.RecordSpeech != "" || options.RecordSpeechModel != "" || options.RecordLiveReplica {
@@ -110,7 +119,7 @@ func openRecordStore(options Options) (*recordStore, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &recordStore{width: height * 16 / 9, height: height, kbps: kbps, dir: options.RecordDir, ffmpeg: tool, limit: options.RecordLimit, retention: options.RecordRetention, ctx: ctx, cancel: cancel, slots: make(chan struct{}, 4)}
-	s.summaryModel = options.SummaryModel
+	s.summaryModel, s.classifier = options.SummaryModel, options.RecordClassifier
 	s.speech, s.speechModel = options.RecordSpeech, options.RecordSpeechModel
 	s.compressAudio = options.RecordAudio == "aac"
 	s.wakeReplica = make(chan struct{}, 1)

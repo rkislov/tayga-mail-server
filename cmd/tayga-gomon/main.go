@@ -47,6 +47,7 @@ func run() error {
 	captionNodeKey := flag.String("caption-node-key", "", "speech service client key PEM")
 	captionWarm := flag.Int("caption-warm", 0, "preload up to 8 unused caption workers within the caption-rooms limit")
 	recordLive := flag.Bool("record-live-replica", false, "transfer in-progress capture checkpoints to the paired site")
+	recordClassifier := flag.String("record-classifier", "", "absolute path of local minutes classifier for completed recordings only")
 	recordSpeech := flag.String("record-speech", "", "absolute path to the local offline recognizer")
 	recordSpeechModel := flag.String("record-speech-model", "", "absolute path to the installed speech model")
 	recordDir := flag.String("record-dir", "", "private absolute archive path (empty disables recording)")
@@ -84,7 +85,7 @@ func run() error {
 	node, err := mediaserver.Start(ctx, mediaserver.Options{Gomon: gomon,
 		Listen: *listen, PublicIP: *public, Token: token, CAFile: *ca, Capacity: *capacity,
 		RecordSite: *recordSite, RecordReplicaSite: *recordReplicaSite, RecordReplicaURL: *recordReplicaURL,
-		SummaryModel: *summaryModel, CaptionEngine: *captionEngine, CaptionModel: *captionModel, CaptionTranslations: *captionTranslations, CaptionSource: *captionSource, CaptionRooms: *captionRooms, CaptionWarm: *captionWarm,
+		SummaryModel: *summaryModel, RecordClassifier: *recordClassifier, CaptionEngine: *captionEngine, CaptionModel: *captionModel, CaptionTranslations: *captionTranslations, CaptionSource: *captionSource, CaptionRooms: *captionRooms, CaptionWarm: *captionWarm,
 		CaptionNodes: *captionNodes, CaptionNodeCA: *captionNodeCA, CaptionNodeCert: *captionNodeCert, CaptionNodeKey: *captionNodeKey,
 		RecordLiveReplica: *recordLive, RecordSpeech: *recordSpeech, RecordSpeechModel: *recordSpeechModel,
 		RecordAudio: *recordAudio,

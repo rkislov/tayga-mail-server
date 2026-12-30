@@ -24,7 +24,7 @@ import (
 const peerLease = 45 * time.Second
 
 type Options struct {
-	SummaryModel                                                    string
+	SummaryModel, RecordClassifier                                  string
 	Gomon                                                           *Gomon
 	CaptionEngine, CaptionModel, CaptionTranslations, CaptionSource string
 	CaptionNodes, CaptionNodeCA, CaptionNodeCert, CaptionNodeKey    string
