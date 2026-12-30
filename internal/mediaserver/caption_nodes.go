@@ -18,9 +18,10 @@ import (
 	"time"
 )
 
-// A connection owns all recognizer state for exactly one room. Only retry
-// admission, before the first audio frame. Switching mid-word would corrupt
-// a transcript. Reserve a slot under the lock before dialing to avoid herds.
+const captionNodeBackoff = 2 * time.Second
+
+// One connection owns one room's recognizer state. Only the room can
+// replay an unfinished phrase after acquiring a replacement connection.
 type speechNode struct {
 	network, address       string
 	active, limit, ceiling int
@@ -169,7 +170,7 @@ func (c *speechCluster) acquire(parent context.Context) (*captionWorker, func())
 		if conn == nil {
 			n.active--
 			if parent.Err() == nil {
-				n.retry = time.Now().Add(2 * time.Second)
+				n.retry = time.Now().Add(captionNodeBackoff)
 			}
 			c.mu.Unlock()
 			continue
@@ -192,7 +193,7 @@ func (c *speechCluster) acquire(parent context.Context) (*captionWorker, func())
 				n.latency = 0
 			}
 			if parent.Err() == nil {
-				n.retry = time.Now().Add(2 * time.Second)
+				n.retry = time.Now().Add(captionNodeBackoff)
 			}
 			c.mu.Unlock()
 		})

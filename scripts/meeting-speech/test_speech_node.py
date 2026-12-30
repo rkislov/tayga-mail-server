@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for local batched recognition. No audio leaves the process."""
 
+import asyncio
 import importlib.util
+import io
 import json
 import os
 import random
 import tempfile
 import unittest
 from concurrent.futures import Future
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 
 def load(filename):
@@ -23,6 +27,89 @@ def load(filename):
 
 node = load("tayga-speech-node.py")
 scores = load("check-ru-speech.py")
+
+
+class WarmupTest(unittest.IsolatedAsyncioTestCase):
+    def test_synthetic_inference_vad_and_voice(self):
+        adapter, module, models = mock.Mock(), mock.Mock(), mock.Mock()
+        with redirect_stdout(io.StringIO()) as log:
+            node.warm_up(adapter, module, None, models, "startup")
+        adapter.warm_up.assert_called_once_with(module, None, models)
+        adapter.samples.assert_has_calls([mock.call(bytes(9600)), mock.call(bytes(96000))])
+        track = module.TrackASR.return_value
+        track.feed.assert_called_once_with(adapter.samples.return_value, 0)
+        track.close.assert_called_once()
+        models.voice.assert_called_once_with(adapter.samples.return_value)
+        self.assertRegex(log.getvalue(), r"^warmup=startup result=ok elapsed_ms=\d+\n$")
+
+    def test_warmup_failure_is_fatal_only_at_startup(self):
+        adapter = mock.Mock()
+        adapter.warm_up.side_effect = ValueError("private diagnostic")
+        with redirect_stdout(io.StringIO()) as log:
+            with self.assertRaises(ValueError):
+                node.warm_up(adapter, None, None, None, "startup")
+            node.warm_up(adapter, None, None, None, "idle")
+        self.assertNotIn("private diagnostic", log.getvalue())
+        self.assertRegex(log.getvalue(), r"warmup=idle result=error elapsed_ms=\d+")
+
+    async def test_only_one_idle_probe_and_immediate_handshake(self):
+        args = SimpleNamespace(
+            idle_warm_seconds=120, socket=None, source="ru", rooms=2, live_lag_ms=0
+        )
+        adapter = mock.MagicMock()
+        module = SimpleNamespace(TrackASR=object)
+        batch = SimpleNamespace(calls=0, items=0, peak=0)
+        loop = asyncio.get_running_loop()
+        probe = loop.create_future()
+        server = mock.MagicMock()
+        server.serve_forever = asyncio.Event().wait
+        with (
+            mock.patch.object(node.asyncio, "start_unix_server", return_value=server) as listen,
+            mock.patch.object(loop, "call_later") as timer,
+            mock.patch.object(loop, "run_in_executor", return_value=probe) as executor,
+            redirect_stdout(io.StringIO()),
+        ):
+            serving = asyncio.create_task(
+                node.serve(args, adapter, module, None, None, batch, None, None, None, None)
+            )
+            try:
+                await asyncio.sleep(0)
+                handler = listen.call_args.args[0]
+                delay, start = timer.call_args.args
+                self.assertEqual(delay, 120)
+                start()
+                executor.assert_called_once()
+                self.assertEqual(executor.call_args.args[-1], "idle")
+                # Both connections arrive while the idle probe is running.
+                tasks = []
+                for _ in range(2):
+                    reader, writer = asyncio.StreamReader(), mock.Mock()
+                    writer.drain = mock.AsyncMock()
+                    reader.feed_eof()
+                    tasks.append(asyncio.create_task(handler(reader, writer)))
+                    await asyncio.sleep(0)
+                    writer.write.assert_called_once_with(b"ready ru 2\n")
+                    self.assertFalse(tasks[-1].done())
+                tasks[0].cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await tasks[0]
+                self.assertFalse(probe.cancelled())
+                timer.assert_called_once()
+                probe.set_result(None)
+                await tasks[1]
+                self.assertEqual(timer.call_count, 2)
+                # A subsequent room cancels the next timer before it fires.
+                reader, writer = asyncio.StreamReader(), mock.Mock()
+                writer.drain = mock.AsyncMock()
+                timer.return_value.cancel.reset_mock()
+                reader.feed_eof()
+                await handler(reader, writer)
+                timer.return_value.cancel.assert_called_once()
+                executor.assert_called_once()
+            finally:
+                serving.cancel()
+                with suppress(asyncio.CancelledError):
+                    await serving
 
 
 class NodeTest(unittest.TestCase):

@@ -30,6 +30,13 @@ var captionGapWarning = map[string]string{
 	"ar": "[فجوة في النص بسبب الحمل الزائد]",
 }
 
+var captionRestartWarning = map[string]string{
+	"ru": "[При восстановлении субтитров часть реплики могла пропасть]",
+	"en": "[Some speech may be missing after caption recovery]",
+	"zh": "[字幕恢复期间可能遗漏部分语音]",
+	"ar": "[قد يفوت جزء من الكلام أثناء استعادة الترجمة]",
+}
+
 func languageBit(code string) uint32 {
 	for i, c := range captionLanguages {
 		if c == code {
@@ -389,14 +396,15 @@ func (b *captionBatch) push(f captionFrame, start time.Time, mask byte) []byte {
 }
 
 type captionResult struct {
-	GapMS   int64     `json:"gap_ms,omitempty"`
-	Vector  []float32 `json:"vector,omitempty"`
-	voice   int
-	name    string
-	Lines   map[string]string `json:"lines"`
-	Speaker string            `json:"speaker"`
-	Millis  int64             `json:"ms"`
-	Final   bool              `json:"final"`
+	interrupted bool
+	GapMS       int64     `json:"gap_ms,omitempty"`
+	Vector      []float32 `json:"vector,omitempty"`
+	voice       int
+	name        string
+	Lines       map[string]string `json:"lines"`
+	Speaker     string            `json:"speaker"`
+	Millis      int64             `json:"ms"`
+	Final       bool              `json:"final"`
 }
 
 func (h *captionRoom) publish(r *captionRun, result captionResult) {
@@ -410,6 +418,10 @@ func (h *captionRoom) publish(r *captionRun, result captionResult) {
 			continue
 		}
 		if s.since.After(r.started.Add(time.Duration(result.Millis) * time.Millisecond)) {
+			continue
+		}
+		if result.interrupted {
+			s.send(captionEvent{Millis: result.Millis, Language: s.lang, Text: captionRestartWarning[s.lang], Final: true, Active: true})
 			continue
 		}
 		if result.GapMS > 0 {
@@ -442,29 +454,11 @@ func (h *captionRoom) work(r *captionRun) {
 			h.status(s, code)
 		}
 	}()
-	worker, release := h.pool.acquire(r.ctx)
-	if worker == nil {
+	c := captionConnection{room: h, run: r}
+	defer c.close()
+	if !c.connect("") {
 		return
 	}
-	defer release()
-	stop := context.AfterFunc(r.ctx, worker.cancel)
-	defer stop()
-	in, scan := worker.stdin, worker.scan
-	deadline := time.AfterFunc(6*time.Second, worker.cancel)
-	deadline.Stop()
-	defer deadline.Stop()
-	h.mu.Lock()
-	if h.running.Load() != r {
-		h.mu.Unlock()
-		return
-	}
-	r.ready = true
-	for _, s := range h.listeners {
-		if s.lang != "" {
-			h.status(s, "ready")
-		}
-	}
-	h.mu.Unlock()
 	// Queues share one recognition pass. Only live drafts may be coalesced.
 	delivery := newCaptionDelivery()
 	go delivery.deliver(r.ctx, func(line captionResult) { h.publish(r, line) })
@@ -480,11 +474,50 @@ func (h *captionRoom) work(r *captionRun) {
 	window := r.started
 	tick := time.NewTicker(5 * time.Minute)
 	defer tick.Stop()
+	accept := func(pcm, data []byte) bool {
+		var replies []captionResult
+		if string(data) != "[]" && (json.Unmarshal(data, &replies) != nil || len(replies) > 128) {
+			return false
+		}
+		if h.pool.observeBatch != nil {
+			end := r.started.Add(time.Duration(binary.LittleEndian.Uint32(pcm[2:])+100) * time.Millisecond)
+			h.pool.observeBatch(r, end, replies)
+		}
+		for _, reply := range replies {
+			if reply.Millis < 0 || reply.Millis > time.Since(r.started).Milliseconds()+200 || len(reply.Speaker) > 36 {
+				return false
+			}
+			if reply.GapMS != 0 {
+				if reply.GapMS < 100 || reply.GapMS > 5000 || reply.GapMS%100 != 0 || len(replies) != 1 ||
+					!delivery.put(captionResult{Millis: reply.Millis, GapMS: reply.GapMS, Final: true}) {
+					return false
+				}
+				continue
+			}
+			if reply.Speaker == "" {
+				return false
+			}
+			key := phraseKey{reply.Speaker, reply.Millis}
+			if reply.Final && len(reply.Vector) > 0 {
+				if len(labels) >= 512 {
+					clear(labels)
+				}
+				labels[key] = voices.assign(reply.Speaker, reply.Vector)
+			}
+			reply.name, reply.voice = names[reply.Speaker], labels[key]
+			if !delivery.put(reply) {
+				return false
+			}
+			if text := strings.TrimSpace(reply.Lines[h.pool.source]); reply.Final && text != "" && len(text) <= 3072 && len(lines) < 1500 {
+				lines = append(lines, speechLine{start: reply.Millis, speaker: voiceID(reply.Speaker, reply.voice), text: text})
+			}
+		}
+		c.prefix.accept(pcm, replies, h.pool.source)
+		return true
+	}
 	for {
 		select {
 		case <-r.ctx.Done():
-			return
-		case <-worker.done:
 			return
 		case now := <-tick.C:
 			if len(lines) > 0 {
@@ -503,49 +536,8 @@ func (h *captionRoom) work(r *captionRun) {
 			if pcm == nil {
 				continue
 			}
-			sent := time.Now()
-			deadline.Reset(6 * time.Second)
-			if _, err := in.Write(pcm); err != nil || !scan.Scan() || !deadline.Stop() {
+			if !c.send(pcm, delivery, accept) {
 				return
-			}
-			if worker.observe != nil {
-				worker.observe(time.Since(sent))
-			}
-			var replies []captionResult
-			if string(scan.Bytes()) != "[]" && (json.Unmarshal(scan.Bytes(), &replies) != nil || len(replies) > 128) {
-				return
-			}
-			if h.pool.observeBatch != nil {
-				h.pool.observeBatch(r, f.at.Add(20*time.Millisecond), replies)
-			}
-			for _, reply := range replies {
-				if reply.Millis < 0 || reply.Millis > time.Since(r.started).Milliseconds()+200 || len(reply.Speaker) > 36 {
-					return
-				}
-				if reply.GapMS != 0 {
-					if reply.GapMS < 100 || reply.GapMS > 5000 || reply.GapMS%100 != 0 || len(replies) != 1 ||
-						!delivery.put(captionResult{Millis: reply.Millis, GapMS: reply.GapMS, Final: true}) {
-						return
-					}
-					continue
-				}
-				if reply.Speaker == "" {
-					return
-				}
-				key := phraseKey{reply.Speaker, reply.Millis}
-				if reply.Final && len(reply.Vector) > 0 {
-					if len(labels) >= 512 {
-						clear(labels)
-					}
-					labels[key] = voices.assign(reply.Speaker, reply.Vector)
-				}
-				reply.name, reply.voice = names[reply.Speaker], labels[key]
-				if !delivery.put(reply) {
-					return
-				}
-				if text := strings.TrimSpace(reply.Lines[h.pool.source]); reply.Final && text != "" && len(text) <= 3072 && len(lines) < 1500 {
-					lines = append(lines, speechLine{start: reply.Millis, speaker: voiceID(reply.Speaker, reply.voice), text: text})
-				}
 			}
 		}
 	}
