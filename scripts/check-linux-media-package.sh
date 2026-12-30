@@ -23,8 +23,23 @@ for file in install-gigaam.py requirements-gigaam.txt check-gigaam.py check-capt
             export-minutes-ru.py minutes-ru.py minutes-ru.tsv; do
     test -s "$speech/$file"
 done
-test -s /usr/share/doc/tayga-gomon/meeting-speech.md
-test -s /usr/share/doc/tayga-gomon/meeting-captions.md
+check_docs() {
+    test -s "$1/meeting-speech.md"
+    test -s "$1/meeting-captions.md"
+}
+docs=/usr/share/doc/tayga-gomon
+if [ "$family" = deb ]; then
+    # Minimal images can exclude /usr/share/doc via dpkg path-exclude.
+    # Inspect the actual package without modifying the image's dpkg policy.
+    (
+        unpacked=$(mktemp -d)
+        trap 'rm -rf "$unpacked"' EXIT
+        dpkg-deb -x "$package" "$unpacked"
+        check_docs "$unpacked$docs"
+    )
+else
+    check_docs "$docs"
+fi
 getent passwd tayga-gomon
 test "$(stat -c %a /etc/tayga-gomon)" = 750
 test "$(stat -c %G /etc/tayga-gomon)" = tayga-gomon
