@@ -21,7 +21,7 @@ func TestSpeakerIsolation(t *testing.T) {
 		bank.assign("one", vec(1)) != 1 || bank.assign("two", vec(2)) != 1 || bank.assign("two", nil) != 0 {
 		t.Fatal("bad voice assignment")
 	}
-	text, minutes := namedDocuments(&recordJob{}, []speechLine{{0, 1500, "p#1", "наша цель проверить связь"}, {2000, 3100, "p#2", "решили провести тест"}}, map[string]string{"p": "Зал\nА"}, "")
+	text, minutes := namedDocuments(context.Background(), &recordJob{}, []speechLine{{0, 1500, "p#1", "наша цель проверить связь"}, {2000, 3100, "p#2", "решили провести тест"}}, map[string]string{"p": "Зал\nА"}, "")
 	if !strings.Contains(text, "Зал А · Голос 2 · Микрофон 1") || strings.Contains(text, "Микрофон 2") || !strings.Contains(minutes, "Голос 1") {
 		t.Fatal(text, minutes)
 	}
