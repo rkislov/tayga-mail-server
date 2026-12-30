@@ -233,6 +233,29 @@ class LiveBudget:
         return due, "run", 0
 
 
+def warm_up(adapter, module, settings, models, reason):
+    """Touch the live inference paths without opening a room or retaining audio."""
+    started = time.monotonic()
+    result = "error"
+    try:
+        # The adapter drives the streaming encoder and RNNT decoder directly,
+        # since VAD would filter out silence. Exercise Silero separately.
+        adapter.warm_up(module, settings, models)
+        track = module.TrackASR(models, settings)
+        track.feed(adapter.samples(bytes(9600)), 0)
+        track.close()
+        if models.voice is not None:
+            models.voice(adapter.samples(bytes(96000)))
+        result = "ok"
+    except Exception:  # noqa: BLE001
+        # Startup must still fail closed. An idle probe is best effort.
+        if reason == "startup":
+            raise
+    finally:
+        elapsed = round((time.monotonic() - started) * 1000)
+        print(f"warmup={reason} result={result} elapsed_ms={elapsed}", flush=True)
+
+
 async def serve(
     args,
     adapter,
@@ -246,6 +269,30 @@ async def serve(
     tls,
 ):
     active = accepted = high = 0
+    loop = asyncio.get_running_loop()
+    idle_timer = warming = None
+
+    def arm_warmup():
+        nonlocal idle_timer
+        if (
+            args.idle_warm_seconds
+            and not active
+            and warming is None
+            and server.is_serving()
+        ):
+            idle_timer = loop.call_later(args.idle_warm_seconds, begin_warmup)
+
+    def begin_warmup():
+        nonlocal warming
+        warming = loop.run_in_executor(
+            workers, warm_up, adapter, module, settings, models, "idle"
+        )
+        warming.add_done_callback(end_warmup)
+
+    def end_warmup(_):
+        nonlocal warming
+        warming = None
+        arm_warmup()
 
     class Track(module.TrackASR):
         # The first 320 ms yield just 31 mel frames (20 ms window,
@@ -287,17 +334,22 @@ async def serve(
             writer.write(b"busy\n")
             writer.close()
             return
+        if idle_timer is not None:
+            idle_timer.cancel()
         active += 1
         high = max(active, high)
         accepted += 1
         try:
-            loop = asyncio.get_running_loop()
             room = adapter.room_stream(
                 module, settings, models, translator, translations, Track
             )
             next(room)
             writer.write(f"ready {args.source} {args.rooms}\n".encode())
             await writer.drain()
+            # Keep the handshake fast. Concurrent arrivals share the same
+            # probe and must never cancel it when one of them disconnects.
+            if warming is not None:
+                await asyncio.shield(warming)
             budget = LiveBudget(args.live_lag_ms)
             while True:
                 async with asyncio.timeout(15):
@@ -336,6 +388,7 @@ async def serve(
             writer.close()
             active -= 1
             if active == 0:
+                arm_warmup()
                 print(
                     f"rooms={accepted} peak={high} calls={batch.calls} "
                     f"items={batch.items} max_batch={batch.peak}",
@@ -356,7 +409,12 @@ async def serve(
         )
     async with server:
         print("ready", flush=True)
-        await server.serve_forever()
+        arm_warmup()
+        try:
+            await server.serve_forever()
+        finally:
+            if idle_timer is not None:
+                idle_timer.cancel()
 
 
 def main():
@@ -378,12 +436,20 @@ def main():
     parser.add_argument("--batch", type=int, default=6)
     parser.add_argument("--wait-ms", type=float, default=2)
     parser.add_argument(
+        "--idle-warm-seconds",
+        type=int,
+        default=120,
+        help="refresh model weights after this many seconds without rooms (0 disables)",
+    )
+    parser.add_argument(
         "--live-lag-ms",
         type=int,
         default=0,
         help="opt in to explicit transcript gaps on overload (500..3000 ms, off by default)",
     )
     args = parser.parse_args()
+    if args.idle_warm_seconds and not 30 <= args.idle_warm_seconds <= 86400:
+        parser.error("idle warm interval must be 0 or 30..86400 seconds")
     if args.live_lag_ms and not 500 <= args.live_lag_ms <= 3000:
         parser.error("live lag must be 0 or 500..3000 ms")
     if (
@@ -420,7 +486,7 @@ def main():
         args.wait_ms / 1000,
         args.model / "apple.npz" if args.apple else None,
     )
-    adapter.warm_up(module, settings, models)
+    warm_up(adapter, module, settings, models, "startup")
     translator = adapter.Translator(args.translations, args.source)
     # Room tasks may block on the batch owner. Keep translation off this pool.
     with (

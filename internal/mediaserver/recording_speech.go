@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,12 +22,21 @@ import (
 )
 
 const (
-	speechRate     int64 = 48000
-	speechWindow         = 30 * speechRate
-	speechOverlap        = speechRate
-	maxSpeechBytes       = 4 << 20
-	maxSpeechLines       = 30000
+	speechRate           int64 = 48000
+	speechWindow               = 30 * speechRate
+	speechOverlap              = speechRate
+	speechAttempt              = time.Minute
+	maxSpeechDecode            = 22 * time.Minute
+	speechDocumentsLimit       = 3 * time.Minute
+	maxSpeechBytes             = 4 << 20
+	maxSpeechLines             = 30000
 )
+
+var errSpeechEngine = errors.New("local speech engine failed")
+
+func retryableSpeech(err error) bool {
+	return errors.Is(err, errSpeechEngine) || errors.Is(err, context.DeadlineExceeded)
+}
 
 func validateSpeech(tool, model string) error {
 	if tool == "" && model == "" {
@@ -133,18 +145,52 @@ func (w *archiveWriter) stopSpeech() {
 	}
 }
 
+// Decoders run serially across microphones. Charge each unfinished nominal
+// window separately, including short tails, using a real-time allowance.
+// Bound the whole pass even for a recovered archive with many tracks. The
+// floor lets one failed decoder use its retry, backoff and process cleanup.
+func (p *speechProgress) decodeBudget(tracks map[string]int64) time.Duration {
+	const perWindow = time.Duration(speechWindow/speechRate) * time.Second
+	const minimum = 2*speechAttempt + 5*time.Second
+	var budget time.Duration
+	for id, samples := range tracks {
+		left := samples - p.offsets[id]
+		if left <= 0 {
+			continue
+		}
+		windows := 1 + (left-1)/speechWindow
+		if windows >= int64((maxSpeechDecode-budget)/perWindow) {
+			return maxSpeechDecode
+		}
+		budget += time.Duration(windows) * perWindow
+	}
+	return max(minimum, budget)
+}
+
 func (w *archiveWriter) transcribe() error {
 	p := w.speechState()
 	if p.done != nil {
 		<-p.done
 		p.done = nil
 	}
+	// A checkpoint has its own budget. Continue from each microphone's last
+	// committed boundary, never replay a malformed or partially parsed result.
 	if p.err != nil {
-		return p.err
+		if !retryableSpeech(p.err) {
+			return p.err
+		}
+		log.Printf("recording speech resuming after checkpoint: %v", p.err)
+		p.err = nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), min(10*time.Minute, max(time.Minute, w.duration)))
-	defer cancel()
-	if err := p.consume(ctx, w.speechSnapshot(), true); err != nil {
+	tracks := w.speechSnapshot()
+	budget := p.decodeBudget(tracks)
+	if budget > 10*time.Minute {
+		log.Printf("recording speech decode budget: %d seconds for %d tracks", int(budget.Seconds()), len(tracks))
+	}
+	decodeCtx, stopDecode := context.WithTimeout(context.Background(), budget)
+	err := p.consume(decodeCtx, tracks, true)
+	stopDecode()
+	if err != nil {
 		return err
 	}
 	slices.SortStableFunc(p.lines, func(x, y speechLine) int {
@@ -157,6 +203,10 @@ func (w *archiveWriter) transcribe() error {
 	for id, mic := range w.microphones {
 		names[id] = mic.name
 	}
+	// A slow decode must not consume the classifier's time. The alternate
+	// model path can use two minutes for selection and 45 s for a summary.
+	ctx, cancel := context.WithTimeout(context.Background(), speechDocumentsLimit)
+	defer cancel()
 	transcript, minutes := namedDocuments(ctx, w.job, p.lines, names, w.job.store.summaryModel)
 	if err := storeMetadata(p.dir, "transcript.txt", []byte(transcript)); err != nil {
 		return errors.New("cannot save transcript")
@@ -194,9 +244,32 @@ func (p *speechProgress) consume(ctx context.Context, tracks map[string]int64, f
 			return errors.New("short microphone input")
 		}
 		for from < n && (final || n-from >= speechWindow+speechOverlap) {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			// Don't let the shared checkpoint deadline kill the next decoder.
+			// Remaining tracks will be picked up by the next snapshot.
+			if deadline, ok := ctx.Deadline(); !final && ok && time.Until(deadline) < speechAttempt {
+				f.Close()
+				return nil
+			}
 			to := min(n, from+speechWindow)
+			if final && n-to <= speechOverlap {
+				// The final second already fits within the decoder's context.
+				to = n
+			}
 			first, last := max(0, from-speechOverlap), min(n, to+speechOverlap)
-			if err = p.chunk(ctx, f, id, first, last, from, to); err != nil {
+			pcm := make([]byte, 2*(last-first))
+			if _, err = f.ReadAt(pcm, 44+2*first); err != nil {
+				err = errors.New("cannot read PCM")
+				break
+			}
+			if to < n {
+				to = speechBoundary(pcm, first, last, to)
+				last = min(last, to+speechOverlap)
+				pcm = pcm[:2*(last-first)]
+			}
+			if err = p.chunk(ctx, pcm, id, first, last, from, to); err != nil {
 				break
 			}
 			from = to
@@ -208,6 +281,28 @@ func (p *speechProgress) consume(ctx context.Context, tracks map[string]int64, f
 		}
 	}
 	return nil
+}
+
+// Prefer a quiet cut on this microphone (including both context margins)
+// over splitting a sentence at exactly 30 s. Continuous speech still uses
+// the original midpoint rule. Always advance by at least 20 s.
+func speechBoundary(pcm []byte, first, last, to int64) int64 {
+	if last-to < speechOverlap {
+		return to
+	}
+	var quiet int64
+	for i := last - 1; i >= max(first, to-10*speechRate-speechOverlap); i-- {
+		v := int16(binary.LittleEndian.Uint16(pcm[2*(i-first):]))
+		if v < -speechSilencePeak || v > speechSilencePeak {
+			quiet = 0
+			continue
+		}
+		quiet++
+		if quiet == 2*speechOverlap {
+			return i + speechOverlap
+		}
+	}
+	return to
 }
 
 type speechWord struct {
@@ -225,33 +320,46 @@ func (out *speechOutput) Write(b []byte) (int, error) {
 	return out.buf.Write(b)
 }
 
-func (p *speechProgress) chunk(ctx context.Context, f *os.File, id string, first, last, from, to int64) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// Opus silence can carry a few counts of residual PCM noise. Use the same
+// peak limit as speechBoundary and examine both context margins. Preserve
+// the complete original input and offsets if even one sample exceeds it.
+const speechSilencePeak = 8
+
+func silentSpeechWindow(pcm []byte) bool {
+	for len(pcm) >= 2 {
+		v := int16(binary.LittleEndian.Uint16(pcm))
+		if v < -speechSilencePeak || v > speechSilencePeak {
+			return false
+		}
+		pcm = pcm[2:]
 	}
-	pcm := make([]byte, 2*(last-first))
-	if _, err := f.ReadAt(pcm, 44+2*first); err != nil {
-		return errors.New("cannot read PCM")
-	}
-	if len(bytes.Trim(pcm, "\x00")) == 0 {
+	return len(pcm) == 0
+}
+
+func (p *speechProgress) chunk(ctx context.Context, pcm []byte, id string, first, last, from, to int64) error {
+	if silentSpeechWindow(pcm) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, p.tool, p.model)
-	out := new(speechOutput)
-	cmd.Dir, cmd.Env = p.dir, []string{"LANG=C", "PATH=/usr/bin:/bin", "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(pcm), out, io.Discard
-	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
-		return errors.New("local speech engine failed")
+	// Retry once before parsing: a failed subprocess must not mutate
+	// microphone voices, lines or byte counts, even if it wrote some JSON.
+	data, err := p.recognize(ctx, pcm)
+	if retryableSpeech(err) && ctx.Err() == nil {
+		log.Printf("recording speech retrying chunk: %v", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+		data, err = p.recognize(ctx, pcm)
+	}
+	if err != nil {
+		return err
 	}
 	var words []struct {
 		speechWord
 		Vector   []float32 `json:"vector"`
 		Boundary bool      `json:"boundary"`
 	}
-	data := out.buf.Bytes()
 	if !utf8.Valid(data) || json.Unmarshal(data, &words) != nil || words == nil || len(words) > 1500 {
 		return errors.New("invalid speech response")
 	}
@@ -276,6 +384,28 @@ func (p *speechProgress) chunk(ctx context.Context, f *os.File, id string, first
 		start = end
 	}
 	return nil
+}
+
+func (p *speechProgress) recognize(ctx context.Context, pcm []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, speechAttempt)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.tool, p.model)
+	out := new(speechOutput)
+	cmd.Dir, cmd.Env = p.dir, []string{"LANG=C", "PATH=/usr/bin:/bin", "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(pcm), out, io.Discard
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// Avoid logging command arguments, paths or model output.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return nil, fmt.Errorf("%w: %s", errSpeechEngine, exit.ProcessState.String())
+		}
+		return nil, errors.New("local speech engine unavailable or I/O failed")
+	}
+	return out.buf.Bytes(), nil
 }
 
 func (p *speechProgress) appendWords(id string, first, last, from, to int64, words []speechWord) error {

@@ -1320,7 +1320,7 @@
     line.className = 'meeting-caption-line';
     line.hidden = true;
     line.setAttribute('aria-live','polite');
-    line.setAttribute('aria-atomic','true');
+    line.setAttribute('aria-atomic','false');
     const toggle = archiveElement('button','meeting-transcript-toggle',t('meetings_transcript'));
     toggle.type = 'button';
     const panel = archiveElement('aside','meeting-live-transcript');
@@ -1370,11 +1370,49 @@
     root.append(caption,select,toggle,status);
     $('meeting-tools').append(root);
     roomPanel.querySelector('.meeting-stage').append(line,panel);
-    let timer, initial = true;
+    let initial = true, live = false;
+    // Drafts and finals share a microphone ID, even when only the final
+    // includes a voice label. Never let a revision erase another microphone.
+    const speakers = new Map();
+    const remove = id => {
+      const row = speakers.get(id);
+      if (!row) return;
+      clearTimeout(row.timer);
+      row.element.remove();
+      speakers.delete(id);
+      line.hidden = !speakers.size;
+    };
     const clear = () => {
-      clearTimeout(timer);
-      line.hidden = true;
-      line.textContent = '';
+      for (const id of speakers.keys()) remove(id);
+    };
+    const display = (e, name) => {
+      // Announcements have no microphone. Reserve a separate slot so that
+      // new speech does not immediately hide the recovery warning.
+      const id = typeof e.speaker === 'string' && e.speaker ? e.speaker : name;
+      let row = speakers.get(id);
+      if (!row) {
+        const element = id ? archiveElement('div','meeting-caption-row') : document.createTextNode('');
+        row = {element};
+        if (id) {
+          const active = [...speakers.keys()].filter(Boolean);
+          if (active.length >= 3) remove(active[0]);
+          row.name = archiveElement('bdi','meeting-caption-speaker');
+          row.text = archiveElement('span','meeting-caption-text');
+          element.append(row.name,row.text);
+          element.setAttribute('aria-atomic','true');
+        }
+        line.append(element);
+      }
+      clearTimeout(row.timer);
+      // Refresh eviction order without moving the visible rows.
+      speakers.delete(id);
+      speakers.set(id,row);
+      if (row.name) row.name.textContent = name;
+      (row.text || row.element).textContent = e.text.slice(-640);
+      line.lang = e.lang;
+      line.dir = e.lang === 'ar' ? 'rtl' : 'ltr';
+      line.hidden = false;
+      row.timer = setTimeout(() => remove(id),e.final ? 4500 : 6500);
     };
     const cleanup = () => {
       clear();
@@ -1391,6 +1429,7 @@
     select.onchange = () => {
       if (connection !== current || current.pc !== pc || dc.readyState !== 'open') return;
       clear();
+      live = false;
       if (select.value === 'off') { reset(); show(false); }
       current.captionLang = select.value;
       status.textContent = '';
@@ -1407,10 +1446,13 @@
         initial = false;
         const lang = Object.hasOwn(labels,e.lang) ? e.lang : 'off';
         if (lang !== select.value) clear();
-        if (lang === 'off') { reset(); show(false); }
+        if (lang === 'off') { reset(); show(false); live = false; }
         select.value = lang;
         current.captionLang = lang;
-        if (['busy','error','denied','loading'].includes(e.state)) {
+        if (e.state === 'ready') live = true;
+        if (e.state === 'loading' && live) {
+          status.textContent = t('meetings_captions_recovering');
+        } else if (['busy','error','denied','loading'].includes(e.state)) {
           status.textContent = t('meetings_captions_' + e.state);
         } else {
           status.textContent = e.active ? t('meetings_captions_live') : '';
@@ -1429,8 +1471,7 @@
       if (typeof e.text !== 'string' || !e.text.trim()) return;
       const mic = typeof e.name === 'string' && e.name ? e.name.slice(0,96) : speaker(typeof e.speaker === 'string' ? e.speaker : '');
       const name = Number.isInteger(e.voice) && e.voice > 0 ? mic + ' · ' + t('meetings_live_voice') + ' ' + e.voice : mic;
-      clear();
-      line.textContent = (name ? name + ' · ' : '') + e.text.slice(-640);
+      display(e,name);
       if (e.final) {
         const follow = history.scrollHeight-history.scrollTop-history.clientHeight < 60;
         const row = archiveElement('li');
@@ -1442,10 +1483,6 @@
         while (history.childElementCount > 500) history.firstChild.remove();
         if (follow) history.scrollTop = history.scrollHeight;
       }
-      line.lang = e.lang;
-      line.dir = e.lang === 'ar' ? 'rtl' : 'ltr';
-      line.hidden = false;
-      timer = setTimeout(clear,e.final ? 4500 : 6500);
     };
   }
 

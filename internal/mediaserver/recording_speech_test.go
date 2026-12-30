@@ -2,11 +2,15 @@
 package mediaserver
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +18,135 @@ import (
 	"github.com/google/uuid"
 	"github.com/tayga/tms/internal/meetingmedia"
 )
+
+func TestRecordingSpeechDecodeBudget(t *testing.T) {
+	// Three simultaneous microphones incur serial ASR work. After a
+	// checkpoint 12 + 8 + 5 windows are still to be decoded.
+	tracks := map[string]int64{"a": 30 * speechWindow, "b": 30 * speechWindow, "c": 30 * speechWindow}
+	p := speechProgress{offsets: map[string]int64{"a": 18 * speechWindow, "b": 22 * speechWindow, "c": 25 * speechWindow}}
+	if got := p.decodeBudget(tracks); got != 750*time.Second {
+		t.Fatal("lost overlapping microphone time", got)
+	}
+	p.offsets["a"] = tracks["a"]
+	if got := p.decodeBudget(tracks); got != 390*time.Second {
+		t.Fatal("charged a finished microphone", got)
+	}
+	p.offsets["b"] = tracks["b"] - 1
+	if got := p.decodeBudget(tracks); got != 180*time.Second {
+		t.Fatal("lost partial window", got)
+	}
+	p.offsets = nil
+	if got := p.decodeBudget(tracks); got != maxSpeechDecode {
+		t.Fatal("unbounded 15-minute archive with no checkpoints", got)
+	}
+	if got := p.decodeBudget(map[string]int64{"a": 1}); got <= 2*speechAttempt+time.Second {
+		t.Fatal("not enough time for a decoder retry", got)
+	}
+	if speechDocumentsLimit < 2*time.Minute+45*time.Second || maxSpeechDecode+speechDocumentsLimit > 25*time.Minute {
+		t.Fatal("missing minutes reserve or unbounded final pass")
+	}
+}
+
+func TestRecordingSpeechBoundary(t *testing.T) {
+	first := 389 * speechRate
+	to := 420 * speechRate
+	last := to + speechOverlap
+	pcm := make([]byte, 2*(last-first))
+	if got := speechBoundary(pcm, first, last, to); got != to {
+		t.Fatal("moved a quiet boundary", got)
+	}
+	// A phrase begins at 419 s and continues past the 420 s cut.
+	for i := 2 * (419*speechRate - first); i < int64(len(pcm)); i++ {
+		pcm[i] = 1
+	}
+	if got := speechBoundary(pcm, first, last, to); got != 418*speechRate {
+		t.Fatal("split a sentence", got)
+	}
+	if got := speechBoundary(bytes.Repeat([]byte{1}, len(pcm)), first, last, to); got != to {
+		t.Fatal("continuous speech lost progress", got)
+	}
+}
+
+func TestRecordingSpeechResume(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires /bin/sh")
+	}
+	dir := t.TempDir()
+	id := uuid.NewString()
+	tool := filepath.Join(dir, "recognizer")
+	// Fail twice on the second window, after writing partial output. The
+	// archive must only commit that window once, during finalization.
+	script := `#!/bin/sh
+cat >/dev/null
+echo x >> attempts
+case $(wc -l < attempts | tr -d ' ') in
+1) echo '[{"word":"решили начать испытания","start":1,"end":2}]' ;;
+2|3) echo '[{"word":"leak","start":4,"end":5}]'; echo secret >&2; exit 75 ;;
+4) echo '[{"word":"поручаю подготовить отчёт","start":4,"end":5}]' ;;
+*) exit 12 ;;
+esac
+`
+	if err := os.WriteFile(tool, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const samples = 61 * speechRate
+	wav := make([]byte, 44+2*samples)
+	wav[44+2*speechRate], wav[44+2*33*speechRate] = 100, 100
+	if err := os.WriteFile(filepath.Join(dir, "mic-"+id+".wav"), wav, 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := archiveWriter{
+		job:         &recordJob{path: dir, store: &recordStore{speech: tool, speechModel: dir}},
+		microphones: map[string]*recordAudio{id: {samples: samples}},
+		duration:    61 * time.Second,
+	}
+	p := w.speechState()
+	short, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := p.consume(short, w.speechSnapshot(), false); err != nil || p.offsets[id] != 0 {
+		t.Fatal("started a decoder without checkpoint budget", err)
+	}
+	w.checkpointSpeech()
+	<-p.done
+	if !errors.Is(p.err, errSpeechEngine) || !strings.Contains(p.err.Error(), "75") || strings.Contains(p.err.Error(), "secret") {
+		t.Fatal("unexpected checkpoint error", p.err)
+	}
+	if p.offsets[id] != speechWindow || len(p.lines) != 1 {
+		t.Fatal("partially committed failed chunk", p.offsets, p.lines)
+	}
+	if err := w.transcribe(); err != nil {
+		t.Fatal(err)
+	}
+	if p.offsets[id] != samples || len(p.lines) != 2 || p.lines[1].start != 33000 {
+		t.Fatal("resumed at incorrect offset", p.offsets, p.lines)
+	}
+	for _, file := range []string{"transcript.txt", "minutes.txt"} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || strings.Contains(string(data), "leak") || !strings.Contains(string(data), "решили начать испытания") ||
+			!strings.Contains(string(data), "поручаю подготовить отчёт") {
+			t.Fatalf("incorrect %s: %v, %s", file, err, data)
+		}
+	}
+}
+
+func TestRecordingSpeechTimeoutAndCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires /bin/sh")
+	}
+	p := speechProgress{dir: t.TempDir(), tool: "/bin/sh", model: "-s"}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err := p.recognize(ctx, []byte("exec sleep 5\n"))
+	if !errors.Is(err, context.DeadlineExceeded) || !retryableSpeech(err) {
+		t.Fatal("deadline lost", err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	_, err = p.recognize(ctx, nil)
+	if !errors.Is(err, context.Canceled) || retryableSpeech(err) {
+		t.Fatal("cancellation lost", err)
+	}
+}
 
 func TestRecordingSpeechLimits(t *testing.T) {
 	dir := t.TempDir()
@@ -278,4 +411,22 @@ func TestRecordingSpeechOffline(t *testing.T) {
 		}
 	}
 	t.Log("recovered raw microphone and regenerated both documents after interrupted finalization")
+}
+
+func TestRecordingSpeechSilencePeak(t *testing.T) {
+	// Little-endian samples -8, 8, 0. No decoder should start.
+	pcm := bytes.Repeat([]byte{0xf8, 0xff, 8, 0, 0, 0}, 16000)
+	var p speechProgress
+	if err := p.chunk(t.Context(), pcm, "mic", 0, speechRate, 0, speechRate); err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range [][]byte{{9, 0}, {0xf7, 0xff}, {0, 0x80}, {0xff, 0x7f}} {
+		for _, at := range []int{0, len(pcm) / 2, len(pcm) - 2} {
+			window := bytes.Clone(pcm)
+			copy(window[at:], sample)
+			if silentSpeechWindow(window) {
+				t.Fatalf("discarded sample %x at %d", sample, at)
+			}
+		}
+	}
 }
