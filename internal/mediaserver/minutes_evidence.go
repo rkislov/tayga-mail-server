@@ -93,9 +93,19 @@ func startsTask(words []string, i int, names map[string]string) bool {
 
 // Match complete words. Russian ASR may produce a whole turn without a
 // single punctuation mark, including an explicit decision after the topic.
+const changeVerbs = `выбрали|отказываемся от|оставляем|переходим на|утверждаем|принимаем|останавливаемся на`
+const obligationWords = `должен|должна|должны|обязан|обязана|обязаны|нужно|надо|необходимо`
+
 var (
-	agreedChange   = regexp.MustCompile(`(^| )(выбрали|переносим|отказываемся от|оставляем|переходим на|утверждаем|принимаем|останавливаемся на|подтверждаем)( |$)`)
-	nonBinding     = regexp.MustCompile(`(^| )(если|возможно|наверное|может быть|предлагаю|предлагаем|предложили|хотелось бы|давайте|давай|допустим|например|ли|пока не|не (решили|договорились|приняли|принято|согласовали|утвердили|подтвердили|одобрили|поручали|поручаю|поручаем|поручили|поручать|беру|обязуюсь|нужно|надо|будет|обязана|обязан|обязаны|просили|прошу|планируем|собираемся)|решение не принято|отменили|обсуждаем возможность|планируем|обсуждали|хотим|отложили решение|не должна|не должен|не требуется|не будем|не приняты|отказались)( |$)`)
+	agreedChange     = regexp.MustCompile(`(^| )(` + changeVerbs + `) `)
+	confirmation     = regexp.MustCompile(`^(мы )?(утверждаем|подтверждаем) (бюджет|смету|лимит|тариф|сроки?|дату|план|график|расписание|условия|порядок|регламент)( |$)`)
+	reschedule       = regexp.MustCompile(`^(мы )?переносим .+ на `)
+	collectiveSwitch = regexp.MustCompile(`^(мы )?переходим на `)
+	presentationStep = regexp.MustCompile(`(^| )переходим на ([^ ]+ ){0,2}(слайд|страницу|раздел|пункт|вопрос|тему|экран)( |$)`)
+	nonBinding       = regexp.MustCompile(`(^| )(если|в случае|при условии|при необходимости|(мы|я|он|она|они|можно|могли|было|хотелось) бы|возможно|наверное|может быть|предлагаю|предлагаем|предложили|давайте|давай|допустим|например|ли|пока не|` +
+		`(` + obligationWords + `) (уже )?был[аио]?|был[аио]? (` + obligationWords + `)|` +
+		`не (` + changeVerbs + `|` + obligationWords + `|переносим|подтверждаем|решили|договорились|приняли|принято|согласовали|утвердили|подтвердили|одобрили|поручали|поручаю|поручаем|поручили|поручать|беру|обязуюсь|будет|просили|прошу|планируем|собираемся)|` +
+		`решение не принято|отменили|обсуждаем возможность|планируем|обсуждали|хотим|отложили решение|не требуется|не будем|не приняты|отказались)( |$)`)
 	decisionCue    = regexp.MustCompile(`(^| )(решили|приняли решение|принято решение|решение принято|утвердили|подтвердили|одобрили|договорились|согласовали|договоренность достигнута)( |$)`)
 	selfCommitment = regexp.MustCompile("(^| )(беру на себя|обязуюсь|я (подготовлю|сделаю|отправлю|проверю|обновлю|согласую|соберу|пришлю|возьму|составлю|предоставлю|организую|проведу|исправлю|позвоню|уточню|завершу|доработаю|разошлю|передам))( |$)")
 	assignmentCue  = regexp.MustCompile(`(^| )(ответственный|ответственная|исполнитель|срок)( |$)`)
@@ -294,8 +304,16 @@ func classifyMinute(text string, names map[string]string, choice minuteChoice) m
 	}
 	decision := decisionCue.MatchString(normalized)
 	task := taskCue.MatchString(normalized) || strings.HasPrefix(normalized, "подготовить ") || (section != 0 && strings.HasPrefix(normalized, "задача "))
-	// Less explicit commitments require both a model selection and evidence.
-	if choice.Kind == "decision" && agreedChange.MatchString(normalized) {
+	// A direct approval names what is approved. A reschedule needs a
+	// concrete new date to distinguish it from e.g. moving files to disk.
+	if confirmation.MatchString(normalized) || reschedule.MatchString(normalized) && strings.HasPrefix(norm(dueSpan(words, "")), "на ") {
+		decision = true
+	}
+	// A collective change can be classified as an action. It still needs
+	// evidence in the wording and must not be a presentation transition.
+	collective := choice.Kind == "task" && collectiveSwitch.MatchString(normalized)
+	modelChange := (collective || choice.Kind == "decision" && agreedChange.MatchString(normalized)) && !presentationStep.MatchString(normalized)
+	if modelChange {
 		decision = true
 	}
 	if choice.Kind == "task" && obligationCue.MatchString(normalized) {
@@ -345,7 +363,7 @@ func classifyMinute(text string, names map[string]string, choice minuteChoice) m
 	case decision:
 		fact.section = decisionSection
 		fact.alsoTask = task && (owner != "" || strings.Contains(normalized, "поруч"))
-		fact.ai = choice.Kind == "decision" || fact.alsoTask && choice.Kind == "task"
+		fact.ai = choice.Kind == "decision" || modelChange || fact.alsoTask && choice.Kind == "task"
 	case task:
 		fact.section = taskSection
 		fact.ai = choice.Kind == "task"

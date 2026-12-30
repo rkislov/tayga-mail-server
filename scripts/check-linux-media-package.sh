@@ -17,6 +17,14 @@ install_package() {
 }
 install_package
 /usr/bin/tayga-gomon -version
+speech=/usr/share/tayga-gomon/scripts/meeting-speech
+for file in install-gigaam.py requirements-gigaam.txt check-gigaam.py check-captions-load.sh \
+            prepare-gigaam.py prepare-captions.py tayga-captions.py tayga-speech-node.py \
+            export-minutes-ru.py minutes-ru.py minutes-ru.tsv; do
+    test -s "$speech/$file"
+done
+test -s /usr/share/doc/tayga-gomon/meeting-speech.md
+test -s /usr/share/doc/tayga-gomon/meeting-captions.md
 getent passwd tayga-gomon
 test "$(stat -c %a /etc/tayga-gomon)" = 750
 test "$(stat -c %G /etc/tayga-gomon)" = tayga-gomon
