@@ -546,12 +546,28 @@ func postPriority(p chat.Post) map[string]any {
 	return nil
 }
 
+// The standard Web App (including Desktop) only renders props.attachments
+// when the first embed declares a message attachment. Do not copy integration
+// contexts or resource URLs into the metadata.
+func postEmbeds(p chat.Post) []map[string]string {
+	items, _ := p.Props["attachments"].([]any)
+	for _, item := range items {
+		if v, ok := item.(map[string]any); ok && len(v) > 0 {
+			return []map[string]string{{"type": "message_attachment"}}
+		}
+	}
+	return nil
+}
+
 func postModel(p chat.Post) map[string]any {
 	ids := make([]string, 0, len(p.Attachments))
 	for _, f := range p.Attachments {
 		ids = append(ids, f.ID)
 	}
 	metadata := map[string]any{}
+	if embeds := postEmbeds(p); len(embeds) > 0 {
+		metadata["embeds"] = embeds
+	}
 	if priority := postPriority(p); priority != nil {
 		metadata["priority"] = priority
 	}

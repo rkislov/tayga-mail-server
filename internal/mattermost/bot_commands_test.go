@@ -63,8 +63,33 @@ func TestBotCommandsAndButtonsPreserveCallerAndScope(t *testing.T) {
 	other, _ := f.api.chat.Direct(ctx, a, chat.ID(f.users[1].ID))
 	f.call(t, "POST", "/commands/execute", f.tokens[0], map[string]string{"channel_id": other.ID, "command": "/ai new"}, 403)
 	f.call(t, "POST", "/commands/execute", f.tokens[1], map[string]string{"channel_id": dm.ID, "command": "/ai new"}, 404)
-	props := map[string]any{"attachments": []any{map[string]any{"actions": []any{map[string]any{"id": "new", "integration": map[string]any{"url": "http://127.0.0.1/private", "context": map[string]string{"command": "/ai new"}}}}}}}
+	props := map[string]any{"attachments": []any{map[string]any{"actions": []any{map[string]any{"id": "new", "name": "New", "type": "button", "integration": map[string]any{"url": "http://127.0.0.1/private", "context": map[string]string{"command": "/ai new"}}}}}}}
 	p := f.call(t, "POST", "/posts", token, map[string]any{"channel_id": dm.ID, "message": "Menu", "props": props}, 201)
+	checkCard := func(post map[string]any) {
+		t.Helper()
+		meta, _ := post["metadata"].(map[string]any)
+		data, _ := json.Marshal(meta["embeds"])
+		if string(data) != `[{"type":"message_attachment"}]` {
+			t.Fatalf("Desktop will skip this card: %s", data)
+		}
+	}
+	checkCard(p)
+	checkCard(f.call(t, "GET", "/posts/"+p["id"].(string), f.tokens[0], nil, 200))
+	stored, err := f.api.chat.Post(ctx, a, p["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := encodeSocketPost(stored)
+	var delivered map[string]any
+	if err != nil || json.Unmarshal([]byte(raw), &delivered) != nil {
+		t.Fatal("invalid socket post")
+	}
+	checkCard(delivered)
+	for _, bad := range []any{nil, "bad", []any{}, []any{nil}, []any{map[string]any{}}} {
+		if postEmbeds(chat.Post{Props: map[string]any{"attachments": bad}}) != nil {
+			t.Fatal("invalid attachment advertised")
+		}
+	}
 	path := "/posts/" + p["id"].(string) + "/actions/new"
 	f.call(t, "POST", path, f.tokens[1], map[string]any{}, 404)
 	f.call(t, "POST", path, f.tokens[0], map[string]any{"context": map[string]string{"command": "/meet"}}, 200)
