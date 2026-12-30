@@ -9,7 +9,7 @@
 
 Основной прикладной сервер `tayga-mail` объединяет рабочие приложения и администрирование. FlowSync подключает совместимые почтовые и календарные клиенты. Встроенный SIP-сервер связывает телефоны и браузерный клиент, а отдельный медиасервер `tayga-gomon` обслуживает WebRTC-встречи и демонстрацию экрана.
 
-**Стабильный выпуск 1.4.12.** Исправили зависимости по 17 предупреждениям Dependabot, обновили редактор писем и подготовку моделей субтитров GigaAM. Стартовый экран показан в версии 1.4.11, остальные снимки веб-интерфейса — в версии 1.3.13. [Выпуск на GitHub](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.12) · [Изменения](docs/release-1.4.12.md) · [Установка](docs/setup.md).
+**Стабильный выпуск 1.4.13.** После остановки записи видеовстречи Тайга готовит стенограмму и черновик протокола с решениями, поручениями, ответственными и сроками. Для локального разбора доступна компактная модель RuBERT-tiny2. Стартовый экран показан в версии 1.4.11, остальные снимки веб-интерфейса — в версии 1.3.13. [Выпуск на GitHub](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.13) · [Изменения](docs/release-1.4.13.md) · [Установка](docs/setup.md).
 
 [Обзор платформы и состав компонентов](docs/platform.md) · [SIP-телефония](docs/sip.md) · [Медиасервер и видеовстречи](docs/gomon.md)
 
@@ -143,7 +143,7 @@ SPF, DKIM, DMARC и ARC, TLS, политики доставки, огранич�
 ```bash
 git clone https://github.com/rkislov/tayga-mail-server.git
 cd tayga-mail-server
-git checkout v1.4.12
+git checkout v1.4.13
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
 # Отдельный узел для видеоконференций:
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-gomon ./cmd/tayga-gomon
@@ -159,7 +159,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-gomon ./cmd/tayga-gom
 - [Руководство администратора](docs/admin-guide.md) — настройка и эксплуатация.
 - [Галерея интерфейса](docs/screenshots/README.md) — пользовательские разделы и администрирование.
 - [Состав платформы](docs/platform.md), [SIP](docs/sip.md) и [Gomon / LiveKit](docs/gomon.md) — устройство платформы и состав выпуска.
-- [Стабильный выпуск 1.4.12](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.12) и [дорожная карта](docs/roadmap.md).
+- [Стабильный выпуск 1.4.13](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.13) и [дорожная карта](docs/roadmap.md).
 - [Сравнение решений](docs/product-comparison.md) — отдельный обзор с указанием даты и источников.
 
 Скриншоты сделаны в работающем приложении на демонстрационных данных. Возможности в дорожной карте обозначают планы, а не состав текущего выпуска.

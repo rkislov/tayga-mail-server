@@ -157,8 +157,7 @@ func (w *archiveWriter) transcribe() error {
 	for id, mic := range w.microphones {
 		names[id] = mic.name
 	}
-	summary := languageSummary(ctx, w.job.store.summaryModel, p.lines, names)
-	transcript, minutes := namedDocuments(w.job, p.lines, names, summary)
+	transcript, minutes := namedDocuments(ctx, w.job, p.lines, names, w.job.store.summaryModel)
 	if err := storeMetadata(p.dir, "transcript.txt", []byte(transcript)); err != nil {
 		return errors.New("cannot save transcript")
 	}
