@@ -9,7 +9,7 @@
 
 The main `tayga-mail` application server brings together the workspace and administration. FlowSync connects supported mail and calendar clients. The platform includes a built-in SIP server and a separate `tayga-gomon` SFU for WebRTC meetings and screen sharing.
 
-**Stable release 1.4.13.** After a meeting recording ends, Tayga prepares a transcript and draft minutes with decisions, action items, owners and deadlines. A compact RuBERT-tiny2 model is available for offline analysis. The home screen shows version 1.4.11. The other web screenshots show version 1.3.13. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.13) · [Release notes](docs/release-1.4.13.md) · [Installation](docs/setup.md).
+**Stable release 1.4.14.** Tayga automatically reconnects to the speech recognizer and shows up to three separate caption lines when people speak at once. Processing of long recordings resumes from saved progress. The home screen shows version 1.4.11. The other web screenshots show version 1.3.13. [GitHub release](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.14) · [Release notes](docs/release-1.4.14.md) · [Installation](docs/setup.md).
 
 [Platform overview](docs/platform.md) · [SIP telephony](docs/sip.md) · [Native media server and meetings](docs/gomon.md)
 
@@ -141,7 +141,7 @@ The following commands build the published stable version. Use the Go version sp
 ```bash
 git clone https://github.com/rkislov/tayga-mail-server.git
 cd tayga-mail-server
-git checkout v1.4.13
+git checkout v1.4.14
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-mail ./cmd/tayga
 # Separate media node for video meetings:
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tayga-gomon ./cmd/tayga-gomon
@@ -157,7 +157,7 @@ To modify the interface, run `npm --prefix frontend ci` and `npm --prefix fronte
 - [Administrator guide](docs/admin-guide.md) — configuration and operation.
 - [Interface gallery](docs/screenshots/README.md) — personal workspace and administration.
 - [Platform components](docs/platform.md), [SIP](docs/sip.md) and [Gomon / LiveKit](docs/gomon.md) — architecture and release components.
-- [Stable release 1.4.13](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.13) and [roadmap](docs/roadmap.md).
+- [Stable release 1.4.14](https://github.com/rkislov/tayga-mail-server/releases/tag/v1.4.14) and [roadmap](docs/roadmap.md).
 - [Product comparison](docs/product-comparison.md) — a separate review with dates and sources.
 
 Most detailed guides are currently in Russian; the [architecture overview](docs/architecture.md) is in English. Screenshots show the running application with demonstration data. Roadmap items describe planned work, not features included in the current release.
