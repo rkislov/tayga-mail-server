@@ -19,6 +19,34 @@ import (
 	"github.com/tayga/tms/internal/meetingmedia"
 )
 
+func TestRecordingSpeechDecodeBudget(t *testing.T) {
+	// Three simultaneous microphones incur serial ASR work. After a
+	// checkpoint 12 + 8 + 5 windows are still to be decoded.
+	tracks := map[string]int64{"a": 30 * speechWindow, "b": 30 * speechWindow, "c": 30 * speechWindow}
+	p := speechProgress{offsets: map[string]int64{"a": 18 * speechWindow, "b": 22 * speechWindow, "c": 25 * speechWindow}}
+	if got := p.decodeBudget(tracks); got != 750*time.Second {
+		t.Fatal("lost overlapping microphone time", got)
+	}
+	p.offsets["a"] = tracks["a"]
+	if got := p.decodeBudget(tracks); got != 390*time.Second {
+		t.Fatal("charged a finished microphone", got)
+	}
+	p.offsets["b"] = tracks["b"] - 1
+	if got := p.decodeBudget(tracks); got != 180*time.Second {
+		t.Fatal("lost partial window", got)
+	}
+	p.offsets = nil
+	if got := p.decodeBudget(tracks); got != maxSpeechDecode {
+		t.Fatal("unbounded 15-minute archive with no checkpoints", got)
+	}
+	if got := p.decodeBudget(map[string]int64{"a": 1}); got <= 2*speechAttempt+time.Second {
+		t.Fatal("not enough time for a decoder retry", got)
+	}
+	if speechDocumentsLimit < 2*time.Minute+45*time.Second || maxSpeechDecode+speechDocumentsLimit > 25*time.Minute {
+		t.Fatal("missing minutes reserve or unbounded final pass")
+	}
+}
+
 func TestRecordingSpeechBoundary(t *testing.T) {
 	first := 389 * speechRate
 	to := 420 * speechRate
@@ -383,4 +411,22 @@ func TestRecordingSpeechOffline(t *testing.T) {
 		}
 	}
 	t.Log("recovered raw microphone and regenerated both documents after interrupted finalization")
+}
+
+func TestRecordingSpeechSilencePeak(t *testing.T) {
+	// Little-endian samples -8, 8, 0. No decoder should start.
+	pcm := bytes.Repeat([]byte{0xf8, 0xff, 8, 0, 0, 0}, 16000)
+	var p speechProgress
+	if err := p.chunk(t.Context(), pcm, "mic", 0, speechRate, 0, speechRate); err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range [][]byte{{9, 0}, {0xf7, 0xff}, {0, 0x80}, {0xff, 0x7f}} {
+		for _, at := range []int{0, len(pcm) / 2, len(pcm) - 2} {
+			window := bytes.Clone(pcm)
+			copy(window[at:], sample)
+			if silentSpeechWindow(window) {
+				t.Fatalf("discarded sample %x at %d", sample, at)
+			}
+		}
+	}
 }

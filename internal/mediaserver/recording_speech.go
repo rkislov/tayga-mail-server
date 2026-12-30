@@ -22,12 +22,14 @@ import (
 )
 
 const (
-	speechRate     int64 = 48000
-	speechWindow         = 30 * speechRate
-	speechOverlap        = speechRate
-	speechAttempt        = time.Minute
-	maxSpeechBytes       = 4 << 20
-	maxSpeechLines       = 30000
+	speechRate           int64 = 48000
+	speechWindow               = 30 * speechRate
+	speechOverlap              = speechRate
+	speechAttempt              = time.Minute
+	maxSpeechDecode            = 22 * time.Minute
+	speechDocumentsLimit       = 3 * time.Minute
+	maxSpeechBytes             = 4 << 20
+	maxSpeechLines             = 30000
 )
 
 var errSpeechEngine = errors.New("local speech engine failed")
@@ -143,6 +145,28 @@ func (w *archiveWriter) stopSpeech() {
 	}
 }
 
+// Decoders run serially across microphones. Charge each unfinished nominal
+// window separately, including short tails, using a real-time allowance.
+// Bound the whole pass even for a recovered archive with many tracks. The
+// floor lets one failed decoder use its retry, backoff and process cleanup.
+func (p *speechProgress) decodeBudget(tracks map[string]int64) time.Duration {
+	const perWindow = time.Duration(speechWindow/speechRate) * time.Second
+	const minimum = 2*speechAttempt + 5*time.Second
+	var budget time.Duration
+	for id, samples := range tracks {
+		left := samples - p.offsets[id]
+		if left <= 0 {
+			continue
+		}
+		windows := 1 + (left-1)/speechWindow
+		if windows >= int64((maxSpeechDecode-budget)/perWindow) {
+			return maxSpeechDecode
+		}
+		budget += time.Duration(windows) * perWindow
+	}
+	return max(minimum, budget)
+}
+
 func (w *archiveWriter) transcribe() error {
 	p := w.speechState()
 	if p.done != nil {
@@ -158,9 +182,15 @@ func (w *archiveWriter) transcribe() error {
 		log.Printf("recording speech resuming after checkpoint: %v", p.err)
 		p.err = nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), min(10*time.Minute, max(time.Minute, w.duration)))
-	defer cancel()
-	if err := p.consume(ctx, w.speechSnapshot(), true); err != nil {
+	tracks := w.speechSnapshot()
+	budget := p.decodeBudget(tracks)
+	if budget > 10*time.Minute {
+		log.Printf("recording speech decode budget: %d seconds for %d tracks", int(budget.Seconds()), len(tracks))
+	}
+	decodeCtx, stopDecode := context.WithTimeout(context.Background(), budget)
+	err := p.consume(decodeCtx, tracks, true)
+	stopDecode()
+	if err != nil {
 		return err
 	}
 	slices.SortStableFunc(p.lines, func(x, y speechLine) int {
@@ -173,6 +203,10 @@ func (w *archiveWriter) transcribe() error {
 	for id, mic := range w.microphones {
 		names[id] = mic.name
 	}
+	// A slow decode must not consume the classifier's time. The alternate
+	// model path can use two minutes for selection and 45 s for a summary.
+	ctx, cancel := context.WithTimeout(context.Background(), speechDocumentsLimit)
+	defer cancel()
 	transcript, minutes := namedDocuments(ctx, w.job, p.lines, names, w.job.store.summaryModel)
 	if err := storeMetadata(p.dir, "transcript.txt", []byte(transcript)); err != nil {
 		return errors.New("cannot save transcript")
@@ -259,7 +293,7 @@ func speechBoundary(pcm []byte, first, last, to int64) int64 {
 	var quiet int64
 	for i := last - 1; i >= max(first, to-10*speechRate-speechOverlap); i-- {
 		v := int16(binary.LittleEndian.Uint16(pcm[2*(i-first):]))
-		if v < -8 || v > 8 {
+		if v < -speechSilencePeak || v > speechSilencePeak {
 			quiet = 0
 			continue
 		}
@@ -286,8 +320,24 @@ func (out *speechOutput) Write(b []byte) (int, error) {
 	return out.buf.Write(b)
 }
 
+// Opus silence can carry a few counts of residual PCM noise. Use the same
+// peak limit as speechBoundary and examine both context margins. Preserve
+// the complete original input and offsets if even one sample exceeds it.
+const speechSilencePeak = 8
+
+func silentSpeechWindow(pcm []byte) bool {
+	for len(pcm) >= 2 {
+		v := int16(binary.LittleEndian.Uint16(pcm))
+		if v < -speechSilencePeak || v > speechSilencePeak {
+			return false
+		}
+		pcm = pcm[2:]
+	}
+	return len(pcm) == 0
+}
+
 func (p *speechProgress) chunk(ctx context.Context, pcm []byte, id string, first, last, from, to int64) error {
-	if len(bytes.Trim(pcm, "\x00")) == 0 {
+	if silentSpeechWindow(pcm) {
 		return nil
 	}
 	// Retry once before parsing: a failed subprocess must not mutate
