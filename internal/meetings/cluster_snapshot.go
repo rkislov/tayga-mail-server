@@ -24,6 +24,7 @@ var errClusterSnapshot = errors.New("invalid or incompatible meeting snapshot")
 // Persist only room state. Clients, TURN credentials and HTTP transports belong
 // to the restoring coordinator. GuestInvite contains the calendar invite hash.
 type clusterRoomSnapshot struct {
+	Effect     string                  `json:"effect,omitempty"`
 	Record     recordingState          `json:"record,omitzero"`
 	Restores   []restorePart           `json:"restores,omitempty"`
 	Shards     []string                `json:"shards,omitempty"`
@@ -33,6 +34,7 @@ type clusterRoomSnapshot struct {
 	Owner      string                  `json:"owner"`
 	Title      string                  `json:"title"`
 	Expires    time.Time               `json:"expires"`
+	Started    time.Time               `json:"started,omitzero"`
 	EmptySince time.Time               `json:"empty_since"`
 	Webinar    bool                    `json:"webinar"`
 	Speakers   []string                `json:"speakers"` // index i occupies slot i+1
@@ -76,7 +78,7 @@ func encodeClusterRoom(r *meetingRoom) ([]byte, error) {
 	snap := clusterRoomSnapshot{Record: r.record, Restores: r.restores,
 		Banned:  r.banned,
 		Version: clusterSnapshotVersion, Tenant: r.tenant, ID: r.id, Owner: r.owner, Title: r.title,
-		Expires: r.expires.UTC(), EmptySince: r.emptySince.UTC(), Webinar: r.webinar, MediaSlots: r.mediaSlots,
+		Effect: r.effect, Expires: r.expires.UTC(), Started: r.started.UTC(), EmptySince: r.emptySince.UTC(), Webinar: r.webinar, MediaSlots: r.mediaSlots,
 		Speakers: make([]string, len(r.speakers)), Members: make([]clusterMemberSnapshot, 0, len(r.members)),
 		Lobby: make([]clusterLobbySnapshot, 0, len(r.lobby)),
 	}
@@ -124,7 +126,7 @@ func (s *Service) decodeClusterRoom(data []byte, tenant, id, owner string) (*mee
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if s.ctx == nil || !utf8.Valid(data) || dec.Decode(&snap) != nil || dec.Decode(new(json.RawMessage)) != io.EOF ||
-		!snap.Record.valid() || !validRestores(snap.Restores, snap.Record) || snap.Version != clusterSnapshotVersion || tenant == "" || id == "" || owner == "" ||
+		!validEffect(snap.Effect) || !snap.Record.valid() || !validRestores(snap.Restores, snap.Record) || snap.Version != clusterSnapshotVersion || tenant == "" || id == "" || owner == "" ||
 		snap.Tenant != tenant || snap.ID != id || snap.Owner != owner || snap.Title == "" ||
 		snap.Expires.IsZero() || snap.EmptySince.IsZero() || snap.MediaSlots < 1 || snap.MediaSlots > meetingmedia.MaxStageSize ||
 		snap.Members == nil || snap.Lobby == nil || len(snap.Lobby) > lobbyLimit || snap.Speakers == nil ||
@@ -139,9 +141,9 @@ func (s *Service) decodeClusterRoom(data []byte, tenant, id, owner string) (*mee
 		}
 		nodes[n.client.Origin] = n
 	}
-	r := &meetingRoom{record: snap.Record, restores: snap.Restores,
+	r := &meetingRoom{effect: snap.Effect, record: snap.Record, restores: snap.Restores,
 		banned: snap.Banned,
-		tenant: tenant, id: id, owner: owner, title: snap.Title, expires: snap.Expires, emptySince: snap.EmptySince,
+		tenant: tenant, id: id, owner: owner, title: snap.Title, expires: snap.Expires, started: snap.Started, emptySince: snap.EmptySince,
 		webinar: snap.Webinar, mediaSlots: snap.MediaSlots, stage: nodes[snap.Stage], reserved: len(snap.Members) != 0,
 		speakers: make(map[string]int), members: make(map[string]*member), byUser: make(map[string]*member), lobby: make(map[string]*lobbyEntry),
 	}

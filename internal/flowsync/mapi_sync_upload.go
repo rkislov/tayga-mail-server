@@ -147,7 +147,7 @@ func (b *mapiROPBatch) syncImportMessage(ctx context.Context, r *mapiReader, col
 		return reply(mapiNotSupported)
 	}
 	if flags&0x10 != 0 || b.tree.privateContents(object.folder) {
-		return b.importAssociated(ctx, output, collector, object, key, change, lineage, flags&0x10 == 0)
+		return b.importAssociated(ctx, output, collector, object, key, change, values[1].raw, lineage, flags&0x10 == 0)
 	}
 	folder := b.tree.folders[object.folder]
 	store, ok := b.store.(mapiLineageStore)

@@ -39,7 +39,8 @@ func IsClusterMeetingCatalog(r *http.Request) bool {
 	case "/api/v1/admin/vks/nodes":
 		return r.Method == http.MethodGet
 	}
-	return IsClusterGuestPreview(r)
+	room, _ := pinCatalogRoom(r)
+	return room != "" || IsClusterGuestPreview(r)
 }
 
 func (s *Server) meetingCatalog(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +62,10 @@ func (s *Server) meetingCatalog(w http.ResponseWriter, r *http.Request) {
 	case gatewaySyncPath:
 		s.handleGatewaySync(w, r)
 	default:
+		if room, _ := pinCatalogRoom(r); room != "" {
+			s.handleVKS(w, r)
+			return
+		}
 		if !s.ClusterGuestPreview(w, r) {
 			http.NotFound(w, r)
 		}
@@ -87,7 +92,7 @@ func (b *meetingResponse) Write(p []byte) (int, error) {
 
 func (s *Server) durableRooms(db *sql.DB) *meetings.ClusterRooms {
 	cfg := s.cfgLive().Cluster
-	return s.meetings.ClusterRooms(db, cfg.Timeout, cfg.MeetingExclusiveWebinars, cfg.MeetingTenantSlots, s.ClusterGuestInvite)
+	return s.meetings.ClusterRooms(db, cfg.Timeout, cfg.MeetingExclusiveWebinars, cfg.MeetingTenantSlots, s.ClusterGuestInvites)
 }
 
 func (s *Server) MaintainMeetingRooms(ctx context.Context, db *sql.DB, node cluster.Node) {

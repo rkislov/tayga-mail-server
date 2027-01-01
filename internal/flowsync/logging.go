@@ -44,6 +44,9 @@ type requestTrace struct {
 	MAPIPayloadStatus                                  string
 	MAPIFolderOpens                                    []string
 	MAPICopySources                                    []string
+	MAPIEmptyListSettings                              *bool
+	MAPISettingsDuplicates                             int
+	MAPISettingsRetired                                int
 	MAPIMessageCreates                                 []string
 	MAPIDeleteConflicts, MAPICreateTargets             []string
 	MAPIRecipientErrors                                []string
@@ -226,6 +229,12 @@ func (d *Diagnostics) logRequests(log *slog.Logger, protocol string, next http.H
 			}
 			if len(t.MAPIFolderOpens) > 0 {
 				fields = append(fields, "mapi_folder_opens", t.MAPIFolderOpens)
+			}
+			if t.MAPIEmptyListSettings != nil {
+				fields = append(fields, "mapi_list_settings_empty", *t.MAPIEmptyListSettings)
+			}
+			if t.MAPISettingsDuplicates > 0 {
+				fields = append(fields, "mapi_settings_duplicates", t.MAPISettingsDuplicates, "mapi_settings_retired", t.MAPISettingsRetired)
 			}
 			if len(t.MAPICopySources) > 0 {
 				fields = append(fields, "mapi_copy_sources", t.MAPICopySources)

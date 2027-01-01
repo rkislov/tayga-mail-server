@@ -333,7 +333,7 @@ func TestClusterGuestAdmissionAndRevocation(t *testing.T) {
 			t.Fatalf("old coordinator could delete host with generation %d: %v", gen, err)
 		}
 	}
-	rooms := spare.svc.ClusterRooms(d.DB, d.Timeout, false, 0, spare.api.ClusterGuestInvite)
+	rooms := spare.svc.ClusterRooms(d.DB, d.Timeout, false, 0, spare.api.ClusterGuestInvites)
 	stale := meetings.CommandRoute{Tenant: tenant.ID, Room: roomID.String(), Node: first.node.ID, Incarnation: first.node.Incarnation, Generation: 1}
 	if err := rooms.Run(ctx, stale, "", func(*meetings.Service) { t.Error("executed stale command") }); err == nil {
 		t.Fatal("fenced coordinator retained database ownership")

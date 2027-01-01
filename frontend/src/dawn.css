@@ -683,12 +683,6 @@ html:not([data-tayga-workspace="mobile"]) {
     #app-mail {grid-template-columns:clamp(332px,27.5vw,515px) minmax(0,1fr);gap:14px}
     #app-mail .mail-read {padding:14px clamp(20px,3vw,54px) 25px}
     #app-chat {grid-template-columns:clamp(260px,21vw,370px) minmax(0,1fr)}
-    .meeting-controls :is(#meeting-mic,#meeting-camera,#meeting-screen) {width:auto;padding-inline:14px;font-weight:600}
-    .meeting-controls :is(#meeting-mic,#meeting-camera,#meeting-screen)::after {content:attr(title)}
-    .meeting-tiles:not([data-layout="custom"],[data-layout="50"],[data-layout="100"],[data-layout="speaker"]):has(>.meeting-tile:nth-child(4 of :not([hidden]))):not(:has(>.meeting-tile:nth-child(5 of :not([hidden])))) {
-      grid-template-columns:repeat(2,minmax(0,1fr));
-      .meeting-tile {aspect-ratio:auto;height:clamp(140px,calc(46dvh - 151px),380px)}
-    }
   }
   @media(max-width:1180px) and (min-width:901px) {
     .workspace-shell:not(.sidebar-collapsed) {--workspace-nav-width:202px}

@@ -8,7 +8,7 @@
   <script src="/mobile/launch.js"></script>
   <meta name="theme-color" content="#375d2c" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=1.0.5" />
-  <link rel="stylesheet" href="/assets/app.css?v=1.4.14" />
+  <link rel="stylesheet" href="/assets/app.css?v=1.4.15" />
   <link rel="stylesheet" href="/assets/ckeditor5/ckeditor5.css" />
 </head>
 <body>
@@ -1315,7 +1315,13 @@ keep;</textarea>
 
       <div id="app-vks" class="app-page hidden panel-page panel-page-wide">
         <div class="card communications-page">
-          <h3 class="heading communications-title" data-i18n="nav_vks">Видеоконференции</h3>
+          <div class="vks-heading">
+            <div class="meeting-winter-art" aria-hidden="true"><i></i><i></i><i></i></div>
+            <h3 class="heading communications-title" data-i18n="nav_vks">Видеоконференции</h3>
+            <button type="button" class="meeting-winter-toggle" aria-pressed="false" aria-label="Снег и гирлянда" title="Снег и гирлянда" data-i18n-title="meetings_winter">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M9 4l3 3 3-3M9 20l3-3 3 3M3.6 10.6l4.1-1.1-1.1-4.1M17.4 18.6l-1.1-4.1 4.1-1.1M3.6 13.4l4.1 1.1-1.1 4.1M17.4 5.4l-1.1 4.1 4.1 1.1"/></svg>
+        </button>
+          </div>
           <p id="vks-msg" class="msg" role="status"></p>
           <div class="vks-room-layout">
             <form id="vks-create" class="communications-card vks-create">
@@ -1333,12 +1339,25 @@ keep;</textarea>
                 <span id="vks-people-status" role="alert" hidden></span>
                 <small id="vks-guest-info"></small>
               </div>
+              <label class="field-check hidden" id="vks-pin-field">
+                <input type="checkbox" id="vks-pin" autocomplete="off" aria-labelledby="vks-pin-label" aria-describedby="vks-pin-hint" disabled>
+                <span><span id="vks-pin-label">Получить гостевую ссылку с PIN</span><small id="vks-pin-hint"></small></span>
+              </label>
+              <label class="field-label vks-pin-choice" id="vks-pin-mode-field" hidden>
+                <span>Вход гостей по PIN</span>
+                <select id="vks-pin-mode" class="field-input" autocomplete="off"></select>
+              </label>
               <button class="btn-spray" type="submit" data-i18n="vks_create">Создать встречу</button>
             </form>
             <section class="communications-card vks-room-list" aria-labelledby="vks-meetings-title">
               <h4 id="vks-meetings-title" data-i18n="vks_available_meetings">Доступные встречи</h4>
+              <div class="vks-tabs" role="group" aria-labelledby="vks-meetings-title">
+                <button type="button" aria-pressed="true" id="vks-recent">Встречи</button>
+                <button type="button" aria-pressed="false" id="vks-history">История и записи</button>
+              </div>
               <div id="vks-transfers" class="meeting-transfers" hidden></div>
               <div id="vks-meetings"></div>
+              <div id="vks-archive" hidden></div>
             </section>
           </div>
           <div class="communications-conference"><h4 id="vks-conference-title"></h4><button id="vks-leave" class="btn-secondary hidden" data-i18n="vks_leave">Завершить участие</button><div id="vks-conference"></div></div>
@@ -1547,11 +1566,22 @@ keep;</textarea>
     </div>
   </main>
   <dialog class="migration-dialog meeting-dialog" id="meeting-dialog" aria-labelledby="meeting-title">
+    <div class="meeting-winter-art" aria-hidden="true"><i></i><i></i><i></i></div>
     <header class="meeting-header">
       <h2 class="heading" id="meeting-title" data-i18n="meetings_title">Видеовстречи</h2>
+      <button type="button" class="meeting-winter-toggle" aria-pressed="false" aria-label="Снег и гирлянда" title="Снег и гирлянда" data-i18n-title="meetings_winter">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M9 4l3 3 3-3M9 20l3-3 3 3M3.6 10.6l4.1-1.1-1.1-4.1M17.4 18.6l-1.1-4.1 4.1-1.1M3.6 13.4l4.1 1.1-1.1 4.1M17.4 5.4l-1.1 4.1 4.1 1.1"/></svg>
+        </button>
       <button class="btn-secondary btn-sm" type="button" id="meeting-close" data-i18n="close">Закрыть</button>
     </header>
     <p class="msg meeting-status" id="meeting-status" role="status" aria-live="polite"></p>
+    <form class="meeting-guest-pin-form" id="meeting-guest-pin-form" method="post" autocomplete="off" hidden>
+      <label class="field-label" for="meeting-guest-pin" data-i18n="meetings_guest_pin">PIN встречи</label>
+      <p class="meta" id="meeting-guest-pin-hint" data-i18n="meetings_guest_pin_hint">Введите 6 цифр, которые вам прислал организатор. Учётная запись Tayga не нужна.</p>
+      <input class="field-input" type="password" id="meeting-guest-pin" inputmode="numeric" autocomplete="one-time-code"
+             pattern="[0-9]{6}" maxlength="6" required aria-describedby="meeting-guest-pin-hint meeting-status" />
+      <button class="btn-primary" type="submit" id="meeting-guest-pin-submit" data-i18n="continue">Продолжить</button>
+    </form>
     <div class="meeting-preview" id="meeting-preview" hidden>
       <div class="meeting-invite" id="meeting-invite">
         <label class="field-label" for="meeting-link" data-i18n="meetings_invite">Ссылка для коллег</label>
@@ -1575,8 +1605,18 @@ keep;</textarea>
       <p class="meta" role="status" data-i18n="meetings_lobby_wait">Организатор увидит ваш запрос и сможет впустить вас во встречу.</p>
       <button class="btn-secondary" type="button" id="meeting-lobby-cancel" data-i18n="meetings_lobby_cancel">Отменить запрос</button>
     </section>
-    <div class="meeting-room" id="meeting-room" hidden>
-      <p class="meta" id="meeting-role" data-i18n="meetings_viewer" hidden>Вы подключены как зритель</p>
+    <div class="meeting-room" id="meeting-room" data-effect="off" hidden>
+      <div class="meeting-winter-art" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="meeting-callbar">
+        <div id="meeting-heading"></div>
+        <span id="meeting-elapsed" role="timer" hidden></span>
+        <div id="meeting-active" class="meeting-active" hidden></div>
+        <p class="meta" id="meeting-role" data-i18n="meetings_viewer" hidden>Вы подключены как зритель</p>
+        <span id="meeting-recording" class="meeting-recording" role="status" data-i18n="meetings_recording" hidden>Идёт запись</span>
+        <button type="button" id="meeting-effect-visible" class="meeting-winter-toggle" hidden aria-pressed="true" aria-label="Показывать эффекты у меня" title="Показывать эффекты у меня" data-i18n-title="meetings_effect_visible">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4c0 5.2 2.8 8 8 8-5.2 0-8 2.8-8 8 0-5.2-2.8-8-8-8 5.2 0 8-2.8 8-8Zm9-2v6m-3-3h6m-3 11v5m-2.5-2.5h5"/></svg>
+        </button>
+      </div>
       <div class="meeting-controls">
         <button class="btn-secondary meeting-control" type="button" id="meeting-mic" aria-pressed="false" aria-label="Микрофон" title="Микрофон" data-i18n-title="meetings_mic">
           <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-on><rect x="9" y="2.5" width="6" height="13" rx="3"/><path d="M5 10.5v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/></svg>
@@ -1600,9 +1640,11 @@ keep;</textarea>
           <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-off><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>
           <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" data-icon-on><path d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/></svg>
         </button>
-        <span id="meeting-recording" class="meeting-recording" role="status" data-i18n="meetings_recording" hidden>Идёт запись</span>
+        <button class="btn-secondary meeting-control" type="button" id="meeting-more" aria-label="Ещё" title="Ещё" data-i18n-title="meetings_more" aria-expanded="false" aria-controls="meeting-drawer">
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.25"/><circle cx="12" cy="12" r="1.25"/><circle cx="19" cy="12" r="1.25"/></svg>
+        </button>
         <button class="btn-secondary meeting-control meeting-leave" type="button" id="meeting-leave">
-          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H11m-2.5-8h12m-4-4 4 4-4 4"/></svg>
+          <svg class="meeting-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14c0-3.7 4.7-6 10-6s10 2.3 10 6v1.5a1 1 0 0 1-1.2 1L16 15.3a1 1 0 0 1-.7-1v-2a14 14 0 0 0-6.6 0v2a1 1 0 0 1-.7 1l-4.8 1.2a1 1 0 0 1-1.2-1Z"/></svg>
           <span data-i18n="meetings_leave">Выйти из комнаты</span>
         </button>
       </div>
@@ -1612,89 +1654,105 @@ keep;</textarea>
         <ul id="meeting-host-lobby-list" class="meeting-host-lobby-list"></ul>
       </section>
       <div id="meeting-transfers" class="meeting-transfers" hidden></div>
-      <div class="meeting-tools" id="meeting-tools">
-        <details id="meeting-recorder" class="meeting-options" hidden>
-          <summary data-i18n="meetings_record">Запись встречи</summary>
-          <div class="meeting-option-body">
-            <fieldset id="meeting-record-settings">
-              <label><span data-i18n="meetings_layout">Раскладка</span>
-                <select id="meeting-record-layout" class="field-input">
-                  <option value="grid" data-i18n="meetings_grid">Сетка</option>
-                  <option value="speaker" data-i18n="meetings_speaker">Докладчик</option>
-                </select>
-              </label>
-              <label><span data-i18n="meetings_screen">Демонстрация экрана</span>
-                <select id="meeting-record-screen" class="field-input">
-                  <option value="separate" data-i18n="meetings_separate">Отдельно</option>
-                  <option value="combined" data-i18n="meetings_combined">Вместе с видео</option>
-                </select>
-              </label>
-              <label class="meeting-tick"><input type="checkbox" id="meeting-record-confirm"><span data-i18n="meetings_record_consent">Я предупредил участников о записи встречи и отдельных дорожек микрофонов. Запись сохранится на медиасервере.</span></label>
-            </fieldset>
-            <div class="meeting-form-row">
-              <button type="button" id="meeting-record-toggle" class="btn-primary btn-sm" disabled data-i18n="meetings_record_start">Начать запись</button>
-              <span class="meta" role="status" id="meeting-record-state"></span>
-            </div>
-          </div>
-        </details>
-        <details class="meeting-channels" id="meeting-channels" hidden>
-          <summary data-i18n="meetings_channels">Аудиоканалы</summary>
-          <fieldset id="meeting-channel-form">
-            <label for="meeting-channel-target" class="field-label" data-i18n="meetings_channel_target">Кому назначить каналы</label>
-            <select class="field-input" id="meeting-channel-target"></select>
-            <fieldset id="meeting-channel-send"><legend data-i18n="meetings_channel_send">Передача голоса</legend></fieldset>
-            <fieldset id="meeting-channel-listen"><legend data-i18n="meetings_channel_listen">Прослушивание</legend></fieldset>
-            <small class="meta" data-i18n="meetings_channel_hint">Без отметок передача или прослушивание отключены. Назначение каналов не включает микрофоны.</small>
-            <div class="meeting-form-row">
-              <button type="button" class="btn-primary btn-sm" id="meeting-channel-apply" data-i18n="meetings_channel_apply" disabled>Применить</button>
-              <span class="meta" role="status" id="meeting-channel-notice"></span>
-            </div>
-          </fieldset>
-        </details>
-        <details class="meeting-options" id="meeting-builder">
-          <summary data-i18n="meetings_builder">Конструктор раскладки</summary>
-          <div class="meeting-editor">
-            <div id="meeting-templates" class="meeting-templates" role="group" aria-label="Раскладка" data-i18n-aria-label="meetings_layout"></div>
+      <aside class="meeting-drawer" id="meeting-drawer" aria-labelledby="meeting-drawer-title" hidden>
+        <header>
+          <strong id="meeting-drawer-title" data-i18n="meetings_options">Управление встречей</strong>
+          <button type="button" id="meeting-drawer-close" data-i18n-title="close" aria-label="Закрыть">×</button>
+        </header>
+        <div class="meeting-tools" id="meeting-tools">
+          <label id="meeting-effect-field" hidden>
+            <span data-i18n="meetings_effect">Оформление для всех</span>
+            <select class="field-input" id="meeting-effect" autocomplete="off">
+              <option value="off" data-i18n="meetings_effect_off">Без эффектов</option>
+              <option value="winter" data-i18n="meetings_effect_winter">Зима · снег и гирлянда</option>
+              <option value="spring" data-i18n="meetings_effect_spring">Весна · цветы и лепестки</option>
+              <option value="summer" data-i18n="meetings_effect_summer">Лето · светлячки</option>
+              <option value="autumn" data-i18n="meetings_effect_autumn">Осень · листопад и дождь</option>
+            </select>
+            <small id="meeting-effect-status" role="status"></small>
+          </label>
+          <details id="meeting-recorder" class="meeting-options" hidden>
+            <summary data-i18n="meetings_record">Запись встречи</summary>
             <div class="meeting-option-body">
-              <p class="meta" data-i18n="meetings_pick_cell">Выберите плитку на схеме. Положение и размер задаются в ячейках.</p>
-              <div class="meeting-map" id="meeting-map"></div>
-              <div class="meeting-coordinate">
-                <label><span data-i18n="meetings_col">Столбец</span><input id="meeting-x" type="number" class="field-input" min="1"></label>
-                <label><span data-i18n="meetings_row">Строка</span><input id="meeting-y" type="number" class="field-input" min="1"></label>
-                <label><span data-i18n="meetings_width">Ширина</span><input id="meeting-w" type="number" class="field-input" min="1"></label>
-                <label><span data-i18n="meetings_height">Высота</span><input id="meeting-h" type="number" class="field-input" min="1"></label>
-              </div>
-              <label><span class="field-label" data-i18n="meetings_pin">Закрепить на выбранной плитке</span>
-                <select class="field-input" id="meeting-pin"></select>
-              </label>
-              <label class="meeting-tick"><input type="checkbox" id="meeting-reserve"><span data-i18n="meetings_reserve">Оставить плитку свободной</span></label>
-              <label class="meeting-tick"><input type="checkbox" id="meeting-exclude"><span data-i18n="meetings_exclude">Скрыть мою плитку</span></label>
-              <label class="meeting-tick"><input type="checkbox" id="meeting-center"><span data-i18n="meetings_center">Докладчик в центре</span></label>
+              <fieldset id="meeting-record-settings">
+                <label><span data-i18n="meetings_layout">Раскладка</span>
+                  <select id="meeting-record-layout" class="field-input">
+                    <option value="grid" data-i18n="meetings_grid">Сетка</option>
+                    <option value="speaker" data-i18n="meetings_speaker">Докладчик</option>
+                  </select>
+                </label>
+                <label><span data-i18n="meetings_screen">Демонстрация экрана</span>
+                  <select id="meeting-record-screen" class="field-input">
+                    <option value="separate" data-i18n="meetings_separate">Отдельно</option>
+                    <option value="combined" data-i18n="meetings_combined">Вместе с видео</option>
+                  </select>
+                </label>
+                <label class="meeting-tick"><input type="checkbox" id="meeting-record-confirm"><span data-i18n="meetings_record_consent">Я предупредил участников о записи встречи и отдельных дорожек микрофонов. Запись сохранится на медиасервере.</span></label>
+              </fieldset>
               <div class="meeting-form-row">
-                <button type="button" id="meeting-layout-apply" class="btn-primary btn-sm" data-i18n="meetings_use_layout">Применить и сохранить</button>
-                <button type="button" id="meeting-layout-reset" class="btn-secondary btn-sm" data-i18n="meetings_reset_layout">Сбросить</button>
+                <button type="button" id="meeting-record-toggle" class="btn-primary btn-sm" disabled data-i18n="meetings_record_start">Начать запись</button>
+                <span class="meta" role="status" id="meeting-record-state"></span>
               </div>
-              <span id="meeting-layout-notice" class="meta" role="status"></span>
             </div>
+          </details>
+          <details class="meeting-channels" id="meeting-channels" hidden>
+            <summary data-i18n="meetings_channels">Аудиоканалы</summary>
+            <fieldset id="meeting-channel-form">
+              <label for="meeting-channel-target" class="field-label" data-i18n="meetings_channel_target">Кому назначить каналы</label>
+              <select class="field-input" id="meeting-channel-target"></select>
+              <fieldset id="meeting-channel-send"><legend data-i18n="meetings_channel_send">Передача голоса</legend></fieldset>
+              <fieldset id="meeting-channel-listen"><legend data-i18n="meetings_channel_listen">Прослушивание</legend></fieldset>
+              <small class="meta" data-i18n="meetings_channel_hint">Без отметок передача или прослушивание отключены. Назначение каналов не включает микрофоны.</small>
+              <div class="meeting-form-row">
+                <button type="button" class="btn-primary btn-sm" id="meeting-channel-apply" data-i18n="meetings_channel_apply" disabled>Применить</button>
+                <span class="meta" role="status" id="meeting-channel-notice"></span>
+              </div>
+            </fieldset>
+          </details>
+          <details class="meeting-options" id="meeting-builder">
+            <summary data-i18n="meetings_builder">Конструктор раскладки</summary>
+            <div class="meeting-editor">
+              <div id="meeting-templates" class="meeting-templates" role="group" aria-label="Раскладка" data-i18n-aria-label="meetings_layout"></div>
+              <div class="meeting-option-body">
+                <p class="meta" data-i18n="meetings_pick_cell">Выберите плитку на схеме. Положение и размер задаются в ячейках.</p>
+                <div class="meeting-map" id="meeting-map"></div>
+                <div class="meeting-coordinate">
+                  <label><span data-i18n="meetings_col">Столбец</span><input id="meeting-x" type="number" class="field-input" min="1"></label>
+                  <label><span data-i18n="meetings_row">Строка</span><input id="meeting-y" type="number" class="field-input" min="1"></label>
+                  <label><span data-i18n="meetings_width">Ширина</span><input id="meeting-w" type="number" class="field-input" min="1"></label>
+                  <label><span data-i18n="meetings_height">Высота</span><input id="meeting-h" type="number" class="field-input" min="1"></label>
+                </div>
+                <label><span class="field-label" data-i18n="meetings_pin">Закрепить на выбранной плитке</span>
+                  <select class="field-input" id="meeting-pin"></select>
+                </label>
+                <label class="meeting-tick"><input type="checkbox" id="meeting-reserve"><span data-i18n="meetings_reserve">Оставить плитку свободной</span></label>
+                <label class="meeting-tick"><input type="checkbox" id="meeting-exclude"><span data-i18n="meetings_exclude">Скрыть мою плитку</span></label>
+                <label class="meeting-tick"><input type="checkbox" id="meeting-center"><span data-i18n="meetings_center">Докладчик в центре</span></label>
+                <div class="meeting-form-row">
+                  <button type="button" id="meeting-layout-apply" class="btn-primary btn-sm" data-i18n="meetings_use_layout">Применить и сохранить</button>
+                  <button type="button" id="meeting-layout-reset" class="btn-secondary btn-sm" data-i18n="meetings_reset_layout">Сбросить</button>
+                </div>
+                <span id="meeting-layout-notice" class="meta" role="status"></span>
+              </div>
+            </div>
+          </details>
+        </div>
+        <nav class="meeting-pages" id="meeting-pages" aria-label="Участники" data-i18n-aria-label="meetings_participants" hidden>
+          <div class="meeting-layouts" id="meeting-layouts" role="group" aria-label="Раскладка" data-i18n-aria-label="meetings_layout">
+            <button type="button" class="btn-secondary btn-sm" data-layout="speaker" aria-pressed="true" data-i18n="meetings_speaker">Докладчик</button>
+            <button type="button" class="btn-secondary btn-sm" data-layout="50" aria-pressed="false" data-i18n="meetings_grid_50">Сетка 50</button>
+            <button type="button" class="btn-secondary btn-sm" data-layout="100" aria-pressed="false" data-i18n="meetings_grid_100">Сетка 100</button>
           </div>
-        </details>
-      </div>
-      <nav class="meeting-pages" id="meeting-pages" aria-label="Участники" data-i18n-aria-label="meetings_participants" hidden>
-        <div class="meeting-layouts" id="meeting-layouts" role="group" aria-label="Раскладка" data-i18n-aria-label="meetings_layout">
-          <button type="button" class="btn-secondary btn-sm" data-layout="speaker" aria-pressed="true" data-i18n="meetings_speaker">Докладчик</button>
-          <button type="button" class="btn-secondary btn-sm" data-layout="50" aria-pressed="false" data-i18n="meetings_grid_50">Сетка 50</button>
-          <button type="button" class="btn-secondary btn-sm" data-layout="100" aria-pressed="false" data-i18n="meetings_grid_100">Сетка 100</button>
-        </div>
-        <select id="meeting-person" class="field-input" aria-label="Перейти к участнику" data-i18n-aria-label="meetings_person"></select>
-        <button type="button" class="btn-secondary btn-sm" id="meeting-show-screen" data-i18n="meetings_show_screen" hidden>К демонстрации</button>
-        <div class="meeting-page-controls">
-          <button type="button" class="btn-secondary btn-sm" id="meeting-prev" data-i18n="meetings_prev">Назад</button>
-          <span id="meeting-range" class="meta" role="status"></span>
-          <button type="button" class="btn-secondary btn-sm" id="meeting-next" data-i18n="meetings_next">Далее</button>
-        </div>
-        <small class="meta" data-i18n="meetings_page_audio">При смене страницы звук выбранных каналов сохраняется.</small>
-      </nav>
-      <div id="meeting-active" class="meeting-active" hidden></div>
+          <select id="meeting-person" class="field-input" aria-label="Перейти к участнику" data-i18n-aria-label="meetings_person"></select>
+          <button type="button" class="btn-secondary btn-sm" id="meeting-show-screen" data-i18n="meetings_show_screen" hidden>К демонстрации</button>
+          <div class="meeting-page-controls">
+            <button type="button" class="btn-secondary btn-sm" id="meeting-prev" data-i18n="meetings_prev">Назад</button>
+            <span id="meeting-range" class="meta" role="status"></span>
+            <button type="button" class="btn-secondary btn-sm" id="meeting-next" data-i18n="meetings_next">Далее</button>
+          </div>
+          <small class="meta" data-i18n="meetings_page_audio">При смене страницы звук выбранных каналов сохраняется.</small>
+        </nav>
+      </aside>
       <div class="meeting-stage">
         <div id="meeting-shares" class="meeting-shares" hidden></div>
         <div id="meeting-tiles" class="meeting-tiles" aria-label="Участники" data-i18n-aria-label="meetings_participants"></div>
@@ -1703,6 +1761,6 @@ keep;</textarea>
     </div>
   </dialog>
   <script src="/assets/markdown-it.js?v=15.0.3"></script>
-  <script src="/assets/app.js?v=1.4.14"></script>
+  <script src="/assets/app.js?v=1.4.15"></script>
 </body>
 </html>

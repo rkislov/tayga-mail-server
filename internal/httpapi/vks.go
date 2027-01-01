@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tayga/tms/internal/cluster"
+	meetingservice "github.com/tayga/tms/internal/meetings"
 	"github.com/tayga/tms/internal/mmsettings"
 	"github.com/tayga/tms/internal/storage"
 	"github.com/tayga/tms/internal/vks"
@@ -52,6 +53,11 @@ func (s *Server) vksAvailable(policy vks.Effective) bool {
 
 func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	pinRoom, exchange := pinCatalogRoom(r)
+	if exchange {
+		s.exchangeGuestPIN(w, r, pinRoom)
+		return
+	}
 	if r.URL.Path == gomonCheckPath {
 		s.gomonCheck(w, r)
 		return
@@ -147,6 +153,10 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meetings.Policy = policy
+	if pinRoom != "" {
+		s.changeGuestPIN(w, r, user, meetings, pinRoom)
+		return
+	}
 	pilot := cfg.Gomon.AllowNew && policy.Provider == vks.ProviderSFU && gomonScope(cfg.Gomon, user.TenantID, user.DomainID)
 	switch r.URL.Path {
 	case "/api/v1/vks/ice":
@@ -171,12 +181,23 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(500)
 				return
 			}
-			items := []vks.Meeting{}
+			items := []vksRoomCard{}
+			canInvite := s.calendarVideoMeetingBase(r.Context(), user) != nil
+			now := time.Now()
 			for k, raw := range settings {
 				if strings.HasPrefix(k, "vks.meeting:") {
 					var m vks.Meeting
 					if json.Unmarshal([]byte(raw), &m) == nil && s.allowsVKSMeeting(r.Context(), m, user) {
-						items = append(items, m)
+						card := vksRoomCard{Meeting: m}
+						if id, valid := calendarMeetingID(m.Room); valid && s.meetings != nil && m.Backend() == vks.ProviderSFU {
+							live, _ := s.meetings.Room(meetingservice.Account{TenantID: user.TenantID, UserID: user.ID}, id)
+							card.Live = live.Participants > 0
+						}
+						if canInvite && m.SupportsGuestPIN() && m.OwnerID == user.ID && k == "vks.meeting:"+m.Room {
+							card.PINAvailable = true
+							card.PINExpiresAt, card.PINDirect, card.EmailExpiresAt = vks.GuestLinkInfo(raw, now)
+						}
+						items = append(items, card)
 					}
 				}
 			}
@@ -188,14 +209,15 @@ func (s *Server) handleVKS(w http.ResponseWriter, r *http.Request) {
 			for _, room := range rooms {
 				m, err := meetings.CalendarMeeting(r.Context(), room)
 				if err == nil && s.allowsVKSMeeting(r.Context(), m, user) {
-					items = append(items, m)
+					items = append(items, vksRoomCard{Meeting: m})
 				}
 			}
 			writeJSON(w, 200, map[string]any{
 				"meetings":              items,
 				"provider":              policy.Provider,
 				"media_transport":       cfg.Provider,
-				"guest_invitations":     s.calendarVideoMeetingBase(r.Context(), user) != nil,
+				"guest_invitations":     canInvite,
+				"guest_pin_available":   canInvite,
 				"gomon_available":       pilot,
 				"gomon_default_for_web": pilot && cfg.Gomon.DefaultForWeb,
 				"gomon_capacity":        cfg.Gomon.Capacity(),

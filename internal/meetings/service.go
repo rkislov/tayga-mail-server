@@ -26,7 +26,7 @@ import (
 const (
 	Capacity     = meetingmedia.StageSize
 	MaxOfferSize = meetingmedia.MaxOfferSize
-	roomLifetime = 2 * time.Hour
+	roomLease    = 2 * time.Hour // rolling lease, renewed by successful media heartbeats
 	roomIdle     = 5 * time.Minute
 	memberLease  = 30 * time.Second
 )
@@ -54,14 +54,26 @@ type CreateOptions struct {
 	Speakers []string `json:"speakers"`
 }
 
+// An empty effect is the default for new rooms and older snapshots.
+// "off" is an explicit organizer command, distinct from a regular heartbeat.
+func validEffect(effect string) bool {
+	switch effect {
+	case "", "off", "winter", "spring", "summer", "autumn":
+		return true
+	}
+	return false
+}
+
 type Room struct {
-	ID           string    `json:"id"`
-	Title        string    `json:"title"`
-	Expires      time.Time `json:"expires_at"`
-	Participants int       `json:"participants"`
-	Capacity     int       `json:"capacity"`
-	StageSize    int       `json:"stage_size"`
-	Webinar      bool      `json:"webinar"`
+	Effect         string    `json:"effect,omitempty"`
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	Expires        time.Time `json:"expires_at"`
+	ElapsedSeconds int64     `json:"elapsed_seconds"`
+	Participants   int       `json:"participants"`
+	Capacity       int       `json:"capacity"`
+	StageSize      int       `json:"stage_size"`
+	Webinar        bool      `json:"webinar"`
 }
 
 type MediaState struct {
@@ -94,6 +106,7 @@ type Join struct {
 }
 
 type State struct {
+	CanManageEffects   bool           `json:"can_manage_effects,omitempty"`
 	Recording          bool           `json:"recording,omitempty"`
 	RecordingAutomatic bool           `json:"recording_automatic,omitempty"`
 	RecordingSpeech    bool           `json:"recording_speech,omitempty"`
@@ -111,23 +124,24 @@ type State struct {
 }
 
 type meetingRoom struct {
-	record                   recordingState
-	restores                 []restorePart
-	recordBusy               bool
-	shards                   []*mediaNode
-	id, title, tenant, owner string
-	expires, emptySince      time.Time
-	members                  map[string]*member
-	byUser                   map[string]*member
-	lobby                    map[string]*lobbyEntry
-	speakers                 map[string]int
-	banned                   map[string]string // user or guest identity to removed session
-	slots                    [meetingmedia.MaxStageSize]*member
-	mediaSlots               int
-	ready                    int
-	stage                    *mediaNode
-	reserved                 bool
-	webinar                  bool
+	effect                       string
+	record                       recordingState
+	restores                     []restorePart
+	recordBusy                   bool
+	shards                       []*mediaNode
+	id, title, tenant, owner     string
+	expires, emptySince, started time.Time
+	members                      map[string]*member
+	byUser                       map[string]*member
+	lobby                        map[string]*lobbyEntry
+	speakers                     map[string]int
+	banned                       map[string]string // user or guest identity to removed session
+	slots                        [meetingmedia.MaxStageSize]*member
+	mediaSlots                   int
+	ready                        int
+	stage                        *mediaNode
+	reserved                     bool
+	webinar                      bool
 }
 
 type mediaNode struct {
@@ -276,7 +290,7 @@ func (s *Service) create(account Account, id string, input CreateOptions) (Room,
 	}
 	now := time.Now()
 	room := &meetingRoom{id: id, title: title, tenant: account.TenantID, owner: account.UserID, mediaSlots: mediaSlots,
-		expires: now.Add(roomLifetime), emptySince: now, members: make(map[string]*member), byUser: make(map[string]*member), webinar: input.Webinar, speakers: speakers}
+		expires: now.Add(roomLease), emptySince: now, members: make(map[string]*member), byUser: make(map[string]*member), webinar: input.Webinar, speakers: speakers}
 	s.rooms[room.id] = room
 	return room.view(), nil
 }
@@ -501,6 +515,10 @@ func (s *Service) NegotiateWindows(ctx context.Context, account Account, id, ses
 		p.windows = windows
 		p.negotiating, p.ready, p.reconnect, p.expires = false, true, false, time.Now().Add(memberLease)
 		r.ready++
+		if r.started.IsZero() {
+			r.started = time.Now()
+		}
+		r.renew(time.Now())
 		// Commit the policy decision with the offer. An existing intent (including
 		// an explicit stop) must never be replaced by a repeat offer.
 		if s.recordingEnabled && s.autoRecord && r.record.ID == "" && r.organizer(p) {
@@ -554,6 +572,7 @@ type AudioAssignment struct {
 }
 
 type StateRequest struct {
+	Effect          string           `json:"effect,omitempty"`
 	RecordingAction string           `json:"recording_action,omitempty"`
 	RecordingLayout string           `json:"recording_layout,omitempty"`
 	RecordingScreen string           `json:"recording_screen,omitempty"`
@@ -575,6 +594,10 @@ func (s *Service) Sync(ctx context.Context, account Account, id, session string,
 	// remains specific to ordinary meetings, including for the organizer.
 	organizer := r.organizer(p)
 	canManageAudio := organizer && !r.webinar
+	if input.Effect != "" && (!organizer || !p.ready || p.reconnect || input.Restart || !validEffect(input.Effect)) {
+		s.mu.Unlock()
+		return State{}, ErrInvalid
+	}
 	previousRecord := r.record
 	rec, action, recErr := s.recordRequest(r, p, organizer, input)
 	if recErr != nil {
@@ -691,6 +714,7 @@ func (s *Service) Sync(ctx context.Context, account Account, id, session string,
 	// renewal at most once per 5s, but never defer actual media state changes.
 	if s.beforeJoin == nil || time.Until(p.expires) <= memberLease-5*time.Second {
 		p.expires = time.Now().Add(memberLease)
+		r.renew(time.Now())
 	}
 	if p.slot >= 0 {
 		p.state = input.MediaState
@@ -712,8 +736,12 @@ func (s *Service) Sync(ctx context.Context, account Account, id, session string,
 			return State{}, ErrNotFound
 		}
 	}
+	if input.Effect != "" {
+		r.effect = input.Effect
+	}
 	result := State{Room: r.view(), Participants: []Participant{}, CanManageAudio: canManageAudio, Recording: r.record.Status == "recording", RecordingPart: r.record.Part, RecordingAutomatic: r.record.Automatic, RecordingSpeech: r.record.Speech}
 	if organizer {
+		result.CanManageEffects = true
 		result.CanRecord = s.recordingEnabled
 		result.RecordingID, result.RecordingStatus = r.record.ID, r.record.Status
 		if uncertain {
@@ -832,8 +860,19 @@ func (r *meetingRoom) stageSize() int {
 	return r.mediaSlots
 }
 
+// Do not keep an abandoned room alive via previews or lobby polling.
+func (r *meetingRoom) renew(now time.Time) {
+	if r.expires.Sub(now) <= roomLease/2 && now.Before(r.expires) {
+		r.expires = now.Add(roomLease)
+	}
+}
+
 func (r *meetingRoom) view() Room {
-	return Room{ID: r.id, Title: r.title, Expires: r.expires, Participants: r.ready, Capacity: r.capacity(), StageSize: r.mediaSlots, Webinar: r.webinar}
+	var elapsed int64
+	if !r.started.IsZero() {
+		elapsed = max(0, int64(time.Since(r.started)/time.Second))
+	}
+	return Room{Effect: r.effect, ElapsedSeconds: elapsed, ID: r.id, Title: r.title, Expires: r.expires, Participants: r.ready, Capacity: r.capacity(), StageSize: r.mediaSlots, Webinar: r.webinar}
 }
 
 func (s *Service) iceServers(r *meetingRoom, p *member) []ICEServer {
@@ -863,6 +902,8 @@ func (s *Service) detach(r *meetingRoom, p *member, now time.Time) {
 	}
 	if len(r.members) == 0 {
 		r.emptySince = now
+		r.started = time.Time{}
+		r.effect = ""
 		if r.reserved {
 			if len(r.shards) > 0 {
 				for i, n := range r.shards {

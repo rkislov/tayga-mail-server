@@ -2,6 +2,7 @@
 package flowsync
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -63,12 +64,16 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, op
 	// before requesting subsequent buffers.
 	f := mapiFastFragment{useCPID: send&2 != 0}
 	view := object.associated
-	change := mapiXID(b.syncReplica(), object.imported.before.Counter)
+	if trace := traceRequestFromContext(ctx); trace != nil && !view.normal && object.folder == b.tree.special[4] && bytes.Equal(view.property(0x001a001f), mapiUnicode(nil, listSettingsClass)) {
+		trace.MAPIEmptyListSettings = new(bool)
+		*trace.MAPIEmptyListSettings = emptyListSettings(view.values)
+	}
+	change := mapiCurrentChange(b.syncReplica(), object.imported.before.Counter, view.changeKey)
 	pcl, ok := mapiReadPCL(object.imported.lineage)
 	if !ok || !pcl.include(change) {
 		return reply(mapiCallFailed)
 	}
-	if !b.transferProperties(ctx, &f, &filter, view.values, send) {
+	if !b.transferProperties(ctx, &f, &filter, view.values, send, !view.normal && object.folder == b.tree.special[4]) {
 		return reply(mapiCallFailed)
 	}
 	if filter.includes(fxModified) {
@@ -91,7 +96,7 @@ func (b *mapiROPBatch) fastTransferCopyTo(ctx context.Context, r *mapiReader, op
 
 // Copy and ICS must serialize the same metadata with the same filters.
 // User-supplied properties never override the server-owned change header.
-func (b *mapiROPBatch) transferProperties(ctx context.Context, f *mapiFastFragment, filter *mapiSyncContext, values map[uint32][]byte, send byte) bool {
+func (b *mapiROPBatch) transferProperties(ctx context.Context, f *mapiFastFragment, filter *mapiSyncContext, values map[uint32][]byte, send byte, inboxFAI bool) bool {
 	for _, tag := range slices.Sorted(maps.Keys(values)) {
 		id := uint16(tag >> 16)
 		// MS-OXCFXICS 2.2.4.3.20 and 3.2.5.12. Property errors are
@@ -107,6 +112,16 @@ func (b *mapiROPBatch) transferProperties(ctx context.Context, f *mapiFastFragme
 		}
 		tag, value, ok := mapiCopyStrings(tag, values[tag], send)
 		if !ok || !f.associatedProperty(tag, value) {
+			return false
+		}
+	}
+	// Keep the binary value advertised by GetProps/GetPropList on a
+	// list-settings message consistent with an unfiltered transfer. A
+	// stored value (even an empty one) was already serialized above.
+	const optional = 0x0e0b0102
+	view := associatedEdit{values: values}
+	if _, stored := values[optional]; inboxFAI && !stored && filter.includes(optional) && bytes.Equal(view.property(0x001a001f), mapiUnicode(nil, listSettingsClass)) {
+		if !f.associatedProperty(optional, view.property(optional)) {
 			return false
 		}
 	}

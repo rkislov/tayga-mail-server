@@ -79,7 +79,7 @@ func TestClusterSnapshotWebinarAndLobby(t *testing.T) {
 		{"joined", LobbyAdmitted}, {"waiting", LobbyWaiting}, {"allowed", LobbyAdmitted}, {"declined", LobbyDeclined},
 	} {
 		account := guest(test.name)
-		if status, err := s.RequestGuestAdmission(account, r.id); err != nil || status != LobbyWaiting {
+		if status, err := s.RequestGuestAdmission(account, r.id, false); err != nil || status != LobbyWaiting {
 			t.Fatal(status, err)
 		}
 		if test.status != LobbyWaiting {

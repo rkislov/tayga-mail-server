@@ -129,6 +129,52 @@ func verifyOutlookStreams(t *testing.T, call func([]byte, ...uint32) ([]byte, []
 	}
 	call([]byte{1, 0, 1}, logon, read)
 	verifyViewProperties(t, call, logon, open)
+	// MS-OXOCFG 3.1.4.2 closes the settings stream with Release, without
+	// CommitStream. Only SaveChangesMessage makes the property durable.
+	const dictionary = 0x7c070102
+	xml := []byte(`<UserConfiguration><Info version="Outlook.12"/><Data/></UserConfiguration>`)
+	writeDict := binary.LittleEndian.AppendUint16(append(stream(dictionary, 2), 0x2d, 0, 2), uint16(len(xml)))
+	writeDict = append(append(writeDict, xml...), 1, 0, 2)
+	readDict := mapiTestTags(7, 1, dictionary)
+	wantDict := append(binary.LittleEndian.AppendUint16([]byte{7, 1, 0, 0, 0, 0, 0}, uint16(len(xml))), xml...)
+	for _, persist := range []bool{false, true} {
+		edit := open(1)
+		ops := bytes.Clone(writeDict)
+		if persist {
+			ops = append(ops, save...)
+		}
+		resp, h := call(append(ops, readDict...), folder, edit, mapiTestUnused)
+		check(resp, 0x2b, 0)
+		check(resp[10:], 0x2d, 0)
+		if h[2] != mapiTestUnused || binary.LittleEndian.Uint16(resp[16:]) != uint16(len(xml)) {
+			t.Fatalf("dictionary write/release: %x %x", resp, h)
+		}
+		row := resp[18:]
+		if persist {
+			check(row, 0x0c, 0)
+			row = row[15:]
+		}
+		if !bytes.Equal(row, wantDict) {
+			t.Fatalf("released dictionary on edit handle: %x", row)
+		}
+		call([]byte{1, 0, 0}, edit)
+		reader := open(0)
+		got, _ := call(readDict, logon, reader)
+		if !persist {
+			if !bytes.Equal(got, []byte{7, 1, 0, 0, 0, 0, 1, 10, 15, 1, 4, 128}) {
+				t.Fatalf("unsaved dictionary persisted: %x", got)
+			}
+		} else {
+			fx, handles := call(copyReq, logon, reader, mapiTestUnused)
+			check(fx, 0x4d, 0)
+			check(fx[6:], 0x4e, 0)
+			if !bytes.Equal(got, wantDict) || len(fx) < 21 || !bytes.Equal(mapiTestSyncBinary(t, fx[21:], dictionary), xml) {
+				t.Fatalf("saved dictionary differs after reopening: %x / %x", got, fx)
+			}
+			call([]byte{1, 0, 2}, handles...)
+		}
+		call([]byte{1, 0, 0}, reader)
+	}
 	// Apply a restriction to private rows, query position, clear and retry.
 	table := append([]byte{5, 0, 0, 1, 2}, mapiTestTags(0x12, 1, 0x674a0014)...)
 	resp, th := call(table, folder, mapiTestUnused)

@@ -181,3 +181,80 @@ func TestPlacesThousandParticipantsAcrossRooms(t *testing.T) {
 		}
 	}
 }
+
+func TestRunningMeetingRenewsBeyondOriginalDeadline(t *testing.T) {
+	s, _ := recoveryService(t, 20)
+	a, r, j := recoveryRoom(t, s)
+	s.mu.Lock()
+	r.started = time.Now().Add(-25 * time.Hour)
+	r.expires = time.Now().Add(10 * time.Second)
+	deadline := r.expires
+	s.mu.Unlock()
+	report, err := s.Sync(t.Context(), a, r.id, j.Session, StateRequest{})
+	if err != nil || report.Room.ElapsedSeconds < 25*3600 || report.Room.Expires.Before(deadline.Add(time.Hour)) {
+		t.Fatalf("active call not renewed: %+v, %v", report.Room, err)
+	}
+	s.mu.Lock()
+	snapshot, encodeErr := encodeClusterRoom(r)
+	s.mu.Unlock()
+	if encodeErr != nil {
+		t.Fatal(encodeErr)
+	}
+	restored, err := s.decodeClusterRoom(snapshot, a.TenantID, r.id, a.UserID)
+	if err != nil || restored.view().ElapsedSeconds < 25*3600 {
+		t.Fatal("timer lost across restore", err)
+	}
+	s.reap(deadline, false)
+	if _, err := s.Room(a, r.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Leave(a, r.id, j.Session); err != nil {
+		t.Fatal(err)
+	}
+	if room, err := s.Room(a, r.id); err != nil || room.ElapsedSeconds != 0 {
+		t.Fatal("elapsed time not reset")
+	}
+	s.reap(time.Now().Add(roomIdle+time.Second), false)
+	if _, err := s.Room(a, r.id); !errors.Is(err, ErrNotFound) {
+		t.Fatal("unused room survived")
+	}
+}
+
+func TestMeetingEffectsBelongToOrganizerAndCurrentCall(t *testing.T) {
+	s, _ := recoveryService(t, 20)
+	host, r, j := recoveryRoom(t, s)
+	other := Account{TenantID: host.TenantID, UserID: "other"}
+	peer := recoveryJoin(t, s, other, r.id)
+	if _, err := s.Sync(t.Context(), other, r.id, peer.Session, StateRequest{Effect: "summer"}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("participant changed effect", err)
+	}
+	if _, err := s.Sync(t.Context(), host, r.id, j.Session, StateRequest{Effect: "external"}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("unsupported effect", err)
+	}
+	for _, effect := range []string{"winter", "spring", "summer", "autumn", "off", "autumn"} {
+		state, err := s.Sync(t.Context(), host, r.id, j.Session, StateRequest{Effect: effect})
+		if err != nil || !state.CanManageEffects || state.Room.Effect != effect {
+			t.Fatal("organizer effect", effect, err)
+		}
+		state, err = s.Sync(t.Context(), other, r.id, peer.Session, StateRequest{})
+		if err != nil || state.CanManageEffects || state.Room.Effect != effect {
+			t.Fatal("participant effect", effect, err)
+		}
+	}
+	restored, err := s.decodeClusterRoom(snapshotBytes(t, r), r.tenant, r.id, r.owner)
+	if err != nil || restored.effect != "autumn" {
+		t.Fatal("lost room effect", err)
+	}
+	if err := s.Leave(host, r.id, j.Session); err != nil {
+		t.Fatal(err)
+	}
+	if r.effect != "autumn" {
+		t.Fatal("lost effect while participant was present")
+	}
+	if err := s.Leave(other, r.id, peer.Session); err != nil {
+		t.Fatal(err)
+	}
+	if r.effect != "" {
+		t.Fatal("effect carried over to a new call")
+	}
+}

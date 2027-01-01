@@ -15,11 +15,18 @@ import (
 type MAPIAssociated struct {
 	Key, Counter    uint64
 	Modified        int64
+	Initial         bool // Allocation reserves consecutive content and read counters. Later saves replace only the content counter.
 	Values, Lineage []byte
+	ImportedVersion []byte // Optional client FILETIME and XID, independent of editable properties.
 }
 
+// Only property rows use this versioned suffix on the opaque revision.
+// The property bag stays readable by older servers. Any ordinary save
+// (including after a rollback) replaces the entire revision with a digest.
+const associatedImportMarker = ":ics1:"
+
 func (s *Store) MAPIAssociatedItems(ctx context.Context, user, scope string, key uint64) ([]MAPIAssociated, error) {
-	query := `SELECT a.object_key,v.content_counter,a.modified_ms,a.props,v.lineage
+	query := `SELECT a.object_key,v.content_counter,a.modified_ms,a.props,v.lineage,v.read_counter=v.content_counter+1,v.revision
  FROM mapi_associated a JOIN mapi_sync_versions v
  ON v.user_id=a.user_id AND v.scope=a.scope AND v.object_key=a.object_key
  WHERE a.user_id=? AND a.scope=?`
@@ -37,8 +44,18 @@ func (s *Store) MAPIAssociatedItems(ctx context.Context, user, scope string, key
 	total := 0
 	for rows.Next() {
 		var a MAPIAssociated
-		if err := rows.Scan(&a.Key, &a.Counter, &a.Modified, &a.Values, &a.Lineage); err != nil {
+		var revision string
+		if err := rows.Scan(&a.Key, &a.Counter, &a.Modified, &a.Values, &a.Lineage, &a.Initial, &revision); err != nil {
 			return nil, err
+		}
+		if _, encoded, ok := strings.Cut(revision, associatedImportMarker); ok {
+			if len(encoded) < 50 || len(encoded) > 64 {
+				return nil, errors.New("invalid associated revision size")
+			}
+			a.ImportedVersion, err = hex.DecodeString(encoded)
+			if err != nil {
+				return nil, err
+			}
 		}
 		total += len(a.Values)
 		if total > 16<<20 || len(items) >= 512 {
@@ -60,6 +77,12 @@ func (s *Store) SaveMAPIAssociated(ctx context.Context, user, scope, id string, 
 	defer tx.Rollback()
 	digest := sha256.Sum256(a.Values)
 	revision := hex.EncodeToString(digest[:])
+	if len(a.ImportedVersion) > 0 {
+		if len(a.ImportedVersion) < 25 || len(a.ImportedVersion) > 32 {
+			return 0, ErrUnauthorized
+		}
+		revision += associatedImportMarker + hex.EncodeToString(a.ImportedVersion)
+	}
 	if a.Counter == 0 {
 		receipt, ok := ctx.Value(mapiReplicaImportContext{}).(MAPIReplicaImport)
 		if !ok || receipt.Kind != "associated" || receipt.User != user || receipt.Scope != scope || receipt.Key != a.Key {

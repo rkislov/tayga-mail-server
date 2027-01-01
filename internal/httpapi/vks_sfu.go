@@ -121,7 +121,11 @@ func (s *Server) joinSFURoom(w http.ResponseWriter, r *http.Request, account mee
 		}
 	}
 	joined.Room.ID = meeting.Room
-	joined.CanModerateGuests = meeting.CanModerateGuests(account.UserID)
+	// The owner can enable PIN access in another tab after joining. Let
+	// the client display new requests, but still authorize each decision
+	// against the current room record in serveSFURoom.
+	joined.CanModerateGuests = meeting.CanModerateGuests(account.UserID) ||
+		(meeting.SupportsGuestPIN() && account.UserID == meeting.OwnerID)
 	response := sfuJoinResponse{Join: joined, CaptionChannel: true}
 	brand, err := s.resolveBranding(r.Context(), meeting.TenantID, meeting.DomainID)
 	if err != nil {

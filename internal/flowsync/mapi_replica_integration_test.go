@@ -97,7 +97,12 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		t.Helper()
 		f := open(fid)
 		c := collector(f, 1)
-		change := mapiTestReplicaChange(key(offset), foreignCK(revision), nil)
+		// Outlook uses a 16-byte namespace and a four-byte local identifier.
+		// Its ChangeKey is independent of the store's six-byte change number.
+		ck := append(bytes.Repeat([]byte{0x53}, 16), 0, 0, 0, revision)
+		change := mapiTestReplicaChange(key(offset), ck, nil)
+		const modified = 134000000000001237
+		binary.LittleEndian.PutUint64(change[7+4+2+22+4:], modified)
 		change[4] = 0x10
 		request := append(bytes.Clone(change), 0x10, 0, 1, 0, 0)
 		result, h := call(request, c, mapiTestUnused)
@@ -127,13 +132,15 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 			}
 			return append(bytes.Clone(guid), binary.BigEndian.AppendUint64(nil, current.Counter)[2:]...)
 		}
-		ck := changeKey()
+		if bytes.Equal(ck, changeKey()) {
+			t.Fatal("foreign CK replaced by internal CN")
+		}
 		want := append([]byte{0, 1, 5, 0, 0, 0}, mapiTestUTF16("private-folder-view")...)
-		want = append(append(want, 22, 0), ck...)
+		want = append(append(want, byte(len(ck)), 0), ck...)
 		meta := 6 + len(want)
-		if len(got) <= meta+10 || binary.LittleEndian.Uint64(got[meta:]) == 0 ||
-			int(binary.LittleEndian.Uint16(got[meta+8:])) != len(got)-meta-10 || !bytes.Contains(got[meta+10:], ck) {
-			t.Fatal("missing inline view state")
+		if len(got) <= meta+10 || binary.LittleEndian.Uint64(got[meta:]) != modified ||
+			int(binary.LittleEndian.Uint16(got[meta+8:])) != len(got)-meta-10 || !bytes.Equal(got[meta+10:], append([]byte{byte(len(ck))}, ck...)) {
+			t.Fatalf("imported FAI CK, FILETIME or predecessor list changed: %x", got)
 		}
 		if !bytes.Equal(got[6:meta], want) || binary.LittleEndian.Uint64(result[15:]) != id(offset) {
 			t.Fatalf("associated properties after save: %x, want %x", got, want)
@@ -182,6 +189,38 @@ func verifyMAPIOfflineReplica(t *testing.T, execute func([]byte) []byte, store s
 		visible, _ := getState(f, 1, nil)
 		if bytes.Contains(visible, mapiTestUTF16("private-folder-view")) {
 			t.Fatal("metadata appeared in mail")
+		}
+
+		// A second offline client sends a full replacement. It has seen the
+		// first foreign CK, but never saw the store's internal counter.
+		secondCK := append(bytes.Repeat([]byte{0x54}, 16), 0, 0, 0, 4)
+		previous := append([]byte{byte(len(ck))}, ck...)
+		second := mapiTestReplicaChange(key(offset), secondCK, previous)
+		second[4] = 0x10
+		reply, openedSecond := call(second, c, mapiTestUnused)
+		success(reply, 0x72)
+		replacement := mapiTestTaggedText(1, 0x001a001f, "IPM.Microsoft.FolderDesign.NamedView")
+		replacement = append(replacement, 0x0c, 0, 0, 1, 2)
+		reply, _ = call(replacement, c, openedSecond[1])
+		success(reply, 0x0a)
+		success(reply[8:], 0x0c)
+		release(openedSecond[1])
+		reopened, version := reopen(fid, 0)
+		success(reopened, 3)
+		reply, _ = call(mapiTestTags(7, 1, 0x65e20102, 0x65e30102, 0x0037001f), logon, version[1])
+		success(reply, 7)
+		expectedPCL := append(bytes.Clone(previous), append([]byte{byte(len(secondCK))}, secondCK...)...)
+		wanted := append([]byte{1, 0, byte(len(secondCK)), 0}, secondCK...)
+		wanted = append(wanted, 0, byte(len(expectedPCL)), 0)
+		wanted = append(wanted, expectedPCL...)
+		wanted = append(wanted, 0x0a, 0x0f, 1, 4, 0x80)
+		if !bytes.Equal(reply[6:], wanted) {
+			t.Fatalf("incorrect replacement state: %x", reply)
+		}
+		release(version[1])
+		retry, _ = call(second, c, mapiTestUnused)
+		if len(retry) != 6 || binary.LittleEndian.Uint32(retry[2:]) != 0x80040801 {
+			t.Fatalf("second upload replay: %x", retry)
 		}
 
 		// Two clients editing the same view. The stale save and its immediate
@@ -934,7 +973,7 @@ func verifyViewCopy(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32
 	req[5] = 0
 	got, _ := call(req, source)
 	success(got, 7)
-	want := append([]byte{1, 0, 22, 0}, ck...)
+	want := append([]byte{1, 0, byte(len(ck)), 0}, ck...)
 	want = append(binary.LittleEndian.AppendUint16(append(want, 0), uint16(len(pcl))), pcl...)
 	want = append(append(want, 0), fx[mt+4:mt+12]...)
 	// Missing client data must remain a per-property error.
@@ -946,7 +985,7 @@ func verifyViewCopy(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint32
 	viewData := getView(copyTo)
 	subject := mapiTestUTF16("private-folder-view")
 	subjectProp := binary.LittleEndian.AppendUint32([]byte{0x1f, 0, 0x37, 0}, uint32(len(subject)))
-	keyProp := append([]byte{2, 1, 0xe2, 0x65, 22, 0, 0, 0}, ck...)
+	keyProp := append([]byte{2, 1, 0xe2, 0x65, byte(len(ck)), 0, 0, 0}, ck...)
 	children := []byte{3, 0, 0x16, 0x40, 0xd, 0, 0x12, 0xe, 3, 0, 0x16, 0x40, 0xd, 0, 0x13, 0xe}
 	if !bytes.Contains(viewData, append(subjectProp, subject...)) || !bytes.Contains(viewData, keyProp) || !bytes.HasSuffix(viewData, children) {
 		t.Fatalf("view transfer missing saved properties: %x", viewData)
@@ -1209,6 +1248,7 @@ func verifyMAPIViews(t *testing.T, call func([]byte, ...uint32) ([]byte, []uint3
 	}
 	release(rh[1])
 	verifyOutlookStreams(t, call, logon, folder, inbox, mid)
+	verifyMAPIInboxSettings(t, call, folder, inbox)
 	for _, name := range []string{"IPM.Configuration.MessageListSettings", "IPM.ExtendedRule.Message"} {
 		out, edit := call(append(bytes.Clone(create), 1), folder, mapiTestUnused)
 		code(out, 0)

@@ -24,11 +24,14 @@ type associatedStore interface {
 	SaveMAPIAssociated(context.Context, string, string, string, storage.MAPIAssociated) (uint64, error)
 }
 type associatedEdit struct {
-	normal   bool // regular contents of a non-IPM folder, not an FAI row
-	key      uint64
-	modified time.Time
-	readOnly bool
-	values   map[uint32][]byte
+	normal    bool // regular contents of a non-IPM folder, not an FAI row
+	key       uint64
+	modified  time.Time
+	changeKey []byte
+	importing bool // Only the first SaveChanges of an ICS upload preserves its CK.
+	readOnly  bool
+	streamErr uint32 // A failed implicit commit invalidates this edit until the message is reopened.
+	values    map[uint32][]byte
 }
 
 func (a *associatedEdit) size() int {
@@ -89,7 +92,7 @@ func (b *mapiROPBatch) createPropertyItem(ctx context.Context, output int, logon
 	return out
 }
 
-func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collector uint32, parent mapiObject, source, change []byte, lineage mapiPCL, normal bool) []byte {
+func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collector uint32, parent mapiObject, source, change, timestamp []byte, lineage mapiPCL, normal bool) []byte {
 	reply := func(code uint32) []byte { return mapiROPResult(ropSyncImportMessage, output, code) }
 	folder, ok := b.tree.folders[parent.folder]
 	if !ok || folder.shared {
@@ -113,8 +116,15 @@ func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collect
 	}
 	receipt := &mapiImport{collector: collector, scope: scope}
 	id := b.nativeReplicaID("associated", key)
-	edit := &associatedEdit{normal: normal, key: key, values: map[uint32][]byte{}}
+	modified := mapiReadFileTime(timestamp)
+	if modified == nil || !bytes.Equal(lineage[[16]byte(change[:16])], change) {
+		return reply(mapiBadROP)
+	}
+	edit := &associatedEdit{normal: normal, key: key, values: map[uint32][]byte{}, changeKey: bytes.Clone(change), modified: *modified, importing: true}
 	if len(local) == 0 {
+		if code := b.checkAssociatedHistory(lineage, nil, 0); code != 0 {
+			return reply(code)
+		}
 		if _, code := b.newReplicaKey(ctx, source); code != 0 {
 			return reply(code)
 		}
@@ -126,22 +136,20 @@ func (b *mapiROPBatch) importAssociated(ctx context.Context, output int, collect
 		if !ok {
 			return reply(mapiCallFailed)
 		}
-		if seen.contains(change) {
-			return reply(mapiSyncIgnore)
-		}
-		serverKey := mapiXID(b.syncReplica(), current.Counter)
-		if !lineage.contains(serverKey) {
-			return reply(mapiSyncConflict)
-		}
-		for _, xid := range seen {
-			if !lineage.include(xid) {
-				return reply(mapiBadROP)
-			}
-		}
-		receipt.before = storage.MAPISyncObserved{ID: id, Counter: current.Counter}
-		if json.Unmarshal(current.Values, &edit.values) != nil || edit.values == nil {
+		existing, ok := b.decodeAssociated(current, normal)
+		if !ok {
 			return reply(mapiCallFailed)
 		}
+		serverKey := mapiCurrentChange(b.syncReplica(), current.Counter, existing.changeKey)
+		if !seen.include(serverKey) {
+			return reply(mapiCallFailed)
+		}
+		if code := b.checkAssociatedHistory(lineage, seen, current.Counter); code != 0 {
+			return reply(code)
+		}
+		// An ICS import replaces all properties (MS-OXCFXICS 3.3.5.8.7).
+		// Partial edits enter through OpenMessage instead.
+		receipt.before = storage.MAPISyncObserved{ID: id, Counter: current.Counter}
 	}
 	receipt.lineage = lineage.marshal()
 	if len(receipt.lineage) > mapiMaxPCLBytes-25 || edit.size()+b.draftMemory(0) > mapiMaxDraftBytes {
@@ -188,13 +196,12 @@ func (b *mapiROPBatch) openAssociated(ctx context.Context, output int, logon byt
 	if status := b.addHandle(output, obj); status != 0 {
 		return reply(status)
 	}
-	// Empty subject prefix, normalized subject and recipient table.
-	return append(reply(0), 0, 1, 1, 0, 0, 0, 0, 0)
+	return obj.associated.appendMessageInfo(reply(0))
 }
 
 func (b *mapiROPBatch) associatedObject(fid uint64, logon byte, row storage.MAPIAssociated, readOnly, normal bool) (mapiObject, bool) {
-	edit := &associatedEdit{key: row.Key, modified: time.UnixMilli(row.Modified), readOnly: readOnly}
-	if row.Key == 0 || row.Counter == 0 || json.Unmarshal(row.Values, &edit.values) != nil || edit.values == nil {
+	edit, ok := b.decodeAssociated(row, normal)
+	if !ok {
 		return mapiObject{}, false
 	}
 	// A locally created item has no remote predecessor. SQLite can
@@ -202,7 +209,7 @@ func (b *mapiROPBatch) associatedObject(fid uint64, logon byte, row storage.MAPI
 	if row.Lineage == nil {
 		row.Lineage = []byte{}
 	}
-	edit.normal = normal
+	edit.readOnly = readOnly
 	scope := associatedScope(fid)
 	if normal {
 		scope = privateContentsScope(fid)
@@ -235,13 +242,20 @@ func (b *mapiROPBatch) associatedRows(ctx context.Context, table mapiObject) ([]
 	if err != nil {
 		return nil, false
 	}
-	rows := make([]mapiObject, len(items))
-	for i, item := range items {
+	var settings inboxSettings
+	if table.faiTable {
+		settings = b.inboxSettings(folder.fid, items)
+	}
+	rows := make([]mapiObject, 0, len(items)-settings.count)
+	for _, item := range items {
+		if settings.redundant.has(item.Key) {
+			continue
+		}
 		obj, ok := b.associatedObject(folder.fid, table.logon, item, true, !table.faiTable)
 		if !ok {
 			return nil, false
 		}
-		rows[i] = obj
+		rows = append(rows, obj)
 	}
 	return rows, true
 }
@@ -256,7 +270,7 @@ func (a *associatedEdit) property(tag uint32) []byte {
 	// Never persist it or synthesise replica/change identifiers.
 	if tag == 0x0e0b0102 {
 		class := a.property(0x001a001f)
-		if bytes.Equal(class, mapiUnicode(nil, "IPM.Configuration.MessageListSettings")) ||
+		if bytes.Equal(class, mapiUnicode(nil, listSettingsClass)) ||
 			bytes.Equal(class, mapiUnicode(nil, "IPM.ExtendedRule.Message")) {
 			return mapiBinaryProperty(nil)
 		}
@@ -360,14 +374,18 @@ func (b *mapiROPBatch) commitAssociatedStream(handle uint32, current *associated
 }
 
 type mapiSaveResult struct {
-	key      uint64
-	modified time.Time
-	counter  uint64
-	status   uint32
+	changeKey []byte
+	key       uint64
+	modified  time.Time
+	counter   uint64
+	status    uint32
 }
 
 func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObject, readOnly bool) []byte {
 	a := o.associated
+	if a.streamErr != 0 {
+		return mapiROPResult(ropSaveChangesMessage, index, a.streamErr)
+	}
 	if a.readOnly || o.imported == nil || b.pendingSaves[o.imported] != nil || b.hasUncommittedDraftStream(handle) {
 		return mapiROPResult(ropSaveChangesMessage, index, mapiAccessDenied)
 	}
@@ -375,6 +393,9 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 		b.pendingSaves = make(map[*mapiImport]*mapiSaveResult)
 	}
 	saved := &mapiSaveResult{key: a.key, modified: time.Now().Truncate(time.Millisecond)}
+	if a.importing {
+		saved.changeKey, saved.modified = a.changeKey, a.modified
+	}
 	b.pendingSaves[o.imported] = saved
 	answer := binary.LittleEndian.AppendUint64(append(mapiROPResult(ropSaveChangesMessage, index, 0), byte(input)), 0)
 	b.effects = append(b.effects, mapiWriteEffect{answer: answer, apply: func(ctx context.Context) (status uint32) {
@@ -397,6 +418,9 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 			receipt.create = &storage.MAPIReplicaImport{User: b.user.ID, Kind: "associated", ID: receipt.before.ID, Scope: receipt.scope, Key: saved.key, Read: true, Lineage: receipt.lineage}
 		}
 		record := storage.MAPIAssociated{Key: saved.key, Counter: receipt.before.Counter, Values: raw, Modified: saved.modified.UnixMilli()}
+		if a.importing {
+			record.ImportedVersion = append(mapiFileTime(a.modified), a.changeKey...)
+		}
 		saved.counter, err = db.SaveMAPIAssociated(b.withSyncImport(ctx, mapiObject{imported: &receipt}), b.user.ID, receipt.scope, receipt.before.ID, record)
 		if errors.Is(err, storage.ErrMessageChanged) {
 			return mapiSyncConflict
@@ -414,7 +438,8 @@ func (b *mapiROPBatch) saveAssociated(index, input int, handle uint32, o mapiObj
 			next := *a
 			next.key = saved.key
 			next.readOnly = readOnly
-			next.modified = time.UnixMilli(record.Modified)
+			next.modified = saved.modified
+			next.changeKey, next.importing = saved.changeKey, false
 			receipt.before.Counter, receipt.create = saved.counter, nil
 			current.associated, current.imported = &next, &receipt
 			b.handles[handle] = current
@@ -469,9 +494,28 @@ func (b *mapiROPBatch) mergePropertyItems(ctx context.Context, folder mapiFolder
 	ids := slices.Clone(final.state[mapiSyncGiven])
 	seen := slices.Clone(s.initial[tag])
 	var protected mapiIDSet
+	var settings inboxSettings
+	var retired mapiIDSet
+	if !normal && !s.explicitMIDs && s.flags&flag != 0 {
+		settings = b.inboxSettings(folder.fid, rows)
+	}
 	for _, row := range rows {
 		id := mapiIDRange{row.Key, row.Key}
+		// All these objects still exist. A combined mail/FAI pass may
+		// have provisionally classified them as deleted.
 		protected = append(protected, id)
+		if settings.redundant.has(row.Key) {
+			// MS-OXCFXICS 2.2.4.3.3: only report previously given MIDs.
+			// Keep them in the checkpoint if notifications are suppressed.
+			if s.initial[mapiSyncGiven].has(row.Key) {
+				if s.flags&(mapiSyncNoDelete|mapiSyncIgnoreScope) == 0 {
+					retired = append(retired, id)
+				} else {
+					ids = append(ids, id)
+				}
+			}
+			continue
+		}
 		if s.flags&flag == 0 {
 			if s.initial[mapiSyncGiven].has(row.Key) {
 				ids = append(ids, id)
@@ -483,16 +527,26 @@ func (b *mapiROPBatch) mergePropertyItems(ctx context.Context, folder mapiFolder
 		if s.initial[mapiSyncGiven].has(row.Key) && s.initial[tag].has(row.Counter) {
 			continue
 		}
-		var props map[uint32][]byte
-		if json.Unmarshal(row.Values, &props) != nil || props == nil {
+		edit, ok := b.decodeAssociated(row, normal)
+		if !ok {
 			return mapiCallFailed
 		}
-		final.changes = append(final.changes, mapiSyncItem{folder: folder, objectID: mapiReplicaID(row.Key), change: row.Counter, lineage: row.Lineage, modified: time.UnixMilli(row.Modified), associated: props, normalMetadata: normal})
+		final.changes = append(final.changes, mapiSyncItem{folder: folder, objectID: mapiReplicaID(row.Key), change: row.Counter, lineage: row.Lineage, modified: edit.modified, changeKey: edit.changeKey, associated: edit.values, normalMetadata: normal})
 	}
 	final.deleted = final.deleted.minus(mapiNormalizeIDSet(protected))
 	final.state[mapiSyncGiven] = mapiNormalizeIDSet(ids)
+	if settings.count > 0 {
+		if trace := traceRequestFromContext(ctx); trace != nil {
+			trace.MAPISettingsDuplicates = settings.count
+			trace.MAPISettingsRetired = len(retired)
+		}
+		if len(retired) != 0 {
+			final.outOfScope = mapiNormalizeIDSet(retired)
+			final.state[mapiSyncGiven] = final.state[mapiSyncGiven].minus(final.outOfScope)
+		}
+	}
 	final.state[tag] = mapiNormalizeIDSet(seen)
-	if len(final.state[tag]) > mapiSyncMaxRanges || len(final.state[mapiSyncGiven]) > mapiSyncMaxRanges {
+	if len(final.outOfScope) > mapiSyncMaxRanges || len(final.deleted) > mapiSyncMaxRanges || len(final.state[tag]) > mapiSyncMaxRanges || len(final.state[mapiSyncGiven]) > mapiSyncMaxRanges {
 		return mapiOutOfMemory
 	}
 	return 0

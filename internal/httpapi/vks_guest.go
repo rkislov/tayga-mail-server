@@ -27,6 +27,7 @@ type calendarGuestRequest struct {
 	meeting   vks.Meeting
 	policy    vks.Effective
 	scheduled bool
+	direct    bool
 }
 
 // calendarGuestRoom is also used to invalidate restored sessions. Preserve
@@ -59,44 +60,49 @@ func (s *Server) calendarGuestRoom(ctx context.Context, record storage.CalendarV
 
 // Scheduled and instant conferences share the guest admission protocol. A
 // revoked calendar invitation must never fall back to another room. Only
-// the internal cluster lookup omits expectedHash to read the current verifier.
-func (s *Server) resolveGuestRoom(ctx context.Context, room, expectedHash string) (*calendarGuestRequest, string, error) {
+// the internal cluster lookup omits expectedHash to read the current verifiers.
+func (s *Server) resolveGuestRoom(ctx context.Context, room, expectedHash string, continuing bool) (*calendarGuestRequest, []string, error) {
 	record, err := s.store.GetCalendarVideoMeeting(ctx, room)
 	if err == nil {
 		if record.Room != room || (expectedHash != "" && subtle.ConstantTimeCompare([]byte(record.GuestTokenHash), []byte(expectedHash)) != 1) {
-			return nil, "", storage.ErrNotFound
+			return nil, nil, storage.ErrNotFound
 		}
 		req, err := s.calendarGuestRoom(ctx, record)
-		return req, record.GuestTokenHash, err
+		return req, []string{record.GuestTokenHash}, err
 	}
 	if !errors.Is(err, storage.ErrNotFound) {
-		return nil, "", err
+		return nil, nil, err
 	}
-	meeting, hash, err := (vks.Meetings{Store: s.store}).GuestRoom(ctx, room)
+	meeting, grants, err := (vks.Meetings{Store: s.store}).GuestRoom(ctx, room, continuing)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
-	if expectedHash != "" && subtle.ConstantTimeCompare([]byte(hash), []byte(expectedHash)) != 1 {
-		return nil, "", storage.ErrNotFound
+	var hashes []string
+	matched, direct := false, false
+	for _, grant := range grants {
+		hashes = append(hashes, grant.Hash)
+		if subtle.ConstantTimeCompare([]byte(grant.Hash), []byte(expectedHash)) == 1 {
+			matched, direct = true, grant.Direct
+		}
 	}
-	if !time.Now().Before(meeting.CreatedAt.Add(vks.GuestLifetime)) {
-		return nil, "", storage.ErrNotFound
+	if expectedHash != "" && !matched {
+		return nil, nil, storage.ErrNotFound
 	}
 	owner, err := s.store.GetUserByID(ctx, meeting.OwnerID)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	if !owner.Enabled || owner.AuthSource == "resource" || owner.TenantID != meeting.TenantID || owner.DomainID != meeting.DomainID {
-		return nil, "", storage.ErrNotFound
+		return nil, nil, storage.ErrNotFound
 	}
 	policy, err := s.vksPolicies().Resolve(ctx, vks.Scope{TenantID: meeting.TenantID, DomainID: meeting.DomainID})
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	if !policy.Enabled || policy.Provider != vks.ProviderSFU {
-		return nil, "", storage.ErrNotFound
+		return nil, nil, storage.ErrNotFound
 	}
-	return &calendarGuestRequest{meeting: meeting, policy: policy, scheduled: true}, hash, nil
+	return &calendarGuestRequest{meeting: meeting, policy: policy, scheduled: true, direct: direct}, hashes, nil
 }
 
 func validCalendarGuestAction(method string, parts []string) bool {
@@ -132,7 +138,9 @@ func (s *Server) calendarGuestRequest(r *http.Request) (*calendarGuestRequest, e
 	if len(parts) > 1 && (len(session) != 1 || !isCalendarGuestSecret(session[0])) {
 		return nil, meetings.ErrNotFound
 	}
-	req, _, err := s.resolveGuestRoom(r.Context(), parts[0], inviteHash)
+	// Only participant operations verify a live member lease and a session ID.
+	continuing := len(parts) >= 3 && parts[1] == "participants"
+	req, _, err := s.resolveGuestRoom(r.Context(), parts[0], inviteHash, continuing)
 	if err != nil {
 		return nil, meetings.ErrNotFound
 	}
@@ -144,25 +152,25 @@ func (s *Server) calendarGuestRequest(r *http.Request) (*calendarGuestRequest, e
 	return req, nil
 }
 
-// ClusterGuestInvite returns the only invitation that may keep existing
+// ClusterGuestInvites returns every active invitation that may keep existing
 // guests or admission requests alive. A calendar edit may have been committed
 // on a different node, including while a coordinator was unavailable.
-func (s *Server) ClusterGuestInvite(ctx context.Context, tenant, roomID string) (string, error) {
+func (s *Server) ClusterGuestInvites(ctx context.Context, tenant, roomID string) ([]string, error) {
 	room := "tms-" + strings.ReplaceAll(roomID, "-", "")
 	if id, ok := calendarMeetingID(room); !ok || id != roomID || tenant == "" {
-		return "", nil
+		return nil, nil
 	}
-	req, hash, err := s.resolveGuestRoom(ctx, room, "")
+	req, hashes, err := s.resolveGuestRoom(ctx, room, "", true)
 	if errors.Is(err, storage.ErrNotFound) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if req.meeting.TenantID != tenant || req.meeting.Room != room || !req.scheduled {
-		return "", nil
+		return nil, nil
 	}
-	return hash, nil
+	return hashes, nil
 }
 
 func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +186,11 @@ func (s *Server) handleCalendarVideoGuest(w http.ResponseWriter, r *http.Request
 func (s *Server) serveCalendarVideoGuest(w http.ResponseWriter, r *http.Request, req *calendarGuestRequest) {
 	roomID, parts, meeting, account := req.roomID, req.parts, req.meeting, req.account
 	if len(parts) == 1 && r.Method == http.MethodGet {
-		writeJSON(w, http.StatusOK, map[string]string{"id": meeting.Room, "title": meeting.Title})
+		preview := map[string]any{"id": meeting.Room, "title": meeting.Title}
+		if req.direct {
+			preview["direct_entry"] = true
+		}
+		writeJSON(w, http.StatusOK, preview)
 		return
 	}
 	waiting := len(parts) == 2 && parts[1] == "waiting"
@@ -222,7 +234,7 @@ func (s *Server) serveCalendarVideoGuest(w http.ResponseWriter, r *http.Request,
 			writeMeetingError(w, err)
 			return
 		}
-		status, err := s.meetings.RequestGuestAdmission(account, roomID)
+		status, err := s.meetings.RequestGuestAdmission(account, roomID, req.direct)
 		writeGuestAdmission(w, status, err)
 	case waiting && r.Method == http.MethodGet:
 		status, err := s.meetings.GuestAdmission(account, roomID)

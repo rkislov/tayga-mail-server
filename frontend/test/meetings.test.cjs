@@ -10,9 +10,11 @@ const source = fs.readFileSync(path.join(root, 'frontend/src/meetings.js'), 'utf
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const roomID = 'tms-' + 'a'.repeat(32);
 const invite = 'x'.repeat(43);
+const pinLink = 'y'.repeat(43);
 
-async function fixture(t, {size = 500, slot = 2, guest = false, webinar = false, saved, captions = false} = {}) {
-  const url = 'https://meeting.test/' + (guest ? 'meeting?room=' + roomID + '#guest=' + invite : '');
+async function fixture(t, {size = 500, slot = 2, guest = false, webinar = false, saved, captions = false,
+                           guestHash = 'guest=' + invite, autoJoin = true} = {}) {
+  const url = 'https://meeting.test/' + (guest ? 'meeting?room=' + roomID + '#' + guestHash : '');
   const dom = new JSDOM(shell, {url, runScripts: 'outside-only', pretendToBeVisual: true});
   const w = dom.window;
   if (saved) w.localStorage.setItem('tayga.meeting.layout.v1',saved);
@@ -88,7 +90,8 @@ async function fixture(t, {size = 500, slot = 2, guest = false, webinar = false,
     if (opts.method === 'DELETE') return null;
     if (path === '/api/v1/vks/meetings') return model.list;
     if (path.startsWith('/api/v1/vks/recordings/')) return model.archive;
-    if (path.endsWith('/waiting')) return {status:'admitted'};
+    if (path === '/api/v1/vks/guest-pin/' + roomID) return model.checkPIN();
+    if (path.endsWith('/waiting')) return {status:model.admission || 'admitted'};
     if (path.endsWith('/join')) return {session:'session', slot, room:model.room, ice_servers:[], caption_channel:captions};
     if (path.endsWith('/offer')) {
       if (model.offerError) {
@@ -118,12 +121,123 @@ async function fixture(t, {size = 500, slot = 2, guest = false, webinar = false,
   w.eval(source);
   if (!guest) await w.TaygaMeetings.open(roomID);
   else await tick();
+  if (!autoJoin) return {w, model, el, calls, last, submit};
   el('guest-display-name').value = 'Guest';
   submit();
   await tick();
   assert.equal(el('room').hidden, false, el('status').textContent);
   return {w, model, el, calls, last, pc:model.pcs[0]};
 }
+
+test('email guest invitations open the preview directly without asking for a PIN', async t => {
+  const {model, el} = await fixture(t, {guest:true, autoJoin:false});
+  assert.ok(el('guest-pin-form').hidden);
+  assert.ok(!el('preview').hidden && !el('guest-display-name').disabled);
+  assert.equal(model.requests.length, 1);
+  assert.equal(model.requests[0].path, '/api/v1/vks/guest/' + roomID);
+  assert.equal(model.requests[0].headers['X-Tayga-Guest-Invite'], invite);
+});
+
+const pinGuest = (t, guestHash = 'guest_pin=' + pinLink) => fixture(t, {guest:true, guestHash, autoJoin:false});
+
+test('PIN guest exchanges a leading-zero code before preview, then still needs admission', async t => {
+  const {w, model, el, submit, calls, last} = await pinGuest(t);
+  const input = el('guest-pin');
+  const url = w.location.href;
+  assert.equal(input.type, 'password');
+  assert.equal(input.inputMode, 'numeric');
+  assert.equal(w.document.activeElement, input);
+  assert.ok(el('preview').hidden && el('guest-display-name').disabled);
+  assert.notEqual(el('title').textContent, model.room.title);
+  input.value = '01234';
+  el('guest-pin-submit').click();
+  submit();
+  assert.equal(model.requests.length, 0);
+  const paste = new w.Event('paste', {cancelable:true});
+  paste.clipboardData = {getData: () => ' 012 345 '};
+  input.dispatchEvent(paste);
+  assert.equal(input.value, '012345');
+  const pending = Promise.withResolvers();
+  model.checkPIN = () => pending.promise;
+  el('guest-pin-submit').click();
+  el('guest-pin-submit').click();
+  assert.equal(input.value, '');
+  assert.ok(input.disabled && el('guest-pin-submit').disabled);
+  assert.equal(model.requests.length, 1);
+  const exchange = model.requests[0];
+  assert.equal(exchange.path, '/api/v1/vks/guest-pin/' + roomID);
+  assert.equal(exchange.method, 'POST');
+  assert.deepEqual(exchange.body, {link:pinLink, pin:'012345'});
+  assert.deepEqual({...exchange.headers}, {'Content-Type':'application/json'});
+  assert.equal(model.pcs.length + model.local.length, 0);
+  pending.resolve({invite});
+  await tick();
+  assert.equal(model.requests[1].path, '/api/v1/vks/guest/' + roomID);
+  assert.ok(el('guest-pin-form').hidden && !el('preview').hidden);
+  assert.equal(el('title').textContent, model.room.title);
+  assert.equal(w.document.activeElement, el('guest-display-name'));
+  model.admission = 'waiting';
+  el('guest-display-name').value = 'Visitor';
+  submit();
+  await tick();
+  assert.deepEqual(last('/waiting').body, {name:'Visitor'});
+  assert.ok(!el('lobby').hidden);
+  assert.equal(calls('/join').length + model.pcs.length + model.local.length, 0);
+  el('lobby-cancel').click();
+  model.admission = 'admitted';
+  submit();
+  await tick();
+  assert.ok(!el('room').hidden);
+  el('leave').click();
+  assert.ok(model.requests.every(r => r.credentials === 'omit' && !r.headers.Authorization));
+  assert.ok(model.requests.filter(r => r.method !== 'DELETE').every(r => r.cache === 'no-store'));
+  assert.ok(model.requests.slice(1).every(r => r.headers['X-Tayga-Guest-Invite'] === invite));
+  assert.doesNotMatch(JSON.stringify(model.requests.slice(1)), new RegExp('012345|' + pinLink));
+  assert.equal(w.location.href, url);
+  assert.equal(w.localStorage.length + w.sessionStorage.length, 0);
+  el('guest-reopen').click();
+  assert.ok(!el('guest-pin-form').hidden && el('preview').hidden);
+  assert.equal(el('guest-display-name').value, '');
+  assert.equal(input.value, '');
+});
+
+test('invalid PIN, rate limit, failed exchange and expired link never reveal the meeting', async t => {
+  const {model, el} = await pinGuest(t);
+  for (const [status, key] of [[403,'invalid'], [429,'limit'], [500,'error'], [200,'error'], [404,'expired']]) {
+    model.checkPIN = () => {
+      if (status === 200) return {invite:'invalid'};
+      throw Object.assign(Error('meeting_guest_pin_' + key), {status});
+    };
+    el('guest-pin').value = '000000';
+    el('guest-pin-submit').click();
+    await tick();
+    assert.equal(el('status').textContent, 'meeting_guest_pin_' + key);
+    assert.equal(el('guest-pin').value, '');
+    assert.equal(el('guest-pin-form').hidden, status === 404);
+    assert.ok(el('preview').hidden && el('guest-display-name').disabled);
+    assert.notEqual(el('title').textContent, model.room.title);
+  }
+  assert.ok(model.requests.every(r => r.path === '/api/v1/vks/guest-pin/' + roomID));
+});
+
+test('closing a pending PIN exchange discards late responses, malformed links fail locally', async t => {
+  const {model, el} = await pinGuest(t);
+  const pending = Promise.withResolvers();
+  model.checkPIN = () => pending.promise;
+  el('guest-pin').value = '012345';
+  el('guest-pin-submit').click();
+  el('close').click();
+  el('guest-reopen').click();
+  pending.resolve({invite});
+  await tick();
+  assert.equal(model.requests.length, 1);
+  assert.ok(!el('guest-pin-form').hidden && !el('guest-pin').disabled);
+  for (const hash of ['guest_pin=bad', 'guest_pin=' + pinLink + '&guest=' + invite]) {
+    const invalid = await pinGuest(t, hash);
+    assert.equal(invalid.model.requests.length, 0);
+    assert.equal(invalid.el('status').textContent, 'meeting_not_found');
+  }
+});
 
 test('500 seats negotiate 100 cameras and keep the shared audio independent of speaker pages', async t => {
   const {w, model, el, calls, last, pc} = await fixture(t);
@@ -768,7 +882,9 @@ test('recordings after leaving are lazy, scoped to native owned rooms and webina
   model.list={provider:'tayga_sfu',meetings:[owned,{...owned,owner_id:'other'},{...owned,webinar:true},{...owned,room:'../other'},{...owned,webinar:true,owner_id:'other'}]};
   model.archive={recordings:[]};
   await w.refreshVKS();
-  const list=w.$('vks-meetings');
+  assert.ok(!w.$('vks-meetings').querySelector('.meeting-archive'));
+  w.$('vks-history').click();
+  const list=w.$('vks-archive');
   assert.deepEqual(Array.from(list.children,n=>Boolean(n.querySelector('.meeting-archive'))),[true,false,true,false,false]);
   assert.equal(calls(archiveBase).length,0);
   const panel=list.children[2].querySelector('.meeting-archive');
@@ -993,4 +1109,153 @@ test('overlapping captions expire per microphone, preserve recovery notices and 
   assert.equal(timers.size,0);
   assert.equal(line.textContent,'');
   assert.equal(panel.querySelectorAll('li').length,0);
+});
+
+test('live view keeps status in fullscreen, closes tools first and restores the viewport on exit', async t => {
+  const {w,el} = await fixture(t,{guest:true,size:3,slot:0});
+  const viewport = w.document.querySelector('meta[name=viewport]');
+  assert.match(viewport.content,/viewport-fit=cover/);
+  assert.ok(el('dialog').classList.contains('meeting-live'));
+  assert.ok(el('room').contains(el('status')) && el('room').contains(el('title')));
+  assert.equal(el('tiles').dataset.count, '3');
+  el('fullscreen').click();
+  assert.equal(el('fullscreen').getAttribute('aria-pressed'),'true');
+  el('more').click();
+  assert.equal(el('more').getAttribute('aria-expanded'),'true');
+  assert.equal(el('drawer').hidden,false);
+  el('dialog').dispatchEvent(new w.Event('cancel',{cancelable:true}));
+  assert.equal(el('drawer').hidden,true);
+  assert.equal(el('fullscreen').getAttribute('aria-pressed'),'true');
+  assert.equal(w.document.activeElement,el('more'));
+  el('leave').click();
+  assert.ok(!el('dialog').open && !el('dialog').classList.contains('meeting-live'));
+  assert.equal(viewport.content,'width=device-width, initial-scale=1');
+  assert.equal(el('fullscreen').getAttribute('aria-pressed'),'false');
+  assert.ok(!el('room').contains(el('status')));
+});
+
+test('preview snow does not override the live theme, and guests can hide it locally',async t=>{
+  const {w,el,model,last}=await fixture(t,{guest:true,size:2,slot:0});
+  assert.equal(el('room').dataset.effect,'off');
+  assert.ok(el('effect-field').hidden && el('effect-visible').hidden);
+  const local=w.document.querySelector('.meeting-winter-toggle');
+  const old=w.document.documentElement.dataset.meetingWinter;
+  local.click();
+  assert.notEqual(w.document.documentElement.dataset.meetingWinter,old);
+  assert.equal(el('room').dataset.effect,'off');
+  model.room.effect='autumn';
+  await model.poll();
+  await tick();
+  assert.equal(el('room').dataset.effect,'autumn');
+  assert.ok(!el('effect-visible').hidden);
+  const count=model.requests.length;
+  el('effect-visible').click();
+  assert.equal(model.requests.length,count);
+  assert.equal(el('room').dataset.effect,'off');
+  el('effect').value='summer';
+  el('effect').dispatchEvent(new w.Event('change'));
+  model.room.effect='spring';
+  await model.poll();
+  await tick();
+  assert.ok(!last('/state').body.effect);
+  assert.equal(el('room').dataset.effect,'off');
+  el('effect-visible').click();
+  assert.equal(el('room').dataset.effect,'spring');
+  assert.equal(model.local.length,0);
+});
+test('organizer can change all seasons, clear the effect and leave without carrying over the theme',async t=>{
+  const {w,el,model,last}=await fixture(t,{size:2,slot:0});
+  const report=()=>({participants:model.people,room:model.room,can_manage_effects:true});
+  model.responses.push(report);
+  await model.poll();
+  await tick();
+  assert.ok(!el('effect-field').hidden);
+  for(const name of ['winter','spring','summer','autumn','off','spring']){
+    model.room.effect=name;
+    model.responses.push(report);
+    el('effect').value=name;
+    el('effect').dispatchEvent(new w.Event('change'));
+    await tick();
+    assert.equal(last('/state').body.effect,name);
+    assert.equal(el('room').dataset.effect,name);
+    assert.equal(el('effect-visible').hidden,name==='off');
+    assert.ok(!el('effect').disabled);
+  }
+  el('leave').click();
+  assert.equal(el('room').dataset.effect,'off');
+  assert.ok(el('effect-field').hidden);
+});
+
+test('speaker outline follows the participant, clears on departure and ignores stale IDs', async t => {
+  const {el,model} = await fixture(t,{size:3,slot:0});
+  const speakers = () => [...el('tiles').querySelectorAll('.is-speaking')].map(e=>e.dataset.slot);
+  for (const id of [1,2]) {
+    model.speaking = 'id'+id;
+    await model.poll();
+    assert.deepEqual(speakers(),[String(id)]);
+    assert.ok(el('active').textContent.includes('Member '+id));
+  }
+  model.people.pop();
+  await model.poll();
+  assert.deepEqual(speakers(),[]);
+  assert.equal(el('tiles').dataset.count,'2');
+  assert.ok(el('active').hidden);
+});
+
+test('direct PIN goes straight from name to call without requesting mic or camera',async t=>{
+  const {model,el,submit,calls}=await pinGuest(t);
+  model.room.direct_entry=true;
+  model.checkPIN=()=>({invite});
+  el('guest-pin').value='012345';
+  el('guest-pin-submit').click();
+  await tick();
+  assert.equal(el('join').textContent,'meetings_join');
+  el('guest-display-name').value='Visitor';
+  submit();
+  assert.ok(el('lobby').hidden);
+  await tick();
+  assert.equal(calls('/waiting').length,1);
+  assert.ok(!el('room').hidden && el('lobby').hidden && el('audio').hidden);
+  assert.equal(model.local.length,0);
+});
+for (const size of [20,500]) test('entry primes playback before guest admission and releases fallback audio '+size,async t=>{
+  const {w,model,el,submit}=await fixture(t,{guest:true,autoJoin:false,size});
+  let resumed=0,connected=0,closed=0;
+  w.AudioContext=class {
+    async resume(){this.state='running';resumed++}
+    createMediaStreamSource(stream){
+      assert.equal(stream.getTracks()[0].kind,'audio');
+      return {connect(){connected++},disconnect(){connected--}};
+    }
+    async close(){closed++}
+  };
+  w.HTMLMediaElement.prototype.play=async()=>{throw new w.DOMException('blocked','NotAllowedError')};
+  el('guest-display-name').value='Guest';
+  model.admission='waiting';
+  submit();
+  assert.equal(resumed,1);
+  await tick();
+  el('lobby-cancel').click();
+  assert.equal(closed,1);
+  model.admission='admitted';
+  submit();
+  await tick();
+  assert.equal(connected,size===20?19:1);
+  assert.ok(el('audio').hidden);
+  assert.equal(model.local.length,0);
+  el('leave').click();
+  assert.equal(connected,0);
+  assert.equal(closed,2);
+});
+test('native audio can still be retried if both playback mechanisms are unavailable',async t=>{
+  const {w,el,submit}=await fixture(t,{autoJoin:false});
+  w.HTMLMediaElement.prototype.play=async()=>{throw new w.DOMException('blocked','NotAllowedError')};
+  submit();
+  await tick();
+  assert.equal(el('audio').hidden,false);
+  let retried=0;
+  w.HTMLMediaElement.prototype.play=async()=>{retried++};
+  el('audio').click();
+  await tick();
+  assert.ok(el('audio').hidden && retried===1);
 });

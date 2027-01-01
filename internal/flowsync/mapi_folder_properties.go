@@ -208,7 +208,27 @@ const (
 )
 
 func (b *mapiROPBatch) associatedStatus(ctx context.Context, fid uint64) (int, time.Time, bool) {
-	return b.propertyItemStatus(ctx, fid, associatedScope(fid))
+	scope := associatedScope(fid)
+	if fid == 0 || fid != b.tree.special[4] {
+		return b.propertyItemStatus(ctx, fid, scope)
+	}
+	// Counts and the associated contents table must describe the same rows.
+	db, ok := b.store.(associatedStore)
+	f := b.tree.folders[fid]
+	if !ok || f.shared || !b.folderAllowed(ctx, f) {
+		return 0, time.Time{}, false
+	}
+	rows, err := db.MAPIAssociatedItems(ctx, b.user.ID, scope, 0)
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	var last time.Time
+	for _, row := range rows {
+		if stamp := time.UnixMilli(row.Modified); stamp.After(last) {
+			last = stamp
+		}
+	}
+	return len(rows) - b.inboxSettings(fid, rows).count, last, true
 }
 
 func (b *mapiROPBatch) propertyItemStatus(ctx context.Context, fid uint64, scope string) (int, time.Time, bool) {
@@ -262,6 +282,13 @@ func (b *mapiROPBatch) folderSyncProperty(ctx context.Context, f mapiFolder, tag
 			return nil
 		}
 		changed, deleted, err = reader.MAPIMailboxStatus(ctx, b.user.ID, f.mailbox)
+		// MS-OXCFOLD 2.2.2.2.1.14. A new Inbox view can be the most
+		// recent change even when no ordinary message has been delivered.
+		if err == nil && f.fid == b.tree.special[4] {
+			if _, last, ok := b.propertyItemStatus(ctx, f.fid, associatedScope(f.fid)); ok && last.After(changed) {
+				changed = last
+			}
+		}
 	case f.kind == kindMail && f.mailbox == "" && (slices.Contains(b.tree.special[:], f.fid) || b.tree.privateContents(f.fid)):
 		// Include both hidden and regular configuration items.
 		_, last, ok := b.associatedStatus(ctx, f.fid)
