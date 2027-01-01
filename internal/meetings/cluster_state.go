@@ -42,10 +42,10 @@ type ClusterRooms struct {
 	exclusive bool
 	limit     int
 	slots     chan struct{}
-	invite    func(context.Context, string, string) (string, error)
+	invite    func(context.Context, string, string) ([]string, error)
 }
 
-func (s *Service) ClusterRooms(db *sql.DB, timeout time.Duration, exclusive bool, tenantLimit int, invite func(context.Context, string, string) (string, error)) *ClusterRooms {
+func (s *Service) ClusterRooms(db *sql.DB, timeout time.Duration, exclusive bool, tenantLimit int, invite func(context.Context, string, string) ([]string, error)) *ClusterRooms {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
@@ -159,7 +159,9 @@ func (c *ClusterRooms) checkGuests(ctx context.Context, s *Service, r *meetingRo
 	if err != nil {
 		return err
 	}
-	delete(hashes, current)
+	for _, hash := range current {
+		delete(hashes, hash)
+	}
 	for hash := range hashes {
 		s.RevokeGuests(r.tenant, r.id, hash)
 	}

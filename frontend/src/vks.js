@@ -7,11 +7,60 @@ let vksGomonChoice = null;
 let vksScopes = [];
 let vksScopeEpoch = 0;
 function vksGuard(epoch, account) { return () => { if (epoch !== vksEpoch || state.me?.id !== account) throw new Error('Учётная запись изменилась'); }; }
-async function refreshVKS() {
+let vksRoomList = new AbortController();
+let vksRoomOwner;
+function resetVKSRooms() {
+ vksRoomList.abort();
+ vksRoomList=new AbortController();
+ vksRoomOwner=state.me?.id;
+ $('vks-meetings').replaceChildren();
+ $('vks-archive').replaceChildren();
+ $('vks-recent').onclick=$('vks-history').onclick=null;
+ showVKSHistory(false);
+}
+function showVKSHistory(history){
+ $('vks-meetings').hidden=history;
+ $('vks-archive').hidden=!history;
+ $('vks-recent').setAttribute('aria-pressed',String(!history));
+ $('vks-history').setAttribute('aria-pressed',String(history));
+}
+function pinModeOptions(select){
+ const words=mailImageText;
+ const direct=words('Обычная · сразу по PIN','Standard · enter with PIN');
+ const approval=words('С подтверждением организатора','Organizer approval required');
+ select.replaceChildren(new Option(direct,'direct',true,true),new Option(approval,'approval'));
+}
+function vksMeetingDate(iso){
+ return new Date(iso).toLocaleString(mailImageText('ru-RU','en-GB'),
+  {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function configureVKSPin(available,defaultOn=false) {
+ const pin=$('vks-pin');
+ $('vks-pin-field').classList.toggle('hidden',!available);
+ if(available && pin.disabled){
+  pinModeOptions($('vks-pin-mode'));
+  pin.defaultChecked=pin.checked=defaultOn;
+ }
+ pin.disabled=!available;
+ if(!available)pin.defaultChecked=pin.checked=false;
+ $('vks-pin-mode-field').hidden=!pin.checked;
+}
+function endVKSRooms() {
+ ++vksEpoch;
+ resetVKSRooms();
+ configureVKSPin(false);
+}
+window.addEventListener('tms-products-session-ended',endVKSRooms);
+window.addEventListener('tms-session-started',endVKSRooms);
+
+async function refreshVKS({guestRoom,admission='direct',autoJoin=true}={}) {
  const epoch=++vksEpoch, account=state.me?.id, guard=vksGuard(epoch,account);
+ if(vksRoomOwner!==account){resetVKSRooms();configureVKSPin(false);}
  try {
   const out=await api('/api/v1/vks/meetings',{_guard:guard});
+  guard();
   const native=out.provider==='tayga_sfu';
+  configureVKSPin(native && out.guest_pin_available===true,!(out.gomon_available && out.gomon_default_for_web));
   $('vks-webinar-field').classList.toggle('hidden',!native);
   if(!native) $('vks-webinar').checked=false;
   $('vks-gomon-field')?.classList.toggle('hidden',!out.gomon_available);
@@ -23,12 +72,24 @@ async function refreshVKS() {
   );
   const gomon=$('vks-gomon');
   if(!out.gomon_available || !native || vksGomonChoice?.account!==account) vksGomonChoice=null;
-  if(gomon) gomon.checked=Boolean(native && out.gomon_available && !$('vks-webinar').checked &&
+  if(gomon) gomon.checked=Boolean(native && out.gomon_available && !$('vks-webinar').checked && !$('vks-pin').checked &&
     (vksGomonChoice?.selected ?? out.gomon_default_for_web));
   vksPicker?.configure(account,out.guest_invitations===true);
   updateVKSSpeakers();
-  $('vks-meetings').replaceChildren();
-  for(const meeting of out.meetings||[]) {
+  const history=!guestRoom && !$('vks-archive').hidden;
+  resetVKSRooms();
+  $('vks-recent').textContent=mailImageText('Встречи','Meetings');
+  $('vks-history').textContent=mailImageText('История и записи','History and recordings');
+  $('vks-recent').onclick=()=>showVKSHistory(false);
+  $('vks-history').onclick=()=>showVKSHistory(true);
+  showVKSHistory(history);
+  let newGuestLink;
+  const now=Date.now();
+  const recent=$('vks-meetings'), archiveList=$('vks-archive');
+  const requestedRoom=new URL(location.href).searchParams.get('room');
+  const rooms=[...(out.meetings||[])].sort((a,b)=>Number(!!b.live)-Number(!!a.live) ||
+   (Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
+  for(const meeting of rooms) {
    const item=document.createElement('article');item.className='vks-room-item';
    const title=document.createElement('strong');title.textContent=meeting.provider==='gomon'?'Gomon — '+meeting.title:meeting.title;
    const actions=document.createElement('div');actions.className='communications-actions';
@@ -44,21 +105,236 @@ async function refreshVKS() {
     try { await navigator.clipboard.writeText(link.href);setMsg($('vks-msg'),mailImageText('Ссылка скопирована','Link copied'),'ok'); }
     catch { setMsg($('vks-msg'),mailImageText('Не удалось скопировать ссылку','Could not copy the link'),'err'); }
    });
-   actions.append(join,share);item.append(title,actions);
-   if(native && meeting.provider!=='gomon' && account && meeting.owner_id === account) {
-    const archive=window.TaygaMeetings?.archive(meeting.room,account);
-    if(archive) item.append(archive);
+   const heading=document.createElement('div'), stamp=document.createElement('small');
+   const created=Date.parse(meeting.created_at);
+   const live=meeting.live===true;
+   const recentRoom=live || guestRoom===meeting.room || !Number.isFinite(created) || now-created<86400000 ||
+    Date.parse(meeting.guest_pin_expires_at)>now || Date.parse(meeting.guest_email_expires_at)>now ||
+    requestedRoom===meeting.room;
+   heading.className='vks-room-name';
+   heading.append(title);
+   if(live || Number.isFinite(created)){
+    stamp.textContent=live?mailImageText('Сейчас в эфире','Live'):vksMeetingDate(meeting.created_at);
+    if(live)stamp.className='vks-live';
+    heading.append(stamp);
    }
-   $('vks-meetings').append(item);
+   const past=document.createElement('article');
+   past.className='vks-room-item';
+   const reopen=directoryButton(mailImageText('Открыть','Open'),()=>{
+    recent.querySelector('.vks-empty')?.remove();
+    if(!item.isConnected)recent.prepend(item);
+    showVKSHistory(false);
+    join.focus();
+   });
+   past.append(heading.cloneNode(true),reopen);
+   archiveList.append(past);
+   actions.append(join);
+   item.append(heading,actions);
+   let hasPIN=false;
+   if(native && meeting.provider!=='gomon' && account && meeting.owner_id === account) {
+    if((meeting.provider || out.provider)==='tayga_sfu' && meeting.guest_pin_available===true) {
+     const link=vksGuestLink(meeting,vksRoomList.signal);
+     hasPIN=true;
+     item.append(link.panel);
+     share.textContent=mailImageText('Ссылка для сотрудников','Internal link');
+     link.panel.querySelector('.meeting-option-body').append(share);
+     if(guestRoom===meeting.room)newGuestLink=link;
+    }
+    const archive=window.TaygaMeetings?.archive(meeting.room,account);
+    if(archive) past.append(archive);
+   }
+   if(!hasPIN)actions.append(share);
+   if(recentRoom)recent.append(item);
   }
-  if (!out.meetings?.length) {
-   const empty=document.createElement('p');empty.className='meta';
-   empty.textContent=mailImageText('Доступных встреч пока нет.','No meetings are available yet.');
-   $('vks-meetings').append(empty);
+  for(const list of [recent,archiveList])if(!list.childElementCount){
+   const empty=document.createElement('p');empty.className='meta vks-empty';
+   empty.textContent=list===archiveList?mailImageText('История пока пуста.','No history yet.'):
+    rooms.length?mailImageText('Предыдущие встречи доступны в истории.','Find previous meetings in History.'):
+    mailImageText('Доступных встреч пока нет.','No meetings are available yet.');
+   list.append(empty);
   }
   setMsg($('vks-msg'),'');
- }catch(e){if(epoch===vksEpoch)setMsg($('vks-msg'),e.message,'err');}
+  if(guestRoom){
+   if(newGuestLink) await newGuestLink.start(admission);
+   else setMsg($('vks-msg'),mailImageText('Встреча создана, но гостевая ссылка с PIN недоступна.','Meeting created, but a guest link with a PIN is unavailable.'),'err');
+  }
+ }catch(e){
+  if(epoch===vksEpoch && account===state.me?.id)setMsg($('vks-msg'),guestRoom?
+   mailImageText('Встреча создана. Обновите список, чтобы получить гостевую ссылку.','Meeting created. Refresh the list to get a guest link.'):e.message,'err');
+ }
+ if(guestRoom || !autoJoin)return;
  const room=new URL(location.href).searchParams.get('room');if(room&&epoch===vksEpoch) await joinVKS(room);
+}
+
+// Keep the one-time response in this card only. A list refresh returns the
+// expiry, never the invitation or PIN, and must not silently replace either.
+function vksGuestLink(meeting, signal) {
+ const words=mailImageText;
+ const path='/api/v1/vks/meetings/'+encodeURIComponent(meeting.room)+'/guest-link';
+ const panel=document.createElement('details'), summary=document.createElement('summary');
+ const current=()=>!signal.aborted && state.me?.id===meeting.owner_id && panel.isConnected;
+ const guard=()=>{if(!current())throw new DOMException('Meeting closed','AbortError');};
+ const body=document.createElement('div'), hint=document.createElement('p'), fields=document.createElement('div');
+ const actions=document.createElement('div'), status=document.createElement('p');
+ const issue=directoryButton('',()=>change(false));
+ const revoke=directoryButton(words('Закрыть ссылку','Revoke link'),()=>change(true));
+ panel.className='meeting-options vks-pin-panel';
+ body.className='meeting-option-body';
+ fields.className='vks-pin-fields';
+ actions.className='communications-actions';
+ status.className='msg';
+ status.setAttribute('role','status');
+ const label=document.createElement('label'), mode=document.createElement('select');
+ label.className='field-label vks-pin-choice';
+ mode.className='field-input';
+ pinModeOptions(mode);
+ let activeMode=meeting.guest_pin_expires_at && !meeting.guest_pin_direct?'approval':'direct';
+ mode.value=activeMode;
+ mode.onchange=explainMode;
+ label.append(words('Режим новой ссылки','New link mode'),mode);
+ function explainMode(){
+  hint.textContent=mode.value==='approval'?
+   words('После ввода PIN гости попадут в зал ожидания. Их впустит организатор.',
+    'After entering the PIN, guests wait for the organizer to admit them.'):
+   words('С верным PIN гости войдут сразу, даже если организатор ещё не подключился.',
+    'Guests with the right PIN can join before the organizer.');
+  if(expires && mode.value!==activeMode)
+   hint.textContent+=words(' Режим изменится только при замене ссылки.',' Replace the link to apply the new mode.');
+ }
+ body.append(fields,label,hint,actions,status);
+ if(meeting.guest_email_expires_at){
+  const email=document.createElement('div'), info=document.createElement('p');
+  email.className='vks-email-access';
+  info.textContent=words('Вход по приглашению из письма до ','Email invitations valid until ')+vksMeetingDate(meeting.guest_email_expires_at);
+  const close=directoryButton(words('Закрыть ссылку из писем','Revoke email link'),async()=>{
+   if(!current() || busy || close.disabled || !window.confirm(words(
+    'Закрыть ссылку во всех отправленных письмах навсегда? Гости по этой ссылке отключатся. Вход по PIN сохранится.',
+    'Permanently revoke the email link and disconnect its guests? The PIN link will still work.')))return;
+   close.disabled=true;
+   try{
+    const reply=await api(path,{method:'DELETE',headers:{'X-Tayga-Guest-Type':'email','X-Tayga-Guest-Expires':meeting.guest_email_expires_at},
+     cache:'no-store',redirect:'error',signal,_guard:guard});
+    guard();
+    if(reply?.ok!==true)throw new Error();
+    email.remove();
+    setMsg(status,words('Ссылка из писем закрыта.','Email link revoked.'),'ok');
+   }catch{
+    if(current())setMsg(status,words('Проверьте ссылку после обновления списка встреч.','Refresh the meeting list to check the link.'),'err');
+   }finally{close.disabled=false;}
+  });
+  email.append(info,close);
+  body.append(email);
+ }
+ panel.append(summary,body);
+
+ let expires=meeting.guest_pin_expires_at || '', timer, busy=false;
+ function clearFields(){
+  for(const field of fields.querySelectorAll('input'))field.value='';
+  fields.replaceChildren();
+ }
+ signal.addEventListener('abort',()=>{clearTimeout(timer);clearFields();},{once:true});
+ function render(){
+  clearTimeout(timer);
+  summary.textContent=words('Гостевая ссылка с PIN','Guest link with a PIN');
+  if(expires){
+   const until=new Date(expires), remaining=until.getTime()-Date.now();
+   if(remaining>0){
+    const time=document.createElement('time');
+    time.dateTime=expires;
+    time.textContent=words('до ','until ')+until.toLocaleString(words('ru-RU','en-GB'),
+     {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+    summary.append(activeMode==='direct'?words(' · сразу',' · direct'):words(' · с подтверждением',' · approval'),' · ',time);
+    timer=setTimeout(render,Math.min(remaining,2147483647));
+   }else{
+    expires='';
+    clearFields();
+    setMsg(status,words('Срок действия ссылки истёк.','This link has expired.'));
+   }
+  }
+  explainMode();
+  issue.textContent=expires?words('Заменить ссылку и PIN','Replace link and PIN'):words('Создать ссылку на 24 часа','Create a 24-hour link');
+  actions.replaceChildren(issue);
+  if(expires)actions.append(revoke);
+ }
+ function credential(value,label,caption,success){
+  const row=document.createElement('div'), input=document.createElement('input');
+  row.className='vks-pin-row';
+  input.className='field-input';
+  input.readOnly=true;
+  input.autocomplete='off';
+  input.spellcheck=false;
+  input.dir='ltr';
+  input.setAttribute('aria-label',label);
+  input.value=value;
+  input.onclick=()=>input.select();
+  const copy=directoryButton(caption,async()=>{
+   if(!current() || !input.isConnected || busy)return;
+   try {
+    await navigator.clipboard.writeText(input.value);
+    if(current() && input.isConnected && !busy)setMsg(status,success,'ok');
+   } catch {
+    if(!current() || !input.isConnected || busy)return;
+    input.focus();input.select();
+    setMsg(status,words('Скопируйте выделенный текст вручную.','Copy the selected text manually.'),'err');
+   }
+  });
+  row.append(input,copy);
+  fields.append(row);
+ }
+ async function change(remove){
+  if(!current() || busy || (remove && !expires))return;
+  if(expires && !window.confirm(remove?
+   words('Закрыть ссылку и PIN навсегда? Гости, вошедшие по ней, отключатся.','Revoke the guest link? Guests who used it will be disconnected.'):
+   words('Заменить ссылку и PIN? Старая ссылка перестанет работать, а вошедшие по ней гости отключатся.',
+    'Replace the link and PIN? The old link will stop working and guests who used it will be disconnected.')))return;
+  busy=issue.disabled=revoke.disabled=mode.disabled=true;
+  fields.inert=true;
+  setMsg(status,words('Обновляем ссылку…','Updating link…'));
+  try{
+   const result=await api(path,{method:remove?'DELETE':'POST',body:remove?undefined:JSON.stringify({admission:mode.value}),
+    headers:{'X-Tayga-Guest-Expires':expires||'none'},cache:'no-store',redirect:'error',signal,_guard:guard});
+   guard();
+   clearFields();
+   if(remove){
+    if(result?.ok!==true)throw new Error();
+    expires='';
+    setMsg(status,words('Ссылка закрыта. Старый PIN больше не действует.','Guest link revoked.'),'ok');
+   }else{
+    if(typeof result?.pin!=='string' || !/^\d{6}$/.test(result.pin) ||
+       !Number.isFinite(Date.parse(result.expires_at)) || new URL(result.url).protocol!=='https:')throw new Error();
+    expires=result.expires_at;
+    activeMode=mode.value;
+    credential(result.url,words('Гостевая ссылка','Guest link'),words('Скопировать ссылку','Copy link'),words('Гостевая ссылка скопирована.','Guest link copied.'));
+    credential(result.pin,'PIN',words('Скопировать PIN','Copy PIN'),words('PIN скопирован.','PIN copied.'));
+    const note=document.createElement('p');
+    note.textContent=words('Передайте ссылку и PIN по отдельности. После обновления страницы они исчезнут.',
+     'Share the link and PIN separately. They disappear when you refresh the page.');
+    fields.prepend(note);
+    setMsg(status,words('Гостевая ссылка создана.','Guest link created.'),'ok');
+   }
+   render();
+  }catch(error){
+   if(!current())return;
+   if(error.status===409 || error.status===404){
+    clearTimeout(timer);clearFields();
+    summary.textContent=words('Гостевая ссылка с PIN','Guest link with a PIN');
+    actions.replaceChildren(directoryButton(words('Обновить список','Refresh list'),()=>refreshVKS({autoJoin:false})));
+    setMsg(status,error.status===409?words('Ссылка изменилась. Обновите список встреч.','Link changed. Refresh the meeting list.'):
+     words('Гостевая ссылка недоступна.','Guest link unavailable.'),'err');
+   }else setMsg(status,words('Не удалось обновить гостевую ссылку. Повторите попытку позже.','Could not update the guest link. Try again later.'),'err');
+  }finally{
+   busy=issue.disabled=revoke.disabled=mode.disabled=fields.inert=false;
+   if(current() && panel.open && document.activeElement===document.body)
+    (fields.querySelector('input') || actions.querySelector('button'))?.focus();
+  }
+ }
+ render();
+ if(expires)setMsg(status,words('Ссылка и PIN видны только при выдаче.','The link and PIN are shown only when issued.'));
+ return {panel, async start(admission){
+  if(!expires){mode.value=admission;explainMode();}
+  panel.open=true;summary.focus();
+  if(!expires)await change(false);
+ }};
 }
 let vksAdminRequest = 0;
 async function refreshVKSAdmin() {
@@ -190,16 +466,22 @@ function createMeetingPicker() {
  function sync() {
   const hasGuest = [...selected.keys()].some(external);
   const webinar = $('vks-webinar').checked;
+  const pin = $('vks-pin').checked;
+  $('vks-pin-mode-field').hidden=!pin;
+  $('vks-pin-mode-field').firstElementChild.textContent=words('Вход гостей по PIN','Guest access with PIN');
+  $('vks-pin-label').textContent=words('Создать гостевую ссылку и PIN','Generate a guest link and PIN');
+  $('vks-pin-hint').textContent=words('Гостю не нужен аккаунт. Ссылка действует 24 часа.',
+   'No account needed. The link is valid for 24 hours.');
   if (gomon) {
    if (hasGuest && gomon.checked) { restoreGomon=true; gomon.checked=false; }
-   if (!hasGuest && restoreGomon && !webinar && !$('vks-gomon-field').classList.contains('hidden')) gomon.checked=true;
-   if (!hasGuest || webinar) restoreGomon=false;
+   if (!hasGuest && restoreGomon && !webinar && !pin && !$('vks-gomon-field').classList.contains('hidden')) gomon.checked=true;
+   if (!hasGuest || webinar || pin) restoreGomon=false;
    gomon.disabled=hasGuest;
   }
   hint.textContent = !guestsAllowed ?
    words('Для этой встречи доступны только участники вашего домена.','Only participants in your domain are available for this meeting.') :
    webinar ? words('До пяти докладчиков из вашего домена. Внешние гости получат ссылку зрителя.','Up to five presenters in your domain. External guests receive a viewer link.') :
-   hasGuest ? words('Гости получат ссылку на 2 часа. Вы впустите их из зала ожидания.','Guests receive a two-hour link. Admit them from the waiting room.') :
+   hasGuest ? words('Ссылка из письма действует 24 часа. Гостей из почты впускает организатор.','Email links are valid for 24 hours and require organizer approval.') :
    words('Гостям из других доменов отправим ссылку по почте.','Guests from other domains will receive a link by email.');
  }
  function render() {
@@ -340,8 +622,8 @@ function updateVKSSpeakers(){
  label.dataset.i18n=$('vks-webinar').checked?'meetings_speakers':'vks_invite';
  label.textContent=t(label.dataset.i18n);
 }
-$('vks-webinar')?.addEventListener('change',()=>{
- if($('vks-webinar').checked && $('vks-gomon')){
+for(const id of ['vks-webinar','vks-pin']) $(id)?.addEventListener('change',()=>{
+ if($(id).checked && $('vks-gomon')){
   $('vks-gomon').checked=false;
   vksGomonChoice={account:state.me?.id,selected:false};
  }
@@ -349,7 +631,7 @@ $('vks-webinar')?.addEventListener('change',()=>{
 });
 $('vks-gomon')?.addEventListener('change',()=>{
  vksGomonChoice={account:state.me?.id,selected:$('vks-gomon').checked};
- if($('vks-gomon').checked) $('vks-webinar').checked=false;
+ if($('vks-gomon').checked) $('vks-webinar').checked=$('vks-pin').checked=false;
  updateVKSSpeakers();
 });
 for(const id of ['vks-provider','vks-kontur-inherit','vks-stun-inherit','vks-turn-inherit']) $(id)?.addEventListener('change',syncSfuPolicyFields);
@@ -371,15 +653,17 @@ $('vks-create')?.addEventListener('submit',async event=>{
  if(!participants)return;
  const data={title:$('vks-title').value,participants,webinar:$('vks-webinar').checked,
   gomon:$('vks-gomon')?.checked||undefined,invite_by_email:true};
+ const guestPin=!data.gomon && !$('vks-pin').disabled && $('vks-pin').checked;
+ const admission=$('vks-pin-mode').value;
  submit.disabled=true;
  try{
   const meeting=await api('/api/v1/vks/meetings',{method:'POST',body:JSON.stringify(data),_guard:guard});
   guard();
   vksGomonChoice=null;form.reset();vksPicker.reset();
-  await refreshVKS();
+  await refreshVKS({guestRoom:guestPin?meeting.room:undefined,admission});
   if(state.me?.id!==account)return;
-  if(meeting.guest_count) setMsg($('vks-msg'),mailImageText('Гостевых приглашений в очереди на отправку: ','Guest invitations queued: ')+meeting.guest_count,'ok');
-  await joinVKS(meeting.room);
+  if(meeting.guest_count && !$('vks-msg').textContent) setMsg($('vks-msg'),mailImageText('Гостевых приглашений в очереди на отправку: ','Guest invitations queued: ')+meeting.guest_count,'ok');
+  if(!guestPin)await joinVKS(meeting.room);
  }catch(e){
   const messages={
    'invalid meeting email':['Проверьте адрес участника.','Check the participant address.'],
@@ -446,4 +730,4 @@ async function joinVKS(room, {direct = false} = {}){
  }catch(e){if(epoch===vksEpoch){if(direct)showToast({kind:'system',title:t('nav_vks'),body:e.message});else setMsg($('vks-msg'),e.message,'err');}}
 }
 $('vks-leave')?.addEventListener('click',()=>{vksMeetingAPI?.dispose();vksMeetingAPI=null;$('vks-conference').replaceChildren();$('vks-leave').classList.add('hidden');});
-$('btn-logout')?.addEventListener('click',()=>{++vksEpoch;++vksScopeEpoch;vksGomonChoice=null;$('vks-create')?.reset();vksPicker?.reset();$('vks-gomon-field')?.classList.add('hidden');if($('vks-gomon'))$('vks-gomon').checked=false;vksMeetingAPI?.dispose();vksMeetingAPI=null;window.TaygaMeetings?.close();});
+$('btn-logout')?.addEventListener('click',()=>{endVKSRooms();++vksScopeEpoch;vksGomonChoice=null;$('vks-create')?.reset();vksPicker?.reset();$('vks-gomon-field')?.classList.add('hidden');if($('vks-gomon'))$('vks-gomon').checked=false;vksMeetingAPI?.dispose();vksMeetingAPI=null;window.TaygaMeetings?.close();});

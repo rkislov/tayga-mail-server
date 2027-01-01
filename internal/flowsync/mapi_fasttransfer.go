@@ -13,29 +13,30 @@ import (
 )
 
 const (
-	fxChange       = 0x40120003
-	fxDelete       = 0x40130003
-	fxEnd          = 0x40140003
-	fxMessage      = 0x40150003
-	fxRead         = 0x402f0003
-	fxStateBegin   = 0x403a0003
-	fxStateEnd     = 0x403b0003
-	fxDeleteProp   = 0x40160003
-	fxNewAttach    = 0x40000003
-	fxEndAttach    = 0x400e0003
-	fxStartRecip   = 0x40030003
-	fxEndRecip     = 0x40040003
-	fxTagDeleted   = 0x67e50102
-	fxTagRead      = 0x402d0102
-	fxTagUnread    = 0x402e0102
-	fxSourceKey    = 0x65e00102
-	fxParentSource = 0x65e10102
-	fxChangeKey    = 0x65e20102
-	fxPredecessor  = 0x65e30102
-	fxModified     = 0x30080040
-	fxAssociated   = 0x67aa000b
-	fxRecipients   = 0x0e12000d
-	fxAttachments  = 0x0e13000d
+	fxChange        = 0x40120003
+	fxDelete        = 0x40130003
+	fxEnd           = 0x40140003
+	fxMessage       = 0x40150003
+	fxRead          = 0x402f0003
+	fxStateBegin    = 0x403a0003
+	fxStateEnd      = 0x403b0003
+	fxDeleteProp    = 0x40160003
+	fxNewAttach     = 0x40000003
+	fxEndAttach     = 0x400e0003
+	fxStartRecip    = 0x40030003
+	fxEndRecip      = 0x40040003
+	fxTagDeleted    = 0x67e50102
+	fxTagOutOfScope = 0x40210102
+	fxTagRead       = 0x402d0102
+	fxTagUnread     = 0x402e0102
+	fxSourceKey     = 0x65e00102
+	fxParentSource  = 0x65e10102
+	fxChangeKey     = 0x65e20102
+	fxPredecessor   = 0x65e30102
+	fxModified      = 0x30080040
+	fxAssociated    = 0x67aa000b
+	fxRecipients    = 0x0e12000d
+	fxAttachments   = 0x0e13000d
 )
 
 type mapiFastAtom struct {
@@ -162,9 +163,10 @@ func (f mapiFastFragment) split(start, limit int) int {
 func (b *mapiROPBatch) syncFinalFragment(s *mapiSyncContext) mapiFastFragment {
 	var f mapiFastFragment
 	replicaID := []byte{1, 0}
-	if len(s.snapshot.deleted) != 0 {
+	if len(s.snapshot.deleted) != 0 || len(s.snapshot.outOfScope) != 0 {
 		f.marker(fxDelete)
 		f.property(fxTagDeleted, mapiEncodeIDSet(replicaID, s.snapshot.deleted))
+		f.property(fxTagOutOfScope, mapiEncodeIDSet(replicaID, s.snapshot.outOfScope))
 	}
 	if len(s.snapshot.read) != 0 || len(s.snapshot.unread) != 0 {
 		f.marker(fxRead)
@@ -190,7 +192,7 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 	f := mapiFastFragment{useCPID: s.send&2 != 0}
 	replica := b.syncReplica()
 	source := mapiXID(replica, mapiGlobalCounter(item.objectID))
-	change := mapiXID(replica, item.change)
+	change := mapiCurrentChange(replica, item.change, item.changeKey)
 	pcl, valid := mapiReadPCL(item.lineage)
 	if !valid || !pcl.include(change) {
 		return f, mapiCallFailed
@@ -272,7 +274,7 @@ func (b *mapiROPBatch) syncChangeFragment(ctx context.Context, s *mapiSyncContex
 		if !item.normalMetadata && s.flags&mapiSyncOnly != 0 && s.flags&mapiSyncIgnoreOnFAI != 0 {
 			filter = &mapiSyncContext{}
 		}
-		if !b.transferProperties(ctx, &f, filter, item.associated, s.send|byte(s.flags&mapiSyncUnicode)) {
+		if !b.transferProperties(ctx, &f, filter, item.associated, s.send|byte(s.flags&mapiSyncUnicode), !item.normalMetadata && b.tree != nil && item.folder.fid == b.tree.special[4]) {
 			return mapiFastFragment{}, mapiCallFailed
 		}
 		f.emptyChildren(filter)

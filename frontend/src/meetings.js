@@ -12,16 +12,123 @@
   const roster = $('meeting-person');
   const endpoint = videoGuestPage ? '/api/v1/vks/guest' : '/api/v1/vks/sfu';
   const guestName = $('meeting-guest-display-name');
+  const pinForm = $('meeting-guest-pin-form');
+  const pinInput = $('meeting-guest-pin');
+  const pinSubmit = $('meeting-guest-pin-submit');
   const guestLink = videoGuestPage ? new URL(location.href) : null;
-  const guestInvite = guestLink && new URLSearchParams(guestLink.hash.slice(1)).get('guest');
-  const guestHeaders = videoGuestPage ? {
-    'X-Tayga-Guest-Invite': guestInvite || '',
-  } : null;
+  const guestParams = guestLink && new URLSearchParams(guestLink.hash.slice(1));
+  const guestInvite = guestParams?.get('guest');
+  const guestPinLink = guestParams?.get('guest_pin');
+  const guestHeaders = guestInvite ? {'X-Tayga-Guest-Invite': guestInvite} : {};
+  const validGuestToken = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
   const controls = ['meeting-mic', 'meeting-camera', 'meeting-screen'].map($);
   let room;
   let connection;
   let lobby;
   let viewVersion = 0;
+
+  const drawer = $('meeting-drawer');
+  const more = $('meeting-more');
+  const header = dialog.querySelector('.meeting-header');
+  const viewport = document.querySelector('meta[name=viewport]');
+  const initialViewport = viewport?.content;
+
+  // List/preview decoration remains personal. Live rooms follow the organizer.
+  const winterKey = 'tayga.meeting.winter';
+  const winterButtons = document.querySelectorAll('.meeting-winter-toggle:not(#meeting-effect-visible)');
+  function winterMode(value) {
+    document.documentElement.dataset.meetingWinter = value;
+    for (const button of winterButtons) button.setAttribute('aria-pressed', String(value === 'on'));
+  }
+  const today = new Date();
+  const season = today.getMonth() === 11 || (today.getMonth() === 0 && today.getDate() <= 14);
+  let winter;
+  try { winter = localStorage.getItem(winterKey); } catch { /* Optional in private browser windows. */ }
+  winterMode(winter === 'on' || winter === 'off' ? winter : season ? 'on' : 'off');
+  for (const button of winterButtons) {
+    button.onclick = () => {
+      const value = button.getAttribute('aria-pressed') === 'true' ? 'off' : 'on';
+      winterMode(value);
+      try { localStorage.setItem(winterKey, value); } catch { /* Keep this tab's setting. */ }
+    };
+  }
+
+  const effectField = $('meeting-effect-field');
+  const effectSelect = $('meeting-effect');
+  const effectStatus = $('meeting-effect-status');
+  const effectVisible = $('meeting-effect-visible');
+  const personalEffectKey = 'tayga.meeting.effects.hidden';
+  let hideEffects = false;
+  try { hideEffects = localStorage.getItem(personalEffectKey) === '1'; } catch { /* Optional. */ }
+
+  function displayEffect(effect = 'off') {
+    // All decoration is CSS on the room, never on a camera or recorded track.
+    effectVisible.hidden = effect === 'off';
+    effectVisible.setAttribute('aria-pressed', String(!hideEffects));
+    roomPanel.dataset.effect = hideEffects ? 'off' : effect;
+  }
+
+  function renderEffect(current, report) {
+    current.manageEffects = report.can_manage_effects === true && !videoGuestPage;
+    const value = report.room?.effect;
+    current.effect = ['winter','spring','summer','autumn'].includes(value) ? value : 'off';
+    effectField.hidden = !current.manageEffects;
+    if (!current.nextEffect) {
+      effectSelect.value = current.effect;
+      effectSelect.disabled = false;
+    }
+    displayEffect(current.effect);
+  }
+
+  effectVisible.onclick = () => {
+    if (!connection) return;
+    hideEffects = !hideEffects;
+    try { localStorage.setItem(personalEffectKey, hideEffects ? '1' : '0'); } catch { /* Per tab. */ }
+    displayEffect(connection.effect);
+  };
+  effectSelect.onchange = () => {
+    if (!connection?.manageEffects || effectSelect.disabled) return;
+    connection.nextEffect = effectSelect.value;
+    effectSelect.disabled = true;
+    effectStatus.textContent = '';
+    sync(connection);
+  };
+
+  function showDrawer(open, restoreFocus = false) {
+    drawer.hidden = !open;
+    more.setAttribute('aria-expanded', String(open));
+    if (open) $('meeting-drawer-close').focus();
+    else if (restoreFocus) more.focus();
+  }
+  more.onclick = () => showDrawer(drawer.hidden);
+  $('meeting-drawer-close').onclick = () => showDrawer(false, true);
+  roomPanel.addEventListener('click', event => {
+    if (!drawer.hidden && !drawer.contains(event.target) && !more.contains(event.target)) showDrawer(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && dialog.open && !drawer.hidden) {
+      event.preventDefault();
+      showDrawer(false, true);
+    }
+  });
+
+  // Keep the title, error messages and controls inside the element that is
+  // promoted to the top layer by the browser's Fullscreen API.
+  function liveView(active) {
+    const title = $('meeting-title');
+    const status = $('meeting-status');
+    if (active) {
+      $('meeting-heading').append(title, status);
+      if (initialViewport && !initialViewport.includes('viewport-fit')) viewport.content = initialViewport + ', viewport-fit=cover';
+    } else {
+      showDrawer(false);
+      header.prepend(title);
+      header.after(status);
+      if (initialViewport) viewport.content = initialViewport;
+    }
+    header.hidden = active;
+    dialog.classList.toggle('meeting-live', active);
+  }
 
   function notice(message, kind) {
     setMsg($('meeting-status'), message, kind);
@@ -47,15 +154,16 @@
   }
 
   function show(view) {
-    for (const id of ['preview', 'lobby', 'room']) $('meeting-' + id).hidden = view !== id;
+    for (const id of ['guest-pin-form', 'preview', 'lobby', 'room']) $('meeting-' + id).hidden = view !== id;
     $('meeting-close').hidden = view === 'room';
     const title = $('meeting-title');
     if (room) {
       title.removeAttribute('data-i18n');
       title.textContent = room.title;
     } else {
-      title.setAttribute('data-i18n', 'meetings_title');
-      title.textContent = t('meetings_title');
+      const key = videoGuestPage ? 'meetings_guest_title' : 'meetings_title';
+      title.setAttribute('data-i18n', key);
+      title.textContent = t(key);
     }
   }
 
@@ -108,7 +216,45 @@
     if (!videoGuestPage) $('meeting-link').value = inviteURL(room.id);
     show('preview');
     notice('');
-    if (videoGuestPage) guestName.focus();
+    if (videoGuestPage) {
+      const key = room.direct_entry ? 'meetings_join' : 'meetings_lobby_request';
+      $('meeting-join').dataset.i18n = key;
+      $('meeting-join').textContent = t(key);
+      $('meeting-guest-name').hidden = false;
+      guestName.disabled = false;
+      guestName.focus();
+    }
+  }
+
+  async function verifyGuestPin(event) {
+    event.preventDefault();
+    if (!dialog.open || pinForm.hidden || pinInput.disabled || !/^[0-9]{6}$/.test(pinInput.value)) return;
+    const version = viewVersion;
+    const id = guestLink.searchParams.get('room');
+    const body = JSON.stringify({link:guestPinLink, pin:pinInput.value});
+    pinInput.value = '';
+    pinInput.disabled = pinSubmit.disabled = true;
+    notice(t('meetings_guest_pin_checking'));
+    try {
+      const data = await meetingRequest('/api/v1/vks/guest-pin/' + id, {method:'POST', body});
+      if (version !== viewVersion || !dialog.open) return;
+      if (!validGuestToken(data?.invite)) throw new Error('meeting_guest_pin_error');
+      guestHeaders['X-Tayga-Guest-Invite'] = data.invite;
+      preview(id);
+    } catch (error) {
+      if (version !== viewVersion || !dialog.open) return;
+      if (error.status === 404) {
+        show('expired');
+        notice(t('meeting_guest_pin_expired'), 'err');
+        $('meeting-close').focus();
+        return;
+      }
+      const key = error.status === 403 ? 'meeting_guest_pin_invalid' :
+        error.status === 429 ? 'meeting_guest_pin_limit' : 'meeting_guest_pin_error';
+      notice(t(key), 'err');
+      pinInput.disabled = pinSubmit.disabled = false;
+      pinInput.focus();
+    }
   }
 
   async function preview(id, {direct = false} = {}) {
@@ -120,8 +266,18 @@
     show('loading');
     notice(t('meetings_loading'));
     try {
-      if (videoGuestPage && !(/^tms-[a-f0-9]{32}$/.test(id || '') && /^[A-Za-z0-9_-]{43}$/.test(guestInvite || ''))) {
-        throw new Error('meeting_not_found');
+      if (videoGuestPage) {
+        if (!/^tms-[a-f0-9]{32}$/.test(id) || id !== guestLink.searchParams.get('room') ||
+            !validGuestToken(guestPinLink ?? guestInvite) || (guestPinLink && guestInvite !== null)) {
+          throw new Error('meeting_not_found');
+        }
+        if (guestPinLink && !guestHeaders['X-Tayga-Guest-Invite']) {
+          show('guest-pin-form');
+          notice('');
+          pinInput.disabled = pinSubmit.disabled = false;
+          pinInput.focus();
+          return;
+        }
       }
       const entry = await meetingRequest(endpoint + '/' + encodeURIComponent(id));
       if (version !== viewVersion || !dialog.open) return;
@@ -155,6 +311,7 @@
     const pending = lobby;
     lobby = null;
     clearTimeout(pending.timer);
+    closePlayback(pending.playback);
     if (withdraw) leaveRemote(pending.path, pending.headers);
   }
 
@@ -167,14 +324,22 @@
       }
       switch (report.status) {
         case 'waiting':
+          if ($('meeting-lobby').hidden) {
+            show('lobby');
+            notice('');
+            $('meeting-lobby-cancel').focus();
+          }
           pending.lastReport = Date.now();
           pending.timer = setTimeout(() => pollLobby(pending), 2000);
           return;
-        case 'admitted':
+        case 'admitted': {
+          const playback = pending.playback;
+          pending.playback = null;
           stopLobby(false);
           show('loading');
-          join(pending.headers);
+          join(pending.headers, playback);
           return;
+        }
         case 'declined':
           stopLobby(false);
           show('declined');
@@ -200,10 +365,10 @@
     if (!room || connection || lobby || !checkWebRTC()) return;
     const path = endpoint + '/' + room.id + '/waiting';
     const headers = {'X-Tayga-Guest-Session':bufToB64url(crypto.getRandomValues(new Uint8Array(32)))};
-    const pending = lobby = {path, headers, lastReport:Date.now()};
-    show('lobby');
-    notice('');
-    $('meeting-lobby-cancel').focus();
+    const pending = lobby = {path, headers, lastReport:Date.now(), playback:preparePlayback()};
+    show(room.direct_entry ? 'loading' : 'lobby');
+    notice(room.direct_entry ? t('meetings_connecting') : '');
+    if (!room.direct_entry) $('meeting-lobby-cancel').focus();
     pollLobby(pending, {method:'POST', body:JSON.stringify({name:guestName.value.trim()})});
   }
 
@@ -256,6 +421,12 @@
     if (!current) return;
     connection = null;
     leaveFullscreen();
+    liveView(false);
+    displayEffect();
+    effectField.hidden = true;
+    effectStatus.textContent = '';
+    effectSelect.value = 'off';
+    effectSelect.disabled = false;
     watermarkLayer.hidden = true;
     watermarkLayer.style.removeProperty('background-image');
     clearInterval(current.timer);
@@ -267,6 +438,9 @@
     current.pc?.close();
     for (const slot of current.seats.keys()) discardSeat(current, slot);
     detachMix(current);
+    closePlayback(current.playback);
+    clearInterval(current.clock);
+    $('meeting-elapsed').hidden = true;
     clearChannels(current);
     $('meeting-active').hidden = true;
     $('meeting-active').textContent = '';
@@ -315,7 +489,7 @@
 
   function mediaElement(tag) {
     const media = document.createElement(tag);
-    media.autoplay = true;
+    media.autoplay = tag === 'video';
     if (tag === 'video') {
       media.playsInline = true;
       media.muted = true;
@@ -364,22 +538,84 @@
 
   function detachMix(current) {
     if (current.mix) {
+      detachPlayback(current.mix, current);
       current.mix.srcObject = null;
       current.mix.remove();
       current.mix = null;
     }
   }
 
-  function playRemoteAudio(audio, current) {
-    return audio.play().catch(error => {
-      if (error.name === 'NotAllowedError' && connection === current) $('meeting-audio').hidden = false;
-    });
+  // Capture the entry gesture before the lobby / SDP round trips. Prefer the
+  // browser's native peer audio, keeping one playback-only context as fallback.
+  function preparePlayback() {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    let context;
+    try {
+      if (Context) {
+        context = new Context();
+        context.resume().catch(() => {});
+      }
+    } catch { /* HTML media can still play on its own. */ }
+    const playback = {context, blocked:new Set(), sources:new Map()};
+    if (context) context.onstatechange = () => {
+      if (connection?.playback === playback) updatePlayback(connection);
+    };
+    return playback;
+  }
+
+  function closePlayback(playback) {
+    if (!playback) return;
+    const {context, sources, blocked} = playback;
+    for (const node of sources.values()) node.disconnect();
+    sources.clear();
+    blocked.clear();
+    if (context) {
+      context.onstatechange = null;
+      context.close().catch(() => {});
+    }
+  }
+
+  function updatePlayback(current) {
+    if (current !== connection) return;
+    const {context, blocked, sources} = current.playback;
+    if (context?.state === 'running') {
+      for (const audio of blocked) {
+        try {
+          const source = context.createMediaStreamSource(audio.srcObject);
+          source.connect(context.destination);
+          sources.set(audio, source);
+          blocked.delete(audio);
+        } catch { /* Keep the native retry available. */ }
+      }
+    }
+    $('meeting-audio').hidden = !blocked.size && (!sources.size || context.state === 'running');
+  }
+
+  function detachPlayback(audio, current) {
+    if (!audio) return;
+    const {sources, blocked} = current.playback;
+    sources.get(audio)?.disconnect();
+    sources.delete(audio);
+    blocked.delete(audio);
+    updatePlayback(current);
+  }
+
+  async function playRemoteAudio(audio, current) {
+    const stream = audio.srcObject;
+    try {
+      await audio.play();
+    } catch (error) {
+      if (error.name !== 'NotAllowedError' || current !== connection || audio.srcObject !== stream) return;
+      current.playback.blocked.add(audio);
+      updatePlayback(current);
+    }
   }
 
   function discardSeat(current, slot) {
     const seat = current.seats.get(slot);
     if (!seat) return;
     current.seats.delete(slot);
+    detachPlayback(seat.elements[0], current);
     for (const element of seat.elements) if (element) element.srcObject = null;
     seat.elements[0]?.remove();
     seat.tile.remove();
@@ -390,6 +626,7 @@
     const seat = seatFor(current, slot);
     const element = mediaFor(seat, medium);
     if (element.srcObject?.getTracks()[0] === track) return;
+    if (medium === 0) detachPlayback(element, current);
     element.srcObject = new MediaStream([track]);
     if (medium === 0) {
       playRemoteAudio(element, current);
@@ -761,7 +998,15 @@
     const speaker = current.large && current.layout === 'speaker';
     const focus = current.active || current.participants.find(p => p.id === current.selected) ||
       current.participants.find(p => p.slot !== current.slot) || current.participants[0];
-    $('meeting-tiles').dataset.layout = current.large || placement ? current.layout : 'small';
+    const tiles = $('meeting-tiles');
+    tiles.dataset.layout = current.large || placement ? current.layout : 'small';
+    // Empty and stale slots stay mounted for WebRTC. Size the grid by the
+    // currently displayed people, without moving or recreating their videos.
+    const count = current.participants.length;
+    tiles.dataset.count = String(count);
+    tiles.style.setProperty('--thumb-cols', Math.max(1,count-1));
+    tiles.style.setProperty('--grid-cols', count <= 2 ? Math.max(1,count) : count === 3 ? 3 : Math.ceil(Math.sqrt(count)));
+    const lastRow = count === 3 && (current.participants.find(p => p.slot === current.slot) || current.participants[2]);
     $('meeting-active').hidden = !current.active;
     $('meeting-active').textContent = current.active
       ? t('meetings_speaking') + ' · ' + (current.active.name || '—') : '';
@@ -781,6 +1026,7 @@
         mine && current.large && !speaker && current.remote.length >= Number(current.layout);
       place(seat.tile, placement?.get(person.id));
       seat.tile.classList.toggle('is-pinned', !!placement && person.id === current.pin?.id);
+      seat.tile.classList.toggle('last-row', person === lastRow);
       seat.tile.classList.toggle('is-speaking', speaking);
       seat.tile.classList.toggle('is-featured', centered);
       seat.tile.classList.toggle('is-selected', !!current.selected && person.id === current.selected);
@@ -801,6 +1047,7 @@
     for (const [slot, seat] of current.seats) {
       if (activeSeats.has(slot)) continue;
       seat.tile.hidden = true;
+      seat.tile.classList.remove('is-speaking', 'is-featured');
       if (seat.presentation) seat.presentation.hidden = true;
     }
     $('meeting-shares').hidden = !sharing;
@@ -1349,7 +1596,7 @@
     };
     reset();
     show(false);
-    close.onclick = () => {show(false); toggle.focus();};
+    close.onclick = () => {show(false); (drawer.hidden ? more : toggle).focus();};
     toggle.onclick = () => {
       if (dc.readyState !== 'open') return;
       if (panel.hidden && select.value === 'off') {
@@ -1357,6 +1604,10 @@
         select.onchange();
       }
       show(panel.hidden);
+      if (!panel.hidden) {
+        showDrawer(false);
+        close.focus();
+      }
     };
     const stamp = ms => new Date(Math.min(86399999,Math.max(0,Number(ms)||0))).toISOString().slice(11,19);
     const speaker = id => {
@@ -1670,6 +1921,10 @@
     const [mic,camera,screen] = current.tracks.map(Boolean);
     const input = {mic,camera,screen};
     if (['failed','closed'].includes(current.pc.connectionState)) input.restart = true;
+    if (current.nextEffect && !input.restart) {
+      input.effect = current.nextEffect;
+      current.nextEffect = null;
+    }
     if (current.recordCommand) {
       if (!input.restart) Object.assign(input, current.recordCommand);
       current.recordCommand = null;
@@ -1713,6 +1968,8 @@
         return;
       }
       if (!Array.isArray(report.participants)) throw new Error('meeting_error');
+      renderEffect(current, report);
+      updateMeetingClock(current, report.room?.elapsed_seconds);
       renderRecorder(current, report);
       renderChannels(current, report);
       if (input.audio_assignment && !channels.hidden) {
@@ -1747,6 +2004,11 @@
     } catch (error) {
       if (connection !== current) return;
       current.pollAgain = false;
+      if (input.effect) {
+        effectSelect.value = current.effect;
+        effectSelect.disabled = false;
+        effectStatus.textContent = t('meetings_effect_error');
+      }
       if (input.recording_action && !recorder.hidden) {
         recordState.textContent = t('meetings_record_unknown');
       }
@@ -1774,9 +2036,23 @@
     return false;
   }
 
-  async function join(headers) {
-    if (!room || connection || !checkWebRTC()) return;
-    const current = {controller:new AbortController(), room, headers, account:state.me?.id, tracks:[null,null,null], seats:new Map(),
+  function updateMeetingClock(current, elapsed) {
+    if (!Number.isSafeInteger(elapsed) || elapsed < 0) return;
+    const clock = $('meeting-elapsed');
+    current.started = performance.now() - elapsed * 1000;
+    const tick = () => {
+      const seconds = Math.max(0, Math.floor((performance.now() - current.started) / 1000));
+      clock.hidden = false;
+      clock.textContent = [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60]
+        .map(n => String(n).padStart(2,'0')).join(':');
+    };
+    tick();
+    current.clock ??= setInterval(tick, 1000);
+  }
+
+  async function join(headers, playback) {
+    if (!room || connection || !checkWebRTC()) { closePlayback(playback); return; }
+    const current = {playback:playback || preparePlayback(), controller:new AbortController(), room, headers, account:state.me?.id, tracks:[null,null,null], seats:new Map(),
       sends:[], participants:[], remote:[], bound:[], page:0, layout:'speaker', selected:'', attempts:0, lastPoll:Date.now()};
     connection = current;
     const joinButton = $('meeting-join');
@@ -1811,7 +2087,9 @@
       current.ready = true;
       controls.forEach(button => {button.hidden = current.slot < 0;});
       $('meeting-role').hidden = current.slot >= 0;
+      $('meeting-screen').hidden = current.slot < 0 || !navigator.mediaDevices.getDisplayMedia;
       show('room');
+      liveView(true);
       drawWatermark(current, data.watermark);
       paint(current);
       (current.slot >= 0 ? controls[0] : $('meeting-leave')).focus();
@@ -1920,7 +2198,10 @@
   };
   document.addEventListener('fullscreenchange', updateFullscreenButton);
   dialog.addEventListener('cancel', event => {
-    if (dialog.classList.contains('meeting-expanded')) {
+    if (!drawer.hidden) {
+      event.preventDefault();
+      showDrawer(false, true);
+    } else if (dialog.classList.contains('meeting-expanded')) {
       event.preventDefault();
       leaveFullscreen();
     }
@@ -1932,10 +2213,11 @@
   };
   $('meeting-audio').onclick = () => {
     if (!connection) return;
-    $('meeting-audio').hidden = true;
-    if (connection.mix) playRemoteAudio(connection.mix, connection);
-    for (const seat of connection.seats.values()) {
-      if (seat.elements[0]?.srcObject) playRemoteAudio(seat.elements[0], connection);
+    const {context, sources, blocked} = connection.playback;
+    context?.resume().catch(() => {});
+    for (const audio of [...blocked, ...sources.keys()]) {
+      detachPlayback(audio, connection);
+      playRemoteAudio(audio, connection);
     }
   };
   controls.forEach((button,index) => { button.onclick = () => toggle(index); });
@@ -1950,8 +2232,15 @@
       history.replaceState(history.state, '', url);
     }
     room = null;
+    if (guestPinLink) {
+      delete guestHeaders['X-Tayga-Guest-Invite'];
+      pinInput.value = guestName.value = '';
+      guestName.disabled = $('meeting-guest-name').hidden = true;
+      show('closed');
+    }
   });
   window.addEventListener('pagehide', () => {
+    pinInput.value = '';
     if (!connection && !lobby) return;
     stopLobby();
     stopConnection();
@@ -1961,13 +2250,18 @@
   if (videoGuestPage) {
     document.title = t('meetings_guest_title');
     $('meeting-guest-page').hidden = false;
-    $('meeting-guest-name').hidden = false;
     $('meeting-invite').hidden = true;
     $('meeting-copy-live').hidden = true;
-    guestName.disabled = false;
-    const joinButton = $('meeting-join');
-    joinButton.dataset.i18n = 'meetings_lobby_request';
-    joinButton.textContent = t('meetings_lobby_request');
+    pinInput.oninput = () => {
+      pinInput.value = pinInput.value.replace(/\D/g, '');
+    };
+    pinInput.onpaste = event => {
+      const code = event.clipboardData?.getData('text').replace(/[\s-]/g, '');
+      if (!/^[0-9]{6}$/.test(code)) return;
+      event.preventDefault();
+      pinInput.value = code;
+    };
+    pinForm.onsubmit = verifyGuestPin;
     const reopen = () => preview(guestLink.searchParams.get('room'));
     $('meeting-guest-reopen').onclick = reopen;
     reopen();

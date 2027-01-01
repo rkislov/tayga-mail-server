@@ -236,7 +236,7 @@ nfpms:
         dst: /usr/share/doc/tayga-mail/flowsync-debug.md
       - src: docs/corporate-auth.md
         dst: /usr/share/doc/tayga-mail/corporate-auth.md
-      - src: docs/release-1.4.14.md
+      - src: docs/release-1.4.15.md
         dst: /usr/share/doc/tayga-mail/release-notes.md
       - src: docs/flowsync-compatibility.md
         dst: /usr/share/doc/tayga-mail/flowsync-compatibility.md

@@ -38,6 +38,7 @@ type Meeting struct {
 	CreatedAt         time.Time `json:"created_at"`
 	GuestCount        int       `json:"guest_count,omitempty"`
 	calendarAttendees []calutil.Attendee
+	guestPINActive    bool
 }
 type Meetings struct {
 	Store  storage.Driver
@@ -74,8 +75,13 @@ func (m Meetings) Get(ctx context.Context, room string) (Meeting, error) {
 		}
 		return m.CalendarMeeting(ctx, meeting)
 	}
-	err = json.Unmarshal([]byte(raw), &v)
-	return v, err
+	var record guestRoomRecord
+	if err := json.Unmarshal([]byte(raw), &record); err != nil {
+		return v, err
+	}
+	v = record.Meeting
+	v.guestPINActive = record.PIN.active(time.Now()) && v.SupportsGuestPIN()
+	return v, nil
 }
 func (v Meeting) Allows(u *storage.User) bool {
 	if v.ChannelID != "" || u == nil || !u.Enabled || u.TenantID != v.TenantID || u.DomainID != v.DomainID {
@@ -223,6 +229,7 @@ func (m Meetings) save(ctx context.Context, guests guestBatch, meeting Meeting) 
 	meeting.CreatedAt = time.Now().UTC()
 	record := guestRoomRecord{Meeting: meeting}
 	if len(guests.targets) > 0 {
+		record.GuestExpiresAt = meeting.CreatedAt.Add(GuestLifetime)
 		guests.link, record.GuestHash = m.GuestLink(meeting.Room)
 		if guests.link == "" || record.GuestHash == "" {
 			return Meeting{}, ErrInvitationUnavailable

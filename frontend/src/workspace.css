@@ -6814,6 +6814,14 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
 }
 .meeting-join-form { display: grid; gap: .9rem; }
 .meeting-guest-name .field-input { margin-top: .25rem; }
+.meeting-dialog:has(.meeting-guest-pin-form:not([hidden])) { max-width: 27rem; }
+.meeting-guest-pin-form { display: grid; gap: .75rem; margin-top: 1rem; }
+.meeting-guest-pin-form .field-label { margin: 0; font-size: 1rem; font-weight: 600; }
+.meeting-guest-pin-form .meta { margin: 0; font-size: .875rem; }
+.meeting-guest-pin-form .field-input {
+  min-height: 48px; font-size: 1.25rem; letter-spacing: .55em; text-indent: .55em; text-align: center;
+}
+.meeting-guest-pin-form .btn-primary { min-height: 44px; }
 .meeting-lobby, .meeting-host-lobby {
   display: grid;
   gap: .75rem;
@@ -6884,7 +6892,21 @@ html[data-color-mode=dark] :is(button,input,select,textarea):focus-visible {
 }
 .sfu-admin-layout { grid-template-columns: minmax(260px, 2fr) minmax(300px, 3fr); }
 .vks-create > button { justify-self: start; }
-.vks-room-list #vks-meetings { display: grid; gap: 8px; }
+#vks-meetings:not([hidden]), #vks-archive:not([hidden]) { display:grid; gap:10px; min-width:0 }
+#vks-archive[hidden], #vks-meetings[hidden], #vks-create .vks-pin-choice[hidden] {display:none}
+.vks-tabs {display:flex;flex-wrap:wrap;gap:4px;justify-self:start;padding:4px;border-radius:20px;background:var(--work-raised)}
+.vks-tabs button {font:inherit;font-weight:550;font-size:13px;border:0;border-radius:16px;min-height:34px;
+ padding:6px 14px;cursor:pointer;background:transparent;color:var(--work-muted)}
+.vks-tabs button[aria-pressed=true] {background:var(--work-selected);color:var(--work-accent)}
+.vks-room-name {display:grid;min-width:0;gap:4px}
+.vks-room-name small {font-size:12px;color:var(--work-muted)}
+.vks-room-name .vks-live {color:var(--work-accent)}
+.vks-pin-choice {display:grid;gap:5px;max-width:100%;min-width:0}
+.vks-pin-choice select.field-input {min-width:0;max-width:100%;width:100%;font-size:14px;text-overflow:ellipsis}
+.vks-pin-panel .meeting-option-body > button {justify-self:start}
+.vks-email-access {display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--work-line);padding-top:10px}
+#vks-archive .meeting-archive {grid-column:1/-1;min-width:0}
+#vks-archive .vks-room-item > button {justify-self:end}
 .vks-room-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -7404,4 +7426,30 @@ html[data-color-mode=dark] #app-backups { --backup-error:#ffa994; }
 @media (pointer:coarse) {
  #vks-chips button {width:32px;height:32px}
  #vks-suggestions [role=option] {min-height:48px}
+}
+
+/* Organizer controls for a short-lived guest link. */
+#vks-create #vks-pin-field {align-items:flex-start}
+#vks-create #vks-pin {flex:none;margin-top:2px}
+#vks-pin-hint {display:block;margin-top:3px;color:var(--workspace-muted,var(--work-muted));font-size:12px;line-height:1.5}
+.vks-pin-panel {grid-column:1/-1;min-width:0;container-type:inline-size}
+.vks-pin-panel summary {overflow-wrap:anywhere}
+.vks-pin-panel time {color:var(--work-accent);font-size:13px;font-weight:550}
+.vks-pin-panel .meeting-option-body {grid-template-columns:minmax(0,1fr);padding-block:8px}
+.vks-pin-panel p {margin:0;color:var(--work-muted);font-size:13px;line-height:1.45}
+.vks-pin-panel button {max-width:100%;white-space:normal}
+.vks-pin-fields {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px;
+ border:1px solid var(--work-line);border-radius:12px;background:var(--work-raised)}
+.vks-pin-fields:empty {display:none}
+.vks-pin-fields p {color:var(--work-text)}
+.vks-pin-row {display:grid;align-items:center;gap:8px;grid-template-columns:minmax(0,1fr) 11rem}
+.vks-pin-row .field-input {margin:0;font-size:13px}
+.vks-pin-row .field-input[aria-label=PIN] {letter-spacing:.18em;font:600 1.1rem ui-monospace,monospace}
+@container (max-width:24rem) {
+ .vks-pin-row {grid-template-columns:minmax(0,1fr)}
+ .vks-pin-panel .communications-actions button {flex:1 1 11rem}
+}
+@media (pointer:coarse) {
+ .vks-pin-panel button {min-height:44px}
+ .vks-pin-panel summary {padding-block:8px}
 }

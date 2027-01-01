@@ -80,7 +80,7 @@ func TestInstantVideoGuestInvitation(t *testing.T) {
 		}
 	}
 	roomID, roomIDValid := calendarMeetingID(m.Room)
-	if hash, e := f.s.ClusterGuestInvite(ctx, m.TenantID, roomID); e != nil || !roomIDValid || hash != calendarGuestHash("invite", token) {
+	if hash, e := f.s.ClusterGuestInvites(ctx, m.TenantID, roomID); e != nil || !roomIDValid || len(hash) != 1 || hash[0] != calendarGuestHash("invite", token) {
 		t.Fatal("cluster invitation mismatch", e)
 	}
 	f.call(2, "POST", "/api/v1/vks/join/"+m.Room, "", 404)
@@ -111,7 +111,17 @@ func TestInstantVideoGuestInvitation(t *testing.T) {
 		t.Fatal("guest not admitted or moderator")
 	}
 	saved, _, _ := f.s.store.GetSetting(ctx, "vks.meeting:"+m.Room)
-	saved = strings.Replace(saved, m.CreatedAt.Format(time.RFC3339Nano), time.Now().UTC().Add(-3*time.Hour).Format(time.RFC3339Nano), 1)
+	// Emulate a legacy room whose mail invitation promised a two-hour limit.
+	var legacy map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(saved), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	delete(legacy, "guest_expires_at")
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved = strings.Replace(string(data), m.CreatedAt.Format(time.RFC3339Nano), time.Now().UTC().Add(-3*time.Hour).Format(time.RFC3339Nano), 1)
 	if err := f.s.store.PutSetting(ctx, "vks.meeting:"+m.Room, saved); err != nil {
 		t.Fatal(err)
 	}

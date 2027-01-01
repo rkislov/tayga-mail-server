@@ -57,7 +57,7 @@ func TestMAPICopyCodePages(t *testing.T) {
 	b := mapiROPBatch{}
 	f := mapiFastFragment{useCPID: true}
 	values := map[uint32][]byte{0x0037001f: mapiUnicode(nil, "Я"), 0x3001001e: {0xe9, 0}}
-	if !b.transferProperties(t.Context(), &f, &mapiSyncContext{}, values, 3) {
+	if !b.transferProperties(t.Context(), &f, &mapiSyncContext{}, values, 3, false) {
 		t.Fatal("ForUpload failed")
 	}
 	want := []byte{0xb0, 0x84, 0x37, 0, 4, 0, 0, 0, 0x2f, 4, 0, 0, 0xe4, 0x84, 1, 0x30, 2, 0, 0, 0, 0xe9, 0}

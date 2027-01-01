@@ -260,8 +260,8 @@ func TestClusterMeetingKeepsCalendarAndLobbyTogether(t *testing.T) {
 	}
 	checkInvite := func(hash string) {
 		t.Helper()
-		got, err := worker.ClusterGuestInvite(ctx, owner.TenantID, roomID)
-		if err != nil || got != hash {
+		got, err := worker.ClusterGuestInvites(ctx, owner.TenantID, roomID)
+		if err != nil || len(got) > 1 || strings.Join(got, "") != hash {
 			t.Fatalf("unanticipated current invitation, err=%v", err)
 		}
 	}
@@ -273,12 +273,12 @@ func TestClusterMeetingKeepsCalendarAndLobbyTogether(t *testing.T) {
 	}
 	save(start, true)
 	checkInvite(calendarGuestHash("invite", invite))
-	if hash, err := worker.ClusterGuestInvite(ctx, "other-tenant", roomID); err != nil || hash != "" {
+	if hash, err := worker.ClusterGuestInvites(ctx, "other-tenant", roomID); err != nil || len(hash) != 0 {
 		t.Fatal("returned cross-tenant invitation")
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := worker.ClusterGuestInvite(canceled, owner.TenantID, roomID); err == nil {
+	if _, err := worker.ClusterGuestInvites(canceled, owner.TenantID, roomID); err == nil {
 		t.Fatal("storage failure treated as revoked invitation")
 	}
 	route := func(r *http.Request) {

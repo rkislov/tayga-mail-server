@@ -104,7 +104,7 @@ func (c *mapiCall) exportFolder(f *mapiFastFragment, folder mapiFolder, ids []ui
 		f.property(0x30010000|kind, mapiFXText(kind, folder.name))
 		f.property(0x36130000|kind, mapiFXText(kind, c.folderContainerClass(c.ctx, folder)))
 	}
-	s := &mapiSyncContext{kind: mapiSyncContents, send: send}
+	s := &mapiSyncContext{kind: mapiSyncContents, send: send, explicitMIDs: ids != nil}
 	// SendEntryId must use the exact same change numbers and lineage
 	// as ICS. Ordinary copies do not advance revision counters.
 	var items []mapiSyncItem
@@ -146,7 +146,7 @@ func (c *mapiCall) exportFolder(f *mapiFastFragment, folder mapiFolder, ids []ui
 			f.marker(fxStartMessage)
 		}
 		if flags&0x20 != 0 {
-			change := mapiXID(c.syncReplica(), item.change)
+			change := mapiCurrentChange(c.syncReplica(), item.change, item.changeKey)
 			pcl, ok := mapiReadPCL(item.lineage)
 			if !ok || !pcl.include(change) {
 				return mapiCallFailed
@@ -165,7 +165,7 @@ func (c *mapiCall) exportFolder(f *mapiFastFragment, folder mapiFolder, ids []ui
 		case item.pim != nil:
 			c.syncPIMProperties(f, s, item, kind)
 		case item.associated != nil:
-			if !c.transferProperties(c.ctx, f, s, item.associated, send) {
+			if !c.transferProperties(c.ctx, f, s, item.associated, send, !item.normalMetadata && folder.fid == c.tree.special[4]) {
 				return mapiCallFailed
 			}
 		default:

@@ -361,7 +361,9 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 	case ropRelease:
 		if accessible {
 			delete(b.handles, handle)
-			if object.kind == mapiLogonObject {
+			if object.kind == mapiStreamObject {
+				b.releaseFAIStream(object)
+			} else if object.kind == mapiLogonObject {
 				b.releaseLogon(logon)
 			} else if object.kind == mapiDraftObject || object.kind == mapiOutAttachmentObject || object.kind == mapiAssociatedObject {
 				for id, child := range b.handles {
@@ -389,7 +391,10 @@ func (b *mapiROPBatch) operation(ctx context.Context, r *mapiReader, now time.Ti
 		if r.number(2) != 0 || r.bad {
 			return mapiROPResult(op, index, mapiBadROP), 0
 		}
-		if object.kind == mapiAssociatedObject || object.kind == mapiPIMObject {
+		if object.kind == mapiAssociatedObject {
+			return object.associated.appendMessageInfo(mapiROPResult(op, index, 0)), 0
+		}
+		if object.kind == mapiPIMObject {
 			// Empty subject prefix and normalised subject on a fresh import,
 			// with an empty recipient table.
 			return append(mapiROPResult(op, index, 0), 0, 1, 1, 0, 0, 0, 0, 0), 0

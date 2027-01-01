@@ -120,6 +120,48 @@ func (b *mapiROPBatch) fitsStream(handle uint32, o mapiObject, size uint64) bool
 	return b.handles[o.stream.parent].kind != mapiAssociatedObject || uint16(o.tag) != 0x0102 || size <= 65535
 }
 
+// Include the original tail, even after SetStreamSize or Create truncated
+// the private stream before another session took a lock.
+func streamCommitEnd(parent, o mapiObject) uint64 {
+	old, _ := draftStreamData(parent, o.tag)
+	return uint64(max(len(old), len(o.stream.data)))
+}
+
+// MS-OXOCFG 3.1.4.2 closes the settings stream before saving the FAI
+// message. At this point the released handle has already been removed.
+func (b *mapiROPBatch) releaseFAIStream(o mapiObject) {
+	s := o.stream
+	if s == nil || !s.writable || !s.dirty {
+		return
+	}
+	parent := b.handles[s.parent]
+	if parent.kind != mapiAssociatedObject || parent.associated == nil || parent.associated.normal || parent.associated.streamErr != 0 {
+		return
+	}
+	for _, peer := range b.handles {
+		if peer.stream == s {
+			return // A clone can still modify the shared buffer.
+		}
+	}
+	var edit *associatedEdit
+	status := uint32(mapiAccessDenied)
+	if b.streamWritable(s.parent, parent) {
+		status = b.checkWriteRegion(o, 0, streamCommitEnd(parent, o))
+		if status == 0 {
+			edit, status = b.commitAssociatedStream(s.parent, parent.associated, o.tag, s.data)
+		}
+	}
+	if status != 0 {
+		// Release has no response. Surface the failure at SaveChangesMessage
+		// without mutating the session's pre-Execute snapshot.
+		failed := *parent.associated
+		failed.streamErr = status
+		edit = &failed
+	}
+	parent.associated = edit
+	b.handles[s.parent] = parent
+}
+
 func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, index int, object mapiObject) []byte {
 	var data []byte
 	var size uint64
@@ -145,10 +187,7 @@ func (b *mapiROPBatch) editDraftStream(r *mapiReader, op byte, handle uint32, in
 		lo, hi = min(size, uint64(len(object.stream.data))), max(size, uint64(len(object.stream.data)))
 	}
 	if op == ropCommitStream || op == ropWriteAndCommitStream {
-		// Include the original tail, even after SetStreamSize or Create
-		// truncated the private stream before another session took a lock.
-		old, _ := draftStreamData(draft, object.tag)
-		lo, hi = 0, max(uint64(len(old)), uint64(len(object.stream.data)))
+		lo, hi = 0, streamCommitEnd(draft, object)
 		if op == ropWriteAndCommitStream {
 			hi = max(hi, uint64(object.position+len(data)))
 		}

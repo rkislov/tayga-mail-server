@@ -1,0 +1,189 @@
+/* This layer stays inside the meeting surface, including native fullscreen. */
+.meeting-winter-art {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  --strand-width: 312px;
+  --strand-height: 30px;
+}
+html[data-meeting-winter="on"] .meeting-winter-art { display: block; }
+
+/* Two shallow swags per repeat. Each lamp shares the same cap, halo and glass. */
+.meeting-winter-art::before,
+.meeting-winter-art::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--strand-height);
+  background-repeat: repeat-x;
+  background-position: center top;
+  background-size: var(--strand-width) var(--strand-height);
+  z-index: 1;
+}
+.meeting-winter-art::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 312 30'%3E\
+%3Cdefs%3E\
+%3CradialGradient id='halo'%3E%3Cstop stop-color='white'/%3E%3Cstop offset='.38' stop-color='white' stop-opacity='.43'/%3E%3Cstop offset='1' stop-color='white' stop-opacity='0'/%3E%3C/radialGradient%3E\
+%3Cmask id='glow' maskUnits='userSpaceOnUse' x='-15' y='-8' width='30' height='30'%3E%3Ccircle cy='7' r='15' fill='url(%23halo)'/%3E%3C/mask%3E\
+%3Cpath id='wire' d='M0 1 Q78 22 156 1 Q234 22 312 1' fill='none'/%3E\
+%3Cg id='bulb'%3E\
+%3Ccircle cy='7' r='15' fill='currentColor' opacity='.72' mask='url(%23glow)'/%3E\
+%3Cpath d='M-2.1 3.1C-5 8 -1.7 12.5 0 12.5S5 8 2.1 3.1Z' fill='currentColor' stroke='white' stroke-width='.55' stroke-opacity='.6'/%3E\
+%3Cpath d='M-1.6 5q-1 2.2.1 4' fill='none' stroke='white' stroke-width='1.25' stroke-linecap='round' stroke-opacity='.94'/%3E\
+%3Cellipse cx='.45' cy='7' rx='1.1' ry='2.9' fill='white' opacity='.45'/%3E\
+%3Crect x='-2.4' y='-.7' width='4.8' height='4.4' rx='1' fill='%23223239'/%3E\
+%3Cpath d='M-2.4 2.7h4.8' stroke='%23d1ae65' stroke-width='1'/%3E\
+%3C/g%3E%3C/defs%3E\
+%3Cuse xlink:href='%23wire' stroke='%2312242e' stroke-width='1.6'/%3E%3Cuse xlink:href='%23wire' stroke='%2389b4b1' opacity='.65' stroke-width='.6' y='.6'/%3E\
+%3Cuse xlink:href='%23bulb' color='%23ffbd38' transform='translate(19.5 5.6) rotate(11)'/%3E\
+%3Cuse xlink:href='%23bulb' color='%2334e8bd' transform='translate(58.5 10.8) rotate(4)'/%3E\
+%3Cuse xlink:href='%23bulb' color='%23ff4958' transform='translate(97.5 10.8) rotate(-5)'/%3E\
+%3Cuse xlink:href='%23bulb' color='%235daeff' transform='translate(136.5 5.6) rotate(-11)'/%3E\
+%3Cuse xlink:href='%23bulb' color='%23ffbd38' transform='translate(175.5 5.6) rotate(11)'/%3E\
+%3Cuse xlink:href='%23bulb' color='%23ff5266' transform='translate(214.5 10.8) rotate(4)'/%3E\
+%3Cuse xlink:href='%23bulb' color='%2334e8bd' transform='translate(253.5 10.8) rotate(-5)'/%3E\
+%3Cuse xlink:href='%23bulb' color='%235daeff' transform='translate(292.5 5.6) rotate(-11)'/%3E%3C/svg%3E");
+}
+.meeting-winter-art::after {
+  background-image:
+    radial-gradient(circle at 6% 42%, #fff6a66b, transparent 6%),
+    radial-gradient(circle at 31.5% 59%, #ff897a70, transparent 7%),
+    radial-gradient(circle at 56% 42%, #ffea8d5c, transparent 9%),
+    radial-gradient(circle at 81.5% 59%, #93ffed6b, transparent 7%);
+  animation: meeting-lamp-glow 3.8s ease-in-out infinite alternate;
+}
+@keyframes meeting-lamp-glow {
+  from { opacity: .15; }
+  to { opacity: .98; }
+}
+
+/* Clip the snowfall to the upper rim and edges, clear of the lower controls.
+   Translate a repeated strip by exactly one tile instead of repainting it. */
+.meeting-winter-art > i {
+  --drift: 190px;
+  --fall: 11s;
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(138px, 100%);
+  overflow: hidden;
+  mask-image: linear-gradient(black, transparent);
+}
+.meeting-winter-art > i:nth-child(n+2) {
+  inset: 0 auto 13% 0;
+  width: min(12%, 110px);
+  height: auto;
+  mask-image: radial-gradient(ellipse 100% 72% at 0% 29%, #000c, transparent);
+  --drift: 235px;
+  --fall: 14s;
+}
+.meeting-winter-art > i:nth-child(3) {
+  left: auto;
+  right: 0;
+  transform: scaleX(-1);
+  --drift: 205px;
+  --fall: 12s;
+}
+.meeting-winter-art > i::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--drift)) -14px 0;
+  background-size: auto var(--drift);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='171' height='190' viewBox='0 0 171 190'%3E\
+%3Cdefs%3E%3Cg id='flake' stroke='%239cd9f1' stroke-width='1.1' stroke-linecap='round' fill='none'%3E\
+%3Cpath id='arm' d='M0 -5V5M-1.4 -4.1L0 -2.6L1.4 -4.1M-1.4 4.1L0 2.6L1.4 4.1'/%3E%3Cuse xlink:href='%23arm' transform='rotate(60)'/%3E%3Cuse xlink:href='%23arm' transform='rotate(120)'/%3E\
+%3C/g%3E%3C/defs%3E\
+%3Cuse xlink:href='%23flake' transform='translate(22 57) rotate(8)'/%3E%3Cuse xlink:href='%23flake' transform='translate(125 146) rotate(-13) scale(.8)'/%3E\
+%3Cg fill='%23f8feff'%3E%3Ccircle cx='39' cy='9' r='1.3'/%3E%3Ccircle cx='112' cy='29' r='1.1'/%3E%3Ccircle cx='64' cy='71' r='1.5'/%3E%3Ccircle cx='153' cy='100' r='1.5'/%3E%3Ccircle cx='25' cy='140' r='1.1'/%3E%3Ccircle cx='80' cy='173' r='1.4'/%3E%3C/g%3E\
+%3Cpath d='M15 14h.1M85 34h.1M57 45h.1M148 60h.1M97 94h.1M28 103h.1M65 132h.1M12 173h.1M154 161h.1' stroke='%239fd8f9' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+  animation: meeting-snow-fall var(--fall) linear infinite;
+  animation-delay: -7s;
+}
+.meeting-winter-art > i:nth-child(3)::before { animation-delay: -2s; }
+@keyframes meeting-snow-fall {
+  0% { transform: translate(0, 0); }
+  35% { transform: translate(11px, calc(.35 * var(--drift))); }
+  80% { transform: translate(-6px, calc(.8 * var(--drift))); }
+  100% { transform: translate(0, var(--drift)); }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .meeting-winter-art { --strand-width: 208px; --strand-height: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meeting-winter-art::after, .meeting-winter-art > i::before { animation: none; }
+}
+
+/* Only the organizer selects a live theme. Keep the existing edge masks and
+   animate small repeating strips, leaving faces, controls and captions clear. */
+#meeting-room[data-effect=off] > .meeting-winter-art { display:none; }
+#meeting-room:not([data-effect=off]) > .meeting-winter-art { display:block; }
+#meeting-room:is([data-effect=spring],[data-effect=summer],[data-effect=autumn]) > .meeting-winter-art {
+  --strand-width: 324px;
+  --strand-height: 28px;
+}
+#meeting-room:not([data-effect=winter]) > .meeting-winter-art::after {
+  animation:none;
+  background:none;
+}
+#meeting-room[data-effect=spring] > .meeting-winter-art::before {
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 324 28'%3E\
+%3Cdefs%3E%3Cpath id='p' d='M0 1C-5 -3 -5 -9 -1 -9L0 -7L2 -9C6 -7 4 -2 0 1' fill='currentColor'/%3E\
+%3Cg id='b'%3E%3Cuse xlink:href='%23p'/%3E%3Cuse xlink:href='%23p' transform='rotate(72)'/%3E%3Cuse xlink:href='%23p' transform='rotate(144)'/%3E%3Cuse xlink:href='%23p' transform='rotate(216)'/%3E%3Cuse xlink:href='%23p' transform='rotate(288)'/%3E%3Ccircle r='2.7' fill='%23eb6688'/%3E%3Ccircle r='1.5' fill='%23ffde90'/%3E%3C/g%3E%3C/defs%3E\
+%3Cpath d='M0 6Q40 20 88 8T184 7T280 9Q300 12 324 6M45 13L62 21M130 4L147 13M240 4L250 14' stroke='%23ae7870' stroke-width='1.6' fill='none'/%3E\
+%3Cg fill='%2380bf88'%3E%3Cpath d='M25 11Q12 10 8 20Q23 19 25 11M70 10Q75 1 88 2Q82 12 70 10M145 12Q158 6 169 16Q155 19 145 12M217 2Q227 13 238 9Q225 1 217 2M278 10Q280 19 295 20Q292 10 278 10'/%3E%3C/g%3E\
+%3Cuse xlink:href='%23b' x='35' y='12' color='%23ffb6cc'/%3E%3Cuse xlink:href='%23b' transform='translate(60 19) scale(.63)' color='%23ffe0ea'/%3E%3Cuse xlink:href='%23b' transform='translate(100 7) scale(.73)' color='%23fb86a5'/%3E%3Cuse xlink:href='%23b' x='144' y='14' color='%23ffd8e5'/%3E%3Cuse xlink:href='%23b' x='189' y='10' color='%23ffb2cd'/%3E%3Cuse xlink:href='%23b' transform='translate(250 15) scale(.8)' color='%23ffcadd'/%3E%3Cuse xlink:href='%23b' x='308' y='10' color='%23ff8cae'/%3E%3C/svg%3E");
+}
+#meeting-room[data-effect=spring] > .meeting-winter-art > i::before {
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 178 190' width='178' height='190'%3E%3Cpath fill='%23ffafc9' d='M17 56Q9 46 22 48Q24 53 17 56M80 90Q86 82 90 91Q86 94 80 90M157 39Q151 33 161 32Q159 37 157 39M128 140Q139 132 137 142Q132 146 128 140'/%3E%3Cpath fill='%23fff1f4' d='M31 163Q30 155 39 159Q38 164 31 163M64 34Q66 27 72 35Q68 39 64 34M114 63Q107 54 117 58Z'/%3E%3C/svg%3E");
+  animation-duration:14s;
+}
+#meeting-room[data-effect=summer] > .meeting-winter-art::before {
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 324 28'%3E\
+%3Cpath d='M0 5Q38 18 98 4T221 6Q267 17 324 5' stroke='%2356a376' fill='none'/%3E\
+%3Cpath fill='%2376c995' d='M17 10Q26 2 38 3Q35 13 17 10M47 11Q33 12 27 22Q43 24 47 11M79 8Q62 5 61 0Q77 0 79 8M195 2Q202 15 218 16Q210 3 195 2M264 11Q268 4 282 1Q278 13 264 11M292 10Q303 11 310 23Q291 20 292 10'/%3E\
+%3Cpath fill='%23abd962' d='M78 8Q79 17 101 17Q91 5 78 8M113 1Q122 13 132 8Q126 0 113 1M166 1Q159 10 145 14Q146 2 166 1M232 9Q246 10 252 22Q235 20 232 9'/%3E%3C/svg%3E");
+}
+#meeting-room[data-effect=summer] > .meeting-winter-art > i::before {
+  background-image:
+    radial-gradient(circle at 21px 42px,#ffffc7 1.5px,#daff6799 3px,#c6f5542b 8px,transparent 15px),
+    radial-gradient(circle at 92px 16px,#fffde3 1px,#fff58b91 3px,transparent 11px),
+    radial-gradient(circle at 133px 85px,#ffffda 2px,#e6ff5e7d 4px,transparent 14px),
+    radial-gradient(circle at 38px 128px,#f9ffbc 2px,#fff05b8f 3px,transparent 10px);
+  inset:-25px -20px;
+  background-size:168px 163px;
+  animation:meeting-fireflies 5s ease-in-out infinite alternate;
+}
+#meeting-room[data-effect=summer] > .meeting-winter-art > i:nth-child(2)::before {animation-delay:-3s;animation-duration:7s}
+@keyframes meeting-fireflies {
+  0% { opacity:.35; transform:translate(1px,4px); }
+  42% { opacity:1; transform:translate(12px,-12px); }
+  72% { opacity:.52; transform:translate(-5px,-8px); }
+  100% { opacity:.93; transform:translate(2px,11px); }
+}
+
+#meeting-room[data-effect=autumn] > .meeting-winter-art::before {
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 324 28'%3E\
+%3Cdefs%3E%3Cg id='leaf'%3E%3Cpath fill='currentColor' d='M0 9L-6 10L-5 7L-11 3L-8 2L-9 -3L-4 -1L-3 -8L-1 -6L1 -11L4 -5L7 -7L6 -1L11 -3L10 2L12 3L5 7L6 10Z'/%3E%3Cpath d='M0 13L1 -6M0 5L-6 1M0 6L7 1' fill='none' stroke='%23784428' stroke-width='.9'/%3E%3C/g%3E%3C/defs%3E\
+%3Cpath d='M0 5Q72 20 144 4T270 9Q302 14 324 5' stroke='%23a87749' fill='none'/%3E\
+%3Cuse xlink:href='%23leaf' transform='translate(19 9) rotate(142) scale(.7)' color='%23f8bd57'/%3E%3Cuse xlink:href='%23leaf' transform='translate(62 14) rotate(-144)' color='%23e77941'/%3E%3Cuse xlink:href='%23leaf' transform='translate(105 10) rotate(133) scale(.7)' color='%23cf483c'/%3E%3Cuse xlink:href='%23leaf' transform='translate(151 8) rotate(-119) scale(.8)' color='%23efab48'/%3E%3Cuse xlink:href='%23leaf' transform='translate(218 7) rotate(130) scale(.8)' color='%23db5436'/%3E%3Cuse xlink:href='%23leaf' transform='translate(265 12) rotate(-140) scale(.95)' color='%23ffb349'/%3E%3Cuse xlink:href='%23leaf' transform='translate(304 10) rotate(147) scale(.7)' color='%23d9663b'/%3E%3C/svg%3E");
+}
+#meeting-room[data-effect=autumn] > .meeting-winter-art > i::before {
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='188' height='190'%3E%3Cpath fill='%23ffc152' d='M18 45Q14 30 31 35Q31 47 18 45M89 123Q75 119 74 111Q91 108 89 123'/%3E%3Cpath fill='%23f57642' d='M66 51Q84 47 80 65Q70 64 66 51M19 150Q34 138 33 153Q21 158 19 150M151 44Q145 33 158 30Q164 41 151 44'/%3E%3Cpath fill='%23e95240' d='M128 103Q121 91 137 89Q137 101 128 103M169 156Q154 151 158 142Q172 144 169 156'/%3E%3C/svg%3E");
+}
+#meeting-room[data-effect=autumn] > .meeting-winter-art > i::after {
+  content:"";
+  position:absolute;
+  inset:-94px -32px 0;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='93' height='92'%3E%3Cpath d='M4 13l-3 10M38 61l-4 14M77 34l-3 10M54 9l-2 7M14 79l-2 7M88 72l-3 11' stroke='%23a6d9fc' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E");
+  opacity:.46;
+  animation:meeting-rain .95s linear infinite;
+}
+#meeting-room[data-effect=autumn] > .meeting-winter-art > i:nth-child(3)::after {transform:scaleX(-1);animation-delay:-.4s}
+@keyframes meeting-rain {to {translate:0 92px}}
+@media (prefers-reduced-motion: reduce) {
+  #meeting-room[data-effect] .meeting-winter-art > i::before,
+  #meeting-room[data-effect] .meeting-winter-art > i::after { animation:none; }
+}

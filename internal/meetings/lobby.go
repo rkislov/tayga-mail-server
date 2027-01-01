@@ -34,7 +34,7 @@ type lobbyEntry struct {
 	expires time.Time
 }
 
-func (s *Service) RequestGuestAdmission(account Account, id string) (LobbyStatus, error) {
+func (s *Service) RequestGuestAdmission(account Account, id string, direct bool) (LobbyStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.room(account, id)
@@ -55,13 +55,18 @@ func (s *Service) RequestGuestAdmission(account Account, id string) (LobbyStatus
 	if r.lobby == nil {
 		r.lobby = make(map[string]*lobbyEntry)
 	}
+	// A verified direct PIN still needs a short-lived, session-bound ticket.
+	status := LobbyWaiting
+	if direct {
+		status = LobbyAdmitted
+	}
 	r.lobby[account.UserID] = &lobbyEntry{
 		WaitingGuest: WaitingGuest{ID: storage.NewID(), Name: account.Name, RequestedAt: now},
 		invite:       account.GuestInvite,
-		status:       LobbyWaiting,
+		status:       status,
 		expires:      now.Add(lobbyLease),
 	}
-	return LobbyWaiting, nil
+	return status, nil
 }
 
 func (s *Service) GuestAdmission(account Account, id string) (LobbyStatus, error) {

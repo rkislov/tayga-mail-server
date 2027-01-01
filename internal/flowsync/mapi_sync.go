@@ -25,6 +25,7 @@ const (
 	mapiSyncHierarchy   = 2
 	mapiSyncUnicode     = 0x0001
 	mapiSyncNoDelete    = 0x0002
+	mapiSyncIgnoreScope = 0x0004
 	mapiSyncRead        = 0x0008
 	mapiSyncNormal      = 0x0020
 	mapiSyncOnly        = 0x0080
@@ -55,24 +56,26 @@ type mapiSyncUpload struct {
 }
 
 type mapiSyncContext struct {
-	kind        byte
-	flags       uint16
-	send        byte
-	extra       uint32
-	tags        []uint32
-	initial     mapiSyncState
-	upload      mapiSyncUpload
-	snapshot    *mapiSyncSnapshot
-	stateOnly   bool
-	collector   bool
-	next        int
-	total       int
-	fragment    mapiFastFragment
-	fragmentPos int
-	done        bool
+	kind         byte
+	flags        uint16
+	send         byte
+	extra        uint32
+	tags         []uint32
+	initial      mapiSyncState
+	upload       mapiSyncUpload
+	snapshot     *mapiSyncSnapshot
+	explicitMIDs bool // CopyMessages by MID must still resolve hidden placeholders.
+	stateOnly    bool
+	collector    bool
+	next         int
+	total        int
+	fragment     mapiFastFragment
+	fragmentPos  int
+	done         bool
 }
 
 type mapiSyncItem struct {
+	changeKey      []byte // Foreign CK for an imported property item, distinct from change (local CN).
 	associated     map[uint32][]byte
 	normalMetadata bool
 	id, revision   string
@@ -89,10 +92,10 @@ type mapiSyncItem struct {
 }
 
 type mapiSyncSnapshot struct {
-	changes               []mapiSyncItem
-	sharedFolders         []mapiFolder
-	state                 mapiSyncState
-	deleted, read, unread mapiIDSet
+	changes                           []mapiSyncItem
+	sharedFolders                     []mapiFolder
+	state                             mapiSyncState
+	deleted, outOfScope, read, unread mapiIDSet
 }
 
 type mapiRevisionStore interface {

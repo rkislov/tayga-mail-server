@@ -3,7 +3,7 @@ package vks
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+
 	"errors"
 	"net/mail"
 	"strings"
@@ -16,31 +16,58 @@ import (
 
 var ErrInvitationUnavailable = errors.New("guest invitations unavailable")
 
-// Guest rooms use the existing waiting room and have no cross-domain ACLs.
+// Guest links authorize entry, never cross-domain membership.
 // Only the durable record includes the verifier, never the meeting list.
-const GuestLifetime = 2 * time.Hour
+const GuestLifetime = 24 * time.Hour
 const InvitationOrigin = `{"source":"vks_invitation"}`
 
 type guestRoomRecord struct {
 	Meeting
-	GuestHash string `json:"guest_token_hash,omitempty"`
+	PIN            *guestPIN `json:"guest_pin,omitempty"`
+	GuestExpiresAt time.Time `json:"guest_expires_at,omitzero"`
+	GuestHash      string    `json:"guest_token_hash,omitempty"`
 }
 
-func (m Meetings) GuestRoom(ctx context.Context, room string) (Meeting, string, error) {
-	raw, ok, err := m.Store.GetSetting(ctx, "vks.meeting:"+room)
+func (r guestRoomRecord) emailExpiry() time.Time {
+	if r.GuestCount == 0 || r.GuestHash == "" {
+		return time.Time{}
+	}
+	if r.GuestExpiresAt.IsZero() {
+		// Never reactivate an invitation issued with the previous two-hour TTL.
+		return r.CreatedAt.Add(2 * time.Hour)
+	}
+	return r.GuestExpiresAt
+}
+
+type GuestGrant struct {
+	Hash   string
+	Direct bool
+}
+
+// Continuing a live participant requires its existing session as well as a
+// matching grant. Expiration blocks new admissions, revocation blocks both.
+func (m Meetings) GuestRoom(ctx context.Context, room string, continuing bool) (Meeting, []GuestGrant, error) {
+	record, _, err := m.instantRoom(ctx, room)
 	if err != nil {
-		return Meeting{}, "", err
+		return Meeting{}, nil, err
 	}
-	var saved guestRoomRecord
-	if !ok || json.Unmarshal([]byte(raw), &saved) != nil || saved.Room != room || saved.GuestHash == "" || saved.GuestCount <= 0 ||
-		saved.Backend() != ProviderSFU || saved.ChannelID != "" || saved.CreatedAt.IsZero() {
-		return Meeting{}, "", storage.ErrNotFound
+	now := time.Now()
+	var grants []GuestGrant
+	if !record.emailExpiry().IsZero() && (continuing || now.Before(record.emailExpiry())) {
+		grants = append(grants, GuestGrant{Hash: record.GuestHash})
 	}
-	return saved.Meeting, saved.GuestHash, nil
+	if p := record.PIN; p.valid() && (continuing || now.Before(p.ExpiresAt)) {
+		record.guestPINActive = true
+		grants = append(grants, GuestGrant{Hash: p.InviteHash, Direct: p.Direct})
+	}
+	if len(grants) == 0 {
+		return Meeting{}, nil, storage.ErrNotFound
+	}
+	return record.Meeting, grants, nil
 }
 
 func (v Meeting) CanModerateGuests(id string) bool {
-	return id != "" && id == v.OwnerID && (v.IsCalendar() || v.GuestCount > 0)
+	return id != "" && id == v.OwnerID && (v.IsCalendar() || v.GuestCount > 0 || v.guestPINActive)
 }
 
 type guestTarget struct{ Address, UserID string }

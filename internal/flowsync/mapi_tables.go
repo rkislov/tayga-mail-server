@@ -992,9 +992,9 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 			if object.imported == nil || object.associated == nil {
 				return nil
 			}
-			counter, modified := object.imported.before.Counter, object.associated.modified
+			counter, modified, foreign := object.imported.before.Counter, object.associated.modified, object.associated.changeKey
 			if saved := b.pendingSaves[object.imported]; saved != nil {
-				counter, modified = saved.counter, saved.modified
+				counter, modified, foreign = saved.counter, saved.modified, saved.changeKey
 				// The pre-commit sizing pass needs a full-width local XID.
 				// getProperties rebuilds the row after the actual save.
 				if counter == 0 {
@@ -1010,7 +1010,7 @@ func (b *mapiROPBatch) property(ctx context.Context, object mapiObject, tag uint
 				}
 				return mapiFileTime(modified)
 			}
-			change := mapiXID(b.syncReplica(), counter)
+			change := mapiCurrentChange(b.syncReplica(), counter, foreign)
 			if tag == fxChangeKey {
 				return mapiBinaryProperty(change)
 			}
